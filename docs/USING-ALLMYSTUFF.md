@@ -391,9 +391,9 @@ Connection preferences leave fleet roles and sharing permissions intact.
 
 ## Remote control
 
-Open **Remote control** from Home or a device card. The default **List**
-view shows details for the computer you select. Switch to **Nodes** beside
-**Add device** to see monitor layouts and shortcuts grouped by fleet.
+Open **Remote control** from Home or a device card. The default **Nodes**
+view shows monitor layouts and shortcuts grouped by fleet. Switch to
+**List** beside **Add device** to focus on one computer at a time.
 The colors, role badges and online counts match the Devices graph for the
 devices available here. Select a fleet heading to fold or reopen it.
 Offline computers with an attached KVM stay together. When more than three
@@ -780,9 +780,9 @@ details.
 
 ## Share with another person
 
-Use **Sharing** on desktop to give another fleet ongoing access. Each row
-represents one of your computers. All current and future devices in the
-selected fleet can use each checked item. A shared mesh is enough to get started.
+Use **Sharing** on desktop to give another fleet ongoing access. All current
+and future devices in the selected fleet can use each shared item.
+A shared mesh is enough to get started.
 You can also connect directly using a nine-digit Connect Number.
 
 For a temporary share in the web app, open **Sharing → Shared by you**
@@ -815,22 +815,34 @@ On desktop, find the fleet by name, device or item. If two fleets use the
 same name, look for the device name or short ID underneath. Select the
 device count to see who belongs to the fleet.
 
-- Check **Remote Control** or **Terminal** on a device row. Remote Control
-  includes all screens, sound, keyboard, mouse and clipboard. For a
-  temporary screen or window presentation, start a call in [Chat](#chat).
-- Expand **Folders** to choose a folder or drive on that computer.
-  Expand **Sites** to select individual services it exposes.
-- Review additions and removals, then select **Apply changes**. You can
-  change several rows at once. To edit another computer in your own fleet,
-  it must be online and you must be its fleet owner or manager.
-- **Shared with you** lists what you can open on each of their devices.
-  Use **×** beside an item or **Dismiss all** for the selected fleet.
-  Dismissals sync across your devices, including when they reconnect.
-  Open **Dismissed** to restore an item or all items still shared with you.
-  New, different items still appear. Dismissing an item leaves the sender’s
-  grant, your outgoing shares and the connection intact.
+1. Under **Shared by you**, select an existing share or pick a computer
+   under **Share from**. To edit another computer in your own fleet,
+   it must be online and you must be an owner or manager.
+2. Use **Choose folder or drive** to share only what they need.
+   Under **Services**, pick the individual services they can reach.
+3. Check the additions and removals, then select **Apply changes**.
+   You can edit multiple computers before applying. In **Devices**, open
+   **Manage Sharing** to use the same controls for a single computer.
 
-Uncheck an item and apply to revoke it. To remove the direct route,
+For a one-time presentation, start a call in [Chat](#chat). For help with
+a problem, use [Support](#support). If someone administers your fleet,
+review the broader powers of [External managers](external-managers.md).
+
+Expand **Device access** only if you want to grant ongoing access.
+**Remote Control** includes all screens, sound, keyboard, mouse and clipboard.
+**Terminal** lets someone run commands, including ones that change or
+delete files. Select **Review access**, consider the alternatives, then
+verify the fleet, devices and permissions before granting access.
+
+### Manage incoming and outgoing shares
+**Shared with you** lists what you can open on each of their devices.
+Use **×** beside an item or **Dismiss all** for the selected fleet.
+Dismissals sync across your devices, including when they reconnect.
+Open **Dismissed** to restore an item or all items still shared with you.
+New, different items still appear. Dismissing an item leaves the sender’s
+grant, your outgoing shares and the connection intact.
+
+To revoke an item you shared, deselect it and apply the change. To remove the direct route,
 expand the connection details next to the fleet name and select
 **Disconnect** on the computer that manages it. Your permissions stay
 saved. If you share a mesh you can still use them. Otherwise they become

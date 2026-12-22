@@ -464,7 +464,7 @@
                 <p>Authenticator stays off on this device while it hosts external management.</p>
               {/if}
               <small>Confirm this identity with their owner · {fingerprint(candidate)}</small>
-              <p>Trust this fleet’s owners with Remote Control, Terminal, files, Sites and device management. They can add or remove devices and managers. Only your owners can change ownership or external access.</p>
+              <p>Trust this fleet’s owners with Remote Control, Terminal, files, services and device management. They can add or remove devices and managers. Only your owners can change ownership or external access.</p>
               <label class="check"><input type="checkbox" bind:checked={include} />Include their managers</label>
               <p>Includes managers they trust through other fleets, up to five links. Removing access leaves earlier changes in place.</p>
             {/if}

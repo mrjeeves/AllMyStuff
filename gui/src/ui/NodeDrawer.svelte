@@ -6,7 +6,9 @@
   import KvmControls from "./KvmControls.svelte";
   import { deviceArt, appearance, canStyle } from "../device-appearance.svelte";
   import DeviceSites from "./DeviceSites.svelte";
-  import { app } from "../store.svelte";
+  import { app, canonicalNodeId } from "../store.svelte";
+  import { deviceShares } from "../device-shares";
+  import { sensitiveAccess } from "../share-access";
   import { isMobile } from "../tauri";
   import { swipeToClose } from "../swipe";
   import {
@@ -111,6 +113,7 @@
   // now preserves that direction explicitly; older nodes use the store's
   // backward-compatible classifier.
   const outGrants = $derived(partner?.sharedByYou ?? []);
+  const sharedDevices = $derived(deviceShares(outGrants, app.localId, canonicalNodeId));
   /** Whether the capability list is expanded — starts folded so the drawer
    *  leads with the relationship, not a wall of devices. */
   let stuffOpen = $state(false);
@@ -271,18 +274,10 @@
     }
   }
 
-  // Manage the share with this fleet in the builder, pre-filled: receiver = this
-  // fleet (this device belongs to it), sender = the device the existing grants
-  // are scoped to (else this machine), with the already-granted consoles on.
-  function manageShare() {
+  function manageShare(source = sharedDevices[0]?.source) {
     if (!node) return;
-    let senderId = app.localId;
-    const scoped = outGrants.map((x) => x.grant).find((g) => g.capability);
-    if (scoped?.capability) {
-      const sc = scoped.capability.slice(0, scoped.capability.indexOf(":"));
-      if (app.isMyDevice(sc)) senderId = sc;
-    }
-    app.openShareFlow(senderId, node.id, app.existingShareCaps(senderId, node.id));
+    const sender = source && app.machineByAnyId(source)?.id;
+    app.openShareFlow(sender || app.localId, node.id);
   }
 
   // Open the Share Flow builder primed with this device: if it's yours it's the
@@ -670,32 +665,56 @@
           <p class="muted">{st.self ? "Join an existing fleet by making this browser claimable." : "Claim this device from the fleet owner's app."}</p>
           <button class="btn small" onclick={() => app.openTask("networking")}>Private Networking</button>
         {:else}
-          <p class="muted">The owner can share a screen, terminal, folder or Site with this browser.</p>
+          <p class="muted">Ask the owner to share a folder or Site with this browser.</p>
         {/if}
       {:else if st.shared}
         <div class="block-head">
-          <h4>What {st.shared.name} can do</h4>
+          <h4>Shared with {st.shared.name}</h4>
           {#if !app.isKvm(node)}
-            <button class="btn small add-share" onclick={manageShare}>⚙ Manage share</button>
+            <button class="btn small add-share" onclick={()=>manageShare()}><Icon name="sharing" size={15}/> Manage access</button>
           {/if}
         </div>
         {#if outGrants.length === 0}
-          <p class="muted">Nothing yet: use <b>Manage share</b> to let {st.shared.name} open one of your device's consoles.</p>
+          <p class="muted">Choose a folder or Site to share with their fleet.</p>
         {:else if (partner?.nodes.length ?? 0) > 1}
           <p class="muted">
-            You're sharing with {st.shared.name}, not one machine: these work to
-            any of their {partner?.nodes.length} devices.
+            Their {partner?.nodes.length} devices and any they add later can use these shares.
           </p>
         {/if}
-        <ul class="grants">
-          {#each outGrants as { node: holder, grant: g } (g.id)}
-            <li>
-              <span class="g-dot" style="background: {mediaColor(g.media)}"></span>
-              <span class="g-label">{g.label || `${g.role} ${MEDIA[g.media].label}`}</span>
-              <button class="revoke" title="Remove" onclick={() => app.revokeGrant(holder.id, g.id)}>✕</button>
-            </li>
-          {/each}
-        </ul>
+        {#each sharedDevices as device (device.source)}
+          {@const source = app.machineByAnyId(device.source)}
+          <div class="shared-source">
+            <strong>{source ? displayName(source) : device.source.slice(0,10) + "…"}</strong>
+            {#if source && !app.isKvm(node)}
+              <button class="linklike" onclick={()=>manageShare(device.source)}>Edit</button>
+            {/if}
+          </div>
+          <ul class="grants">
+            {#each device.items as item}
+              {@const risk = item.rows.some(r=>sensitiveAccess(r.grant))}
+              <li class:elevated={risk}>
+                <Icon name={risk ? "alert" : item.kind} size={16}/>
+                {#if item.rows.length > 1}
+                  <details>
+                    <summary>{item.label}</summary>
+                    {#each item.rows as {node:holder, grant:g} (g.id)}
+                      <div class="grant-part">
+                        <span>{sensitiveAccess(g) || g.label || MEDIA[g.media].label}</span>
+                        <button class="revoke" aria-label={"Revoke " + g.label} title="Revoke access"
+                          onclick={() => app.revokeGrant(holder.id,g.id)}>✕</button>
+                      </div>
+                    {/each}
+                  </details>
+                {:else}
+                  {@const entry = item.rows[0]}
+                  <span class="g-label">{item.label}</span>
+                  <button class="revoke" aria-label={"Revoke " + item.label} title="Revoke access"
+                    onclick={() => app.revokeGrant(entry.node.id, entry.grant.id)}>✕</button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/each}
         {#if st.offering || st.ownedByMe}
           <button class="linklike" onclick={claimThis}>This is actually my own device →</button>
         {/if}
@@ -721,7 +740,7 @@
             <p class="muted">Only an owner or manager can claim remotely. Members can request approval on the local network.</p>
           {/if}
           {#if !app.isKvm(node)}
-            <button class="btn small add-share" onclick={addShare}>＋ Add Share</button>
+            <button class="btn small add-share" onclick={addShare}><Icon name="sharing" size={15}/> Share folders or Sites</button>
           {/if}
         </div>
       {:else if st.kind === "theirs"}
@@ -730,7 +749,7 @@
           want to share it with you, you'll get exactly what they allow.
         </p>
         {#if !app.isKvm(node)}
-          <button class="btn small add-share" onclick={addShare}>＋ Add Share</button>
+          <button class="btn small add-share" onclick={addShare}><Icon name="sharing" size={15}/> Share folders or Sites</button>
         {/if}
       {:else if st.kind === "free"}
         <p class="muted">
@@ -739,14 +758,14 @@
           “allow adoption” there), then claim it from here.
         </p>
         {#if !app.isKvm(node)}
-          <button class="btn small add-share" onclick={addShare}>＋ Add Share</button>
+          <button class="btn small add-share" onclick={addShare}><Icon name="sharing" size={15}/> Share folders or Sites</button>
         {/if}
       {:else}
         <p class="muted own-note">
           {st.self ? "This is you." : "Yours: it connects freely with everything else you own."}
         </p>
         {#if !st.self && !app.isKvm(node)}
-          <button class="btn small add-share" onclick={addShare}>＋ Add Share</button>
+          <button class="btn small add-share" onclick={addShare}><Icon name="sharing" size={15}/> Share folders or Sites</button>
         {/if}
       {/if}
     </section>
@@ -1274,6 +1293,12 @@
   .own-note {
     margin-top: 0;
   }
+  .grants .elevated {color:#ffca89}
+  .grants details,.grants .g-label {flex:1;min-width:0;overflow-wrap:anywhere}
+  .grants summary {cursor:pointer}
+  .shared-source,.grant-part {display:flex;align-items:center;justify-content:space-between;gap:.5em;overflow-wrap:anywhere}
+  .shared-source {font-size:.9em;margin-top:.8em}
+  .grant-part {margin:.4em 0;color:var(--ink-soft)}
   .grants,
   .conns {
     list-style: none;
@@ -1299,7 +1324,6 @@
     border-radius: 50%;
     flex-shrink: 0;
   }
-  .g-label,
   .c-label {
     flex: 1;
     min-width: 0;

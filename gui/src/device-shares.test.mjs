@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deviceFleetIndex, FleetProfiles, visibleFleets } from "./device-fleets.ts";
 import { diffSelection, toggleChoice } from "./sharing-grid.ts";
+import { addedAccess } from "./share-access.ts";
 import { choices, shareChanges, deviceShares, itemCount, sharingConnections, sharingFleetHints, sharingRecords } from "./device-shares.ts";
 
 const row = (source, scope, media, recipient = "laptop") => ({
@@ -9,6 +10,30 @@ const row = (source, scope, media, recipient = "laptop") => ({
   grant: { capability: source + ":" + scope, media, id: source + scope, label: source + ": share " + scope },
 });
 const canon = id => id.split("-")[0];
+
+test("legacy all-sites grants display as Services without changing their scope", () => {
+  const grant = row("desk", "sites", "generic");
+  const [item] = deviceShares([grant], null, canon)[0].items;
+  assert.equal(item.label, "All services");
+  assert.equal(item.rows[0].grant.capability, "desk:sites");
+});
+
+test("review only new device permissions, including partial upgrades and undo", () => {
+  const screen = row("desk","screen","display").grant;
+  const input = row("desk","control","input").grant;
+  const files = row("desk","folder:terminal","storage").grant;
+  const site = row("desk","site:terminal","generic").grant;
+  const terminal = row("desk","terminal","generic").grant;
+  const first = [screen,terminal];
+  const next = [{...screen,label:"Renamed screen"},files,site];
+  assert.deepEqual(addedAccess("Desk",first,next),[]);
+  assert.deepEqual(addedAccess("Desk",next,first),[{device:"Desk",access:["Terminal"]}]);
+  assert.deepEqual(addedAccess("Desk",first,[...first,input]),[{device:"Desk",access:["Keyboard and mouse"]}]);
+  assert.deepEqual(addedAccess("Desk",first,[]),[]);
+  assert.deepEqual(addedAccess("Desk",[],[screen,input,terminal]),[
+    {device:"Desk",access:["Screens","Keyboard and mouse","Terminal"]},
+  ]);
+});
 
 test("one share per source, independent of how many devices receive it", () => {
   const grants = [row("desk-12345","screen","display"), row("desk","system-audio","audio"),

@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import github_release_notes
 import release_notes
 
 
@@ -136,6 +137,20 @@ class ReleaseBumpTests(unittest.TestCase):
                 if entry is not release:
                     note = {"icon": "apps", **note}
                 release_notes.validate(note, entry["version"])
+
+    def test_github_notes_follow_the_tag_and_include_every_platform(self):
+        release = {"version": "0.6.5", "items": [
+            {"icon": "home", "title": "Home", "detail": "Find apps faster."},
+            {"icon": "shield", "title": "Lock", "detail": "Close the last tab.", "platform": "web"},
+        ]}
+        body = github_release_notes.render("v0.6.5", release, [], "example/app")
+        self.assertIn("**Home** — Find apps faster.", body)
+        self.assertIn("**Lock** (Web) — Close the last tab.", body)
+        with self.assertRaises(ValueError):
+            github_release_notes.render("v0.6.6", release, [], "example/app")
+        release["items"] = []
+        fallback = github_release_notes.render("v0.6.5", release, [{"version": "0.6.4"}], "example/app")
+        self.assertIn("github.com/example/app/compare/v0.6.4...v0.6.5", fallback)
 
     def test_collects_pr_notes_once_and_in_order(self):
         notes = [{"icon": "apps", "title": name, "detail": "Works offline.", "platform": "web"} for name in ("First", "Second")]

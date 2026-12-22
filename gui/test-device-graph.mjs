@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
+import { checkSecurity } from "./test-security.mjs";
 
 async function desktopDemo(t, options = {}) {
   const server = await createServer({
@@ -15,7 +16,8 @@ async function desktopDemo(t, options = {}) {
   await server.listen();
   const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome" });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1320, height: 825 }, ...options });
+  const context = await browser.newContext({ viewport: { width: 1320, height: 825 }, ...options });
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => localStorage.setItem("allmystuff.rooms.v1",
@@ -25,6 +27,13 @@ async function desktopDemo(t, options = {}) {
   await page.getByRole("button", {name:"Settings", exact:true}).first().waitFor();
   return {page, errors, server, browser};
 }
+
+test("PIN lock follows live windows and survives stale or full browser storage", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(10000);
+  await checkSecurity(page);
+  assert.deepEqual(errors, []);
+});
 
 test("Idle device discovery lets its animations finish while it keeps looking", async t => {
   const {page, errors} = await desktopDemo(t);
@@ -220,6 +229,7 @@ test("mobile task lists expand one detail immediately after the selected row", a
   }, task);
   for (const task of ["remote","sites","terminal","sharing"]) {
     await visit(task);
+    if (task === "remote") await page.getByRole("button", {name:"List", exact:true}).click();
     const share = task === "sharing";
     const rows = page.locator(share ? "#ams-inline-sharing button.person" : ".tasks .row");
     const panel = share ? ".panel" : ".details";
@@ -725,6 +735,49 @@ test("Fleet settings keep the overview light and expose only the current role's 
   assert.deepEqual(errors, []);
 });
 
+test("Home highlights live claim offers and puts them above the regular Add device choices", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  const add = page.getByRole("button", {name:"Add device", exact:true}).first();
+  const dot = add.locator(".claim-dot");
+  const picker = page.getByRole("dialog", {name:"Add device", exact:true});
+  const offers = picker.getByRole("region", {name:/Ready to claim/});
+  const phone = picker.getByRole("button", {name:/Phone or tablet/});
+  const other = picker.getByRole("button", {name:/Other device/});
+  const setOffers = ids => page.evaluate(async ids => {
+    const { app } = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    for (const node of app.catalog.nodes) node.claimable = ids.includes(node.id);
+  }, ids);
+  await setOffers([]);
+  assert.equal(await dot.count(), 0);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await setOffers(["nuc","kvm-pro"]);
+  await dot.waitFor();
+  assert.equal(await add.evaluate(el => getComputedStyle(el,"::before").animationDuration), "4.5s");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await add.evaluate(el => getComputedStyle(el,"::before").animationName), "none");
+  await add.click();
+  await offers.waitFor();
+  const box = await offers.boundingBox();
+  assert.ok(box.y + box.height <= (await phone.boundingBox()).y);
+  assert.ok((await phone.boundingBox()).y < (await other.boundingBox()).y);
+  await setOffers([]);
+  await offers.waitFor({state:"detached"});
+  assert.equal(await dot.count(), 0);
+  await phone.waitFor();
+  await other.waitFor();
+  await page.setViewportSize({width:375,height:720});
+  await setOffers(["nuc","kvm-pro"]);
+  await offers.waitFor();
+  assert.ok(await picker.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await offers.getByRole("button", {name:/Spare NUC.*Review/}).click();
+  await picker.waitFor({state:"hidden"});
+  await page.getByText("A device is ready to claim", {exact:true}).waitFor();
+  assert.equal(await page.locator(".who-name").innerText(), "Spare NUC");
+  assert.deepEqual(errors, []);
+});
+
 test("Add device waits for an offer on desktop and reviews only the selected device", async t => {
   const { page, errors } = await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -894,6 +947,124 @@ test("Mobile console buttons work during steering, simultaneous holds and scroll
   assert.deepEqual(errors,[]);
 });
 
+test("Sharing and Devices review persistent access twice and leave routine edits alone", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(5500);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const me = app.node(app.localId);
+    me.sites = [{id:"tcp:443",label:"Studio dashboard",port:443,scheme:"https",loopback:true},
+      {id:"tcp:8080",label:"Build reports",port:8080,scheme:"http",loopback:true}];
+    const peer = app.node("alex");
+    peer.relationship.grants = [
+      ...peer.relationship.grants.filter(g => g.capability.startsWith("alex:")),
+      ...app.shareCapGrants("person:alex","files",me.id,me.label,[{id:"photos",label:"Project photos",path:""}]),
+      ...app.shareCapGrants("person:alex","sites",me.id,me.label,[],me.sites.slice(0,1)),
+    ];
+    window.updates = [];
+    app.replaceDeviceShare = async (sender,receiver,next) => {
+      window.updates.push({sender,receiver,grants:next.map(g=>g.capability)});
+      peer.relationship.grants = [...peer.relationship.grants.filter(g=>g.capability.startsWith("alex:")), ...next];
+      return true;
+    };
+    app.showTask({page:"sharing"});
+  });
+  const button = (scope, name) => scope.getByRole("button", {name});
+  const snapshot = async name => {
+    if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png",animations:"disabled"});
+  };
+  const writes = () => page.evaluate(()=>window.updates);
+  const panel = page.locator("#ams-inline-sharing");
+  const fleet = panel.locator("button.person").filter({hasText:"Alex"}).first();
+  await fleet.click();
+  const edit = panel.locator(".share-editor");
+  await button(edit,/Project photos/).waitFor();
+  await edit.getByText("Services", {exact:true}).waitFor();
+  await snapshot("sharing-desktop");
+  await button(edit,/Build reports/).click();
+  await button(panel,/Apply changes/).click();
+  assert.equal((await writes()).length,1);
+  assert.ok((await writes())[0].grants.includes("this:site:tcp:8080"));
+  await button(edit,/Device access/).click();
+  await button(edit,/^Terminal/).click();
+  await button(panel,/Review access/).click();
+  const review = page.locator('dialog[open][aria-labelledby="risk-heading"]');
+  await review.getByText("Chat or call").waitFor();
+  await review.getByText("External management").waitFor();
+  await snapshot("sharing-options");
+  await button(review,/Continue with Terminal/).click();
+  assert.equal(await button(review,/Grant Terminal/).isDisabled(), true);
+  await review.getByText("My MacBook").waitFor();
+  await snapshot("sharing-confirm");
+  await button(review,"Cancel").click();
+  await review.waitFor({state:"hidden"});
+  assert.equal((await writes()).length,1);
+  await button(panel,/Review access/).click();
+  await button(review,/Continue with Terminal/).click();
+  await review.getByRole("checkbox").check();
+  await button(review,/Grant Terminal/).click();
+  assert.ok((await writes())[1].grants.includes("this:terminal"));
+  await button(edit,/^Terminal/).click();
+  await button(panel,/Apply changes/).click();
+  assert.equal((await writes()).length,3);
+  assert.ok(!(await writes())[2].grants.includes("this:terminal"));
+  await button(panel,"Undo").click();
+  await button(panel,/Review access/).click();
+  await button(review,"Go back").click();
+  await button(panel,"Discard").click();
+  assert.equal((await writes()).length,3);
+  await page.setViewportSize({width:390,height:780});
+  if (!(await edit.isVisible())) await fleet.click();
+  await edit.waitFor();
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await snapshot("sharing-phone");
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.openShareFlow(app.localId, "alex", ["console"]);
+  });
+  const flow = page.getByRole("dialog",{name:"Manage share"});
+  await button(flow,/Review access/).waitFor();
+  await snapshot("devices-sharing");
+  await button(flow,/Review access/).click();
+  await button(review,/Continue with Remote Control/).click();
+  await review.getByText(/Keyboard and mouse/).waitFor();
+  await page.keyboard.press("Escape");
+  await review.waitFor({state:"hidden"});
+  assert.ok(await flow.isVisible());
+  assert.equal((await writes()).length,3);
+  await button(flow,/Review access/).click();
+  await button(review,/Continue with Remote Control/).click();
+  await review.getByRole("checkbox").check();
+  await button(review,/Grant Remote Control/).click();
+  assert.ok((await writes())[3].grants.includes("this:control"));
+  await flow.waitFor({state:"hidden"});
+  // The separate graph route prompt also issues a persistent grant.
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.pendingShare = {from:"this:screen",to:"alex:display",fromLabel:"Screen",toLabel:"Monitor",
+      requests:[{node:"alex",person:"person:alex",personName:"Alex",media:"display",
+        role:"provide",capability:"this:screen",description:"See all screens on this machine"}]};
+    window.allowed = 0;
+    app.approvePendingShare = () => { window.allowed++; app.pendingShare = null; };
+  });
+  const route = page.getByRole("dialog",{name:"Permission needed"});
+  await button(route,/Review access/).click();
+  await button(review,/Continue with Remote Control/).click();
+  assert.equal(await page.evaluate(()=>window.allowed),0);
+  await review.getByRole("checkbox").check();
+  await button(review,"Allow & connect").click();
+  assert.equal(await page.evaluate(()=>window.allowed),1);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.catalog.nodes = app.catalog.nodes.filter(n => app.isMyDevice(n.id));
+  });
+  await button(panel,"Find a fleet").waitFor();
+  await snapshot("sharing-first-use");
+  await button(panel,"Find a fleet").click();
+  await page.getByText("Connect by number", {exact:true}).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test("Remote control shares verified fleet gears between List and Nodes", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -916,6 +1087,7 @@ test("Remote control shares verified fleet gears between List and Nodes", async 
     });
     app.showTask({page:"remote"});
   });
+  await page.getByRole("button", {name:"List", exact:true}).click();
   const local = page.getByRole("button", {name:"Fleet settings", exact:true});
   const managed = page.getByRole("button", {name:/^Manage Alex's fleet · studio-t/});
   await local.waitFor();
@@ -945,6 +1117,8 @@ test("Remote control keeps the chosen display and sends one explicit mode from e
   });
   const toggle = page.getByRole("group", {name:"Remote control view"});
   const view = name => toggle.getByRole("button", {name, exact:true});
+  assert.equal(await view("Nodes").getAttribute("aria-pressed"),"true");
+  await view("List").click();
   assert.equal(await view("List").getAttribute("aria-pressed"),"true");
   const selected = page.locator(".detail").filter({has:page.getByRole("combobox", {name:"Display"})}).first();
   const screens = selected.getByRole("combobox", {name:"Display"});

@@ -182,13 +182,40 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: gui/pnpm-lock.yaml
 
       - name: Install GUI dependencies
         working-directory: gui
         run: pnpm install --frozen-lockfile --prefer-offline
+
+      # Tags include a version/lockfile commit after PR CI. Check that exact
+      # checkout once, before the Linux build that publication already needs.
+      - name: Test the tagged UI and updater and collect the release notes
+        if: matrix.platform.name == 'linux-x86_64'
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ! -f scripts/github_release_notes.py ]]; then
+            # A manually rebuilt historical tag can predate both the timeline and pnpm test.
+            echo "AllMyStuff $TAG" > "$RUNNER_TEMP/changes.md"
+          else
+            python3 -B scripts/github_release_notes.py "$TAG" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/changes.md"
+            pnpm --dir gui test
+            pnpm --dir gui check
+            cargo test --locked -p allmystuff-updater
+          fi
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform.name == 'linux-x86_64'
+        with:
+          name: whats-changed
+          path: ${{ runner.temp }}/changes.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
       - name: Stage signed Windows runtime prerequisite
         if: runner.os == 'Windows'
@@ -439,6 +466,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: whats-changed
+          path: notes
+      - uses: actions/download-artifact@v4
+        with:
           pattern: release-*
           merge-multiple: true
           path: dist-bin
@@ -493,7 +524,9 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" ./* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes
+            test -s ../notes/changes.md
+            gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+              --notes "$(cat ../notes/changes.md)" --generate-notes
           fi
 
   # Detached Ed25519 (minisign) signatures over the portable archives, so the

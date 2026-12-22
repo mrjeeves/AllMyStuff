@@ -60,6 +60,11 @@ export async function checkSecurity(p) {
     app.openTask("home");
   });
   await second.locator(".dock").waitFor();
+  await second.waitForFunction(async () => {
+    const { deviceLock } = await import("/src/device-lock.svelte.ts");
+    return !!deviceLock.policy && !deviceLock.locked;
+  });
+  await second.locator("dialog.lock[open]").waitFor({ state: "hidden" });
   await second.locator(".alert-dot").waitFor();
   await p.bringToFront();
   await p.evaluate(() => {
@@ -102,9 +107,23 @@ export async function checkSecurity(p) {
     JSON.parse(localStorage.getItem("ams.apps.preview.v1")).some((r) => r.value?.images?.length === 2)
   );
   assert.equal(await p.evaluate(() => window.asked), 2);
+  // Miss the first unlock broadcast. When the storage update reaches the
+  // popout it should ask the live window to confirm that exact session.
+  await p.evaluate(() => {
+    const send = BroadcastChannel.prototype.postMessage;
+    BroadcastChannel.prototype.postMessage = function (data) {
+      if (this.name.startsWith("ams.pin.v1.") && data?.session) {
+        BroadcastChannel.prototype.postMessage = send;
+        window.skippedUnlock = true;
+        return;
+      }
+      send.call(this, data);
+    };
+  });
   await fill("Fleet PIN", "4826");
   await tap("Unlock");
   await second.locator("dialog.lock[open]").waitFor({ state: "hidden" });
+  assert.equal(await p.evaluate(() => window.skippedUnlock), true);
   // The popout can also unlock the main window without waiting for focus.
   // Simulate a webview that defers the storage event while in the background.
   await p.evaluate(() => {
@@ -173,4 +192,31 @@ export async function checkSecurity(p) {
     .first()
     .waitFor();
   assert.equal(await p.locator(".report").count(), 6);
+  // With no other window open, a saved "unlocked" attempt cannot reopen AMS.
+  await p.reload();
+  await lock.waitFor();
+  await fill("Fleet PIN", "4826");
+  await tap("Unlock");
+  await lock.waitFor({ state: "hidden" });
+  // A full origin must not prevent Lock now, even if persisting fails.
+  const denied = await p.evaluate(async () => {
+    const { deviceLock } = await import("/src/device-lock.svelte.ts");
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("ams.pin.v1.")) throw new DOMException("Full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+    try {
+      deviceLock.lock();
+      window.dispatchEvent(new Event("focus"));
+      return await deviceLock.authenticate("4826").then(() => "unlocked", error => error.message);
+    } finally {
+      Storage.prototype.setItem = write;
+    }
+  });
+  assert.match(denied, /free up space/);
+  await lock.waitFor();
+  await fill("Fleet PIN", "4826");
+  await tap("Unlock");
+  await lock.waitFor({ state: "hidden" });
 }

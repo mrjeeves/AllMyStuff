@@ -27,23 +27,28 @@ function reportDetails() {
   for (const n of app.catalog.nodes) if (n.online && !app.isMe(n.id)) rows.push("Online · " + clean(n.label));
   return rows.slice(0, 24);
 }
-const empty = (): Attempt => ({ active: 0, locked: true, failures: 0, until: 0 });
+// A session ID correlates a live window's reply with one successful unlock.
+// No PIN, verifier or recovery data is sent through the channel.
+type WindowAttempt = Attempt & { session?: string };
+const empty = (): WindowAttempt => ({ active: 0, locked: true, failures: 0, until: 0 });
 const stateKey = (p: Policy) => "ams.pin.v1." + p.id;
 const captureKey = (p: Policy) => "ams.local-capture.v1." + p.id;
 const slotKey = (scope: string, source: string) => "ams.failures." + scope + "." + source;
 const unavailable = "No stills available";
+const storageError = "Couldn’t save PIN status. Allow storage or free up space, then try again.";
 function trimReport(report: Failure) {
   const encoder = new TextEncoder();
   while (encoder.encode(JSON.stringify(report)).length > 8100 && report.details.length) report.details.pop();
 }
-function read(p: Policy): Attempt {
+function read(p: Policy): WindowAttempt {
   try {
     const s = JSON.parse(localStorage.getItem(stateKey(p)) ?? "null");
     if (
       s &&
-      Number.isSafeInteger(s.active) &&
-      Number.isSafeInteger(s.failures) &&
-      Number.isSafeInteger(s.until) &&
+      Number.isSafeInteger(s.active) && s.active >= 0 &&
+      Number.isSafeInteger(s.failures) && s.failures >= 0 &&
+      Number.isSafeInteger(s.until) && s.until >= 0 &&
+      (s.session === undefined || typeof s.session === "string") &&
       typeof s.locked === "boolean"
     )
       return s;
@@ -55,7 +60,7 @@ function read(p: Policy): Attempt {
 
 class DeviceLock {
   policy = $state.raw<Policy | null>(null);
-  state = $state.raw<Attempt>(empty());
+  state = $state.raw<WindowAttempt>(empty());
   now = $state(Date.now());
   locked = $derived(!!this.policy && expired(this.policy, this.state, this.now));
   cameras = new IncidentCameras();
@@ -64,11 +69,31 @@ class DeviceLock {
   warning = $state("");
   private library?: AppLibrary;
   private lockChanges?: BroadcastChannel;
-  private save(p: Policy, next: Attempt) {
-    localStorage.setItem(stateKey(p), JSON.stringify(next));
-    const changed = next.locked !== this.state.locked;
+  private liveSession?: string;
+  private save(p: Policy, next: WindowAttempt) {
+    try {
+      localStorage.setItem(stateKey(p), JSON.stringify(next));
+    } catch {
+      // Lock even when the origin is full. Discard a stale unlock where
+      // possible, but never delete the old policy's state during setup.
+      if (this.policy?.id === p.id) {
+        this.liveSession = undefined;
+        this.state = { ...next, locked: true };
+        if (!read(p).locked) {
+          try { localStorage.removeItem(stateKey(p)); } catch { /* storage disabled */ }
+        }
+        this.lockChanges?.postMessage({ lock: true });
+      }
+      if (!next.locked) throw Error(storageError);
+      return;
+    }
+    const changed = next.locked !== this.state.locked || next.session !== this.state.session;
+    this.liveSession = next.locked ? undefined : next.session;
     this.state = next;
-    if (changed && this.policy === p) this.lockChanges?.postMessage(null);
+    if (changed && this.policy === p) this.lockChanges?.postMessage({ session: this.liveSession });
+  }
+  private unlock(p: Policy) {
+    this.save(p, { active: this.now, locked: false, until: 0, failures: 0, session: crypto.randomUUID() });
   }
   lock() {
     const p = this.policy;
@@ -79,21 +104,48 @@ class DeviceLock {
     this.library = library;
     this.policy = p;
     this.now = Date.now();
-    this.state = p ? read(p) : empty();
-    if (!p) return;
-    const sync = () => {
+    if (!p) {
+      this.state = empty();
+      this.liveSession = undefined;
+      return;
+    }
+    const native = isTauri();
+    const sync = (confirmed?: string) => {
       this.now = Date.now();
       const current = read(p);
-      if (expired(p, current, this.now) && !current.locked) this.save(p, { ...current, locked: true });
-      else this.state = current;
+      if (expired(p, current, this.now)) {
+        this.liveSession = undefined;
+        if (!current.locked) this.save(p, { ...current, locked: true });
+        else this.state = current;
+      } else if (native || (current.session && (current.session === this.liveSession || current.session === confirmed))) {
+        this.liveSession = current.session;
+        this.state = current;
+      } else {
+        // A browser reopening after the last tab closed must authenticate.
+        // A new popout can join a still-open session in this profile.
+        this.liveSession = undefined;
+        this.state = { ...current, locked: true };
+        return current.session;
+      }
+      return undefined;
+    };
+    // Storage and BroadcastChannel are independent event queues. An unlock
+    // signal can arrive before its storage write is visible here. Ask the
+    // live window once when we actually see that new session, never on a timer.
+    const refresh = () => {
+      const request = sync();
+      if (request) this.lockChanges?.postMessage({ request });
     };
     const activity = (e: Event) => {
       if (!e.isTrusted || this.locked || !p.idle || Date.now() - this.state.active < 850) return;
       sync();
-      if (!this.locked) this.save(p, { ...this.state, active: this.now });
+      if (!this.locked) {
+        try { this.save(p, { ...this.state, active: this.now }); }
+        catch { /* save has already locked this window */ }
+      }
     };
     const changed = (e: StorageEvent) => {
-      if (e.key === stateKey(p) || !e.key) sync();
+      if (e.key === stateKey(p) || !e.key) refresh();
       // Only a failed attempt in this profile can ask another AMS window
       // for stills. A fleet patch or notification can never start capture.
       if (e.isTrusted && e.key === captureKey(p) && e.newValue && this.cameras.sources.length) {
@@ -105,19 +157,28 @@ class DeviceLock {
       }
     };
     const events = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"];
-    // Some webviews delay storage events until focus returns. Wake siblings
-    // on lock transitions only. A message cannot unlock anything by itself:
-    // each viewer reads the shared attempt for its own PIN generation.
+    // Some webviews defer storage events. Match every reply to the current,
+    // unexpired attempt for this PIN generation before opening any window.
     try {
       this.lockChanges = new BroadcastChannel(stateKey(p));
-      this.lockChanges.onmessage = sync;
+      this.lockChanges.onmessage = ({ data }) => {
+        if (data?.lock) {
+          this.liveSession = undefined;
+          this.state = { ...this.state, locked: true };
+          return;
+        }
+        sync(data?.session);
+        if (!this.locked && this.liveSession && data?.request === this.liveSession)
+          this.lockChanges?.postMessage({ session: this.liveSession });
+      };
     } catch {
       // Storage, focus and visibility changes also synchronize the lock.
     }
+    refresh();
     for (const event of events) window.addEventListener(event, activity, true);
     window.addEventListener("storage", changed);
-    window.addEventListener("focus", sync);
-    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
     const timer = setInterval(() => {
       if (this.remaining || (!this.locked && p.idle)) sync();
     }, 500);
@@ -127,8 +188,8 @@ class DeviceLock {
       this.lockChanges = undefined;
       for (const event of events) window.removeEventListener(event, activity, true);
       window.removeEventListener("storage", changed);
-      window.removeEventListener("focus", sync);
-      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
       this.cameras.stop();
     };
   }
@@ -139,6 +200,13 @@ class DeviceLock {
     const check = async () => {
       const s = read(p);
       if (!recovery && s.until > Date.now()) throw Error("Wait for the lockout to end.");
+      // Refuse an attempt if the profile cannot record failures. Writing the
+      // unchanged value is a no-op for other windows when storage is healthy.
+      try {
+        localStorage.setItem(stateKey(p), JSON.stringify(s));
+      } catch {
+        throw Error(storageError);
+      }
       const ok = await verify(p, input, recovery);
       if (p !== lib.policy || !lib.ready || this.policy !== p) throw Error("PIN changed. Try again.");
       this.now = Date.now();
@@ -150,7 +218,7 @@ class DeviceLock {
         );
         throw Error(recovery ? "That recovery file doesn’t match." : "Incorrect PIN.");
       }
-      this.save(p, { active: this.now, locked: false, until: 0, failures: 0 });
+      this.unlock(p);
     };
     if (navigator.locks) return navigator.locks.request(stateKey(p), check);
     return check();
@@ -158,7 +226,7 @@ class DeviceLock {
   // Use the active credential immediately after confirmed setup on the authoring device.
   acceptSetup(p: Policy) {
     this.now = Date.now();
-    this.save(p, { active: this.now, locked: false, failures: 0, until: 0 });
+    this.unlock(p);
   }
   private async report(lib: AppLibrary, p: Policy, s: Attempt, count: number) {
     const scope = lib.securityScope;

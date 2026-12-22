@@ -14,7 +14,7 @@
   // An existing fleet is only a completion signal during first-time setup.
   const adding = untrack(() => initial === "computer" && app.inFleet);
   const guide = $derived(page === "computer" && (adding || !app.inFleet));
-  const nearby = $derived(app.claimables.filter(device => device.kind !== "this" && !app.isMe(device.id)));
+  const nearby = $derived(app.nearbyClaimables);
   const nameRequired = $derived(!app.inFleet && !app.browserWorkspace);
   let name = $derived(app.identity?.label || app.localNode?.label || "");
   let owner = $state("");

@@ -157,6 +157,9 @@
           : "This device is outside a fleet. Joining uses the fleet’s policy."} Locks AMS windows only. Background
         services keep running.
       </p>
+      {#if app.browserWorkspace}
+        <p>Closing the last AMS tab locks the web app. Use your device’s screen lock to protect your browser profile.</p>
+      {/if}
       {#if !canManage}
         <p>Ask a fleet owner or manager to change lock settings.</p>
       {:else if pending}

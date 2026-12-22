@@ -300,11 +300,6 @@
       title: app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on",
       message: "Review or stop this offer", run: reviewPublicClaiming,
     });
-    if (inbox.attention.chats) rows.push({
-      token: attentionToken("chat", inbox.attention.messages,
-        inbox.latest.filter(line => inbox.unread[line.thread]).map(line => line.id).sort()),
-      title: "Chat", message: inbox.attention.label, run: openUnreadChat, icon: "rooms",
-    });
     for (const item of alerts) rows.push({
       token: attentionToken("resource", item.key, item.userApp?.instance, item.warning,
         item.userApp?.app.view === "checklist"
@@ -438,10 +433,6 @@
       });
     }
     navigate(item.page,"All",item.key);
-  }
-
-  function openUnreadChat() {
-    navigate("rooms","All",inbox.attention.newest);
   }
 
   async function reviewPublicClaiming() {

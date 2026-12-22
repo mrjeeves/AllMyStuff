@@ -834,6 +834,34 @@ test("Add device waits for an offer on desktop and reviews only the selected dev
   assert.deepEqual(errors, []);
 });
 
+test("Unread Chat updates its badge and notification history without adding a Needs attention status", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  const bell = page.locator(".bell");
+  const yellow = bell.locator(".attention");
+  const statuses = page.getByRole("group", {name:"Needs attention"});
+  await yellow.waitFor();
+  await bell.click();
+  await statuses.getByRole("button", {name:"Mark all seen"}).click();
+  await yellow.waitFor({state:"detached"});
+  const count = await statuses.locator(".badge").innerText();
+  await page.evaluate(async () => {
+    const {inbox} = await import("/src/chat.svelte.ts");
+    const {notifications} = await import("/src/notifications.svelte.ts");
+    const {historyItem} = await import("/src/notifications.ts");
+    const thread = inbox.threads[0].key;
+    const item = historyItem({kind:"chat", id:"demo", thread, sender:"Alex", text:"Hello"}, 1, Date.now(), true);
+    inbox.unread = {[thread]:1};
+    notifications.log = {...notifications.log, recent:[item], rows:[item], unread:1, total:1};
+  });
+  await bell.locator(".unread").waitFor();
+  await page.getByRole("region", {name:"Recent notifications"}).getByText("Hello", {exact:true}).waitFor();
+  assert.equal(await page.locator('[data-app="rooms"] b').first().innerText(), "1");
+  assert.equal(await statuses.locator(".badge").innerText(), count);
+  assert.equal(await yellow.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test("Seen statuses remain actionable and do not change notification history", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);

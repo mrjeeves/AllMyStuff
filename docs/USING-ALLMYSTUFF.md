@@ -1208,7 +1208,9 @@ Only your own fleet gets these read updates.
 
 The bell shows the newest five notifications. A red dot means unread
 alerts. A yellow dot means at least one status under **Needs attention**
-is unseen. When both apply, yellow peeks out behind red.
+is unseen. Unread chats count toward the Chat badge and use the usual
+notification history. They never light the yellow dot. When both dots
+apply, yellow peeks out behind red.
 
 Choose **Mark seen** beside a status to keep it in the list and stop it
 from lighting the yellow dot. Select **✓ Seen** to undo. **Mark all seen**

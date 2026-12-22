@@ -1665,6 +1665,7 @@ pub async fn dispatch(
         "app_library_purge_tombstones" => {
             json_result(mesh.purge_app_tombstones(try_arg!(arg(a, "scope"))).await)
         }
+        "app_pin_status" => json_result(mesh.app_pin_status()),
         "app_library_snapshot" => {
             json_result(mesh.app_library(try_arg!(arg(a, "scope")), None).await)
         }

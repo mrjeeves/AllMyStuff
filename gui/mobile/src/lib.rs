@@ -196,6 +196,7 @@ pub fn run() {
             client_log,
             app_venue::app_room_codec,
             app_venue::app_launch_hint,
+            commands::app_pin_status,
             commands::app_library_snapshot,
             commands::app_library_purge_tombstones,
             commands::app_library_apply,

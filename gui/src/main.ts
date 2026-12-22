@@ -4,6 +4,7 @@ import { app as workspace } from "./store.svelte";
 import { isTauri, isMobile } from "./tauri";
 import { pages, type TaskLocation } from "./task-navigation";
 import { frame } from "./window-frame.svelte";
+import { firstSecureFrame } from "./window-security";
 import "./app.css";
 
 // Surface uncaught errors *in the window itself*. A blank webview — especially a
@@ -55,6 +56,7 @@ try {
         workspace.showTask({ page: payload.page, filter: payload.filter ?? undefined, selected: payload.selected ?? undefined });
       });
     }
+    await firstSecureFrame;
     (window as Window & { __ALLMYSTUFF_READY__?: boolean }).__ALLMYSTUFF_READY__ = true;
   });
 } catch (e) {

@@ -63,9 +63,12 @@ class DeviceLock {
   remaining = $derived(Math.max(0, Math.ceil((this.state.until - this.now) / 1000)));
   warning = $state("");
   private library?: AppLibrary;
+  private lockChanges?: BroadcastChannel;
   private save(p: Policy, next: Attempt) {
-    this.state = next;
     localStorage.setItem(stateKey(p), JSON.stringify(next));
+    const changed = next.locked !== this.state.locked;
+    this.state = next;
+    if (changed && this.policy === p) this.lockChanges?.postMessage(null);
   }
   lock() {
     const p = this.policy;
@@ -102,6 +105,15 @@ class DeviceLock {
       }
     };
     const events = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"];
+    // Some webviews delay storage events until focus returns. Wake siblings
+    // on lock transitions only. A message cannot unlock anything by itself:
+    // each viewer reads the shared attempt for its own PIN generation.
+    try {
+      this.lockChanges = new BroadcastChannel(stateKey(p));
+      this.lockChanges.onmessage = sync;
+    } catch {
+      // Storage, focus and visibility changes also synchronize the lock.
+    }
     for (const event of events) window.addEventListener(event, activity, true);
     window.addEventListener("storage", changed);
     window.addEventListener("focus", sync);
@@ -111,6 +123,8 @@ class DeviceLock {
     }, 500);
     return () => {
       clearInterval(timer);
+      this.lockChanges?.close();
+      this.lockChanges = undefined;
       for (const event of events) window.removeEventListener(event, activity, true);
       window.removeEventListener("storage", changed);
       window.removeEventListener("focus", sync);

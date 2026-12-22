@@ -5,6 +5,7 @@
   import { tick } from "svelte";
   import { controlForDevice, type FleetRole } from "../fleet-controls";
   import { createControls } from "../managed-controls.svelte";
+  import FleetGear from "./FleetGear.svelte";
   import { canonicalNodeId } from "../device-presence";
   import { MediaQuery, SvelteMap, SvelteSet } from "svelte/reactivity";
   import { actionLabels } from "../device-map";
@@ -106,7 +107,7 @@
   const attachedTo = (n: MeshNode) => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined;
 
   // Remote roles label the roster. They never grant local fleet membership.
-  const controls = createControls(() => fleetGroups.map(g => ({
+  const controls = createControls("devices", () => fleetGroups.map(g => ({
     key: g.key, ids: g.rows.map(n => canonicalNodeId(n.id)),
   })));
   const managed = $derived(controls());
@@ -914,14 +915,7 @@
      top level so both the graph's node layer and the list can render it — one
      card body means the two views can never drift apart. -->
 {#snippet fleetGear(key: string, name: string)}
-  {@const external = managed.get(key)}
-  {#if key === "mine" || external}
-    {@const label = external ? "Manage " + name + " · " + external.fleet.slice(0, 8) : "Fleet settings"}
-    <button class="fleet-gear" data-tip={label} aria-label={label}
-      onclick={() => external ? external.open() : app.openSettings("fleet")}>
-      {@render cicon("gear")}
-    </button>
-  {/if}
+  <FleetGear group={key} {name} external={managed.get(key)} />
 {/snippet}
 
 {#snippet deviceCard(n: MeshNode, placed: Placed | null)}
@@ -1547,15 +1541,6 @@
   /* Hidden cards must not extend the folded stage's scroll range. */
   .scroller.sharing .stage { overflow: clip; }
   .scroller.sharing .node, .scroller.sharing .edges { visibility: hidden; }
-  .fleet-gear {
-    position:relative; flex:none; display:grid; place-items:center; width:1.85em; height:1.85em;
-    border:1px solid color-mix(in srgb,currentColor 25%,transparent); border-radius:7px;
-    background:color-mix(in srgb,currentColor 7%,transparent); color:inherit; padding:0; cursor:pointer;
-    font:inherit;
-  }
-  .fleet-gear :global(svg) { width:1.1em; height:1.1em; }
-  .fleet-gear:hover, .fleet-gear:focus-visible { background:var(--accent-soft); color:var(--accent); border-color:currentColor; }
-  .list-view .fleet-gear { width:30px; height:30px; }
   .node {
     position:absolute; pointer-events:auto; background:#191828; border:1px solid #343248;
     border-radius:12px; padding:9px; display:flex; flex-direction:column; gap:6px;

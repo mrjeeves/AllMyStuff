@@ -989,6 +989,10 @@ export function purgeAppTombstones(scope: string) {
   return requiredInvoke<number>("app_library_purge_tombstones", { scope });
 }
 
+export function appPinStatus() {
+  return requiredInvoke<{scope: string; configured: boolean}>("app_pin_status");
+}
+
 export function appRecords(scope:string, mutations?:CanvasMutation[]) {
   return requiredInvoke<CanvasRecord[]>(mutations ? "app_library_apply" : "app_library_snapshot", {scope,mutations});
 }

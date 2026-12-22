@@ -122,6 +122,14 @@ impl CanvasStore {
         self.inner.lock().records.values().cloned().collect()
     }
 
+    pub(crate) fn contains_live(&self, id: &str) -> bool {
+        self.inner
+            .lock()
+            .records
+            .get(id)
+            .is_some_and(|record| !record.deleted)
+    }
+
     /// Epoch + records captured under one lock. Pairing them is important: a
     /// purge racing a snapshot must never label pre-purge records as current.
     pub fn snapshot_state(&self) -> CanvasBatch {
@@ -676,7 +684,9 @@ mod tests {
     #[test]
     fn old_snapshot_cannot_resurrect_a_tombstone() {
         let store = CanvasStore::load_at(None);
+        assert!(!store.contains_live("one"));
         let live = store.apply_local("a", vec![mutation("one", 1)]).unwrap();
+        assert!(store.contains_live("one"));
         store
             .apply_local(
                 "a",
@@ -690,6 +700,7 @@ mod tests {
             .unwrap();
         assert!(!store.merge(live));
         assert!(store.snapshot()[0].deleted);
+        assert!(!store.contains_live("one"));
     }
 
     #[test]

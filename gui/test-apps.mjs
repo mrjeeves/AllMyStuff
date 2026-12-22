@@ -346,12 +346,11 @@ async function checkFrame(p) {
     await tap(name, layouts);
   };
   const option = (name) => p.getByRole("checkbox", { name, exact: true });
-  const open = () => menu("Sync Page…");
+  const open = () => tap("Page sync settings");
   const frame = p.locator(".grid.frame:not([inert])");
   const titles = () => frame.locator(".tile").evaluateAll((list) => list.map((el) => el.ariaLabel));
   await btn("Tools group").waitFor();
-  await open();
-  await tap("Open Layouts");
+  await menu("Layouts");
   await tap("Save current layout");
   await p.getByPlaceholder("Studio", { exact: true }).fill("Travel");
   await tap("Save");
@@ -373,13 +372,26 @@ async function checkFrame(p) {
   await btn("Change background for Travel", layouts).locator('[data-preset="Iris"]').waitFor();
   await tap("Home", layouts);
   assert.equal(await wallpaper.getAttribute("data-preset"), "Lagoon");
-  await open();
-  await option("Travel").check();
-  await tap("Cancel");
-  await open();
-  assert.ok(!(await option("Travel").isChecked()));
-  await option("Travel").check();
-  await tap("Save");
+  // Existing linked pages still work even though Home no longer offers to create one.
+  await p.evaluate(async () => {
+    const { AppLibrary } = await import("/src/app-library.svelte.ts");
+    const library = new AppLibrary();
+    const stop = library.connect("", false);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const apps = Array.from(document.querySelectorAll(".grid:not([inert]) .tile[data-app]"), tile => {
+        const key = tile.dataset.app;
+        return { key, group: library.groups.find(g => g.id === key) };
+      });
+      const { starterKeys } = await import("/src/quick-access.ts");
+      const pins = starterKeys.map((key, i) => ({
+        id: "slot-" + i, pin: { key }, size: "small", page: 0, row: 0, column: i * 2
+      }));
+      await library.syncPage({ index: 0, frame: "", apps, natural: apps, widgets: pins, pins },
+        [library.layouts.find(l => l.name === "Travel").id]);
+    } finally { stop(); }
+  });
+  await p.reload();
   await frame.waitFor();
   const initial = await titles();
   assert.ok(initial.includes("Support"));
@@ -406,6 +418,10 @@ async function checkFrame(p) {
   await btn("Top of page").waitFor();
   await p.setViewportSize({ width: 390, height: 844 });
   await open();
+  await option("Travel").uncheck();
+  await tap("Cancel");
+  await open();
+  assert.ok(await option("Travel").isChecked());
   await option("Travel").uncheck();
   await tap("Stop syncing");
   await menu("Arrange");
@@ -542,6 +558,26 @@ async function checkIconGestures(mobile) {
     await p.locator(".ghost").waitFor({state: "detached"});
   };
   const blank = await point(grid, 0.8, 0.85);
+  const launcher = button(p, "Launcher menu");
+  const controls = p.getByRole("group", { name: "Launcher controls" });
+  await p.mouse.click(blank.x, blank.y, { button: "right" });
+  await controls.waitFor();
+  const bounds = await controls.boundingBox();
+  const toggle = await launcher.boundingBox();
+  assert.ok(bounds.y + bounds.height <= p.viewportSize().height);
+  if (mobile) {
+    assert.ok(Math.abs(bounds.x + bounds.width - toggle.x - toggle.width) < 2);
+    assert.ok(Math.abs(bounds.y - toggle.y - toggle.height - 6) < 2);
+  } else {
+    assert.ok(Math.abs(bounds.x - blank.x) < 2);
+    await button(controls, "Layouts").hover();
+    await controls.getByRole("group", { name: "Saved layouts" }).waitFor();
+    await p.keyboard.press("Escape");
+  }
+  await p.keyboard.press("Escape");
+  await controls.waitFor({ state: "hidden" });
+  await grid.locator(".tile").first().click({ button: "right" });
+  assert.equal(await controls.count(), 0);
   await down(blank);
   await button(p, "Done").waitFor();
   await up();
@@ -874,7 +910,20 @@ async function checkLayout(mobile) {
     if (name === "Agents") await content.getByRole("heading", { name: "Setup guides" }).waitFor();
     if (name === "Remote control" && !mobile)
       await content.getByRole("switch", { name: "Auto-Hide Mouse" }).waitFor();
-    if (name === "Chat") await content.getByText(/Show my device name alongside/).waitFor();
+    if (name === "Chat") {
+      await content.getByText(/Show my device name alongside/).waitFor();
+      const themes = content.getByRole("group", { name: "Chat themes" });
+      const preview = content.getByRole("group", { name: "Chat color preview" });
+      await click(themes, "Daylight");
+      assert.equal(await button(themes, "Daylight").getAttribute("aria-pressed"), "true");
+      assert.equal(await preview.locator(".sent").evaluate(el => getComputedStyle(el).color), "rgb(0, 0, 0)");
+      await content.getByLabel("Custom sent messages").fill("#123456");
+      assert.equal(await themes.locator("[aria-pressed=true]").count(), 0);
+      assert.equal(await preview.locator(".sent").evaluate(el => getComputedStyle(el).color), "rgb(255, 255, 255)");
+      assert.ok(await themes.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await click(content, "Reset colors");
+      assert.equal(await button(themes, "Classic").getAttribute("aria-pressed"), "true");
+    }
     if (name === "Performance" && !mobile) await content.getByText("Appearance", { exact: true }).waitFor();
     if (name === "Chat") await click(header, "Apps");
     else if (mobile && name === "Agents") await p.goBack();
@@ -983,6 +1032,15 @@ async function checkLayout(mobile) {
   await p.keyboard.press("Escape");
   await button(p, "Install app").waitFor({ state: "hidden" });
   assert.ok(await apps.evaluate(b => b === document.activeElement));
+  const layoutsTrigger = button(p.getByRole("group", {name:"Launcher controls"}), "Layouts");
+  await layoutsTrigger.focus();
+  await p.keyboard.press("ArrowRight");
+  const layoutsPanel = p.getByRole("group", { name: "Saved layouts" });
+  await layoutsPanel.waitFor();
+  assert.ok(await layoutsPanel.locator('button[aria-pressed=true]').evaluate(b => b === document.activeElement));
+  await p.keyboard.press("Escape");
+  await layoutsPanel.waitFor({ state: "hidden" });
+  assert.ok(await layoutsTrigger.evaluate(b => b === document.activeElement));
   await p.keyboard.press("Escape");
   await apps.waitFor({ state: "hidden" });
   async function replaceSlot(from, to) {
@@ -1965,7 +2023,24 @@ async function checkSeparateFlows(mobile) {
   const menu = p.getByRole("group", { name: "Launcher controls" });
   assert.equal(await button(menu, "Manage apps").count(), 0);
   assert.deepEqual(await menu.getByRole("button").evaluateAll(els => els.map(el => el.innerText.trim())),
-    ["Apps", "Arrange", "New group", "Add widget", "Background", "Layouts", "Sync Page…"]);
+    ["Apps", "Arrange", "New group", "Add widget", "Background", "Layouts"]);
+  const layouts = button(menu, "Layouts");
+  const saved = menu.getByRole("group", { name: "Saved layouts" });
+  if (mobile) await layouts.tap();
+  else await layouts.hover();
+  await saved.waitFor();
+  assert.ok(await button(menu, "Arrange").isVisible());
+  const box = await saved.boundingBox();
+  const parent = await menu.boundingBox();
+  if (mobile) {
+    assert.ok(box.x >= parent.x && box.x + box.width <= parent.x + parent.width);
+    await layouts.tap();
+  } else {
+    assert.ok(box.x >= 0 && box.x + box.width <= parent.x);
+    await button(saved, "Save current layout").hover();
+    await button(menu, "Arrange").hover();
+  }
+  await saved.waitFor({ state: "hidden" });
   const apps = button(menu, "Apps");
   if (mobile) {
     await apps.tap();

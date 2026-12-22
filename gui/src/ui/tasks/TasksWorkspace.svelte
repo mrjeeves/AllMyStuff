@@ -47,7 +47,10 @@
   import Icon from "./Icon.svelte";
   import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type AppTile, type Action } from "./catalog";
 
-  import { graphFleetDevices } from "../../fleet-groups";
+  import { fleetGroupForDevice, graphFleetDevices, groupFleetRows } from "../../fleet-groups";
+  import { fleetColor } from "../../fleet-grid";
+  import { createControls } from "../../managed-controls.svelte";
+  import FleetGear from "../FleetGear.svelte";
   import DeviceArt from "../DeviceArt.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
 
@@ -109,6 +112,21 @@
       status, warning, userApp:record, detail:status + (def.description ? " · " + def.description : "") };
   }));
   const items = $derived([...resources,...userApps]);
+  // Use Devices' full groups for color and identity. Filtering or switching
+  // views must not shift the palette, narrow an ambiguous match or re-probe.
+  const fleetGroups = $derived.by(() => {
+    const devices = graphFleetDevices();
+    return groupFleetRows(devices, node => fleetGroupForDevice(node, devices));
+  });
+  const palette = $derived(new Map(fleetGroups.map((group, i) => [group.key, i])));
+  const remoteFleets = $derived.by(() => {
+    const keys = new Set(resources.filter(item => item.page === "remote").map(item => item.group?.key));
+    return fleetGroups.filter(g => keys.has(g.key)).map(g => ({
+      key:g.key, ids:g.rows.map(node => canonicalNodeId(node.id)),
+    }));
+  });
+  const remoteControls = createControls("remote", () => remoteFleets);
+  const managed = $derived(remoteControls());
   const launched = $derived(userApps.find(item=>item.userApp?.app.id===selected)?.userApp);
   const standalone = !!app.appWindow;
   $effect(()=>{
@@ -467,6 +485,10 @@
     {/snippet}
   </SettingsPanel>
 {/if}
+{#snippet remoteGear(key:string, name:string)}
+  <FleetGear group={key} {name} external={managed.get(key)} />
+{/snippet}
+
 {#snippet pageHeading()}
   <h1><strong>{backTitle}</strong>{#if page==="remote"}<RemoteHelp />{/if}</h1>
   {#if page === "security"}
@@ -592,12 +614,17 @@
             </div>
             <div class="rows">
               {#if remoteNodes}
-                <RemoteNodes items={visible} {query} card={detail}/>
+                <RemoteNodes items={visible} {query} {palette} card={detail} gear={remoteGear}/>
               {/if}
               {#if !remoteNodes || !visible.length}
                 {#each visible as item, i (item.key)}
                   {@const newGroup = visible[i-1]?.group?.key !== item.group?.key}
-                  {#if item.group && newGroup}<h3>{item.group.label}</h3>{/if}
+                  {#if item.group && newGroup}
+                    <h3 class="fleet-heading" style:color={page === "remote" ? fleetColor(item.group.key, palette.get(item.group.key) ?? 0) : undefined}>
+                      <span>{item.group.label}</span>
+                      {#if page === "remote"}{@render remoteGear(item.group.key,item.group.label)}{/if}
+                    </h3>
+                  {/if}
                   {#if page === "remote" && filter === "All" && !query && item.subgroup && (newGroup || visible[i-1]?.subgroup !== item.subgroup)}
                     <h4>{item.subgroup === "Phones" ? "Phones & tablets" : item.subgroup}</h4>
                   {/if}
@@ -803,6 +830,8 @@
   h1 { font-size:1.89em; letter-spacing:-.04em; line-height:1.2; }
   .body :global(h2) { font-size:1.25em; letter-spacing:-.02em; }
   h3 { font-size:1em; margin:1.1em 0 .4em .45em; color:var(--ok); }
+  .fleet-heading { display:flex; align-items:center; gap:.4em }
+  .fleet-heading span { min-width:0; overflow-wrap:anywhere }
   .action { color:var(--accent-ink); border:1px solid color-mix(in srgb,var(--accent) 58%,transparent); background:var(--accent-soft); padding:.7em 1em; gap:.4em; }
   .action:hover { border-color:var(--accent); color:white; }
   .search { display:flex; gap:.65em; align-items:center; padding:0 .83em; background:var(--surface);

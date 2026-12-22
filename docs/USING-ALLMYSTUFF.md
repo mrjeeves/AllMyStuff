@@ -53,9 +53,8 @@ sideways or use the page arrows to browse. **Quick launch** at the bottom
 starts with **Settings**, **Files & drives**, **Devices**, **Remote control** and **Chat**.
 **Tools** contains **Services** and **Terminal**.
 **Performance**, **Sharing**, **Support**, **Agents** and **Security** start on the grid.
-To keep a page together in more than one layout, open the Home menu beside
-**Add device**, choose [Sync Page…](APPS.md#sync-a-page-across-layouts)
-and check the layouts. Scroll down in a tall frame to see the remaining apps.
+Right-click an empty part of Home to open the menu near your pointer.
+On a phone or in a small window it opens beside **Add device**.
 Choose **Arrange** from the top-right Home menu beside **Add device**. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
@@ -70,7 +69,8 @@ use the title bar’s **Back** button to return.
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
 Choose **Background** to set a preset or photo for the current layout.
-Under **Layouts**, select a thumbnail to change another layout’s background.
+Hover over **Layouts** in the Home menu to see saved layouts beside it. On a phone,
+tap **Layouts** to expand the list in place. Select a thumbnail to change that layout’s background.
 App order, groups, shortcuts, widgets and the background sync across
 devices using the same layout. In Arrange,
 use **Add** or **Remove from Quick launch** to keep up to five shortcuts.
@@ -400,6 +400,10 @@ Offline computers with an attached KVM stay together. When more than three
 other devices are offline, open **Offline** to see them. Search also shows
 matches inside folded groups. Hover over a shortcut or focus it with the
 keyboard to see its name.
+
+In **List** or **Nodes**, the gear beside your fleet opens **Fleet settings**.
+On desktop, the gear beside a fleet you manage opens its roster once AMS
+verifies the management link. A shared screen alone doesn't grant management.
 
 Pick a monitor in the diagram or the display menu. Your selection follows
 that computer when you switch views. Choose **Control** to use the mouse and
@@ -885,6 +889,11 @@ request a direct connection, or **Turn on or join a mesh** to find fleets on
 a shared mesh. Choose a saved mesh or enter a mesh name or invite. Other
 people on that mesh can see your device. Open a chat from the results.
 Chat alone grants no device access.
+
+Open **Chat settings** from the Chat menu or go to **Settings → Apps → Chat**.
+Choose a theme under **Chat colors**. You can also pick separate colors for
+sent messages, received messages and the background. The changes apply to
+all conversations on this device. **Reset colors** restores Classic.
 
 Chat messages use [hybrid post-quantum encryption](CHAT.md#protocol-for-review).
 [Check the mesh link](../README.md#hybrid-post-quantum-key-exchange)

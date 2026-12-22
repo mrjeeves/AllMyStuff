@@ -38,6 +38,13 @@ pub async fn app_library_purge_tombstones(
 }
 
 #[tauri::command]
+pub async fn app_pin_status(
+    state: tauri::State<'_, crate::engine::EngineState>,
+) -> Result<Value, String> {
+    state.engine()?.request("app_pin_status", json!({})).await
+}
+
+#[tauri::command]
 pub async fn app_library_snapshot(
     scope: String,
     state: tauri::State<'_, crate::engine::EngineState>,

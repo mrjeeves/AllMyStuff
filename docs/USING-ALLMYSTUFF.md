@@ -841,13 +841,19 @@ device count to see who belongs to the fleet.
 
 1. Expand the fleet. Select an item under **Shared by you** to find its
    permission, or select **+ Share** and pick a computer under
-   **Share from**. To edit another computer in your own fleet,
-   it must be online and you must be an owner or manager.
+   **Share from**. Scroll past the first six cards or type a name in
+   **Find device**. Online devices appear first, followed by offline ones.
+   Within each group, devices with more active connections come first,
+   then those with more shared items. Select a card to change the source.
+   To edit another computer in your own fleet, it must be online and
+   you must be an owner or manager.
 2. Use **Choose folder or drive** to share only what they need.
    Under **Services**, pick the individual services they can reach.
 3. Check the additions and removals, then select **Apply changes**.
    You can edit multiple computers before applying. In **Devices**, open
    **Manage Sharing** to use the same controls for a single computer.
+
+![Share from showing six device cards in a fleet of 17](design/sharing-source-picker.png)
 
 For a one-time presentation, start a call in [Chat](#chat). For help with
 a problem, use [Support](#support). If someone administers your fleet,

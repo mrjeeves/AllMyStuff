@@ -1089,10 +1089,10 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
   await alex.locator('[data-choice="terminal"]:focus[aria-pressed="true"]').waitFor();
   await alex.getByRole("button",{name:/Manage Project media/}).click();
   await alex.locator('[data-choice="folder:folder-0"]:focus[aria-pressed="true"]').waitFor();
-  assert.equal(await alex.getByLabel("Share from").inputValue(),"this");
+  assert.equal(await alex.getByRole("radio",{checked:true}).inputValue(),"this");
   await alex.locator(".share-editor").getByRole("button",{name:/Project media/}).click();
   assert.ok(await alex.locator("button.person").isDisabled());
-  assert.ok(await panel.getByRole("searchbox").isDisabled());
+  assert.ok(await panel.getByRole("searchbox",{name:"Find a fleet, device or item"}).isDisabled());
   // A refresh can make this fleet stop matching the query during an edit.
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
@@ -1114,6 +1114,77 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
   await panel.getByRole("button",{name:/Restore Terminal from Alex/}).waitFor();
   assert.equal(await panel.locator(".out .port").count(),0);
   await panel.getByRole("button",{name:"Back to Sharing"}).click();
+  assert.deepEqual(errors,[]);
+});
+
+test("Share from ranks 17 devices, filters without switching and keeps edits per source", async t => {
+  const {page,errors} = await desktopDemo(t);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const desk = app.node("desk");
+    app.catalog.nodes = [app.node("this"),desk,app.node("alex")];
+    const names = ["Studio Mac","Audio booth","Capture","Color suite","Edit bay","File server",
+      "Graphics","Library","Mix room","Office","Studio laptop","Studio display",
+      "Archive","Remote office","Travel laptop"];
+    for (const [i,label] of names.entries()) {
+      app.ownedFleet.members.push({device:"station"+i,label,role:i===0?"controller":"member"});
+      app.catalog.nodes.push({...desk,id:"station"+i+"-ABCDE",label,online:i<12,hostname:i===11?"MONITOR-12":"",
+        summary:{...desk.summary,os:i%3===0?"macOS 15":"Windows 11"}});
+    }
+    // Studio Mac has two active connections, Desk PC one, and My MacBook
+    // has the most saved shares among the devices without a connection.
+    app.catalog.routes = ["station0","station0-ABCDE","desk"].map((node,i)=>({
+      id:"live"+i,from:node+":terminal",to:"alex:term-view:"+i,media:"generic",
+    }));
+    app.showTask({page:"sharing"});
+  });
+  const panel = page.locator("#ams-inline-sharing");
+  await panel.locator("button.person").filter({hasText:"Alex"}).first().click();
+  await panel.locator(".add-share").click();
+  const picker = panel.locator(".share-sources");
+  const list = picker.getByRole("radiogroup",{name:"Share from"});
+  const search = picker.getByRole("searchbox");
+  const radio = list.getByRole("radio");
+  const names = () => radio.evaluateAll(items=>items.map(n=>n.getAttribute("aria-label")));
+  const visible = () => list.evaluate(el=>{
+    const {top,bottom}=el.getBoundingClientRect();
+    return [...el.querySelectorAll(".source-card")].filter(card=>{
+      const box=card.getBoundingClientRect();
+      return box.top>=top-1 && box.bottom<=bottom+1;
+    }).length;
+  });
+  const shot = async name => {
+    if (process.env.AMS_SHOTS) await picker.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png",animations:"disabled"});
+  };
+  await list.waitFor();
+  assert.equal(await radio.count(),17);
+  assert.deepEqual((await names()).slice(0,4),["Studio Mac","Desk PC","My MacBook","Audio booth"]);
+  assert.deepEqual((await names()).slice(-3),["Archive","Remote office","Travel laptop"]);
+  assert.equal(await visible(),6);
+  assert.equal(await list.locator("button").count(),0);
+  await shot("source-picker");
+  await panel.locator(".share-editor").getByRole("button",{name:/Device access/}).click();
+  await panel.locator('[data-choice="terminal"]').click();
+  await search.fill("MONITOR-12");
+  assert.deepEqual(await names(),["Studio display (MONITOR-12)"]);
+  await radio.click();
+  await search.clear();
+  assert.equal(await list.getByRole("radio",{checked:true}).inputValue(),"station11-ABCDE");
+  assert.ok(await list.evaluate(el=>el.scrollTop>0));
+  await search.fill("missing");
+  await picker.getByText("No matching devices").waitFor();
+  await search.fill("macbook");
+  await radio.click();
+  await search.clear();
+  await panel.locator(".share-editor").getByRole("button",{name:/Device access/}).click();
+  assert.equal(await panel.locator('[data-choice="terminal"]').getAttribute("aria-pressed"),"false");
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await visible(),6);
+  await shot("source-phone");
+  await search.fill("STUDIO");
+  assert.equal(await radio.count(),3);
+  await shot("source-filter");
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.deepEqual(errors,[]);
 });
 
@@ -1618,7 +1689,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
   await drag();
   await page.mouse.up();
   const share = page.getByRole("dialog");
-  assert.equal(await share.getByLabel("Share from").inputValue(), "this");
+  assert.equal(await share.getByRole("radio",{checked:true}).inputValue(), "this");
   assert.equal(await share.getByLabel("Share with").inputValue(), "alex");
   // Removing a focused control during the dialog teardown must not cause
   // the graph's delegated tooltip listener to mutate state mid-render.

@@ -2,6 +2,7 @@
   import { app, canonicalNodeId, type ShareCap } from "../store.svelte";
   import { sharingDirectory } from "../fleet-groups";
   import ShareEditor from "./ShareEditor.svelte";
+  import ShareSourcePicker from "./ShareSourcePicker.svelte";
   import ShareReview from "./ShareReview.svelte";
   import { addedAccess, accessDetail, type EditorChoice } from "../share-access";
   import RemoteFolderPicker from "./RemoteFolderPicker.svelte";
@@ -158,16 +159,10 @@
       </header>
       <div class="body">
         <div class="pickers">
-          <label>Share from
-            <select value={sender ?? ""} disabled={saving || app.shareFlowFolderPending || confirmStop}
-              onchange={e => app.openShareFlow(e.currentTarget.value,receiver,[])}>
-              {#each sources as n (n.id)}
-                {@const available = app.shareSourceReady(n.id,receiver)}
-                <option value={n.id} disabled={!available}>{displayName(n)}{app.isMe(n.id) ? " (this device)" : !available ? " (unavailable)" : ""}</option>
-              {/each}
-            </select>
-          </label>
-          <Icon name="Tasks" size={20}/>
+          <ShareSourcePicker {sources} connections={directory.connections} value={sender}
+            disabled={saving || app.shareFlowFolderPending || confirmStop}
+            available={id=>app.shareSourceReady(id,receiver)}
+            choose={id=>app.openShareFlow(id,receiver,[])}/>
           <label>Share with
             <select value={link ? recipient?.nodeId ?? receiver ?? "" : receiver ?? ""} disabled={saving || app.shareFlowFolderPending || confirmStop}
               onchange={e => chooseFleet(e.currentTarget.value)}>
@@ -258,8 +253,7 @@
   .changes b{color:var(--ok);display:inline-block;min-width:5.5em}
   .changes .remove{color:#ff96a7}
   .body{padding:1em 1.25em;overflow:auto}
-  .pickers{display:grid;grid-template-columns:1fr auto 1fr;gap:.8em;align-items:end;color:var(--accent-ink)}
-  .pickers :global(svg){margin-bottom:.7em}
+  .pickers{display:grid;grid-template-columns:minmax(0,1fr);color:var(--accent-ink)}
   label{min-width:0;font-size:.93em;font-weight:650;color:var(--ink-soft)}
   select{display:block;width:100%;margin-top:.5em;background:var(--bg);border:1px solid var(--line-strong);
     color:var(--ink);font:inherit;padding:.75em;border-radius:.7em;text-overflow:ellipsis;cursor:pointer}
@@ -273,5 +267,5 @@
   button.stop{border:none;background:transparent;cursor:pointer;font-size:.94em;color:var(--danger,#ff8395)}
   .stop:hover{text-decoration:underline}
   .cancel{margin-left:auto}
-  @media(max-width:480px){.pickers{grid-template-columns:1fr}.pickers :global(svg){display:none}.body,header,footer{padding:.95em}}
+  @media(max-width:480px){.body,header,footer{padding:.95em}}
 </style>

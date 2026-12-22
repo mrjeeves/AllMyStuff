@@ -15,6 +15,7 @@
   import { diffSelection, toggleChoice, type Draft, type Choice } from "../../sharing-grid";
   import Icon from "./Icon.svelte";
   import ShareEditor from "../ShareEditor.svelte";
+  import ShareSourcePicker from "../ShareSourcePicker.svelte";
   import ShareReview from "../ShareReview.svelte";
   import { accessDetail, addedAccess, sensitiveAccess } from "../../share-access";
   import RemoteFolderPicker from "../RemoteFolderPicker.svelte";
@@ -196,9 +197,9 @@
     if (!node || app.browserWorkspace) return reveal(row.fleet.id);
     manage(row.fleet, "access", node.id);
     await tick();
-    if (current?.id !== row.fleet.id || editing?.row.sender !== node.id) return;
+    if (current?.id !== row.fleet.id || editing?.sender !== node.id) return;
     const ids = new Set(row.item.rows.map(r => r.grant.id));
-    const option = editing.row.options.find(o => o.grants.some(g => ids.has(g.id)));
+    const option = editing.options.find(o => o.grants.some(g => ids.has(g.id)));
     if (option) await editor?.revealChoice(option.key);
   }
 
@@ -242,8 +243,10 @@
     }
     return {sender, receiver, route, name, original, options, selected};
   }
-  const rows = $derived(current && access && !dismissed ? sources.map(node => ({node,row:drafts[node.id] ?? source(current!,node)})) : []);
-  const editing = $derived(rows.find(r => r.row.sender === device) ?? rows[0]);
+  const editing = $derived.by(() => {
+    const node = sources.find(n => n.id === device) ?? sources[0];
+    return current && access && !dismissed && node ? drafts[node.id] ?? source(current,node) : undefined;
+  });
   // The inventory reflects saved grants, even for an offline or removed source.
   // Keep pending edits in the editor and review strip until the source accepts them.
   const changes = $derived(Object.values(drafts).map(diffSelection).filter(d => d.changes.length));
@@ -547,16 +550,9 @@
           </div>
           <p class="sub">Everyone in {c.name}’s fleet can use these items on current and future devices.</p>
           {#if editing}
-            {@const row = editing.row}
+            {@const row = editing}
             {@const ready = app.shareSourceReady(row.sender,row.receiver)}
-            <label class="source-picker">
-              <strong>Share from</strong>
-              <select value={row.sender} disabled={pending} onchange={e=>device=e.currentTarget.value}>
-                {#each rows as source (source.row.sender)}
-                  <option value={source.row.sender}>{source.row.name}{app.isMe(source.row.sender) ? " · This device" : !source.node.online ? " · Offline" : ""}</option>
-                {/each}
-              </select>
-            </label>
+            <ShareSourcePicker {sources} {connections} value={row.sender} disabled={pending} choose={id=>device=id}/>
             {#if !ready}
               <p class="offline">To edit these shares, bring the source online and use an owner or manager device.</p>
             {/if}

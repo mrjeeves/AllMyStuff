@@ -11,12 +11,12 @@
 #ams-inline-sharing *{box-sizing:border-box;min-width:0}
 #ams-inline-sharing [hidden]{display:none!important}
 #ams-inline-sharing :is(h1,h2,h3,p){font:inherit;color:inherit;letter-spacing:inherit;margin:0}
-#ams-inline-sharing :where(button,input):not(:where(.publisher *,.share-editor *)){color:inherit;font:inherit;letter-spacing:inherit;margin:0;border:0;box-shadow:none;background:transparent}
+#ams-inline-sharing :where(button,input):not(:where(.publisher *,.share-editor *,.share-sources *)){color:inherit;font:inherit;letter-spacing:inherit;margin:0;border:0;box-shadow:none;background:transparent}
 #ams-inline-sharing :where(button):not(:where(.publisher *,.share-editor *)){display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:0;gap:7px;border-radius:7px;transition:background-color .13s,border-color .13s,color .13s}
 #ams-inline-sharing button:enabled,#ams-inline-sharing label:has(input[type=checkbox]:enabled),#ams-inline-sharing input[type=checkbox]:enabled{cursor:var(--cursor-interaction,pointer)}
-#ams-inline-sharing :focus-visible{outline:2px solid #ff85c9;outline-offset:2px}
+#ams-inline-sharing :focus-visible:not(.share-sources input){outline:2px solid #ff85c9;outline-offset:2px}
 #ams-inline-sharing button:disabled{cursor:default;color:#9895ae}
-#ams-inline-sharing svg:not(.host-art svg){display:block;width:16px;height:16px;flex:none;stroke-width:1.85}
+#ams-inline-sharing svg:not(.host-art svg,.share-sources svg){display:block;width:16px;height:16px;flex:none;stroke-width:1.85}
 #ams-inline-sharing .bar,#ams-inline-sharing .hrow,#ams-inline-sharing .spread,#ams-inline-sharing .tools{display:flex;align-items:center;gap:9px}
 #ams-inline-sharing .spread{justify-content:space-between}
 #ams-inline-sharing .bar{padding:0 0 16px;flex-wrap:wrap;gap:10px 18px}
@@ -43,7 +43,7 @@
 #ams-inline-sharing .lookup:focus-within{border-color:var(--hot)}
 #ams-inline-sharing .lookup input{width:100%;padding:8px 0;outline:0;font-size:0.857em;color:var(--fg)}
 #ams-inline-sharing input::placeholder{color:#9795a6}
-#ams-inline-sharing .avatar{display:grid;place-items:center;flex:none;width:35px;height:35px;border-radius:11px;font-size:1em;font-weight:750;color:var(--tint);background:color-mix(in srgb,var(--tint) 14%,transparent)}
+#ams-inline-sharing .identity>.avatar{display:grid;place-items:center;flex:none;width:35px;height:35px;border-radius:11px;font-size:1em;font-weight:750;color:var(--tint);background:color-mix(in srgb,var(--tint) 14%,transparent)}
 #ams-inline-sharing .contact{display:grid;gap:3px;flex:1}
 #ams-inline-sharing .contact strong{font-weight:750;letter-spacing:-.03em}
 #ams-inline-sharing .contact em{font-size:0.857em;color:var(--pink);font-style:normal;font-weight:650}
@@ -63,10 +63,7 @@
 #ams-inline-sharing .headline h3{font-weight:750;font-size:1.143em;letter-spacing:-.03em}
 #ams-inline-sharing .headline>svg{color:var(--pink);width:19px;height:19px;stroke-width:2.4}
 #ams-inline-sharing .sub{font-size:0.893em;color:var(--soft);margin-top:4px}
-#ams-inline-sharing .source-picker {display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:14px 0 10px;font-size:.95em}
-#ams-inline-sharing .source-picker select {background:var(--flat);color:var(--fg);border:1px solid var(--edge);font:inherit;
-  border-radius:10px;cursor:pointer;flex:1 1 155px;padding:9px 12px;text-overflow:ellipsis;max-width:100%}
-#ams-inline-sharing .offline {margin-bottom:10px;font-size:.92em;color:#ffcb88}
+#ams-inline-sharing .access>p.offline {margin-bottom:10px;font-size:.92em;color:#ffcb88}
 #ams-inline-sharing .share-editor p {font-size:.9em;color:var(--soft);margin:.15em .3em .5em}
 #ams-inline-sharing .share-editor .total {flex:none}
 #ams-inline-sharing .share-editor .resource span:nth-child(2) {text-align:left}
@@ -147,7 +144,7 @@
 #ams-inline-sharing .identity {display:flex;align-items:center;gap:11px;padding:0 16px}
 #ams-inline-sharing .identity>svg {color:var(--tint)}
 #ams-inline-sharing .selected .identity>svg {transform:rotate(90deg)}
-#ams-inline-sharing .avatar {border:1px solid color-mix(in srgb,var(--tint) 35%,transparent)}
+#ams-inline-sharing .identity>.avatar {border:1px solid color-mix(in srgb,var(--tint) 35%,transparent)}
 #ams-inline-sharing .contact strong {font-size:1.08em;color:var(--tint)}
 #ams-inline-sharing .contact small {font-size:.88em;margin:0}
 #ams-inline-sharing .share-summary {display:flex;align-items:center;gap:16px;border-left:1px solid var(--line);padding:4px 17px;min-height:52px}
@@ -282,7 +279,7 @@
   #ams-inline-sharing .headings {font-size:.9em}
   #ams-inline-sharing .share-alerts {padding:8px;gap:6px}
   #ams-inline-sharing .add-share {padding:7px;gap:2px}
-  #ams-inline-sharing .share-list .avatar {width:29px;height:29px}
+  #ams-inline-sharing .share-list .identity>.avatar {width:29px;height:29px}
   #ams-inline-sharing .share-list .fleet-options {width:34px}
 }
 @media (pointer:coarse) {

@@ -10,9 +10,11 @@
   import { displayName, type MeshNode } from "../types";
   import KvmMediaPanel from "./KvmMediaPanel.svelte";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
+  import Icon from "./tasks/Icon.svelte";
 
-  let { node, inDrawer = false, expanded = $bindable(null), children }: {
+  let { node, inDrawer = false, compact = false, expanded = $bindable(null), children }: {
     node: MeshNode;
+    compact?: boolean;
     inDrawer?: boolean;
     expanded?: KvmExpansion;
     children: Snippet;
@@ -33,28 +35,41 @@
   }
 </script>
 
-<div class="actions">
+{#snippet label(text: string, icon: string)}
+  {#if compact}<Icon name={icon} size={17}/>{:else}{text}{/if}
+{/snippet}
+
+<div class="actions" class:compact>
   {@render children()}
-  <KvmPowerTooltip nodeId={node.id} suppressed={section === "power"}>
+  <KvmPowerTooltip nodeId={node.id} suppressed={section === "power"} label={compact ? "Power" : undefined}>
     {#snippet children(description)}
       <button class="btn small" class:power-on={app.kvmPowerIndicatorOn(node.id)}
         aria-expanded={section === "power"} aria-describedby={description}
-        disabled={!node.online} onclick={() => toggle(node.id, "power")}>Power</button>
+        aria-label="Power" class:power-icon={compact}
+        disabled={!node.online} onclick={() => toggle(node.id, "power")}>{@render label("Power","power")}</button>
     {/snippet}
   </KvmPowerTooltip>
   {#if mediaAllowed}
-    <button class="btn small" aria-expanded={section === "media"} disabled={!node.online} onclick={() => toggle(node.id, "media")}>Install media</button>
+    <button class="btn small" aria-label="Install media" data-tip={compact ? "Install media" : undefined}
+      aria-expanded={section === "media"} disabled={!node.online} onclick={() => toggle(node.id, "media")}>{@render label("Install media","Drives")}</button>
   {/if}
   {#if owned}
-    <button class="btn small" disabled={!node.online} onclick={() => app.openKvmWifi(node.id)}>Wi-Fi</button>
-    <button class="btn small" disabled={!node.online || app.isKvmUpdating(node.id)} title="Update the KVM or reboot it if already current"
-      onclick={() => app.updateKvm(node.id)}>{app.isKvmUpdating(node.id) ? "Updating…" : "Update"}</button>
+    <button class="btn small" aria-label="Wi-Fi" data-tip={compact ? "Wi-Fi" : undefined}
+      disabled={!node.online} onclick={() => app.openKvmWifi(node.id)}>{@render label("Wi-Fi","wifi")}</button>
+    {@const update = app.isKvmUpdating(node.id) ? "Updating…" : "Update"}
+    <button class="btn small" disabled={!node.online || app.isKvmUpdating(node.id)} aria-label={update}
+      data-tip={compact ? "Update the KVM or reboot it if already current" : undefined}
+      title={compact ? undefined : "Update the KVM or reboot it if already current"}
+      onclick={() => app.updateKvm(node.id)}>{@render label(update,"download")}</button>
     <button class="btn small" aria-expanded={section === "attachment"} disabled={!node.online}
-      onclick={() => toggle(node.id, "attachment", attached?.id)}>Attach</button>
+      aria-label="Attach" data-tip={compact ? "Attach" : undefined}
+      onclick={() => toggle(node.id, "attachment", attached?.id)}>{@render label("Attach","attach")}</button>
   {/if}
-  <button class="btn small" disabled={app.isRefreshing(node.id)} onclick={() => app.refreshNode(node.id)}>Refresh</button>
+  <button class="btn small" aria-label="Refresh" data-tip={compact ? "Refresh" : undefined}
+    disabled={app.isRefreshing(node.id)} onclick={() => app.refreshNode(node.id)}>{@render label("Refresh","refresh")}</button>
   {#if !inDrawer}
-    <button class="btn small" onclick={() => app.focusNode(node.id)}>Device details</button>
+    <button class="btn small" aria-label="Device details" data-tip={compact ? "Device details" : undefined}
+      onclick={() => app.focusNode(node.id)}>{@render label("Device details","devices")}</button>
   {/if}
 </div>
 
@@ -107,6 +122,7 @@
   .actions, .controls { display: flex; align-items: center; gap: 0.4rem 0.55rem; flex-wrap: wrap; }
   p { margin: 0.16rem 0 0; color: var(--ink-soft); font-size: calc(0.77 * var(--ui-font-unit, 1rem)); }
   .actions .power-on { color: var(--ok); }
+  .actions.compact { gap:.35em; }
   .details { min-width: 0; padding: 0.45rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }
   .actions + .details { margin-top: 0.5rem; }
   label { min-width: 0; display: flex; align-items: center; gap: 0.45rem; color: var(--ink-soft); font-size: calc(0.78 * var(--ui-font-unit, 1rem)); }

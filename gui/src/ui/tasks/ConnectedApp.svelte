@@ -218,7 +218,7 @@
 </script>
 
 <div class="app-frame">
-  <div class="web-bar">
+  <div class="web-bar" data-pull-refresh>
     {#if back}<button class="btn small" onclick={back}><Icon name="back" size={16} /> Back</button>{/if}
     <div class="title">
       <strong>{def.name}</strong>

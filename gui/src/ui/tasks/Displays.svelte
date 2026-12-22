@@ -42,7 +42,8 @@
 {#if current}
   <div class="readout">
     {#if inputs.length > 1}
-      <select aria-label="Display" value={consoleVideoLayoutKey(current.id)} onchange={e => choose(e.currentTarget.value)}>
+      <select aria-label="Display" title={bounds ? `${current.label} · ${bounds[2]} × ${bounds[3]}` : current.label}
+        value={consoleVideoLayoutKey(current.id)} onchange={e => choose(e.currentTarget.value)}>
         {#each inputs as input, i}
           <option value={consoleVideoLayoutKey(input.id)}>{i+1} · {input.id.endsWith(":screen") ? "Primary" : input.label}</option>
         {/each}

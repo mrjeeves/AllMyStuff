@@ -916,6 +916,7 @@
     // state, and this effect's deps are the route and decode mode only.
     if (route !== lastRoute) {
       lastRoute = route;
+      pendingTouchMove = false;
       view = { scale: 1, x: 0, y: 0 };
       virt.x = 0.5;
       virt.y = 0.5;
@@ -1580,10 +1581,11 @@
   // through the RENDERED frame size, so the cursor moves at finger speed
   // on the glass at any zoom), taps and holds click at it, and the mouse
   // path re-seats it on every absolute move so the two input families
-  // never disagree about where the cursor is. `heldButtons` stays the
-  // single registry of what the remote believes is pressed.
+  // never disagree about where the cursor is.
   const virt = { x: 0.5, y: 0.5 };
+  let pendingTouchMove = false;
   function sendVirt() {
+    pendingTouchMove = false;
     app.sendConsoleInput({ kind: "mouse_move", x: virt.x, y: virt.y, screen: controlScreen });
   }
   // The TeamViewer camera: zoomed in, the view keeps the remote cursor
@@ -1684,8 +1686,8 @@
       const ar = activeRegion;
       virt.x = Math.min(1, Math.max(0, virt.x + dx / (r.width * (ar.x1 - ar.x0))));
       virt.y = Math.min(1, Math.max(0, virt.y + dy / (r.height * (ar.y1 - ar.y0))));
-      // Deltas accumulate on every event; only the (absolute) send is
-      // throttled, so nothing is ever lost to the rate cap.
+      // Flush the last throttled position before dropping a dragged item.
+      pendingTouchMove = true;
       const now = performance.now();
       if (now - lastMoveAt >= 16) {
         lastMoveAt = now;
@@ -1695,16 +1697,8 @@
       updateCrosshair();
     },
     button: (button, down) => {
-      if (down) {
-        // Land the cursor exactly where the trackpad believes it is,
-        // then press — the same order the mouse path uses.
-        sendVirt();
-        app.sendConsoleInput({ kind: "mouse_button", button, down: true });
-        heldButtons.add(button);
-      } else {
-        if (!heldButtons.delete(button)) return;
-        app.sendConsoleInput({ kind: "mouse_button", button, down: false });
-      }
+      if (down || pendingTouchMove) sendVirt();
+      app.sendConsoleInput({ kind: "mouse_button", button, down });
     },
     wheel: (dx, dy) => app.sendConsoleInput({ kind: "wheel", dx, dy }),
     view: () => view,
@@ -2026,14 +2020,11 @@
     else heldButtons.delete(e.button);
   }
 
-  // Buttons currently pressed on the remote, so a pointer that *cancels*
-  // (iOS reclaiming the touch for a system gesture, the OS eating the
-  // pointer mid-drag) can lift what it pressed — its matching pointerup is
-  // never coming, and without this the remote is stranded mid-drag with a
-  // button held.
+  // Mouse/pen capture and the touch pad have separate lifetimes. Cancelling
+  // a finger on the picture must not release either on-screen button.
   const heldButtons = new Set<number>();
   function onPointerCancel(e: PointerEvent) {
-    if (e.pointerType === "touch") touchMouse.cancel(e);
+    if (e.pointerType === "touch") return touchMouse.cancel(e);
     panFrom = null;
     for (const b of heldButtons) {
       app.sendConsoleInput({ kind: "mouse_button", button: b, down: false });
@@ -2291,6 +2282,7 @@
         onpointerdown={(e) => onPointerButton(e, true)}
         onpointerup={(e) => onPointerButton(e, false)}
         onpointercancel={onPointerCancel}
+        onlostpointercapture={e => { if (e.pointerType === "touch" && e.target === stageEl) touchMouse.cancel(e); }}
         onwheel={onWheel}
         onkeydown={(e) => onKey(e, true)}
         onkeyup={(e) => onKey(e, false)}

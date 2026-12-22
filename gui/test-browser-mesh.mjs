@@ -140,6 +140,40 @@ test("Home moves suppress pull-to-refresh through release and restore it after D
   await client.detach();
 });
 
+test("Mobile pulls on the app name and title bar refresh independently of list scroll", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(7000);
+  await button("Devices").click();
+  const title = page.locator(".app-title");
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => client.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const pull = async (x,y) => {
+    await touch("touchStart", {x,y});
+    await touch("touchMove", {x,y:y+52});
+    await touch("touchMove", {x,y:y+135});
+    await page.getByText("Release to refresh",{exact:true}).waitFor();
+  };
+  const list = page.locator(".device-map .list-scroll");
+  await list.evaluate(el=>{
+    const filler=document.createElement("div");
+    filler.style.height="2000px";
+    el.append(filler);
+    el.scrollTop=123;
+  });
+  const name = await title.locator("strong").boundingBox();
+  await pull(name.x+6,name.y+6);
+  await touch("touchCancel");
+  assert.equal(await page.locator(".pull-refresh").isVisible(),false);
+  assert.ok(await list.evaluate(el=>el.scrollTop>0));
+  const bar=await title.boundingBox();
+  await pull(bar.x+bar.width-10,bar.y+bar.height/2);
+  const loaded = page.waitForEvent("load");
+  await touch("touchEnd");
+  await loaded;
+  await page.locator("#app:not([hidden])").waitFor();
+  await client.detach();
+});
+
 test("mobile Networking opens the picker first, then the page from either button", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(6000);

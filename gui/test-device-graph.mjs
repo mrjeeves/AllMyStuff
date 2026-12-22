@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
-async function desktopDemo(t) {
+async function desktopDemo(t, options = {}) {
   const server = await createServer({
     root: fileURLToPath(new URL(".", import.meta.url)),
     server: { host: "127.0.0.1", port: 0, strictPort: false },
@@ -15,7 +15,7 @@ async function desktopDemo(t) {
   await server.listen();
   const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome" });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1320, height: 825 } });
+  const page = await browser.newPage({ viewport: { width: 1320, height: 825 }, ...options });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => localStorage.setItem("allmystuff.rooms.v1",
@@ -774,6 +774,384 @@ test("Add device waits for an offer on desktop and reviews only the selected dev
   assert.deepEqual(errors, []);
 });
 
+test("Seen statuses remain actionable and do not change notification history", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  const bell = page.locator(".bell");
+  const yellow = bell.locator(".attention");
+  const statuses = page.getByRole("group", {name:"Needs attention"});
+  const allSeen = statuses.getByRole("button", {name:"Mark all seen"});
+  await yellow.waitFor();
+  await bell.click();
+  const rows = statuses.locator(".row");
+  const total = await rows.count();
+  assert.ok(total >= 2);
+  await rows.first().locator(".mark").click();
+  await yellow.waitFor();
+  await page.evaluate(async()=>{
+    const {notifications} = await import("/src/notifications.svelte.ts");
+    notifications.log = {...notifications.log, unread: 1};
+  });
+  await allSeen.click();
+  await yellow.waitFor({state:"detached"});
+  await bell.locator(".unread").waitFor();
+  assert.equal(await rows.count(), total);
+  assert.equal(await statuses.getByText("✓ Seen").count(),total);
+  if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/seen.png"});
+  await page.reload();
+  await bell.click();
+  await statuses.getByText("✓ Seen").first().waitFor();
+  assert.equal(await yellow.count(),0);
+  await page.getByRole("button", {name:"View all notifications"}).click();
+  const first = rows.first();
+  await first.locator(".mark").click();
+  await yellow.waitFor();
+  await allSeen.click();
+  await yellow.waitFor({state:"detached"});
+  await page.evaluate(async()=>{
+    const {app} = await import("/src/store.svelte.ts");
+    app.catalog.nodes.find(n=>n.id==="nuc").claimable=false;
+  });
+  await page.waitForFunction(()=> !document.querySelector(".attention")?.innerText.includes("Spare NUC"));
+  await page.evaluate(async()=>{
+    const {app} = await import("/src/store.svelte.ts");
+    app.catalog.nodes.find(n=>n.id==="nuc").claimable=true;
+  });
+  await yellow.waitFor();
+  await statuses.locator(".row").filter({hasText:"Spare NUC"}).locator(".open").click();
+  await page.getByRole("dialog", {name:"Devices ready to claim"}).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("Mobile console buttons work during steering, simultaneous holds and scrolling", async t => {
+  const {page, errors} = await desktopDemo(t, {
+    hasTouch:true, isMobile:true, userAgent:"iPhone", viewport:{width:430,height:860},
+  });
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    const { setBrowserRouteTransport } = await import("/src/tauri.ts");
+    window.actions = [];
+    // Only the wire is simulated. Feed one frame to the real console and
+    // observe what it sends in response to concurrent touchscreen contacts.
+    setBrowserRouteTransport({
+      hasVideoTrack:()=>true, feedback(){}, refresh(){}, tune(){}, disconnect(){},
+      watchStatus:()=>()=>{},
+      watchVideo(_, receive) {
+        const frame = requestAnimationFrame(() => receive({
+          kind:"raw", width:640, height:480, data:new Uint8Array(640*480*4)
+        }));
+        return () => cancelAnimationFrame(frame);
+      },
+      input:(_, action) => window.actions.push(action),
+    });
+    app.consoleNodeId = "desk";
+    app.consoleInput = app.consoleVideoInputs("desk").find(c=>c.media==="display").id;
+    app.consoleVideoLive = "test-display";
+    app.consoleControlLive = "test-input";
+    app.consoleControl = true;
+  });
+  const left = page.getByRole("button", {name:"Left click", exact:true});
+  const right = page.getByRole("button", {name:"Right click", exact:true});
+  await left.waitFor();
+  const center = async (button,id) => {
+    const b = await button.boundingBox();
+    return {id, x:b.x+b.width/2, y:b.y+b.height/2};
+  };
+  const l = await center(left,2), r = await center(right,3);
+  const client = await page.context().newCDPSession(page);
+  const touch = (type,...touchPoints) => client.send("Input.dispatchTouchEvent", {type,touchPoints});
+  const finger = (x,y=380) => ({id:1,x,y});
+  const pressed = () => page.evaluate(() => window.actions
+    .filter(a=>a.kind==="mouse_button").map(a=>[a.button,a.down]));
+  await touch("touchStart",finger(120));
+  await touch("touchMove",finger(160));
+  await touch("touchStart",finger(160),l);
+  await touch("touchMove",finger(185),l);
+  await touch("touchStart",finger(185),l,r);
+  assert.deepEqual(await pressed(),[[0,true],[2,true]]);
+  assert.equal(await page.locator(".pad .held").count(),2);
+  await touch("touchMove",finger(200),l,r);
+  await touch("touchEnd");
+  const clicks=await pressed();
+  assert.equal(clicks.length,4);
+  assert.deepEqual(clicks.slice(2).sort(),[[0,false],[2,false]]);
+  assert.ok(await page.evaluate(() => {
+    const start = window.actions.findIndex(a => a.kind==="mouse_button");
+    return window.actions.slice(start+1).some(a=>a.kind==="mouse_move" && a.x>window.actions[start-1].x);
+  }));
+  await page.evaluate(()=>window.actions=[]);
+  await touch("touchStart",r);
+  const pair = y=>[r,finger(100,y),{id:4,x:275,y}];
+  await touch("touchStart",...pair(350));
+  for (let y=360;y<=420;y+=10) await touch("touchMove",...pair(y));
+  assert.ok(await page.evaluate(()=>window.actions.some(a=>a.kind==="wheel")));
+  assert.deepEqual(await pressed(),[[2,true]]);
+  await touch("touchCancel");
+  assert.deepEqual(await pressed(),[[2,true],[2,false]]);
+  assert.equal(await page.locator(".pad .held").count(),0);
+  await client.detach();
+  assert.deepEqual(errors,[]);
+});
+
+test("Remote control keeps the chosen display and sends one explicit mode from either view", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    window.sessions = [];
+    app.openConsole = (...args) => window.sessions.push(args);
+    app.showTask({page:"remote", selected:"remote:desk"});
+  });
+  const toggle = page.getByRole("group", {name:"Remote control view"});
+  const view = name => toggle.getByRole("button", {name, exact:true});
+  assert.equal(await view("List").getAttribute("aria-pressed"),"true");
+  const selected = page.locator(".detail").filter({has:page.getByRole("combobox", {name:"Display"})}).first();
+  const screens = selected.getByRole("combobox", {name:"Display"});
+  const [id] = await screens.selectOption({index:1});
+  const click = name => selected.getByRole("button", {name,exact:true}).click();
+  const actions = () => selected.locator(".session-actions button").evaluateAll(buttons =>
+    buttons.map(button => ({
+      width:button.offsetWidth, height:button.offsetHeight,
+      icon:!!button.querySelector("svg"), fill:getComputedStyle(button).backgroundImage
+    })));
+  const large = await actions();
+  assert.ok(large.every(b => b.icon));
+  assert.notEqual(large[0].fill,large[1].fill);
+  await click("Control");
+  if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-list.png"});
+  await view("Nodes").click();
+  assert.ok(await page.locator(".detail.mini").count() > 1);
+  const mini = await actions();
+  assert.equal(mini.length,2);
+  mini.forEach((b, i) => {
+    assert.ok(b.icon && b.height < large[i].height && b.width < large[i].width);
+    assert.equal(b.fill,large[i].fill);
+  });
+  assert.equal(await screens.inputValue(),id);
+  await click("View");
+  const icon = selected.getByRole("button", {name:"Show in Devices"});
+  await icon.hover();
+  await page.locator(".graph-tip").getByText("Show in Devices").waitFor();
+  await page.mouse.move(0,0);
+  await page.locator(".graph-tip").waitFor({state:"detached"});
+  const cards = page.locator(".detail.mini");
+  const layout = await cards.evaluateAll(els => els.map(el => {
+    const {x,y,width,height}=el.getBoundingClientRect();
+    return {x,y,width,height};
+  }));
+  assert.equal(new Set(layout.map(c=>c.y)).size,1, "both fleets share the same row");
+  assert.ok(layout.every(c => c.height < 215),JSON.stringify(layout));
+  const home = page.locator(".fleets .section.mine");
+  assert.equal(await home.locator(".section-count").textContent(),"4 / 4 online");
+  assert.deepEqual(await home.locator(".node-label").allTextContents(),["Desk PC","KVM-Desk PC","Conference puck","Living-room TV"]);
+  assert.equal(await home.locator(".role-badge.owner").count(),1);
+  assert.equal(await home.locator(".role-badge.manager").count(),1);
+  const alex = page.locator('.fleets [data-section-key="fleet:person:alex"]');
+  const tint = locator => locator.evaluate(el => getComputedStyle(el).getPropertyValue("--group"));
+  const otherFleetColor = await tint(alex);
+  assert.ok(otherFleetColor && otherFleetColor !== await tint(home));
+  if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-nodes.png"});
+  await home.locator(".section-head").click();
+  assert.equal(await cards.count(),1);
+  const search=page.getByRole("searchbox",{name:"Search remote control"});
+  await search.fill("Alex");
+  assert.equal(await tint(alex),otherFleetColor);
+  await search.fill("Desk PC");
+  assert.equal(await screens.inputValue(),id,"search opens a folded match with its selected screen");
+  await search.fill("");
+  assert.equal(await cards.count(),1,"clearing search restores the previous folds");
+  await home.locator(".section-head").click();
+  assert.equal(await screens.inputValue(),id);
+  for (const width of [1720, 900, 620, 320, 390]) {
+    await page.setViewportSize({width,height:844});
+    assert.ok(await page.locator(".viewport").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await cards.evaluateAll(els => els.every(el => el.scrollWidth<=el.clientWidth+1)));
+    if (width === 900) {
+      assert.equal((await home.boundingBox()).y,(await alex.boundingBox()).y);
+    }
+    const heading = await page.locator(".app-title").boundingBox();
+    assert.ok(heading.height < 72, JSON.stringify(heading));
+  }
+  if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-phone.png"});
+  const [other] = await screens.selectOption({index:2});
+  await click("Control");
+  await view("List").click();
+  assert.equal(await screens.inputValue(),other);
+  await click("View");
+  assert.deepEqual(await page.evaluate(()=>window.sessions),[
+    ["desk",id,false],["desk",id,true],["desk",other,false],["desk",other,true]
+  ]);
+  // A screen grant without input must not enable Control on either card.
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    const access = app.consoleAccess.bind(app);
+    app.consoleAccess = node => ({...access(node), control:false});
+  });
+  await page.setViewportSize({width:1320,height:825});
+  for (const layout of ["Nodes","List"]) {
+    await view(layout).click();
+    assert.ok(await selected.getByRole("button", {name:"Control",exact:true}).isDisabled());
+    await click("View");
+    assert.deepEqual(await page.evaluate(()=>window.sessions.at(-1)),["desk",other,true]);
+    if (layout==="Nodes") {
+      await page.getByRole("button", {name:"Power",exact:true}).first().hover();
+      await page.getByRole("tooltip").getByText("Power", {exact:true}).waitFor();
+      assert.equal(await page.getByRole("tooltip").count(),1);
+    }
+  }
+  assert.deepEqual(errors,[]);
+});
+
+test("Framed popouts fill the window above and below their initial size", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  // Model the native popout title bar outside the shared shell.
+  await page.evaluate(()=>{
+    const shell = document.querySelector(".shell");
+    shell.classList.add("with-frame");
+    shell.querySelector(".topbar").style.display="none";
+    const bar=document.createElement("div");
+    bar.style.flex="0 0 36px";
+    shell.before(bar);
+  });
+  for(const task of ["devices","rooms"]){
+    await page.evaluate(async page => {
+      const { app } = await import("/src/store.svelte.ts");
+      if (page === "rooms") await app.startFleet("Test fleet");
+      app.showTask({page});
+    },task);
+    const panel = page.locator(task==="devices" ? ".workspace > .device-map" : ".viewport.filing");
+    await panel.waitFor();
+    const edges = task === "rooms" ? panel.locator(".chat > aside:visible, .chat footer:visible") : panel;
+    if (task === "rooms") await panel.locator(".chat footer").waitFor();
+    for(const [width,height] of [[1224,560],[1600,1050],[620,635],[1246,885]]){
+      await page.setViewportSize({width,height});
+      // Narrow Chat shows the conversation list or the thread, wide Chat shows both.
+      const visible = await edges.all();
+      assert.equal(visible.length, task === "rooms" && width >= 1224 ? 2 : 1);
+      for (const edge of visible) {
+        const rect=await edge.boundingBox();
+        assert.ok(rect && Math.abs(rect.y+rect.height-height)<2, JSON.stringify({task, rect,height}));
+      }
+    }
+    if (process.env.AMS_SHOTS) await panel.screenshot({path:process.env.AMS_SHOTS+"/"+task+"-resized.png"});
+  }
+  assert.deepEqual(errors,[]);
+});
+
+test("Remote nodes fit mixed device names, offline cards and expanded KVM controls", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    const { demoCatalog } = await import("/src/mock.ts");
+    const { nodes, capabilities } = demoCatalog();
+    const labels = ["Audio booth", "Edit suite", "Graphics", "Library", "Office",
+      "Operations", "Preview", "Recording room", "Studio-MacBook-Pro.local", "Studio display"];
+    for (const [i,label] of labels.entries()) {
+      const model = i % 3 === 1 ? "desk" : "tv";
+      const id = "example" + i;
+      app.catalog.nodes.push({...nodes.find(n=>n.id===model),id,label,online:i!==4});
+      for (const cap of capabilities.filter(c=>c.node===model)) {
+        app.catalog.capabilities.push({...cap,id:cap.id.replace(model+":",id+":"),node:id});
+      }
+    }
+    app.showTask({page:"remote"});
+  });
+  await page.getByRole("button", {name:"Nodes",exact:true}).click();
+  const nodes = page.locator(".detail.mini");
+  assert.equal(await nodes.count(),15);
+  const noOverflow = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const boxes=await nodes.evaluateAll(els=>els.map(el=>{
+      const {x,y,right,bottom} = el.getBoundingClientRect();
+      return {x,y,right,bottom,overflow:el.scrollWidth-el.clientWidth};
+    }));
+    for (const [i,a] of boxes.entries()) {
+      assert.ok(a.overflow<=1);
+      for (const b of boxes.slice(i+1)) {
+        assert.ok(a.right<=b.x || b.right<=a.x || a.bottom<=b.y || b.bottom<=a.y, JSON.stringify([a,b]));
+      }
+    }
+  };
+  await noOverflow();
+  const offline = page.getByRole("region", {name:"Office",exact:true});
+  for (const name of ["View","Control"]) assert.ok(await offline.getByRole("button",{name,exact:true}).isDisabled());
+  if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-fleet.png"});
+  assert.deepEqual(await page.locator(".section.unknown .status-band").allTextContents(),["Online · 9","Offline · 1"]);
+  await page.getByRole("button", {name:"Power",exact:true}).click();
+  await page.locator(".mini .controls").first().waitFor();
+  for (const width of [1040,570,375]) {
+    await page.setViewportSize({width,height:780});
+    await noOverflow();
+  }
+  const search=page.getByRole("searchbox",{name:"Search remote control"});
+  await search.fill("Studio-MacBook");
+  assert.equal(await nodes.count(),1);
+  await search.fill("No such computer");
+  await page.getByText("Nothing matches this search.").waitFor();
+  await search.fill("");
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    for (const node of app.catalog.nodes) if (["desk","example0","example1","example2"].includes(node.id)) node.online=false;
+  });
+  const paired=page.locator(".section.mine .band").filter({hasText:"Offline · KVM attached"});
+  assert.deepEqual(await paired.locator(".node-label").allTextContents(),["Desk PC","KVM-Desk PC"]);
+  const more=page.locator(".section.unknown .band-toggle");
+  assert.equal(await more.getAttribute("aria-expanded"),"false");
+  assert.equal(await offline.count(),0);
+  await search.fill("Office");
+  assert.equal(await offline.count(),1);
+  await search.fill("");
+  await more.click();
+  assert.equal(await more.getAttribute("aria-expanded"),"true");
+  assert.equal(await offline.count(),1);
+  assert.deepEqual(errors,[]);
+});
+
+test("Devices List fills the pane like Remote control and restores folds after search", async t => {
+  const {page, errors} = await desktopDemo(t, {viewport:{width:1840,height:980}});
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    app.showTask({page:"devices"});
+  });
+  const map = page.locator(".device-map");
+  const shot = async name => {
+    if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS + "/" + name + ".png"});
+  };
+  await map.locator(".scroller .node").first().waitFor();
+  await page.locator(".workspace > .drawer").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  const graphCards = map.locator(".scroller .node.mine, .scroller .node.self");
+  assert.ok(await graphCards.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().left)).size >= 3));
+  await shot("ams-devices-wide");
+  await map.getByRole("button", {name:"List view, grouped by fleet"}).click();
+  const list = map.locator(".list-scroll");
+  const home = list.locator(".section.mine");
+  const cards = home.locator(".node.list");
+  const columns = () => cards.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().left)).size);
+  await cards.first().waitFor();
+  await shot("ams-devices-list");
+  assert.ok(await columns() >= 3);
+  await home.locator(".section-head").click();
+  assert.equal(await cards.count(), 0);
+  const search = map.locator(".list-search-field");
+  await search.fill("Desk PC");
+  await home.locator('[data-node-id="desk"]').waitFor();
+  await search.fill("");
+  assert.equal(await cards.count(), 0);
+  await home.locator(".section-head").click();
+  await page.getByRole("button", {name:"Collapse panel", exact:true}).click();
+  for (const width of [1050, 390, 320]) {
+    await page.setViewportSize({width, height:844});
+    await cards.first().waitFor();
+    assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    if (width <= 390) assert.equal(await columns(), 1);
+    if (width === 390) await shot("ams-devices-phone");
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("Device claiming stays below the Devices heading and only resizes the grid or list", async t => {
   const { page, errors } = await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -797,6 +1175,10 @@ test("Device claiming stays below the Devices heading and only resizes the grid 
       assert.equal(await claim.locator("details").evaluate(el => el.open), expanded);
       const bar = await claim.boundingBox();
       const canvas = await map.locator(".canvas").boundingBox();
+      if (view === "List") {
+        const search = await map.locator(".list-search").boundingBox();
+        assert.ok(search.y + search.height <= bar.y + 1);
+      }
       assert.ok(bar.y >= head.y + head.height && bar.y + bar.height <= canvas.y + 1);
       assert.ok(bar.x >= canvas.x && bar.x + bar.width <= before.x);
       assert.ok(canvas.height > 0 && before.y <= head.y);

@@ -954,6 +954,7 @@
   onpointerdown={(e) => onPointerButton(e, true)}
   onpointerup={(e) => onPointerButton(e, false)}
   onpointercancel={(e) => { if (e.pointerType === "touch") touch?.cancel(e); }}
+  onlostpointercapture={e => { if (e.pointerType === "touch" && e.target === stageEl) touch?.cancel(e); }}
   onwheel={onWheel}
   onkeydown={(e) => onControlKey(e, true)}
   onkeyup={(e) => onControlKey(e, false)}

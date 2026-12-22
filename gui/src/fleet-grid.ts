@@ -17,6 +17,13 @@ type GridOptions<T> = {
 };
 
 export const gridMargin = 16;
+export function fleetColor(key: string, index: number) {
+  if (key === "mine") return "#51e4c0";
+  if (key === "claimable") return "var(--accent)";
+  if (key === "unknown") return "#9498ab";
+  return ["#8bc0fa", "#bd99ff", "#f2a0c0", "#f4bc7d"][index % 4];
+}
+
 const padding = 12;
 const gap = 12;
 
@@ -80,22 +87,30 @@ export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], opt
   const sections: { key: string; label: string; x: number; y: number; w: number; h: number;
     count: number; online: number; bands: (StatusBand & { top: number })[] }[] = [];
   const full = Math.max(width - 2 * gridMargin, cardWidth + 2 * padding);
-  const half = (full - gap) / 2;
   const heightOf = (n: T) => Math.max(minHeight, heights.get(n.id) ?? 0);
 
-  function place({ key, label, rows }: FleetGroup<T>, x: number, start: number, w: number) {
+  function measure(group: FleetGroup<T>) {
+    const { key, rows } = group;
+    const bands = options.collapsed?.has(key) ? [] : options.statusHeight && options.online
+      ? deviceBands(rows, { online: options.online, hasKvm: options.hasKvm,
+          attachedTo: options.attachedTo, expanded: options.expandedOffline?.has(key) })
+      : [{ hosts: hostGroups(rows, options.attachedTo), pairAcross: false, label: "",
+          count: rows.length, collapsed: false, collapsible: false }];
+    // Size each fleet by the widest visible band. Leave room for the
+    // name, settings and count even on a folded or single-device fleet.
+    const slots = Math.max(1, ...bands.map(band => band.collapsed ? 0 : band.count));
+    const preferred = Math.max(1.5 * cardWidth, slots * cardWidth + (slots - 1) * gap) + 2 * padding;
+    const basis = key === "mine" && bands.length ? full : Math.min(full, preferred);
+    return { group, bands, basis };
+  }
+
+  function place({ group: { key, label, rows }, bands }: ReturnType<typeof measure>, x: number, start: number, w: number) {
     let y = start + headerHeight;
     const section = { key, label, x, y: start, w, h: headerHeight, count: rows.length,
       bands: [] as (StatusBand & { top: number })[],
       online: options.online ? rows.filter(options.online).length : 0 };
     sections.push(section);
-    if (options.collapsed?.has(key)) return y;
-
-    const bands = options.statusHeight && options.online
-      ? deviceBands(rows, { online: options.online, hasKvm: options.hasKvm,
-          attachedTo: options.attachedTo, expanded: options.expandedOffline?.has(key) })
-      : [{ hosts: hostGroups(rows, options.attachedTo), pairAcross: false, label: "",
-          count: rows.length, collapsed: false, collapsible: false }];
+    if (!bands.length) return y;
     for (const { hosts, pairAcross, ...band } of bands) {
       if (band.label) {
         if (section.bands.length) y += gap;
@@ -117,7 +132,11 @@ export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], opt
       const owners = hosts.filter(([host]) => options.isOwner?.(host));
       const others = hosts.filter(([host]) => !options.isOwner?.(host));
       const maxCols = columns(w, cardWidth);
-      for (const tier of [owners, others]) {
+      // A wide row can carry the whole band in order, including each
+      // host's KVM. Keep multiple KVMs stacked beside an offline host.
+      const fits = band.count <= maxCols && hosts.every(cards => cards.length <= 2);
+      const tiers = fits ? [[...owners, ...others].flat().map(n => [n])] : [owners, others];
+      for (const tier of tiers) {
         if (!tier.length) continue;
         // Reserve the pair together before wrapping, even at odd column counts.
         // Multiple KVMs on one host share its right-hand column.
@@ -145,20 +164,24 @@ export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], opt
     return start + section.h;
   }
 
-  const visible = groups.filter(g => g.rows.length);
-  const pairable = (g: FleetGroup<T> | undefined) => g && g.key !== "mine" &&
-    g.rows.length <= 4;
+  // Pack in roster order. The graph needs the resulting coordinates for
+  // the SVG routes and drop targets, including while every fleet is folded.
+  const visible = groups.filter(g => g.rows.length).map(measure);
   let y = top;
-  for (let i = 0; i < visible.length; i++) {
-    const group = visible[i];
-    if (half >= cardWidth + 2 * padding && pairable(group) && pairable(visible[i+1])) {
-      const left = place(group, gridMargin, y, half);
-      const right = place(visible[++i], gridMargin + half + gap, y, half);
-      y = Math.max(left, right);
-    } else {
-      y = place(group, gridMargin, y, full);
+  for (let i = 0; i < visible.length;) {
+    let end = i + 1;
+    let used = visible[i].basis;
+    while (end < visible.length && used + gap + visible[end].basis <= full) {
+      used += gap + visible[end++].basis;
     }
-    y += gap;
+    const extra = (full - used) / (end - i);
+    let x = gridMargin, bottom = y;
+    for (; i < end; i++) {
+      const w = visible[i].basis + extra;
+      bottom = Math.max(bottom, place(visible[i], x, y, w));
+      x += w + gap;
+    }
+    y = bottom + gap;
   }
   return { placed, sections, height: y + gridMargin };
 }

@@ -50,7 +50,7 @@ async function saveChoices(p) {
 }
 async function launcherAction(page, name) {
   await click(page, "Launcher menu");
-  if (["Install app", "Create app", "Share app"].includes(name))
+  if (["App Library", "Install app", "Create app", "Share app"].includes(name))
     await click(page.getByRole("group", { name: "Launcher controls" }), "Apps");
   await click(page, name);
 }
@@ -515,6 +515,150 @@ async function checkPages(mobile) {
   await p.context().close();
 }
 
+async function checkIconGestures(mobile) {
+  const p = await view(mobile, true);
+  const grid = p.locator(".pages .grid:not([inert])");
+  const dock = p.locator(".dock");
+  const client = mobile ? await p.context().newCDPSession(p) : null;
+  const touch = (type, ...touchPoints) => client.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const point = async (locator, left = 0.5, top = 0.5) => {
+    const b = await locator.boundingBox();
+    return { x: b.x + left * b.width, y: b.y + top * b.height };
+  };
+  const down = async ({x, y}) => {
+    if (mobile) return touch("touchStart", {x, y});
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+  };
+  const move = ({x, y}) => mobile ? touch("touchMove", {x, y}) : p.mouse.move(x, y);
+  const up = () => mobile ? touch("touchEnd") : p.mouse.up();
+  const lift = async source => {
+    await down(await point(source));
+    await p.locator(".ghost").waitFor();
+  };
+  const drop = async target => {
+    await move(target);
+    await up();
+    await p.locator(".ghost").waitFor({state: "detached"});
+  };
+  const blank = await point(grid, 0.8, 0.85);
+  await down(blank);
+  await button(p, "Done").waitFor();
+  await up();
+  assert.equal(await p.locator(".ghost").count(), 0);
+  const art = grid.locator(".art").first();
+  const animation = () => art.evaluate(el => getComputedStyle(el).animationName);
+  assert.match(await animation(), /jiggle/);
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await animation(), "none");
+  await p.emulateMedia({ reducedMotion: "no-preference" });
+  await screenshot(p, "editing-" + (mobile ? "mobile" : "desktop"));
+  await down(blank);
+  await up();
+  await button(p, "Launcher menu").waitFor();
+
+  // Holding an icon and releasing in place must not launch it.
+  const support = button(grid, "Support");
+  await lift(support);
+  await up();
+  await button(p, "Done").waitFor();
+  await lift(support);
+  const gap = grid.locator(".empty-slot").last();
+  const address = el => [el.style.gridRow, el.style.gridColumn];
+  const expected = await gap.evaluate(address);
+  await move(await point(gap));
+  await grid.locator(".empty-slot.over").waitFor();
+  await screenshot(p, "placing-" + (mobile ? "mobile" : "desktop"));
+  await drop(await point(gap));
+  await p.locator(".hint").getByText(/Moved/).waitFor();
+  assert.deepEqual(await support.evaluate(address), expected);
+  await click(p, "Auto A–Z");
+  assert.notDeepEqual(await support.evaluate(address), expected);
+  await click(p, "Manual");
+  await click(p, "Done");
+  await p.reload();
+  await support.waitFor();
+  assert.deepEqual(await support.evaluate(address), expected);
+
+  // A canceled drag never changes the persisted position.
+  await lift(support);
+  await move(await point(button(grid, "Sharing")));
+  if (mobile) await touch("touchCancel");
+  else {
+    await p.keyboard.press("Escape");
+    await up();
+  }
+  await p.locator(".ghost").waitFor({ state: "detached" });
+  assert.deepEqual(await support.evaluate(address), expected);
+  await lift(support);
+  const first = grid.locator(".tile").first();
+  await move(await point(first, 0.1));
+  await grid.locator(".before").waitFor();
+  await up();
+  await grid.locator(".tile").first().filter({ hasText: "Support" }).waitFor();
+  assert.equal(await p.locator("dialog[open]").count(), 0);
+
+  // The edge offers one temporary page. A real drop makes it permanent.
+  await lift(support);
+  await move(await point(grid, 0.99));
+  await p.locator(".hint").getByText(/New page/).waitFor();
+  await drop(await point(grid.locator(".empty-slot").first()));
+  await support.waitFor();
+  await click(p, "Done");
+  assert.equal(await p.locator(".pages .grid").count(), 2);
+  await p.reload();
+  await click(p, "Next page");
+  await support.waitFor();
+  await lift(support);
+  await drop(await point(dock.locator("button").first()));
+  await button(dock, "Change shortcut 1, Support").waitFor();
+  assert.equal(await p.locator(".pages .grid").count(), 1);
+  await lift(dock.locator("button").first());
+  await drop(await point(dock.locator("button").nth(1)));
+  await button(dock, "Change shortcut 2, Support").waitFor();
+  await lift(dock.locator("button").nth(1));
+  await drop(await point(grid.locator(".empty-slot").last()));
+  await button(dock, "Add shortcut 2").waitFor();
+  await support.waitFor();
+  await click(p, "Done");
+
+  // Dragging a member past a folder's boundary dissolves a two-app folder.
+  await click(grid, "Tools group");
+  await lift(button(p.locator("dialog[open]"), "Terminal"));
+  await drop({x: 12, y: 30});
+  await button(grid, "Terminal").waitFor();
+  await button(grid, "Services").waitFor();
+  assert.equal(await button(grid, "Tools group").count(), 0);
+  await launcherAction(p, "Arrange");
+  await click(grid, "Remove Support from Home");
+  await click(p, "Cancel");
+  await support.waitFor();
+  await click(grid, "Remove Support from Home");
+  await click(p, "Remove from Home");
+  await support.waitFor({state:"detached"});
+  await click(p, "Done");
+  await p.reload();
+  await launcherAction(p, "App Library");
+  const library = p.getByRole("dialog", { name: "App Library" });
+  await library.waitFor();
+  await library.getByRole("searchbox").fill("supp");
+  await button(library, "Support").waitFor();
+  assert.equal(await library.locator(".entry").count(), 1);
+  await screenshot(p, "library-" + (mobile ? "mobile" : "desktop"));
+  await click(library, "Add Support to Home");
+  await support.waitFor();
+  const terminal = button(grid, "Terminal");
+  const [row, column] = await support.evaluate(address);
+  await lift(terminal);
+  await drop(await point(support, 0.1));
+  await p.locator(".hint").getByText(/Moved/).waitFor();
+  assert.deepEqual(await terminal.evaluate(address), [row, String(Number(column) - 1)]);
+  assert.deepEqual(await support.evaluate(address), [row, column]);
+  await client?.detach();
+  await p.context().close();
+  console.log("Home icon gestures passed on " + (mobile ? "touch" : "desktop"));
+}
+
 async function checkOrder(p, mobile) {
   const group = button(p, "Tools group");
   const icons = p.locator(".launcher .pages");
@@ -911,13 +1055,17 @@ async function checkLayout(mobile) {
     await client.detach();
   } else await button(p, "Terminal").dragTo(button(p, "Performance"));
   const title = p.getByLabel("Group name");
+  assert.equal(await title.inputValue(), "Folder");
+  await screenshot(p, "new-folder-" + label);
+  assert.deepEqual(await p.locator("dialog[open] .inside .tile").allInnerTexts(), ["Performance", "Terminal"]);
   await title.fill("Tools");
-  await click(p, "Create group");
+  await click(p, "Done");
   await group.waitFor();
   assert.equal(await button(p, "Terminal").count(), 0);
   if (!mobile) {
     await button(p, "Studio notes").dragTo(group);
     await group.getByText("3 apps").waitFor({ state: "attached" });
+    await click(p, "Done");
   }
   await checkOrder(p, mobile);
   await launcherAction(p, "Background");
@@ -2098,6 +2246,8 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  await checkIconGestures(false);
+  await checkIconGestures(true);
   const securityPage = await view(false);
   await click(securityPage, "Settings");
   const settingsNav = securityPage.getByRole("navigation", { name: "Settings sections" });
@@ -2599,6 +2749,15 @@ try {
       if (!frameId) throw Error("Missing frame");
       await wait("two", (rs) => syncChoices(rs, savedId, frameId).some((c) => c.id === "" && c.checked));
       const supportOrder = layout(await read("one")).get(":launcher/position/support").order;
+      // A position and the reversible Home visibility preference both follow
+      // the linked page. Neither change removes an app definition.
+      const savedPlacement = (rs, field) => layout(projectHome(rs, savedId)).get(":launcher/" + field + "/security");
+      await library.place("security", { page: 0, row: 1, column: 2 }, frameId, apps);
+      await wait("two", rs => savedPlacement(rs, "position")?.cell?.column === 2);
+      await library.showOnHome("security", false);
+      await wait("two", rs => savedPlacement(rs, "hidden")?.hidden === true);
+      await library.showOnHome("security", true);
+      await wait("two", rs => !savedPlacement(rs, "hidden"));
       await library.move(["support", "security"], "security", "support", false, apps);
       const order = (rs, id) => layout(projectHome(rs, id)).get(":launcher/position/security")?.order;
       await wait("two", (rs) => order(rs, savedId) < supportOrder && order(rs, "") === order(rs, savedId));

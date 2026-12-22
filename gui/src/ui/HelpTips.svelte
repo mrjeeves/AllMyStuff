@@ -69,7 +69,7 @@
       alt:"Left and right mouse buttons and Reverse scroll.",
       steps:[
         "Open a screen in Control mode on your phone. Slide one finger on the picture to move the pointer.",
-        "Tap Left or Right to click. Hold Left and slide another finger on the picture to drag.",
+        "Hold Left or Right and slide a finger on the picture to drag. You can start moving first, use both buttons together, or lift and reposition your steering finger while holding a button.",
         "Pinch to zoom. Swipe with two fingers to scroll, even while zoomed in. Reverse scroll changes the vertical direction. Use the chevron to tuck the controls away."
       ],
     },

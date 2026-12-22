@@ -12,7 +12,10 @@
   import DeviceMenus, { cicon } from "./DeviceMenus.svelte";
   import { appearance, deviceArt, importAppearance } from "../device-appearance.svelte";
   import { systemLabel } from "../device-map";
-  import { deviceBands, fleetGrid, gridMargin as GRID_MARGIN, type StatusBand } from "../fleet-grid";
+  import FleetCards from "./FleetCards.svelte";
+  import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
+  import FleetSection from "./FleetSection.svelte";
+  import FleetBand from "./FleetBand.svelte";
   import DevicePicker from "./DevicePicker.svelte";
   import DeviceCardFace from "./DeviceCardFace.svelte";
   import { compareFleetDevices, fleetGroupForDevice, graphFleetDevices, groupFleetRows, type FleetGroup } from "../fleet-groups";
@@ -22,6 +25,7 @@
   import { displayName, mediaColor, deviceTotals, isAppNode, MEDIA, type MediaKind } from "../types";
   import type { MeshNode } from "../types";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
+  import { instantTips } from "./instant-tips";
 
   // Phone/tablet shell: a finger drag only ever pans/scrolls the view — it
   // never marquees and never starts the drag-to-share gesture. Taps still
@@ -199,7 +203,7 @@
 
   // ---- list view --------------------------------------------------------
   //
-  // The same fleet groups as the graph, but rendered as scrolling rows with a
+  // The same fleet groups as the graph, rendered as responsive cards with a
   // search bar tucked against the top edge. Two things differ from the graph
   // grouping: every claimable device is lifted into a single "Ready to claim"
   // pseudo-fleet that always sits directly under Your Fleet (claiming is the
@@ -259,9 +263,9 @@
     return out;
   });
 
-  function listGroupIcon(key: string): string {
-    return key === "mine" ? "🔗" : key === CLAIMABLE_KEY ? "＋" : key === "unknown" ? "❓" : "🧑";
-  }
+  const listPalette = $derived(new Map(fleetGroups.map((g, i) => [g.key, i])));
+  // A search opens all matches without changing the user's folded fleets.
+  const listClosed = $derived(listQueryNorm ? new SvelteSet<string>() : folded);
 
   const posOf = $derived.by(() => {
     const m = new Map<string, Placed>();
@@ -448,6 +452,7 @@
       if (listQueryNorm && !filteredListGroups.some((g) => g.rows.some((n) => n.id === req.id))) {
         listQuery = "";
       }
+      if (targetGroup) listClosed.delete(targetGroup.key);
       void tick().then(() => {
         listScroll
           ?.querySelector(`.node[data-node-id="${CSS.escape(req.id)}"]`)
@@ -901,46 +906,11 @@
     }
   }
 
-  // Delegate once so the graph never needs a listener or timer per icon.
-  let tip = $state<{ label: string; left: number; top: number; above: boolean } | null>(null);
-  function instantTips(root: HTMLElement) {
-    // Removing a focused button fires focusout synchronously during Svelte's
-    // render. Commit tooltip changes after that render, before the next paint.
-    let active: HTMLElement | null = null;
-    function hide() {
-      if (!active) return;
-      active = null;
-      queueMicrotask(() => { if (!active && root.isConnected) tip = null; });
-    }
-    function show(event: Event) {
-      if (event instanceof PointerEvent && event.pointerType === "touch") return;
-      const button = (event.target as Element).closest<HTMLElement>("[data-tip]");
-      if (!button?.dataset.tip || (event.type === "focusin" && !button.matches(":focus-visible"))) return;
-      active = button;
-      queueMicrotask(() => {
-        if (active !== button || !root.contains(button) || !button.dataset.tip) return;
-        const rect = button.getBoundingClientRect();
-        const above = rect.top > 64;
-        tip = { label: button.dataset.tip, left: Math.max(8, Math.min(window.innerWidth - 248, rect.left)),
-          top: above ? rect.top - 6 : rect.bottom + 6, above };
-      });
-    }
-    root.addEventListener("pointerover", show);
-    root.addEventListener("focusin", show);
-    const dismiss = ["pointerout", "focusout", "pointerdown", "keydown", "scroll"];
-    for (const name of dismiss) window.addEventListener(name, hide, true);
-    return { destroy() {
-      active = null;
-      root.removeEventListener("pointerover", show);
-      root.removeEventListener("focusin", show);
-      for (const name of dismiss) window.removeEventListener(name, hide, true);
-    }};
-  }
 </script>
 
 <!-- The device card, shared by the graph (placed on the canvas) and the list
      (a flowing row). `placed` carries the graph coordinates; a null `placed`
-     renders the same card as a full-width list row instead. Declared at the
+     renders the same card in the responsive list instead. Declared at the
      top level so both the graph's node layer and the list can render it — one
      card body means the two views can never drift apart. -->
 {#snippet fleetGear(key: string, name: string)}
@@ -1134,24 +1104,10 @@
   </div>
 {/snippet}
 
-{#snippet bandLabel(band: StatusBand, key: string)}
-  {#if band.collapsible}
-    <button class="band-toggle" aria-expanded={!band.collapsed}
-      onclick={() => band.collapsed ? expandedOffline.add(key) : expandedOffline.delete(key)}>
-      <span aria-hidden="true">{band.collapsed ? "▸" : "▾"}</span> {band.label} · {band.count}
-    </button>
-  {:else}
-    <span>{band.label} · {band.count}</span>
-  {/if}
-{/snippet}
-
 <svelte:window onblur={cancelDrag} onkeydown={e => { if (e.key === "Escape") cancelDrag(); }} />
 
 {#if appearance.editing}
   <DevicePicker node={appearance.editing}/>
-{/if}
-{#if tip}
-  <div class="graph-tip" role="tooltip" class:above={tip.above} style:left="{tip.left}px" style:top="{tip.top}px">{tip.label}</div>
 {/if}
 <div class="device-map" use:instantTips>
   {#if !mobile}
@@ -1178,6 +1134,28 @@
           <button class="zbtn" title="Zoom out (Ctrl/⌘ −)" onclick={() => applyZoom(width / 2, height / 2, zoom / 1.2)}>−</button>
           <button class="zbtn wide" title="Reset view (Ctrl/⌘ 0)" onclick={resetView}>{Math.round(zoom * 100)}%</button>
           <button class="zbtn" title="Zoom in (Ctrl/⌘ +)" onclick={() => applyZoom(width / 2, height / 2, zoom * 1.2)}>+</button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+  {#if isList}
+    <div class="list-search">
+      <div class="list-search-inner">
+        <svg class="list-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" /><path d="m20 20-3.2-3.2" />
+        </svg>
+        <input
+          class="list-search-field"
+          type="search"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="Search your stuff…"
+          aria-label="Search your stuff"
+          bind:value={listQuery}
+        />
+        {#if listQuery}
+          <button class="list-search-clear" aria-label="Clear search" onclick={() => (listQuery = "")}>✕</button>
         {/if}
       </div>
     </div>
@@ -1282,35 +1260,16 @@
   <!-- node layer (HTML, shares the same transform) -->
   <div class="nodes" style="transform: {layerTransformCss};">
     {#each sections as s, i (s.key)}
-      <!-- grid view only: one labelled band per fleet -->
-      <div
-        class="section"
-        class:mine={s.key === "mine"}
-        class:unknown={s.key === "unknown"}
-        class:dragover={s.key !== "mine" && dragOverSection === s.key}
-        data-section-key={s.key}
-        data-section-label={s.label}
-        style:--group={s.key === "mine" ? "#51e4c0" : s.key === "unknown" ? "#9498ab" : ["#8bc0fa","#bd99ff","#f2a0c0","#f4bc7d"][i%4]}
-        style="left: {s.x}px; top: {s.y}px; width: {s.w}px; height: {s.h}px;"
-      >
-        <div class="section-header" style:height="{Math.ceil(42 * cardScale)-2}px">
-          <button class="section-head"
-          aria-expanded={!sharing && !folded.has(s.key)}
-          onclick={() => folded.has(s.key) ? folded.delete(s.key) : folded.add(s.key)}>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <path d="m2 4 4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none"/>
-          </svg>
-          <span class="section-name" title={s.label}>{s.label}</span>
-          </button>
-          {@render fleetGear(s.key, s.label)}
-          <span class="section-count">{s.online} / {s.count} online</span>
-        </div>
+      <FleetSection fleet={s} index={i} placement={s} headerHeight={Math.ceil(42 * cardScale)-2}
+        {sharing} dragover={s.key !== "mine" && dragOverSection === s.key}
+        expanded={!sharing && !folded.has(s.key)}
+        toggle={() => folded.has(s.key) ? folded.delete(s.key) : folded.add(s.key)}>
+        {#snippet gear()}{@render fleetGear(s.key, s.label)}{/snippet}
         {#each s.bands as band (band.label)}
-          <div class="status-band placed" style:top="{band.top}px" style:height="{statusHeight}px">
-            {@render bandLabel(band, s.key)}
-          </div>
+          <FleetBand {band} top={band.top} height={statusHeight}
+            toggle={() => band.collapsed ? expandedOffline.add(s.key) : expandedOffline.delete(s.key)} />
         {/each}
-      </div>
+      </FleetSection>
     {/each}
     {#each layout as p (p.node.id)}
       {@render deviceCard(p.node, p)}
@@ -1320,30 +1279,8 @@
   </div>
 
   {#if isList}
-    <!-- The list view: a search bar tucked against the top edge of the centre
-         area, then fleet-grouped rows scrolling beneath it. The only view on
-         phones, optional on desktop. -->
+    <!-- Only the fleet groups scroll beneath Search and Device claiming. -->
     <div class="list-view">
-      <div class="list-search">
-        <div class="list-search-inner">
-          <svg class="list-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.2-3.2" />
-          </svg>
-          <input
-            class="list-search-field"
-            type="search"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            placeholder="Search your stuff…"
-            aria-label="Search your stuff"
-            bind:value={listQuery}
-          />
-          {#if listQuery}
-            <button class="list-search-clear" aria-label="Clear search" onclick={() => (listQuery = "")}>✕</button>
-          {/if}
-        </div>
-      </div>
       <div class="list-scroll" bind:this={listScroll}>
         {#if filteredListGroups.length === 0}
           <div class="list-noresults" aria-live="polite">
@@ -1358,34 +1295,11 @@
             {/if}
           </div>
         {:else}
-          {#each filteredListGroups as g (g.key)}
-            <section
-              class="list-group"
-              class:mine={g.key === "mine"}
-              class:claimable={g.key === CLAIMABLE_KEY}
-              class:unknown={g.key === "unknown"}
-            >
-              <header class="list-group-head">
-                <span class="lg-icon" aria-hidden="true">{listGroupIcon(g.key)}</span>
-                <span class="lg-label">{g.label}</span>
-                {@render fleetGear(g.key, g.label)}
-                <span class="lg-count">{g.rows.length}</span>
-              </header>
-              <div class="list-rows">
-                {#each deviceBands(g.rows, { online: isOnline, hasKvm, attachedTo,
-                  expanded: expandedOffline.has(g.key), searching: !!listQueryNorm }) as band (band.label)}
-                  {#if g.key !== CLAIMABLE_KEY}
-                    <div class="status-band">{@render bandLabel(band, g.key)}</div>
-                  {/if}
-                  {#if !band.collapsed || g.key === CLAIMABLE_KEY}
-                    {#each band.hosts.flat() as n (n.id)}
-                      {@render deviceCard(n, null)}
-                    {/each}
-                  {/if}
-                {/each}
-              </div>
-            </section>
-          {/each}
+          <FleetCards groups={filteredListGroups} palette={listPalette} closed={listClosed}
+            {expandedOffline} searching={!!listQueryNorm} online={isOnline} {hasKvm} {attachedTo}
+            isOwner={n => roleFor(n) === "owner"} gear={fleetGear}>
+            {#snippet card(n)}{@render deviceCard(n, null)}{/snippet}
+          </FleetCards>
         {/if}
       </div>
     </div>
@@ -1434,10 +1348,6 @@
 <DeviceMenus bind:this={menus} {actionsFor} {menuOnly} {connect} {toggleKvmAttach} />
 
 <style>
-  .graph-tip { position:fixed; z-index:100; pointer-events:none; color:var(--ink); background:var(--surface-2);
-    border:1px solid var(--line-strong); border-radius:7px; padding:.4em .7em; box-shadow:var(--shadow-md);
-    max-width:min(240px,calc(100vw - 16px)); font-size:.82rem; }
-  .graph-tip.above { transform:translateY(-100%); }
   .canvas {
     --ui-font-unit: var(--graph-font-unit, 1rem);
     font-size: var(--ui-font-unit);
@@ -1634,36 +1544,9 @@
     transform-origin: 0 0;
     pointer-events: none;
   }
-  /* Grid view's fleet bands — quiet containers behind the nodes. */
-  .section {
-    position: absolute; border: 1px solid color-mix(in srgb,var(--group) 36%,var(--line));
-    background: linear-gradient(150deg,color-mix(in srgb,var(--group) 6%,transparent),transparent 78%),#11101d99;
-    border-radius: 16px;
-  }
-  .section.unknown { border-style:dashed; }
-  .status-band { display:flex; align-items:center; gap:.6em; color:var(--ink-soft); font-size:.8em; font-weight:600; }
-  .status-band.placed { position:absolute; inset-inline:12px; }
-  .status-band::after { content:""; height:1px; flex:1; background:var(--line); }
-  .band-toggle { pointer-events:auto; padding:0 .5em 0 0; min-height:28px; background:none; border:none; color:inherit; font:inherit; }
-  .band-toggle:hover { color:var(--accent-ink); }
   /* Hidden cards must not extend the folded stage's scroll range. */
   .scroller.sharing .stage { overflow: clip; }
   .scroller.sharing .node, .scroller.sharing .edges { visibility: hidden; }
-  .scroller.sharing .section { pointer-events: auto; }
-  .section.dragover {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent-soft);
-    background-color: var(--accent-soft);
-  }
-  .section-header {
-    position:relative; display:flex; align-items:center; gap:5px; padding:0 11px; color:var(--group);
-    font-size:calc(.88 * var(--ui-font-unit)); pointer-events:auto;
-  }
-  .section-head {
-    display:flex; min-width:0; align-items:center; gap:7px; padding:0;
-    border:none; background:transparent; color:inherit; font:inherit; cursor:pointer; text-align:left;
-  }
-  .section-head::after { content:""; position:absolute; inset:0; border-radius:14px; }
   .fleet-gear {
     position:relative; flex:none; display:grid; place-items:center; width:1.85em; height:1.85em;
     border:1px solid color-mix(in srgb,currentColor 25%,transparent); border-radius:7px;
@@ -1672,12 +1555,7 @@
   }
   .fleet-gear :global(svg) { width:1.1em; height:1.1em; }
   .fleet-gear:hover, .fleet-gear:focus-visible { background:var(--accent-soft); color:var(--accent); border-color:currentColor; }
-  .list-group-head .fleet-gear { width:30px; height:30px; }
-  .section-head svg { flex:none; }
-  .section-head[aria-expanded=false] svg { transform:rotate(-90deg); }
-  .section-head:hover .section-name { text-decoration:underline; }
-  .section-name { font-weight:700; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-  .section-count { margin-left:auto; color:var(--ink-soft); font-size:.86em; white-space:nowrap; }
+  .list-view .fleet-gear { width:30px; height:30px; }
   .node {
     position:absolute; pointer-events:auto; background:#191828; border:1px solid #343248;
     border-radius:12px; padding:9px; display:flex; flex-direction:column; gap:6px;
@@ -2046,9 +1924,7 @@
     display: none;
   }
 
-  /* The list fills the canvas as a flex column: a fixed search bar tucked
-     against the top edge, then the scrolling roster beneath it.
-     Keep sticky fleet headers and drawers below the connect-mode banner. */
+  /* Keep the scrolling roster and drawers below the connect-mode banner. */
   .list-view {
     position: absolute;
     inset: 0;
@@ -2073,8 +1949,6 @@
     position: relative;
     display: flex;
     align-items: center;
-    max-width: 680px;
-    margin: 0 auto;
   }
   .list-search-icon {
     position: absolute;
@@ -2157,81 +2031,9 @@
     background-clip: content-box;
   }
 
-  /* One fleet per group, a centred column so the list reads as a column on a
-     wide desktop as cleanly as it fills a phone. */
-  .list-group {
-    max-width: 680px;
-    margin: 0 auto 1.4rem;
-  }
-  .list-group:last-child {
-    margin-bottom: 0;
-  }
-  /* The fleet header sticks under the search bar as its devices scroll past,
-     so you never lose which fleet you're looking at in a long roster. */
-  .list-group-head {
-    position: sticky;
-    top: 0;
-    z-index: 4;
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.5rem 0.15rem 0.55rem;
-    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
-    font-weight: 750;
-    letter-spacing: 0.01em;
-    color: var(--ink-soft);
-    background: linear-gradient(
-      180deg,
-      var(--bg) 55%,
-      oklch(0.135 0.022 285 / 0)
-    );
-  }
-  .lg-icon {
-    font-size: calc(0.9 * var(--ui-font-unit, 1rem));
-    line-height: 1;
-  }
-  .lg-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .lg-count {
-    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
-    font-weight: 700;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--r-pill);
-    padding: 0.02rem 0.42rem;
-    color: var(--ink-faint);
-  }
-  /* Your fleet wears the fleet green; the claim shelf wears the brand accent —
-     the same concept colours the graph's bands use. */
-  .list-group.mine .lg-label {
-    color: var(--c-fleet-ink);
-  }
-  .list-group.claimable .lg-label {
-    color: var(--accent-ink);
-  }
-  .list-group.claimable .lg-icon {
-    color: var(--accent);
-    font-weight: 800;
-  }
-  .list-group.claimable .lg-count {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent-ink);
-  }
-
-  .list-rows {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-  }
-  /* The device card as a list row: a full-width card in normal flow (the graph
-     absolutely-positions and fixes its width; the list lets it breathe). */
   .node.list {
     position: relative;
+    min-width: 0;
     width: 100%;
   }
   /* No pulsing halo in the claim shelf — a whole group of them would throb;

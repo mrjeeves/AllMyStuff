@@ -76,6 +76,30 @@ test("moving a widget to any page reserves the requested corner and preserves al
   assert.equal(homePages(phone, apps, [small]).length, 2);
 });
 
+test("free icons leave gaps, reflow at collisions and respect widgets across screen sizes", () => {
+  const entries = apps.slice(0, 6);
+  const requests = new Map([
+    [entries[0], { page: 1, column: 3, row: 3 }],
+    [entries[1], { page: 0, column: 3, row: 3 }],
+    [entries[2], { page: 0, column: 3, row: 3 }],
+    [entries[3], { page: 0, column: 1, row: 1 }],
+  ]);
+  for (const grid of [phone, { columns: 2, size: 2 }, phone]) {
+    const pages = homePages(grid, entries, [small], false, app => requests.get(app));
+    assert.deepEqual(pages.flatMap(p => p.apps).sort(), entries);
+    for (const p of pages) {
+      const cells = [...p.occupied, ...p.slots.values()];
+      assert.equal(cells.length, new Set(cells).size);
+      assert.ok(cells.every(i => i >= 0 && i < grid.size));
+    }
+    if (grid === phone) {
+      assert.equal(pages[1].slots.get(entries[0]), 15);
+      assert.equal(pages[0].slots.get(entries[1]), 15);
+      assert.deepEqual(pages[0].apps, [...entries.slice(2), entries[1]]);
+    }
+  }
+});
+
 test("collisions, repeated pins and rotation never overlap widgets or change their stored positions", () => {
   const list = Array.from({ length: 17 }, (_, i) => ({
     ...(i % 2 ? small : large),

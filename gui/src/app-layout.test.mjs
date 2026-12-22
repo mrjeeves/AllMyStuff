@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   arrange,
   moveTile,
+  placeIcon,
+  iconCell,
   setAutoArrange,
   forgetPosition,
   readGroups,
@@ -189,6 +191,22 @@ test("page capacity adapts to width and height, without changing the mixed order
     )[2].key,
     "20"
   );
+});
+
+test("a free placement survives automatic order, then an edge drop returns it to the ranked flow", () => {
+  const cell = { page: 1, column: 2, row: 3 };
+  const layout = update(new Map(), [placeIcon(keys[0], 5, cell)]);
+  update(layout, [setAutoArrange(true), setAutoArrange(false)]);
+  assert.deepEqual(iconCell(layout, keys[0]), cell);
+  for (const [side, index] of [["before", 1], ["after", 2]]) {
+    const next = update(new Map(layout), moveTile(layout, keys, keys[0], keys[2], false, tiles, side));
+    assert.equal(iconCell(next, keys[0]), undefined);
+    assert.equal(arrange(next, tiles)[index].key, keys[0]);
+  }
+  for (const page of [-1, 0.1, "5", 1025, NaN, Infinity, null]) {
+    update(layout, [placeIcon(keys[0], 5, { ...cell, page })]);
+    assert.equal(iconCell(layout, keys[0]), undefined);
+  }
 });
 
 test("automatic order handles new installs and restores manual positions and folders", () => {

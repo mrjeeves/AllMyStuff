@@ -52,7 +52,7 @@
   } = $props();
   const sections = $derived.by(() => {
     const groups = library.groups;
-    const placed = new Set([...library.shortcuts, ...groups.flatMap((group) => group.members)]);
+    const placed = new Set([...library.shortcuts, ...library.hidden, ...groups.flatMap((group) => group.members)]);
     const home = appIds.filter((id) => !placed.has(id));
     const other = library.installed.map(memberKey).filter((id) => !placed.has(id));
     return [
@@ -60,6 +60,7 @@
       { name: "Home", members: home },
       ...groups,
       { name: "User apps", members: other },
+      { name: "App Library only", members: [...library.hidden] },
     ].filter((group) => group.members.length);
   });
   const installed = $derived(new Map(library.installed.map((item) => [memberKey(item), item])));

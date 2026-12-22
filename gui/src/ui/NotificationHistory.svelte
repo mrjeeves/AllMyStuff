@@ -1,9 +1,5 @@
-<script module lang="ts">
-  // Live conditions are rendered alongside history, never persisted as events.
-  export type Attention = { title:string; message:string; run:()=>void; icon?:string; detail?:string };
-</script>
-
 <script lang="ts">
+  import type { AttentionList } from "../attention";
   import { tick } from "svelte";
   import { app } from "../store.svelte";
   import { notifications as alerts } from "../notifications.svelte";
@@ -11,7 +7,12 @@
   import Icon from "./tasks/Icon.svelte";
   import BrowserNotificationAccess from "./BrowserNotificationAccess.svelte";
 
-  let { attention, compact = false, close = () => {} }: { attention: Attention[]; compact?: boolean; close?: () => void } = $props();
+  let { attention, compact = false, close = () => {} }: { attention: AttentionList; compact?: boolean; close?: () => void } = $props();
+  const rows = $derived(attention.rows);
+  const unseen = $derived(rows.filter(row => !attention.marks.has(row.token)));
+  function mark(tokens: string[], seen = true) {
+    if (!attention.marks.mark(tokens, seen)) app.toast("warn", "Seen status will only last for this session.");
+  }
   let panel: HTMLElement;
   let list = $state<HTMLDivElement>();
   let clearing = $state(false);
@@ -70,21 +71,33 @@
     </div>
   {/if}
 
-  {#if attention.length}
+  {#if rows.length}
     <div class="attention" role="group" aria-label="Needs attention">
-      <h3>Needs attention <span class="badge">{attention.length}</span></h3>
-      {#each compact && !expanded ? attention.slice(0,previewLimit) : attention as item}
+      <div class="attention-head">
+        <h3 class:quiet={!unseen.length}>Needs attention <span class="badge">{rows.length}</span></h3>
+        <button class="btn small" disabled={!unseen.length}
+          title="Mark every current status as seen on this device, including collapsed items"
+          onclick={() => mark(unseen.map(item => item.token))}>Mark all seen</button>
+      </div>
+      {#each compact && !expanded ? rows.slice(0,previewLimit) : rows as item}
+        {@const seen = attention.marks.has(item.token)}
         <div class="row">
           <button class="open" title={item.detail ?? item.message} onclick={() => { close(); item.run(); }}>
             <span class="glyph" class:chat={!!item.icon}><Icon name={item.icon ?? "alert"} size={17}/></span>
             <span class="message"><strong>{item.title}</strong><span>{item.message}</span></span>
             <Icon name="next" size={15}/>
           </button>
+          <button class="mark" class:seen
+            title={seen ? "Mark unseen to restore the yellow dot" : "Keep this status in the list and clear its yellow dot"}
+            aria-label={item.title + (seen ? " · Mark unseen" : " · Mark seen")}
+            onclick={() => mark([item.token], !seen)}>
+            {#if !seen}<i aria-hidden="true"></i>{/if}{seen ? "✓ Seen" : "Mark seen"}
+          </button>
         </div>
       {/each}
-      {#if compact && attention.length > previewLimit}
+      {#if compact && rows.length > previewLimit}
         <button class="all" aria-expanded={expanded} onclick={() => expanded = !expanded}>
-          {expanded ? "Show fewer" : "Show " + (attention.length - previewLimit) + " more"}
+          {expanded ? "Show fewer" : "Show " + (rows.length - previewLimit) + " more"}
         </button>
       {/if}
     </div>
@@ -97,7 +110,7 @@
   {#if alerts.storageError}
     <p role="alert">Couldn’t update local notification history. Check available storage.</p>
   {:else if !entries.length}
-    {#if !attention.length}<p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet. Chat and Support alerts will appear here."}</p>{/if}
+    {#if !rows.length}<p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet. Chat and Support alerts will appear here."}</p>{/if}
   {:else}
     <div class="list" bind:this={list} class:archive={!compact}>
       {#each entries as entry (entry.id)}
@@ -143,7 +156,13 @@
 
 <style>
   .attention { margin-top:.85em; padding-bottom:.55em; border-bottom:1px solid var(--line); }
-  .attention h3 { margin:0 0 .35em .5em; font-size:.95em; color:var(--warn); }
+  .attention-head { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.4em; margin-bottom:.35em; }
+  .attention h3 { margin:0 0 0 .5em; font-size:.95em; color:var(--warn); }
+  .attention h3.quiet, .mark.seen { color:var(--ink-soft); }
+  .mark { background:none; border:0; border-radius:var(--r-sm); font:inherit; font-size:.86em; font-weight:600;
+    min-height:2.5rem; padding:.45em; white-space:nowrap; color:var(--accent-ink); }
+  .mark:hover { background:var(--accent-soft); }
+  .mark i { display:inline-block; width:.6em; height:.6em; margin-right:.45em; border-radius:50%; background:#ffd044; }
   .attention .message { color:var(--ink-soft); overflow-wrap:anywhere; }
   .attention strong { color:var(--ink); }
   section { min-width:0; padding:1.12em 1.3em; background:var(--surface); border:1px solid var(--line-strong);

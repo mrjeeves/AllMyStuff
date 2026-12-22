@@ -128,6 +128,9 @@ header. **Back** returns to where you opened Settings.
 ### Devices and fleet grouping
 
 Open **Devices** to see the [device graph](design/allmystuff-app.svg).
+Use **Grid** for connections and drag-to-share, or **List** to search by
+device, fleet or mesh. Cards fill the available width in both views.
+Searching opens matching fleets. Clear the search to restore your folds.
 Expand **Device claiming** at the top to find a device or claim one by ID.
 Within each fleet, look for **Online**, **Offline · KVM attached**, and
 **Offline**. An offline computer can still be reachable through its attached
@@ -388,13 +391,24 @@ Connection preferences leave fleet roles and sharing permissions intact.
 
 ## Remote control
 
-Open **Remote control** from Home. Select a computer and display,
-choose **Control** or **View only** where available, then select **Connect**.
-You can also open **Remote control** from a device card.
+Open **Remote control** from Home or a device card. The default **List**
+view shows details for the computer you select. Switch to **Nodes** beside
+**Add device** to see monitor layouts and shortcuts grouped by fleet.
+The colors, role badges and online counts match the Devices graph for the
+devices available here. Select a fleet heading to fold or reopen it.
+Offline computers with an attached KVM stay together. When more than three
+other devices are offline, open **Offline** to see them. Search also shows
+matches inside folded groups. Hover over a shortcut or focus it with the
+keyboard to see its name.
+
+Pick a monitor in the diagram or the display menu. Your selection follows
+that computer when you switch views. Choose **Control** to use the mouse and
+keyboard, or **View** to watch without sending input. Each button starts
+the session directly. Available actions depend on the device and your access.
 
 The **Remote Control** option in Sharing covers all current and future
 monitors on that computer, plus sound, keyboard, mouse, and clipboard.
-Choosing **View only** for one session leaves the saved grant in place.
+Choosing **View** for one session leaves the saved grant in place.
 
 Use a [Chat call](#start-or-join-a-call) to share a monitor or app for one
 session. Access ends when you leave.
@@ -416,9 +430,11 @@ opens, check the error in the main window and select **Remote control** again.
   allow popups and screen placement if prompted. Choose **Restore fullscreen**
   if the browser needs another click.
 - On a phone, slide one finger on the picture to move the pointer. Tap
-  **Left** or **Right** to click. Hold **Left** and slide another finger on
-  the picture to drag. Pinch to zoom. Swipe two fingers together to scroll
-  the remote app, even when zoomed in.
+  **Left** or **Right** to click. You can press either button while moving,
+  or hold a button first and slide another finger to drag. Lift the button
+  finger to drop. You can hold both buttons and release them independently.
+- Keep holding a button while you reposition your steering finger, pinch
+  to zoom, or swipe two fingers on the picture to scroll the remote app.
 - On desktop, sync clipboard text, images and files or drop a local file
   onto the remote desktop. In the web app, use
   [Files & drives](#files-in-the-web-app) for file transfers.
@@ -1087,8 +1103,17 @@ and asks the operating system to dismiss matching banners where supported.
 Only your own fleet gets these read updates.
 
 The bell shows the newest five notifications. A red dot means unread
-alerts. A yellow dot means something **Needs attention**. When both apply,
-yellow peeks out behind red. Select **View all notifications** for the full history in **This Device**,
+alerts. A yellow dot means at least one status under **Needs attention**
+is unseen. When both apply, yellow peeks out behind red.
+
+Choose **Mark seen** beside a status to keep it in the list and stop it
+from lighting the yellow dot. Select **✓ Seen** to undo. **Mark all seen**
+includes collapsed statuses. Opening the list alone leaves the dot alone.
+These choices apply to this device and fleet. New or changed conditions
+can light the dot again. Marking a status seen leaves unread alerts and
+Chat messages alone.
+
+Select **View all notifications** for the full history in **This Device**,
 50 at a time. Open an alert to read it, or choose **Mark all read**. Dismiss a
 single item with **×** or use **Clear…** to clear read alerts or the entire
 history. These controls leave conversations and Support requests intact.
@@ -1461,7 +1486,7 @@ permissions still apply. Seeing a device in the list only confirms discovery.
 | --- | --- |
 | The phone pairing code expired | Choose **New code** on the PC. Scan it from inside the [Home Screen app](#connect-a-phone). |
 | The browser can’t see a nearby PC | Use a [remote claim ID or shared mesh](#claim-a-remote-computer). Wi-Fi alone won't list nearby computers in the browser. |
-| The web app looks out of date | Use the toolbar refresh to check for a new build and choose **Reload & update** when offered. On a phone, pull down from the top until the refresh indicator is ready. Avoid clearing site data, which can erase the browser identity. |
+| The web app looks out of date | Use the toolbar refresh to check for a new build and choose **Reload & update** when offered. On a phone, pull down on the app name or title bar, even partway down a list. Release when you see **Release to refresh**. You can also pull from the top of the page. Avoid clearing site data, which can erase the browser identity. |
 | A monitor stopped updating | Wait for the computer to come back online or click the active monitor again to reconnect its video. |
 | No alerts with the phone locked | Check [closed-app alerts](#chat-alerts-for-a-closed-browser) for a paired PC that's online. |
 | Missing desktop hardware or connections | Use **Refresh** in the main toolbar. It rescans this computer and refreshes connections. |

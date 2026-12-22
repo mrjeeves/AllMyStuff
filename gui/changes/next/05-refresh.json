@@ -1,0 +1,6 @@
+{
+  "icon": "apps",
+  "title": "Pull down on the title to refresh",
+  "detail": "On a phone, drag down from an app name or title bar to reload, even when you’re partway down a list.",
+  "platform": "web"
+}

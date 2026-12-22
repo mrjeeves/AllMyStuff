@@ -8,15 +8,17 @@
   import Displays from "./Displays.svelte";
   import Icon from "./Icon.svelte";
   import DeviceArt from "../DeviceArt.svelte";
+  import DeviceCardFace from "../DeviceCardFace.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
   import { consoleChannels } from "../../device-map";
   import { displayChoice, connectDisplay, type Item } from "./catalog";
 
-  let { item, inline = false }: { item: Item; inline?: boolean } = $props();
-  let source = $state<string>();
-  let viewOnly = $state(false);
+  let { item, inline = false, mini = false, source = $bindable() }: {
+    item: Item; inline?: boolean; mini?: boolean; source?: string;
+  } = $props();
   let name = $derived(item.filter === "Hosted" ? item.title : "");
   const node = $derived(item.node);
+  const art = $derived(mini && node ? deviceArt(node) : undefined);
   const access = $derived(app.consoleAccess(node));
   const mapping = $derived(item.mapping);
   const streams = $derived.by(() => {
@@ -30,16 +32,28 @@
   });
 </script>
 
-<section class="detail" aria-label="Details">
-  {#if !inline}
+<section class="detail" class:mini class:hardware={item.kind === "KVMs"} aria-label={mini ? item.title : "Details"}
+  class:tinted={!!art?.color} style:--tint={art?.color} class:offline={mini && !item.live}>
+  {#if mini && node && art}
+    {@const st = app.standingOf(node)}
+    <DeviceCardFace label={item.title} {art} online={node.online} needsTurn={node.needsTurn}
+      subtitle={item.detail} hint={item.kind === "KVMs" ? item.detail : node.summary?.cpu}
+      role={st.inFleet ? st.role ?? "member" : undefined}
+      fallback={st.shared ? "Shared" : st.mine ? "Yours" : ""} />
+  {:else if !inline}
     <header>
       {#if item.page === "remote" && node}
         <span class="remote-art"><DeviceArt art={deviceArt(node)} /></span>
       {:else}
         <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={30} /></span>
       {/if}
-      <div><h2>{item.title}</h2><small>{[item.detail, item.group?.label].filter(Boolean).join(" · ")}</small></div>
-      {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
+      <div>
+        <h2>{item.title}</h2>
+        <small>{item.detail}{#if item.group?.label} · {item.group.label}{/if}</small>
+      </div>
+      {#if item.status}
+        <small class:live={item.live}>{item.status}</small>
+      {/if}
     </header>
   {/if}
   {#if item.page === "remote" && node}
@@ -48,42 +62,59 @@
       {@const displays = displayChoice(node, source).inputs}
       {@const channels = consoleChannels(access)}
       {#if displays.length && node.online}
-        <strong>Choose a display</strong>
+        {#if !mini}<strong>Choose a display</strong>{/if}
         <div class="displays"><Displays {node} {source} choose={key => source = key} /></div>
+      {:else if mini && !node.online}
+        <div class="displays">
+          <div class="offline-monitor"><Icon name="remote" size={25} />Offline</div>
+          <small class="unavailable">Displays unavailable</small>
+        </div>
       {:else if !node.online}
         <small>Reconnect this device to check available screens and controls.</small>
       {:else}
         <small>{node.summary?.os === "Browser" ? "This browser isn’t sharing its screen." : "No display is available."}
           {channels ? "Available without video · " + channels : "Open the console to check for other sources."}</small>
       {/if}
-      {#if node.online && access.control}
-        <strong>Session mode</strong>
-        <div class="mode">
-          <button aria-pressed={!viewOnly} onclick={() => viewOnly = false}>Control</button>
-          <button aria-pressed={viewOnly} onclick={() => viewOnly = true}>View only</button>
-        </div>
-      {:else if node.online}
+      {#if node.online && !access.control}
         <small>Mouse and keyboard control unavailable.</small>
       {/if}
-      <button class="btn" class:primary={node.online} disabled={!node.online} onclick={() => connectDisplay(node, source, viewOnly)}>
-        {node.online ? "Connect ↗" : "Connect · Offline"}
-      </button>
+      <div class="session-actions">
+        <button class="btn primary control" disabled={!node.online || !access.control}
+          onclick={() => connectDisplay(node, source, false)}>
+          <Icon name="pointer" size={mini ? 15 : 19} />Control
+        </button>
+        <button class="btn primary view" disabled={!node.online}
+          onclick={() => connectDisplay(node, source, true)}>
+          <Icon name="eye" size={mini ? 15 : 19} />View
+        </button>
+      </div>
+    {/if}
+    {@const webOnly = mini && item.kind === "KVMs" && access.sites && !access.remote}
+    {#if webOnly}
+      <button class="btn small web-console" disabled={!node.online}
+        onclick={() => app.openConsoleKind(node.id,"sites")}><Icon name="sites" size={16} />Web console</button>
     {/if}
     {#snippet shortcuts()}
-      {#if item.kind === "KVMs" && access.sites}
-        <button class="btn small" disabled={!node.online} onclick={() => app.openConsoleKind(node.id,"sites")}>Web console</button>
+      {#if item.kind === "KVMs" && access.sites && !webOnly}
+        <button class="btn small" aria-label="Web console" data-tip={mini ? "Web console" : undefined} disabled={!node.online}
+          onclick={() => app.openConsoleKind(node.id,"sites")}>{@render label("Web console", "sites")}</button>
       {/if}
       {#if (app.browserWorkspace || (isTauri() && !isMobile())) && access.control && node.features?.includes("toolbox-v1")}
-        <button class="btn small" disabled={!node.online} onclick={() => app.openToolbox(node.id)}>Open Toolbox</button>
+        <button class="btn small" aria-label="Open Toolbox" data-tip={mini ? "Open Toolbox" : undefined} disabled={!node.online}
+          onclick={() => app.openToolbox(node.id)}>{@render label("Open Toolbox", "toolbox")}</button>
       {/if}
-      {#if access.terminal}<button class="btn small" disabled={!node.online} onclick={() => app.openTerminal(node.id)}>Terminal</button>{/if}
+      {#if access.terminal}
+        <button class="btn small" aria-label="Terminal" data-tip={mini ? "Terminal" : undefined} disabled={!node.online}
+          onclick={() => app.openTerminal(node.id)}>{@render label("Terminal", "terminal")}</button>
+      {/if}
     {/snippet}
     {#if item.kind === "KVMs"}
-      <KvmControls {node} children={shortcuts} />
+      <KvmControls {node} compact={mini} children={shortcuts} />
     {:else}
       <div class="buttons">
         {@render shortcuts()}
-        <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
+        <button class="btn small" aria-label="Show in Devices" data-tip={mini ? "Show in Devices" : undefined}
+          onclick={() => app.focusNode(node.id)}>{@render label("Show in Devices", "devices")}</button>
       </div>
     {/if}
   {:else if item.page === "terminal" && node}
@@ -144,6 +175,10 @@
   {/if}
 </section>
 
+{#snippet label(text: string, icon: string)}
+  <Icon name={icon} size={mini ? 17 : 15} />{#if !mini}{text}{/if}
+{/snippet}
+
 <style>
   .detail { display:grid; grid-template-columns:minmax(0,1fr); gap:1em; background:linear-gradient(145deg,var(--surface-2),var(--surface) 70%);
     border:1px solid var(--line-strong); border-radius:1.1em; padding:1.3em; overflow-wrap:anywhere; }
@@ -158,9 +193,60 @@
   .buttons { flex-wrap:wrap; }
   .displays { display:flex; flex-direction:column; gap:.65em; }
   .displays :global(.landscape) { min-height:11em; padding:1em; border-radius:.75em; border:1px solid var(--line); background-color:var(--bg); }
-  .mode { display:flex; gap:.2em; padding:.28em; border-radius:.6em; background:var(--bg); border:1px solid var(--line); }
-  .mode button { flex:1; padding:.6em; color:var(--ink-soft); border-radius:.45em; border:1px solid transparent; background:none; }
-  .mode button[aria-pressed=true],.mode button:hover:enabled { color:var(--ink); background:var(--surface-2); border-color:var(--line-strong); }
+  .session-actions { display:grid; gap:.65em; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .session-actions .btn { justify-content:center; min-height:2.55rem; }
+  .control { --accent-ink:#7751dd; --accent:#5632bb; }
+  .view { --accent-ink:#087b7a; --accent:#056060; }
+  .session-actions .btn:enabled {
+    border-color:var(--accent);
+    box-shadow:var(--shadow-sm), 0 4px 12px -5px var(--accent), inset 0 1px 0 #fff4;
+  }
+  .session-actions .btn:enabled:active { box-shadow:inset 0 1px 3px #0005; }
+  .mini {
+    grid-template-columns:minmax(0,1fr) 5.6rem; gap:.5em .65em; padding:.72em;
+    border-radius:12px; align-items:center; border-color:#343248; background:#191828;
+  }
+  .mini.offline { background:#141321; }
+  .mini.tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }
+  .mini:hover { border-color:#686681; }
+  .mini > :global(*) { grid-column:1 / -1; }
+  /* Place the map beside the session buttons, with its selector and
+     device shortcuts sharing the row below. Keep the same monitor controls. */
+  .mini .displays { display:contents; }
+  .mini .displays :global(.landscape), .mini .offline-monitor {
+    grid-column:1; min-height:4rem; align-self:stretch; padding:.18rem; font-size:.83em;
+  }
+  .offline-monitor { display:grid; place-items:center; align-content:center; gap:.3em;
+    background:var(--bg); color:var(--ink-soft); border:1px dashed var(--line-strong); border-radius:.75em; }
+  .mini .displays :global(.readout) { order:1; grid-column:1; gap:.1em .5em; font-size:.86em; }
+  .mini .displays :global(.readout select) { flex:1; padding:.2rem .3rem; }
+  .mini .displays :global(small) { grid-column:1 / -1; order:2; }
+  .mini .displays .unavailable { grid-column:1; order:1; font-size:.82em; }
+  .mini .session-actions { gap:.35rem; }
+  .mini:has(.displays) .session-actions { grid-column:2; grid-template-columns:minmax(0,1fr); }
+  .mini:has(.displays) > small:not(.live) { order:2; }
+  .mini .session-actions .btn { padding:.3em .5em; gap:.32rem; font-size:.87em; min-height:1.8rem; }
+  .mini .buttons { gap:.25em; }
+  .mini:has(.displays) .buttons { order:1; grid-column:2; justify-content:flex-end; }
+  .mini:has(.displays) :global(.actions.compact) { order:1; grid-column:1 / -1; }
+  .mini:has(.displays) :global(.actions.compact + .details) { order:2; }
+  .mini.hardware .displays :global(.readout) { grid-column:1 / -1; }
+  .web-console { justify-content:center; color:var(--c-fleet-ink); min-height:2.35rem; }
+  .mini.hardware :global(.actions.compact) { gap:.2em; }
+  .mini :global(button:is([data-tip], .power-icon)) { padding:0; justify-content:center; width:1.7rem; height:1.7rem; }
+  @media (pointer:fine) {
+    .mini.hardware :global(.actions.compact button) {
+      width:clamp(25px, (100cqi - 2.5rem) / 7, 1.7rem);
+    }
+  }
+  @container (max-width:310px) {
+    .mini .displays :global(.readout span) { display:none; }
+  }
+  @media (pointer:coarse) {
+    .mini { grid-template-columns:minmax(0,1fr) 6.25rem; }
+    .mini :global(button:is([data-tip], .power-icon)) { width:2.4rem; height:2.4rem; }
+    .mini .session-actions .btn { min-height:2.4rem; }
+  }
   label { display:grid; gap:.5em; }
   .rename { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:.65em; }
   .rename input { min-width:0; }

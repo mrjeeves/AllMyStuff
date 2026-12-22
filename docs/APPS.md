@@ -391,13 +391,26 @@ in the app when you’re ready. Other devices decide for themselves.
 
 ## App order, groups and backgrounds
 
-Open the top-right Home menu and choose **Arrange**. Tap an app or
-group. Its name and **Cancel** appear in the header. The pager shows
-where you can move it. Tap a destination, using the arrows to change
-pages if needed. You can also drag an icon and hold it at the edge of the
-grid to turn a page. Inside an open group, use **Arrange** to change its
-contents’ order. Moves save immediately. Pull-to-refresh pauses during a
-move and in Arrange. Choose **Done** to finish.
+Touch and hold an icon or empty space on Home, or choose **Arrange** in
+the top-right menu. Icons jiggle unless your device uses reduced motion.
+With a mouse, you can start dragging immediately. Moves save as you go.
+Tap empty space or **Done** to finish. Pull-to-refresh pauses while editing.
+
+In **Manual** order, drag an icon to an empty spot to leave a gap. Aim for
+the side of another icon to insert beside it. A line marks the insertion
+point. Hold at the edge of the grid to turn the page. Moving past the last
+page offers a blank page, which stays only if you drop something there.
+On a narrower screen, icons fit around widgets and other icons.
+
+To move without dragging, tap an icon in **Arrange** and then tap another
+icon or a blank spot. Use the arrows to change pages. Tap the selected
+icon again or choose **Cancel** to cancel a move.
+
+Tap **−** on an app and confirm **Remove from Home** to put it away.
+The app stays installed with its data, connections and permissions.
+Open **Apps → App Library** in the Home menu to search all apps, launch an
+app or choose **Add to Home**. These placement changes follow the current
+layout and linked pages. On a group, **−** offers to ungroup the apps.
 
 Keep up to five shortcuts in **Quick launch**. Saved four-app docks keep
 their order. Tap **Add** in Arrange to fill an empty slot. Tap an existing
@@ -405,7 +418,8 @@ shortcut and choose **Remove from Quick launch** to return it to Home or its
 group. To replace it, tap a shortcut in Arrange and choose an app,
 including one inside a group. Choosing an existing shortcut swaps the two.
 In Manual mode, you can also tap an app and then a shortcut, or drag the
-app onto the shortcut. An app returns to the grid or its saved group when
+app onto the shortcut. Drag a shortcut onto another to swap them, or
+drag one to a spot on Home. An app returns to the grid or its saved group when
 you replace it. When only one group member is on the grid, it appears
 on its own. The group reappears when a second member returns.
 
@@ -414,12 +428,15 @@ including new installations. Quick launch keeps its own order.
 Choose **Manual** to restore your custom order. New apps without saved
 positions follow the ones you placed.
 
-Drag an app onto another app to start a group. On a phone, touch and
-hold the icon before dragging. You can also choose **New group**, name
-it, select at least two apps and choose **Create group**. A group appears
-in the first member’s spot. You can mix built-in and installed apps.
+Drop an app on the center of another icon to create a folder there. Type
+a name and choose **Done**. You can also choose **New group**, name it,
+select at least two apps and choose **Create group**. You can mix built-in
+and installed apps.
 
 Open a group to launch an app. Drop another app on the group to add it.
+Hold an app inside a group to reorder it, or drag it outside the group
+to move it back to Home. You can also choose **Arrange** inside a group,
+select an app and choose **Move to Home**.
 Use **Edit** to rename it, add apps or uncheck an app to move it out.
 **Ungroup** puts all its icons back and keeps the apps and their data.
 A group with fewer than two installed members automatically disappears.

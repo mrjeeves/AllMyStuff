@@ -401,6 +401,10 @@ other devices are offline, open **Offline** to see them. Search also shows
 matches inside folded groups. Hover over a shortcut or focus it with the
 keyboard to see its name.
 
+In **List** or **Nodes**, the gear beside your fleet opens **Fleet settings**.
+On desktop, the gear beside a fleet you manage opens its roster once AMS
+verifies the management link. A shared screen alone doesn't grant management.
+
 Pick a monitor in the diagram or the display menu. Your selection follows
 that computer when you switch views. Choose **Control** to use the mouse and
 keyboard, or **View** to watch without sending input. Each button starts
@@ -885,6 +889,11 @@ request a direct connection, or **Turn on or join a mesh** to find fleets on
 a shared mesh. Choose a saved mesh or enter a mesh name or invite. Other
 people on that mesh can see your device. Open a chat from the results.
 Chat alone grants no device access.
+
+Open **Chat settings** from the Chat menu or go to **Settings → Apps → Chat**.
+Choose a theme under **Chat colors**. You can also pick separate colors for
+sent messages, received messages and the background. The changes apply to
+all conversations on this device. **Reset colors** restores Classic.
 
 Chat messages use [hybrid post-quantum encryption](CHAT.md#protocol-for-review).
 [Check the mesh link](../README.md#hybrid-post-quantum-key-exchange)

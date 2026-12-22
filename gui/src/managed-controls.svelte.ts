@@ -83,14 +83,14 @@ function bridgeHosts() {
   return [...gateways].sort();
 }
 
-export function createControls(visible: () => VisibleFleet[]) {
+export function createControls(page: "devices" | "remote", visible: () => VisibleFleet[]) {
   let controls = $state.raw<FleetControl[]>([]);
   const gateways = $derived(bridgeHosts());
   const identity = $derived.by(() => app.backendConnected && !app.browserWorkspace && app.ownedFleet?.key &&
     (app.myFleetRole === "owner" || app.myFleetRole === "manager")
     ? JSON.stringify([app.localId,app.ownedFleet.key,app.myFleetRole]) : "");
   const hasOtherFleet = $derived(visible().some(g => g.key !== "mine" && g.key !== "unknown"));
-  const session = $derived(identity && app.taskLocation.page === "devices" && !app.settingsOpen &&
+  const session = $derived(app.taskLocation.page === page && identity && !app.settingsOpen &&
     !app.refreshing && hasOtherFleet ? JSON.stringify([identity, gateways]) : "");
 
   $effect(() => {
@@ -107,7 +107,7 @@ export function createControls(visible: () => VisibleFleet[]) {
     controls = [];
 
     // A peer joining or leaving must not cause new probes of existing routes.
-    // Check each route once per graph session, with bounded concurrency.
+    // Check each route once per page session, with bounded concurrency.
     $effect(() => {
       const groups = visible();
       for (const d of links) {

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { builtInKey } from "../../app-options.svelte";
+  import { appOptions, builtInKey } from "../../app-options.svelte";
+  import { chatColorStyle } from "../../chat-colors";
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
@@ -583,7 +584,8 @@
           {/each}
         </div>
       {:else if current}
-        <div class="log" bind:this={log} bind:clientHeight={logHeight} role="log" aria-label="Messages" onscroll={scrolled}>
+        <div class="log" style={chatColorStyle(appOptions.chatColors)}
+          bind:this={log} bind:clientHeight={logHeight} role="log" aria-label="Messages" onscroll={scrolled}>
           {#if inbox.hasOlder}<button class="btn small" disabled={fetching} onclick={older}>{fetching?"Loading…":"Load earlier messages"}</button>{/if}
           {#each shown as m,i (m.id)}
             {@const prev=shown[i-1]}
@@ -785,7 +787,7 @@
 <style>
   .invitation { display:flex; align-items:center; flex-wrap:wrap; gap:.75em; padding:.3em; white-space:normal; max-width:22em; }
   .invitation div { flex:1 1 8em; }
-  .invitation small { display:block; margin-top:.25em; line-height:1.35; }
+  .invitation small { display:block; margin-top:.25em; line-height:1.35; color:inherit; }
   .shortcut {display:flex;align-items:center;text-align:left;gap:.7em;max-width:100%;padding:.5em;
     background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:1em;font:inherit;cursor:pointer}
   .shortcut:hover {border-color:var(--accent)}
@@ -894,7 +896,10 @@
   header .btn{display:flex;align-items:center;gap:.5em}
   .empty{margin:auto;text-align:center;max-width:25em;display:grid;gap:.8em;justify-items:center;padding:2em}
   .empty .avatar{font-size:1.55em;margin-bottom:.25em}
-  .log{display:flex;flex-direction:column;align-items:center;padding:1em 1.65em;overflow-anchor:none}
+  .log{display:flex;flex-direction:column;align-items:center;padding:1em 1.65em;overflow-anchor:none;background:var(--chat-background,transparent)}
+  .log .day,.log .by,.log time,.log .empty p,.log button.actions:not(:hover){color:var(--chat-caption)}
+  .log .empty h2{color:var(--chat-on-background,var(--ink))}
+  .log .divider{color:var(--chat-on-background,var(--accent-ink))}
   .log>*{flex:none}
   .day{margin:.5em auto .3em;color:var(--ink-soft);font-weight:600;font-size:.88em}
   .msg{align-self:flex-start;max-width:min(78%,43em);display:flex;flex-direction:column;align-items:flex-start;gap:.22em;margin-top:.35em}
@@ -907,8 +912,8 @@
   .msg.first{margin-top:.65em}
   .msg time{margin:.08em .55em;font-size:.78em}
   .by{font-weight:650;margin:0 .55em .1em}
-  .bubble{font-size:1.05em;line-height:1.45;padding:.52em .95em;white-space:normal;overflow-wrap:anywhere;border-radius:1.3em 1.3em 1.3em .38em;background:var(--surface-2)}
-  .mine .bubble{background:linear-gradient(112deg,#b21870,#a12685);border-radius:1.3em 1.3em .38em 1.3em;color:white}
+  .bubble{font-size:1.05em;line-height:1.45;padding:.52em .95em;white-space:normal;overflow-wrap:anywhere;border-radius:1.3em 1.3em 1.3em .38em;background:var(--chat-received);color:var(--chat-received-ink)}
+  .mine .bubble{background:var(--chat-sent);border-radius:1.3em 1.3em .38em 1.3em;color:var(--chat-sent-ink)}
   .msg .bubble:has(> :global(.emoji-only):only-child){background:none;padding:0 .22em}
   footer{display:grid;grid-template-columns:minmax(0,1fr);gap:.65em;padding:1em 1.45em 1.35em}
   .compose{padding:.38em .45em .38em 1em;align-items:flex-end;border-radius:1.65em}

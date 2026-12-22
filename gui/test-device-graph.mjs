@@ -894,6 +894,46 @@ test("Mobile console buttons work during steering, simultaneous holds and scroll
   assert.deepEqual(errors,[]);
 });
 
+test("Remote control shares verified fleet gears between List and Nodes", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    const contact = {peer:"alex", fleet:"studio-test", name:"Studio"};
+    window.probes = 0;
+    registerBrowserBackend({
+      fleet_management: ({input}) => {
+        if (input.route?.length) {
+          if (input.task.op === "probe") ++window.probes;
+          return {home:contact, destinations:[], devices:[
+            {id:"alex", label:"Managed test laptop", role:"owner", signer:true, fixed:false},
+          ]};
+        }
+        return {home:{name:"Home Lab",peer:"this",fleet:"home"}, devices:[], grants:[], inactive:[],
+          destinations:input.gateway === "this" ? [{contact, id:"bridge", include:false}] : []};
+      },
+    });
+    app.showTask({page:"remote"});
+  });
+  const local = page.getByRole("button", {name:"Fleet settings", exact:true});
+  const managed = page.getByRole("button", {name:/^Manage Alex's fleet · studio-t/});
+  await local.waitFor();
+  // A shared desktop by itself doesn't grant a management shortcut.
+  assert.equal(await page.locator(".fleet-gear").count(), 1);
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.backendConnected = true; });
+  await managed.waitFor();
+  const color = await managed.evaluate(el => getComputedStyle(el).color);
+  await page.getByRole("button", {name:"Nodes", exact:true}).click();
+  await page.locator(".section-header .fleet-gear").first().waitFor();
+  await local.waitFor();
+  assert.equal(await managed.evaluate(el => getComputedStyle(el).color), color);
+  await managed.click();
+  await page.getByText("Managed test laptop", {exact:true}).waitFor();
+  assert.equal(await page.evaluate(() => window.probes), 1);
+  assert.deepEqual(errors, []);
+});
+
 test("Remote control keeps the chosen display and sends one explicit mode from either view", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);

@@ -18,10 +18,12 @@ Working list for the next desktop and web release. Checked items are implemented
 - [x] Put Device claiming below Search in the Devices list.
 - [x] Let Devices fit more fleets and cards across a wide window. Use the same responsive cards as Remote control in List.
 - [x] Resize the Devices workspace, Chat sidebar and message composer with the popout window.
+- [x] Preview six Chat themes and customize sent messages, received messages and the conversation background on this device.
 
 ## Remote control
 
 - [x] Put the Nodes and List switch to the left of Add device. Start in List.
+- [x] Open Fleet settings or a verified external roster from the fleet gear in either Remote control view.
 - [x] Show miniature monitor diagrams, a display selector and icon shortcuts with instant tooltips on each supported node.
 - [x] Keep the monitor selection when switching views. Start Control or View directly from either card size.
 - [x] Use a violet pointer for Control and a teal eye for View. Make both buttons smaller on node cards.

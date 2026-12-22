@@ -874,7 +874,20 @@ async function checkLayout(mobile) {
     if (name === "Agents") await content.getByRole("heading", { name: "Setup guides" }).waitFor();
     if (name === "Remote control" && !mobile)
       await content.getByRole("switch", { name: "Auto-Hide Mouse" }).waitFor();
-    if (name === "Chat") await content.getByText(/Show my device name alongside/).waitFor();
+    if (name === "Chat") {
+      await content.getByText(/Show my device name alongside/).waitFor();
+      const themes = content.getByRole("group", { name: "Chat themes" });
+      const preview = content.getByRole("group", { name: "Chat color preview" });
+      await click(themes, "Daylight");
+      assert.equal(await button(themes, "Daylight").getAttribute("aria-pressed"), "true");
+      assert.equal(await preview.locator(".sent").evaluate(el => getComputedStyle(el).color), "rgb(0, 0, 0)");
+      await content.getByLabel("Custom sent messages").fill("#123456");
+      assert.equal(await themes.locator("[aria-pressed=true]").count(), 0);
+      assert.equal(await preview.locator(".sent").evaluate(el => getComputedStyle(el).color), "rgb(255, 255, 255)");
+      assert.ok(await themes.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await click(content, "Reset colors");
+      assert.equal(await button(themes, "Classic").getAttribute("aria-pressed"), "true");
+    }
     if (name === "Performance" && !mobile) await content.getByText("Appearance", { exact: true }).waitFor();
     if (name === "Chat") await click(header, "Apps");
     else if (mobile && name === "Agents") await p.goBack();

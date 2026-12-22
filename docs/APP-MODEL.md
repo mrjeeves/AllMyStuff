@@ -20,11 +20,10 @@ only watches a video needs access to the service. They do not need a mount
 of the media library, the Exports folder or access to the rest of the PC.
 The server’s own access to media stays on the server.
 
-If the owner chooses **Connect to my server**, the recipient
-gets the client description and a reference to that service. The owner
-keeps the server and its data. **Send a separate copy** leaves the recipient to
-choose a server and any folders. **Use my hosted app** opens the hosted interface
-when the app offers one.
+With **Use mine**, the recipient gets the client description and a reference
+to the owner's service. If the app supports both a hosted interface and a
+desktop program, the owner can choose which to offer. **Run their own**
+gives the recipient an independent copy to set up with their own server and folders.
 
 ## Who can share the app
 

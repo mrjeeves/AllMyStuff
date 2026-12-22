@@ -264,7 +264,7 @@ the app. A template can also provide the complete interface.
    add **Recent** for a list of the items you last opened.
 3. Open the same checklist on another updated device in the same fleet.
    Checking off one row leaves concurrent edits to other rows intact.
-4. Choose **Share app → Send a separate copy**. Select a fleet in Chat and send
+4. Hold the checklist icon on Home. Choose **Run their own**, select a fleet and send
    the invitation. The recipient reviews it and gets an empty list.
 
 Outside a fleet the library is local. Joining a fleet selects a different
@@ -291,9 +291,9 @@ device IDs, project data, credentials, executable or paths.
    To offer them in Create, first add these standalone apps to your library.
    In **Launch**, choose **Open the program or website** under **After setup**. Include instructions about which
    shared library to select and where to find media.
-3. Choose **Review app** and **Create & share**. Choose **Connect to my
-   server** and select the recipient’s fleet chat. Check the list of services
-   and folders. Tick **Grant missing access** and choose
+3. Choose **Review app** and **Create & share**. Leave **Use mine** selected
+   and choose the recipient’s fleet. Check the list of services and folders.
+   Turn on **Give [fleet] access** and choose
    **Grant & send** to grant the listed access and send one invitation.
    This can give the recipient's fleet access outside this app. Check the
    existing permissions on your shares before sending.
@@ -549,16 +549,30 @@ mappings and server grants remain separately managed.
 
 ## Share in Chat
 
-Open a conversation and choose **Share app in Chat**, or start in
-**Home menu → Apps → Share app** and choose a conversation. Choose how the recipient
-will use the app. **Open at** defaults to the app home. For apps that
+Right-click an app on Home or press and hold it, then release without moving.
+You can also choose **Share** on an app widget or in App Library, or start in
+a conversation with **Share app in Chat**. Select a fleet and check the preview.
+Choose **Use mine** to connect them to your service or **Run their own** to
+send the setup without your service or drive bindings. For a standalone website,
+the copy still points to the same web address. For a desktop program, the
+recipient needs their own installation. AMS sends no executable.
+
+The arrow on a Home icon shows which of its connections are shared.
+Blue points in, purple points out and green means both directions. Tap
+the arrow to see each fleet, device and resource, then open the matching
+entry in Sharing. A shared resource can power several apps. A badge tells
+you about those permissions, even if only one part of the setup is shared.
+It doesn't tell you who installed an app. Sending an independent copy leaves
+the badges unchanged. Add the **App sharing** widget to filter apps by direction.
+
+**Open at** defaults to the app home. For apps that
 declare routes, choose one and supply an optional item ID to send the
 app and destination together. The invitation includes the definition,
 declared endpoints and resource IDs. Everyone in the chat can read it.
 Only public apps can be forwarded or sent to a group.
 
 **Grant & send** is available for a verified fleet chat on a native client.
-Review the fleet, source device, service and folder. Check **Grant missing
+Review the fleet, source device, service and folder. Turn on **Give [fleet]
 access** to add just the listed resources. The grant
 covers the entire service or folder for the receiving fleet, even when
 the invitation points to one item. Existing permissions stay in place.
@@ -649,14 +663,12 @@ Expose the intended service in **Home → Tools → Services** first, or open
 **Services** wherever you’ve placed it. In **Create app**,
 choose **Browser app**, **Desktop program** or **Service connection**.
 Name it, choose **Next**, then select your fleet service. Choose
-**Review now** and then **Create app**.
-Open **Share app** and choose what the recipient should receive.
+**Review now** and then **Create & share**.
 
 | Choice | Recipient gets | What stays with the sender |
 | --- | --- | --- |
-| Use my hosted app | A hosted shortcut and service access controls | The server and its data |
-| Connect to my server | Client description and the specific server reference | The server and its data |
-| Send a separate copy | An independent definition. Choose a replacement service in App settings | Any original binding, grants and saved content |
+| Use mine | A hosted app or a client configured for your service | The server and its data |
+| Run their own | An independent definition. Choose a replacement service in App settings | Any original binding, grants and saved content |
 
 A server invitation identifies the host and TCP service. It contains no
 credential. You can grant the service from the Chat review above or use
@@ -675,7 +687,7 @@ reference or client invitation can be forwarded from its tile without granting
 the next recipient any access.
 
 An optional folder uses its own host and ID. **Review folder share** opens
-the folder grant separately. For standalone clients, **Use my shared connections**
+the folder grant separately. For standalone clients, **Use mine**
 can include just that reference. A copy strips both references. Incoming
 shares require both the exact active Files grant and local app approval.
 Opening or mapping a share is a separate action. The app never receives the

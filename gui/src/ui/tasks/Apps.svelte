@@ -10,6 +10,8 @@
   import { hostFolders } from "../../app-folder-sources.svelte";
   import { sharedFolders } from "../../app-folders";
   import SendApp from "./SendApp.svelte";
+  import AppShareOverview from "./AppShareOverview.svelte";
+  import type { AppDirection } from "../../app-relationships";
   import AppHelp from "./AppHelp.svelte";
   import CreateApp, { type BuilderPage } from "./CreateApp.svelte";
   import InstallApp from "./InstallApp.svelte";
@@ -35,9 +37,8 @@
     mayShare,
     appIcon,
     visibilityLabel,
-    allRefs,
+    deliveryOptions,
     companionState,
-    setupNeedsRefs,
     maxPackage,
     artworkSize,
     appLink,
@@ -47,7 +48,6 @@
     clientTitle,
     offersBrowser,
     offersBinary,
-    usesServer,
     readChatInvitation,
     modeNames,
     sharePackage,
@@ -91,6 +91,17 @@
     go: (item: Item, direct: boolean, source?: string, link?: string) => void;
   } = $props();
   let dialog = $state<HTMLDialogElement>();
+  let appShares = $state<ReturnType<typeof AppShareOverview>>();
+  export function overview(kind?: AppDirection) {
+    void appShares?.show("", kind);
+  }
+  export function shareApp(id: string, details = false) {
+    const entry = library.installed.find(e => e.app.id === id);
+    if (!entry || busy || !library.ready) return;
+    if (details) return void appShares?.show(id);
+    void show("Share app");
+    choose(entry);
+  }
   let recoveryDialog = $state<HTMLDialogElement>();
   let recovering = $state.raw<{group: RecoveryGroup; entry: Installation}>();
   let reconnecting = $state.raw<{scope:string; id:string}>();
@@ -183,7 +194,6 @@
         void show("Share app");
         choose(match);
         [route, itemId = ""] = destination.path.split("/");
-        share(forwarding ? forwarding : ownedBinding ? "client" : "copy");
       } else if (filter === "share") {
         void show("Share app");
         thread = selected;
@@ -203,6 +213,7 @@
     link = $state("");
   const packagePreview = $derived.by(() => {
     if (!record || !delivery) return;
+    if (!options.includes(delivery)) return { error: "The app’s connections changed. Review the sharing options." };
     try {
       const invitation = sharePackage(record, delivery);
       if (route) {
@@ -228,13 +239,8 @@
     return hosted && hosted.online ? hosted.scheme : undefined;
   });
   const binding = $derived(target && serviceBinding(target));
-  const ownedBinding = $derived(
-    record &&
-      allRefs(record).length > 0 &&
-      (!usesServer(record.app) || record.binding) &&
-      (!setupNeedsRefs(record.app) || record.attachments) &&
-      allRefs(record).every((ref) => app.isMyDevice(ref.host))
-  );
+  const options = $derived(record ? deliveryOptions(record, host => app.isMyDevice(host)) : []);
+  const connected = $derived(options.find(type => type !== "copy"));
   let companions = $state<string[]>([]);
   let installedInstance = $state("");
   const duplicate = $derived(
@@ -410,15 +416,14 @@
   }
   function choose(entry: Installation) {
     selected = entry.app.id;
-    delivery = undefined;
+    delivery = deliveryOptions(entry, host => app.isMyDevice(host))[0];
     route = itemId = problem = server = "";
     void showStep();
   }
-  function share(type: Share) {
-    if (!record || !mayShare(record) || (forwarding ? type !== forwarding : type !== "copy" && !ownedBinding))
-      return;
-    delivery = type;
-    void showStep();
+  function changeDelivery(next: Share | undefined) {
+    if (!next || next === delivery || !options.includes(next)) return;
+    if (next === "copy") route = itemId = "";
+    delivery = next;
     problem = "";
   }
   function reviewSharing(resource: "folder" | "service") {
@@ -456,7 +461,10 @@
 </script>
 
 {#if !chatDialog}
+  <AppShareOverview bind:this={appShares} {tiles} share={shareApp} />
   <AppGrid
+    {shareApp}
+    {overview}
     {recover}
     {utilities}
     {actions}
@@ -505,6 +513,9 @@
   }}
 >
   <div class="head">
+    {#if screen === "Share app" && record}
+      <AppIcon id={appIcon(record.app)} size={42}/>
+    {/if}
     <h2 bind:this={heading} tabindex="-1">
       {delivery && screen === "Share app" && record ? "Share " + record.app.name : screen}{#if creating}<span
           class="sr-only"
@@ -951,137 +962,85 @@
     </div>
   {:else}
     {@const def = record.app}
-    <button
-      class="btn small"
-      disabled={busy}
-      onclick={() => {
-        if (delivery) {
-          delivery = undefined;
-          problem = "";
-          return;
-        }
-        selected = "";
-        problem = "";
-      }}>← {delivery ? "Sharing options" : "All apps"}</button
-    >
-    {#if !delivery}
-      <div class="identity">
-        <AppIcon id={appIcon(def)} size={44} />
-        <div>
-          <h3>{def.name}</h3>
-          <small class="visibility"
-            >{visibilityLabel(def)} · {def.visibility === "public"
-              ? "Anyone can share the app. Services and files keep their access rules."
-              : mayShare(record)
-                ? "Share with a fleet in Chat. They can’t pass it on."
-                : "Only the creator can share this app."}</small
-          >
-        </div>
-      </div>
-      <details class="limits">
-        <summary>App details & privacy</summary><small
-          >{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</small
-        >{@render access(record)}
-      </details>
-    {/if}
-    {#if !mayShare(record)}<p>
-        This private invitation stays with your fleet. Ask the creator to invite someone else.
-      </p>
-    {:else if !delivery && forwarding}
-      <button class="choice" onclick={() => share(forwarding!)}
-        ><Icon name="sharing" /><span
-          >Share public app<small>Keep the original connection. The host manages access.</small></span
-        ></button
-      >
-    {:else if !delivery}
-      <h3 class="prompt">What should they get?</h3>
-      {#if ownedBinding}
-        {#if record.binding && (!def.client || offersBrowser(record))}<button
-            class="choice"
-            onclick={() => share("hosted")}
-            ><Icon name="sites" /><span
-              >Use my hosted app<small>Open the service through AMS without a desktop program.</small></span
-            ></button
-          >
-        {/if}<button class="choice" onclick={() => share("client")}
-          ><Icon name="devices" /><span
-            >{record.binding ? "Connect to my server" : "Use my shared connections"}<small
-              >{record.binding
-                ? "They install the app and connect to your setup. You control access."
-                : "They install the app with your services or shared files."}</small
-            ></span
-          ></button
-        >
-      {/if}
-      <button class="choice" onclick={() => share("copy")}
-        ><Icon name="copy" /><span
-          >Send a separate copy<small
-            >They get the app setup without your connections, files or saved content.</small
-          ></span
-        ></button
-      >
+    {#if !mayShare(record) || !delivery}
+      <p>This private invitation stays with your fleet. Ask the creator to invite someone else.</p>
+      <button class="btn" onclick={() => selected = ""}>← All apps</button>
     {:else}
-      <fieldset disabled={busy}>
-        <div class="delivery-kind">
-          <AppIcon id={appIcon(def)} size={36} />
-          <div>
-            {visibilityLabel(def)} · {forwarding
-              ? "Forward public invitation"
-              : delivery === "copy"
-                ? "Independent copy"
-                : delivery === "hosted"
-                  ? "Use my hosted app"
-                  : record.binding
-                    ? "Connect to my server"
-                    : "Use my shared connections"}
-          </div>
-        </div>
-        {#if def.client?.routes}
-          <div class="route">
-            <label
-              >Open at
-              <select aria-label="Open at" bind:value={route}>
-                <option value="">App home</option>
-                {#each def.client.routes as name}<option value={name}>{name}</option>{/each}
-              </select>
-            </label>
-            {#if route}<label>Item ID <input placeholder="Optional" maxlength="80" bind:value={itemId} /></label
-              >{/if}
-          </div>
-        {/if}
-        {#if packagePreview?.error}<p role="alert">{packagePreview.error}</p>
-        {:else if invitation}
-          <SendApp message={output} {record} {invitation} {thread} bind:busy sent={() => dialog?.close()} />
-          <details class="limits">
-            <summary>Invitation & privacy</summary>
-            <small>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</small>
-            {@render access(record)}
-            {#if def.visibility === "public"}<label
-                >Invitation<textarea readonly rows="4" value={output}></textarea></label
-              >{/if}
-          </details>
-          <div class="actions">
-            {#if def.visibility === "public"}<button
-                class="btn small"
-                onclick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(output);
-                    app.toast("ok", "Invitation copied");
-                  } catch {
-                    problem = "Select and copy the invitation above.";
-                  }
-                }}>Copy invitation</button
-              >
+      <SendApp message={output} {record} {invitation} {thread} bind:busy sent={() => dialog?.close()}
+        cancel={() => dialog?.close()} back={() => { selected = ""; delivery = undefined; problem = ""; }}>
+        {#snippet modes()}
+          <h3 class="prompt">What should they get?</h3>
+          {#if connected}
+            <button class="choice mode" aria-pressed={delivery !== "copy"} onclick={() => changeDelivery(connected)}>
+              <Icon name="server" size={21}/><span>{forwarding ? "Forward invitation" : "Use mine"}
+                <small>{forwarding ? "Keep the original connections. Only the host can grant access."
+                  : record.binding ? "Connect to your server on " + (app.machineByAnyId(record.binding.host)?.label || record.binding.host.slice(0,10)) + "."
+                  : "Use your shared services or folders."}</small></span>
+              <i></i>
+            </button>
+            {#if options.includes("hosted") && options.includes("client") && delivery !== "copy" && (def.client?.program || !def.client)}
+              <label class="client-kind">Open with
+                <select aria-label="Open with" bind:value={delivery}>
+                  <option value="hosted">Hosted app</option>
+                  <option value="client">{def.client?.program || "Connected client"}</option>
+                </select>
+              </label>
             {/if}
-            {#if !forwarding && invitation?.binding}
-              <button class="btn small" onclick={() => reviewSharing("service")}>Manage service access</button>
-            {/if}
-            {#if !forwarding && invitation.folder}
-              <button class="btn small" onclick={() => reviewSharing("folder")}>Review folder share</button>
-            {/if}
-          </div>
-        {/if}
-      </fieldset>
+          {/if}
+          {#if options.includes("copy")}
+            <button class="choice mode" aria-pressed={delivery === "copy"} onclick={() => changeDelivery("copy")}>
+              <Icon name="copy" size={21}/><span>Run their own
+                <small>{def.client?.url ? "Install a shortcut to the same website. No sign-in is included." :
+                  "They get the app setup without your connections, files or saved content."}</small>
+              </span><i></i>
+            </button>
+          {/if}
+          {#if def.client?.routes}
+            <div class="route">
+              <label>Open at
+                <select aria-label="Open at" bind:value={route}>
+                  <option value="">App home</option>
+                  {#each def.client.routes as name}<option value={name}>{name}</option>{/each}
+                </select>
+              </label>
+              {#if route}<label>Item ID <input placeholder="Optional" maxlength="80" bind:value={itemId} /></label>{/if}
+            </div>
+          {/if}
+          {#if packagePreview?.error}<p role="alert">{packagePreview.error}</p>{/if}
+        {/snippet}
+        {#snippet extras()}
+          {#if invitation}
+            <details class="limits">
+              <summary>Invitation & privacy</summary>
+              <small>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</small>
+              {@render access({ ...invitation, source: invitation.type, mode: record.mode })}
+              {#if def.visibility === "public"}<label
+                  >Invitation<textarea readonly rows="4" value={output}></textarea></label
+                >{/if}
+            </details>
+            <div class="actions">
+              {#if def.visibility === "public"}<button
+                  class="btn small"
+                  onclick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(output);
+                      app.toast("ok", "Invitation copied");
+                    } catch {
+                      problem = "Select and copy the invitation above.";
+                    }
+                  }}>Copy invitation</button
+                >
+              {/if}
+              {#if !forwarding && invitation?.binding}
+                <button class="btn small" onclick={() => reviewSharing("service")}>Manage service access</button>
+              {/if}
+              {#if !forwarding && invitation.folder}
+                <button class="btn small" onclick={() => reviewSharing("folder")}>Review folder share</button>
+              {/if}
+            </div>
+          {/if}
+        {/snippet}
+      </SendApp>
     {/if}
   {/if}
   {#if problem && !incoming}<p role="alert">{problem}</p>{/if}
@@ -1143,42 +1102,34 @@
   .shortcut-list .choice { margin:0; min-width:0; gap:.65rem; padding:.6rem; }
   .shortcut-list .choice span { overflow-wrap:anywhere; }
 
-  .visibility {
-    color: var(--ink-soft);
-    line-height: 1.45;
-  }
+  .visibility { color:var(--ink-soft); line-height:1.45; }
   dialog.delivering {
-    max-height: 94dvh;
+    width:min(52rem,96vw);
+    max-height:94dvh;
+    padding:0;
   }
   .delivering .head {
-    margin-bottom: 0.7em;
-    flex-wrap: nowrap;
+    padding:1rem 1.3rem;
+    flex-wrap:nowrap;
+    margin:0;
+    border-bottom:1px solid var(--line);
   }
-  .delivering .head h2 {
-    font-size: 1.2em;
+  .delivering .head h2 { flex:1; font-size:1.25em; }
+  .delivering .actions { margin-top:.65em; gap:.4em; }
+  .prompt { font-size:1em; margin:.85em 0 .5em; }
+  .choice.mode {
+    background:var(--bg); border:1px solid var(--line-strong); border-radius:.9em;
+    margin-top:.5em; cursor:pointer; padding:.9em;
   }
-  .delivering .actions {
-    margin-top: 0.75em;
+  .mode i { flex:none; border:1px solid var(--ink-soft); border-radius:50%; width:1.18em; height:1.18em; }
+  @media (max-height:820px) {
+    .delivering .head { padding:.7rem 1.1rem; }
+    .choice.mode { padding:.68em; }
   }
-  .delivery-kind {
-    display: flex;
-    align-items: center;
-    gap: 0.75em;
-    margin: 0.85em 0;
-  }
-  .prompt {
-    font-size: 1em;
-    margin: 1.35em 0 0.45em;
-  }
-  .prompt ~ .choice {
-    border: 1px solid var(--line);
-    border-radius: 0.85em;
-    margin-top: 0.5em;
-    cursor: pointer;
-  }
-  .prompt ~ .choice:hover {
-    border-color: var(--accent-ink);
-  }
+  .choice.mode[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); }
+  .mode[aria-pressed=true] i { background:white; border:5px solid var(--accent); }
+  .client-kind { display:flex; align-items:center; font-size:.9em; margin:.6em 0; }
+  .client-kind select { flex:1; }
   .choice span {
     font-weight: 600;
   }

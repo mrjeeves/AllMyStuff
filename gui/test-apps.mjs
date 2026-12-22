@@ -1336,16 +1336,40 @@ async function checkAppDelivery() {
   await click(d, "Review app");
   await click(d.getByRole("group", { name: "Use this server", exact: true }), "Allow");
   await click(d, "Create app");
+  // The icon goes straight to the real, preselected composer. A delivery
+  // change preserves the chat, never approval to edit the host's grants.
+  const tile = button(p.locator(".pages"), "Studio clock");
+  await tile.click({ button: "right" });
+  await d.getByRole("heading", { name: "Share Studio clock" }).waitFor();
+  await d.locator(".favorites button").filter({hasText:"Alex"}).click();
+  await d.getByLabel(/Give .* access/).check();
+  await d.locator(".mode").filter({hasText:"Run their own"}).click();
+  await d.getByText("Independent copy", {exact:true}).waitFor();
+  assert.equal(await d.locator(".scopes").count(), 0);
+  assert.equal(await d.getByLabel("Choose a chat").inputValue(), "fleet:studio-test");
+  assert.ok(await button(d, "Send copy").isEnabled());
+  await screenshot(p, "home-copy");
+  await d.locator(".mode").filter({hasText:"Use mine"}).click();
+  assert.equal(await d.getByLabel(/Give .* access/).isChecked(), false);
+  await screenshot(p, "home-share");
+  const sendOnly = button(d, "Send invitation only");
+  assert.ok(await sendOnly.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  await p.setViewportSize({width:390,height:844});
+  await screenshot(p, "home-share-phone");
+  assert.ok(await d.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await click(d, "Close");
+  await p.setViewportSize({width:1090,height:780});
+  assert.equal(await p.evaluate(() => window.edits.length), 0);
   await open(p, "Chat");
   await p.locator("button").filter({ hasText: /Alex/ }).first().click();
   await click(p, "Share app in Chat");
   await d.locator(".choice").filter({ hasText: "Studio clock" }).click();
-  await d.locator(".choice").filter({ hasText: "Connect to my server" }).click();
+  assert.equal(await d.locator(".mode").filter({hasText:"Use mine"}).getAttribute("aria-pressed"), "true");
   await d.getByLabel("Open at").selectOption("cue");
   await d.getByLabel("Item ID").fill("break");
   assert.equal(await d.locator("textarea").count(), 0);
   assert.equal(await button(d, "Copy invitation").count(), 0);
-  const grant = d.getByLabel("Grant missing access");
+  const grant = d.getByLabel(/Give .* access/);
   await button(d, "Send invitation only").waitFor();
   assert.equal(await p.evaluate(() => window.edits.length), 0);
   assert.equal(await p.evaluate(() => JSON.stringify(localStorage).includes("/private/studio")), false);
@@ -1358,7 +1382,7 @@ async function checkAppDelivery() {
   await p.evaluate(() => (window.failGrant = true));
   await click(d, "Grant & send");
   await d.getByRole("alert").waitFor();
-  assert.equal(await p.locator(".invitation").count(), 0);
+  assert.equal(await p.locator(".msg .app-invite").count(), 0);
   await p.evaluate(() => {
     window.failGrant = false;
     window.failChat = true;
@@ -1399,6 +1423,18 @@ async function checkAppDelivery() {
   await click(d, "Send to Chat");
   await button(p, "Open destination").waitFor();
   assert.equal(await p.evaluate(() => window.edits.length), 2);
+  // The conversation has several entries in its navigation history.
+  await p.evaluate(() => window.preview.app.openTask("home"));
+  await tile.locator('[data-app-sharing="out"]').click();
+  const overview = p.getByRole("dialog", {name:"App sharing",exact:true});
+  await overview.getByText("Shared by me").first().waitFor();
+  assert.equal(await overview.getByText("Manage ↗").count(), 2);
+  await screenshot(p,"home-shared-by-me");
+  await click(overview,"Share…");
+  await d.getByRole("heading",{name:"Share Studio clock"}).waitFor();
+  await click(d,"Close");
+  await p.evaluate(() => { window.preview.app.durableShares[0].out_grants = []; });
+  await tile.locator('[data-app-sharing="share"]').waitFor({state:"attached"});
   await p.context().close();
 
   const r = await view(true),
@@ -1702,7 +1738,7 @@ async function checkClientKinds() {
   await open(p, "Chat");
   await click(p, "Share app in Chat");
   await dialog.locator(".choice").filter({ hasText: "Browser clock" }).click();
-  await dialog.locator(".choice").filter({ hasText: "Connect to my server" }).click();
+  await dialog.locator(".mode").filter({ hasText: "Use mine" }).click();
   const payload = await dialog.locator("textarea").inputValue();
   assert.equal(JSON.parse(payload).app.id, "studio.clock");
   await click(dialog, "Send to Chat");
@@ -1862,8 +1898,10 @@ async function checkPreparation() {
   await click(dialog, "Go to Review");
   await click(dialog, "Create & share");
   await dialog.getByRole("heading", { name: "What should they get?" }).waitFor();
-  assert.equal(await dialog.getByRole("heading", { name: "Resolve Studio" }).count(), 1);
-  await dialog.locator(".choice").filter({ hasText: "Connect to my server" }).click();
+  assert.equal(await dialog.getByRole("heading", { name: "Share Resolve Studio" }).count(), 1);
+  await dialog.locator(".app-invite").getByText(/Requires .* on your computer/).waitFor();
+  assert.equal(await dialog.locator(".app-invite").getByText(/Mapped drive|Optional drive/).count(), 2);
+  await screenshot(p, "home-native");
   const invite = JSON.parse(await dialog.locator("textarea").inputValue());
   assert.equal(invite.app.setup.apps[0].optional, false);
   assert.equal(invite.app.setup.apps[1].optional, true);
@@ -1976,9 +2014,9 @@ async function checkPreparation() {
   await click(r, "Back");
   await launcherAction(r, "Share app");
   await review.locator(".choice").filter({ hasText: "Resolve Studio" }).click();
-  await review.locator(".choice").filter({ hasText: "Share public app" }).click();
+  await review.locator(".mode").filter({ hasText: "Forward invitation" }).waitFor();
   assert.deepEqual(JSON.parse(await review.locator("textarea").inputValue()), invite);
-  assert.equal(await review.getByLabel("Grant missing access").count(), 0);
+  assert.equal(await review.getByLabel(/Give .* access/).count(), 0);
   await r.context().close();
 }
 
@@ -2003,15 +2041,12 @@ async function checkService(p) {
   await open(p, "Studio service");
   assert.equal(await button(p, "Review permissions").count(), 0);
   await click(p, "Back");
-  for (const [expected, label] of [
-    ["hosted", "Use my hosted app"],
-    ["client", "Connect to my server"],
-    ["copy", "Send a separate copy"],
-  ]) {
+  for (const expected of ["hosted", "client", "copy"]) {
     await launcherAction(p, "Share app");
     const share = p.getByRole("dialog", { name: "Share app", exact: true });
     await share.locator(".choice").filter({ hasText: "Studio service" }).click();
-    await share.locator(".choice").filter({ hasText: label }).click();
+    if (expected === "copy") await share.locator(".mode").filter({hasText:"Run their own"}).click();
+    else await share.getByLabel("Open with").selectOption(expected);
     const invitation = JSON.parse(await share.locator("textarea").inputValue());
     assert.equal(invitation.type, expected);
     assert.equal(!!invitation.binding, expected !== "copy");
@@ -2416,7 +2451,7 @@ try {
   await screenshot(a, "apps");
   await launcherAction(a, "Share app");
   await a.locator("dialog[open] .choice").first().click();
-  await a.locator("dialog[open] .choice").filter({ hasText: "Send a separate copy" }).click();
+  await a.locator("dialog[open] .mode").filter({ hasText: "Run their own" }).click();
   const copy = JSON.parse(await a.locator("dialog textarea").inputValue());
   assert.equal(copy.type, "copy");
   assert.ok(!JSON.stringify(copy).includes("Check the lights"));

@@ -6,6 +6,7 @@ type Options = {
   enabled: (key: string) => boolean;
   editing: () => boolean;
   arrange: () => void;
+  held?: (key: string) => void;
   wallpaper?: () => void;
   paint: (drag: Drag | null) => void;
   drop: (from: string, to: string, side?: Side) => void;
@@ -16,6 +17,7 @@ export function appDrag(grid: HTMLElement, options: Options) {
     moved = false,
     hold: ReturnType<typeof setTimeout> | undefined;
   let blockClickUntil = 0;
+  let startedEditing = false;
   const events = new AbortController();
   const { signal } = events;
   function reset() {
@@ -44,7 +46,8 @@ export function appDrag(grid: HTMLElement, options: Options) {
     if (start.key && options.enabled(start.key)) options.paint(start);
   }
   function begin(target: EventTarget | null, x: number, y: number) {
-    if (start || !(target instanceof Element)) return;
+    if (start || !(target instanceof Element) || target.closest("[data-app-sharing]")) return;
+    startedEditing = options.editing();
     blockClickUntil = 0;
     const key = target.closest<HTMLElement>(".tile[data-app],.widget-move[data-app],.dock [data-app]")?.dataset.app ?? "";
     if ((!key && (!options.wallpaper || !wallpaper(target))) || !options.enabled(key)) return;
@@ -93,7 +96,12 @@ export function appDrag(grid: HTMLElement, options: Options) {
   function finish(x: number, y: number) {
     if (dragging) move(x, y, false);
     const drag = start;
+    const held = dragging && !moved && !startedEditing;
     reset();
+    if (held && drag?.key && options.held) {
+      requestAnimationFrame(() => { if (!signal.aborted) options.held?.(drag.key); });
+      return;
+    }
     // Open the dialog after pointerup. Otherwise that same gesture can
     // immediately dismiss it as a tap outside an open dialog.
     if (drag?.over)

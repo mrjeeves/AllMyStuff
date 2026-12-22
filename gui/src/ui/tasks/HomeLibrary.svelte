@@ -4,8 +4,12 @@
   import type { AppGroup } from "../../app-layout";
   import type { AppTile } from "./catalog";
   import AppIcon from "./AppIcon.svelte";
+  import { mayShare } from "../../fleet-apps";
 
-  let { library, tiles, fleet }: { library: AppLibrary; tiles: AppTile[]; fleet: boolean } = $props();
+  let { library, tiles, fleet, shareApp }: {
+    library: AppLibrary; tiles: AppTile[]; fleet: boolean;
+    shareApp:(id:string) => void;
+  } = $props();
   let dialog: HTMLDialogElement;
   let query = $state("");
   let busy = $state(false);
@@ -75,6 +79,10 @@
             <AppIcon id={tile.icon} size={38} />
             <span>{tile.title}</span>
           </button>
+          {#if tile.sharing && mayShare(tile.sharing.record)}
+            <button class="btn small" aria-label={"Share " + tile.title} disabled={busy}
+              onclick={() => { dialog.close(); shareApp(tile.sharing!.record.app.id); }}>Share</button>
+          {/if}
           {#if library.hidden.has(tile.key)}
             <button class="btn small" disabled={busy} aria-label={"Add " + tile.title + " to Home"}
               onclick={() => apply(() => library.showOnHome(tile.key, true))}>Add to Home</button>

@@ -2,6 +2,8 @@
   import { tick } from "svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import AppBadge from "./AppBadge.svelte";
+  import { mayShare } from "../../fleet-apps";
   import Icon from "./Icon.svelte";
 
   import type { AppTile } from "./catalog";
@@ -12,6 +14,7 @@
     blocked = false,
     selected,
     over,
+    badgeClick,
     pin: pinSelected,
     busy,
   }: {
@@ -21,6 +24,7 @@
     blocked?: boolean;
     selected: string;
     over: string;
+    badgeClick: (event: MouseEvent,key:string) => boolean;
     pin: (slot: number, key: string) => void;
     busy: boolean;
   } = $props();
@@ -78,10 +82,13 @@
             ? "Change shortcut " + (i + 1) + ", "
             : "") + tile.title}
         title={editing ? "Change " + tile.title : tile.title}
-        onclick={() => press(tile, i)}
+        onclick={e => { if (!badgeClick(e,tile.key)) void press(tile, i); }}
       >
         <span class="image">
           <AppIcon id={tile.icon} size={42} />
+          {#if !editing && tile.sharing && (tile.sharing.kind || mayShare(tile.sharing.record))}
+            <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={18} />
+          {/if}
           {#if editing && (!selected || canPin)}<b><Icon name={canPin ? "pin" : "edit"} size={11} /></b>
           {:else if tile.badge}<b>{tile.badge}</b>{/if}
         </span>

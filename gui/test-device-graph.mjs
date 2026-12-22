@@ -1875,7 +1875,12 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
   });
   await page.getByRole("button", {name:"Nodes",exact:true}).click();
   const nodes = page.locator(".detail.mini");
-  assert.equal(await nodes.count(),15);
+  const offline = page.getByRole("region", {name:"Office",exact:true});
+  const more = page.locator(".section.unknown .band-toggle");
+  assert.equal(await more.getAttribute("aria-expanded"),"false");
+  assert.match(await more.innerText(), /Offline · 1/);
+  assert.equal(await offline.count(),0);
+  assert.equal(await nodes.count(),14);
   const noOverflow = async () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const boxes=await nodes.evaluateAll(els=>els.map(el=>{
@@ -1890,10 +1895,12 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
     }
   };
   await noOverflow();
-  const offline = page.getByRole("region", {name:"Office",exact:true});
+  await more.click();
+  assert.equal(await more.getAttribute("aria-expanded"),"true");
+  assert.equal(await nodes.count(),15);
   for (const name of ["View","Control"]) assert.ok(await offline.getByRole("button",{name,exact:true}).isDisabled());
   if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-fleet.png"});
-  assert.deepEqual(await page.locator(".section.unknown .status-band").allTextContents(),["Online · 9","Offline · 1"]);
+  assert.equal(await page.locator(".section.unknown .status-band").first().innerText(),"Online · 9");
   await page.getByRole("button", {name:"Power",exact:true}).click();
   await page.locator(".mini .controls").first().waitFor();
   for (const width of [1040,570,375]) {
@@ -1901,6 +1908,12 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
     await noOverflow();
   }
   const search=page.getByRole("searchbox",{name:"Search remote control"});
+  await more.click();
+  assert.equal(await offline.count(),0);
+  await search.fill("Office");
+  assert.equal(await offline.count(),1);
+  await search.fill("");
+  assert.equal(await offline.count(),0);
   await search.fill("Studio-MacBook");
   assert.equal(await nodes.count(),1);
   await search.fill("No such computer");
@@ -1912,7 +1925,6 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
   });
   const paired=page.locator(".section.mine .band").filter({hasText:"Offline · KVM attached"});
   assert.deepEqual(await paired.locator(".node-label").allTextContents(),["Desk PC","KVM-Desk PC"]);
-  const more=page.locator(".section.unknown .band-toggle");
   assert.equal(await more.getAttribute("aria-expanded"),"false");
   assert.equal(await offline.count(),0);
   await search.fill("Office");

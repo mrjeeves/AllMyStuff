@@ -104,7 +104,7 @@ test("appearance presets, trim, and safe fallback for stale or invalid preferenc
   assert.equal(defaultArt("MacBook Air", false).icon, "laptop");
 });
 
-test("fleet status rows keep offline KVM hosts visible and fold only the fourth plain offline device", () => {
+test("fleet status rows keep KVM hosts visible and fold every nonempty Offline section", () => {
   const rows = ["self", "box", "kvm", "one", "two", "three", "four"].map(id => ({id}));
   const grid = (items, expanded = []) => fleetGrid([{ key:"home", label:"Home", rows:items }], {
     width: 540, cardWidth: 160, minHeight: 110, heights:new Map(), top: 0, headerHeight: 40, statusHeight: 30,
@@ -119,12 +119,31 @@ test("fleet status rows keep offline KVM hosts visible and fold only the fourth 
   assert.equal(folded.sections[0].online, 2); // KVM is still online.
   assert.equal(folded.placed[1].top, folded.placed[2].top);
   assert.ok(folded.placed[2].x > folded.placed[1].x);
-  assert.equal(grid(rows.slice(0,-1)).placed.length, 6);
+  for (const count of [1, 2, 3]) {
+    const items = rows.slice(0, 3 + count);
+    const section = grid(items).sections[0];
+    assert.equal(section.bands[2].count, count);
+    assert.equal(section.bands[2].collapsed, true);
+    assert.equal(grid(items, ["home"]).placed.length, items.length);
+  }
+  const onlyOffline = grid([{id:"one"}]);
+  assert.equal(onlyOffline.placed.length, 0);
+  assert.equal(onlyOffline.sections[0].bands[0].collapsible, true);
   assert.equal(grid(rows.slice(0,1)).sections[0].bands.length, 1);
   const open = grid(rows, ["home"]);
   assert.equal(open.placed.length, rows.length);
   assert.ok(open.height > folded.height);
   assert.ok(open.placed.every(p => p.top + 110 <= open.sections[0].h));
+});
+
+test("opening an all-offline fleet's cards leaves other fleets folded", () => {
+  const groups = ["home", "studio"].map(key => ({ key, label: key, rows: [{ id: key }] }));
+  const { sections, placed } = fleetGrid(groups, {
+    width: 540, cardWidth: 160, minHeight: 110, heights: new Map(), top: 0,
+    headerHeight: 40, statusHeight: 30, online: () => false, expandedOffline: new Set(["studio"]),
+  });
+  assert.deepEqual(sections.map(section => section.bands[0].collapsed), [true, false]);
+  assert.deepEqual(placed.map(p => p.node.id), ["studio"]);
 });
 
 test("offline KVM pairs wrap together and use the right column whenever two cards fit", () => {

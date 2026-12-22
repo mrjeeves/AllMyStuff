@@ -140,8 +140,8 @@ Searching opens matching fleets. Clear the search to restore your folds.
 Expand **Device claiming** at the top to find a device or claim one by ID.
 Within each fleet, look for **Online**, **Offline · KVM attached**, and
 **Offline**. An offline computer can still be reachable through its attached
-KVM. The two cards appear together. If more than three devices are offline
-without a KVM, expand the count to see their cards.
+KVM. The two cards appear together. **Offline** starts collapsed, even for
+one device. Select the count to show or hide those cards.
 
 Select a card to inspect a device. The gear menu holds actions that don't
 fit on the card. **Support** on your own card opens the Support page. On a
@@ -402,9 +402,9 @@ view shows monitor layouts and shortcuts grouped by fleet. Switch to
 **List** beside **Add device** to focus on one computer at a time.
 The colors, role badges and online counts match the Devices graph for the
 devices available here. Select a fleet heading to fold or reopen it.
-Offline computers with an attached KVM stay together. When more than three
-other devices are offline, open **Offline** to see them. Search also shows
-matches inside folded groups. Hover over a shortcut or focus it with the
+Offline computers stay visible beside their attached KVMs. Expand **Offline**
+to see other offline devices. Search shows matches inside collapsed groups.
+Clear the search to restore your view. Hover over a shortcut or focus it with the
 keyboard to see its name.
 
 In **List** or **Nodes**, the gear beside your fleet opens **Fleet settings**.

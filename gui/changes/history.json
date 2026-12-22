@@ -1,5 +1,39 @@
 [
   {
+    "version": "0.6.4",
+    "date": "2026-12-22",
+    "items": [
+      {
+        "icon": "claim",
+        "title": "Ask to add a nearby device",
+        "detail": "Found a device on your network? Request a claim from Devices. A fleet owner or manager can approve it from their own computer.",
+        "platform": "desktop"
+      },
+      {
+        "icon": "rooms",
+        "title": "Download attachments across meshes",
+        "detail": "Chat can now fetch the original file through the fleet device that delivered the message. Keep that device and a source for the file online."
+      },
+      {
+        "icon": "home",
+        "title": "A simpler Home menu",
+        "detail": "Open Apps to install, create or share an app. Each saved layout can have its own background across the devices that use it."
+      },
+      {
+        "icon": "performance",
+        "title": "Give Devices its own window",
+        "detail": "Keep Devices open alongside another app. Performance also remembers where you put its compact and expanded views separately.",
+        "platform": "desktop"
+      },
+      {
+        "icon": "mesh",
+        "title": "Stay connected on iPhone",
+        "detail": "Your browser can connect to desktop devices even when it can receive H.264 video but can’t send it.",
+        "platform": "web"
+      }
+    ]
+  },
+  {
     "version": "0.6.3",
     "date": "2026-12-21",
     "items": [

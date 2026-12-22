@@ -294,6 +294,7 @@ dependencies = [
  "dirs 5.0.1",
  "plist",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

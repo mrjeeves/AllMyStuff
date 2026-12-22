@@ -528,10 +528,11 @@ export class AppLibrary {
     // Backgrounds follow the layout, even when it shares pages with other layouts.
     return this.commit(routeHome(setBackground(value, this.backgroundRecords(id)), id));
   }
-  async install(value: Installation, selected: string[] = []) {
+  // Build the same validated batch for previews and commits. No state changes
+  // until install() applies it.
+  planInstall(value: Installation, selected: string[] = []) {
     if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
     const instance = crypto.randomUUID();
-    const epoch = this.generation;
     const changes = [change(value.app.id, readInstallation({ ...value, instance }))];
     for (const { app, optional } of value.app.setup?.apps ?? []) {
       if (value.source === "own") {
@@ -560,6 +561,11 @@ export class AppLibrary {
           )
         );
     }
+    return { instance, changes };
+  }
+  async install(value: Installation, selected: string[] = []) {
+    const epoch = this.generation;
+    const { instance, changes } = this.planInstall(value, selected);
     await this.apply(changes);
     // A notification can supersede the write's snapshot, and a peer
     // update can supersede that read. Follow only newly started reads.

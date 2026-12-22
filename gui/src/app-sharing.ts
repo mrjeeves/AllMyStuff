@@ -1,6 +1,7 @@
 import { app, canonicalNodeId } from "./store.svelte";
 import { inbox } from "./chat.svelte";
-import type { Conversation } from "./chat";
+import { address, type Conversation } from "./chat";
+import { isTauri } from "./tauri";
 import { sharedFolders } from "./app-folders";
 import { isAppNode, type Grant } from "./types";
 import { allRefs, sharePackage, type Installation, type Share } from "./fleet-apps";
@@ -26,6 +27,27 @@ export function privateAudience(row: Conversation) {
   const target = destination(row);
   if (target) return { from: inbox.me, to: canonicalNodeId(target.receiver) };
   return undefined;
+}
+
+export function appRecipients() {
+  return inbox.threads.filter(t => !t.inactive && (!t.unavailable || t.viaFleet) && inbox.prefs[t.key]?.block !== "1");
+}
+
+// Both Home and the CLI must re-check the audience after any host replies.
+export async function deliverAppMessage(
+  row: Conversation,
+  text: string,
+  valid: () => boolean,
+  plan?: Plan,
+  current?: () => Plan | undefined
+) {
+  const params = address(row);
+  const check = () => valid() && appRecipients().some(t => t.key === row.key &&
+    JSON.stringify(address(t)) === JSON.stringify(params)) && (!isTauri() || inbox.encryptedChat);
+  if (isTauri() && !inbox.encryptedChat) throw Error("Update the AMS node to send encrypted messages.");
+  if (plan) await grantAppShare(plan, () => check() ? current?.() : undefined);
+  if (!check()) throw Error("The app or chat changed. Review again.");
+  await inbox.send(params, text);
 }
 function destination(row: Conversation) {
   if (row.kind !== "fleet" || row.unavailable || row.inactive || row.key === "own") return;

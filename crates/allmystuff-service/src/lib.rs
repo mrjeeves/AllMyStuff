@@ -41,6 +41,8 @@
 //! host OS. The unix path picks its init system in [`current_manager`]; the
 //! Windows path is dispatched up front in [`run`].
 
+pub mod app_channel;
+
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;

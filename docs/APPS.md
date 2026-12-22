@@ -179,6 +179,72 @@ unsigned, and recipients can inspect data they receive. A modified client
 could reproduce it. Keep secrets out of app definitions and enforce resource
 access on the host.
 
+## Manage apps from a terminal
+
+Run `allmystuff apps --help` as the OS user running the unlocked desktop.
+The main window can be minimized. Commands use the same library, service
+directory and encrypted Chat as Home. The desktop receives requests through
+a local named pipe on Windows or Unix socket on macOS and Linux. The browser,
+a service-only session and older desktops cannot answer them.
+
+Use `--json` for one compact response. Success returns exit code 0 and
+`{"ok":true,"command":"list","dryRun":false,"result":[]}` for an empty list.
+Failures return a nonzero status and `{"ok":false,"error":"…"}`. Package
+commands read UTF-8 files or standard input with `-`. Use `--dry-run` to
+validate the proposed action without saving, opening a program or sending.
+
+```sh
+allmystuff apps list --json
+allmystuff apps resources --json
+allmystuff apps fleets --json
+allmystuff apps validate ./editor.amsapp --json
+allmystuff apps create ./editor.amsapp --service "Studio database" --drive "Media" --dry-run --json
+```
+
+Use **create** for your own definition. Use **install** for a received
+file or public invitation. A private invitation must be reviewed in its
+original Chat. A private file installed as a copy has no forwarding rights.
+Neither operation silently grants access, mounts folders or runs software.
+Required companions are validated along with the app. Use exact keys when
+labels are ambiguous. A defined app can also be installed before binding.
+
+For an original with ID `studio.editor`, a primary service and one drive,
+remove `--dry-run` from the creation command above to install it. Inspect
+the result before applying any further changes.
+
+```sh
+allmystuff apps inspect studio.editor --json
+allmystuff apps update studio.editor --file ./editor.amsapp --dry-run --json
+allmystuff apps bind studio.editor --service "Studio database" --drive "Media" --dry-run --json
+allmystuff apps program studio.editor --file "/absolute/path/to/editor" --dry-run --json
+allmystuff apps launch studio.editor --connect --allow service.use --allow drive.0 --allow binary.launch --dry-run --json
+allmystuff apps share studio.editor --fleet "Studio B" --mode use-mine --dry-run --json
+allmystuff apps share studio.editor --fleet "Studio B" --mode run-their-own --dry-run --json
+allmystuff apps remove studio.editor --dry-run --json
+```
+
+- **update** keeps the original ID and compatible connections. Changing the
+  service or drive slots clears the old slot assignments. Inspect the proposed
+  record and its previous version. Changes can require fresh approval.
+- **bind** also accepts repeated `--extra-service` and `--drive` keys in setup
+  order and a single `--folder` shortcut. Supply the complete list for each
+  changed collection. Hosted and connected invitations retain their host.
+- **program** needs `--yes` to save a trusted native executable on this
+  computer. Its fingerprint is checked again on launch. The program path
+  never comes from a definition or Chat. **launch** accepts an optional
+  `--link`, one-time `--allow` decisions for requested permissions, and
+  `--connect` to prepare allowed mappings. Saved denials still apply.
+  The result distinguishes opening an AMS view, browser or local program.
+  Opening the view may still show instructions or a permission request.
+- **share** sends only an invitation by default. **use-mine** keeps existing
+  service and folder references. **run-their-own** sends a separate setup.
+  For a verified recipient, preview `--grant --dry-run` to review additions
+  for the entire fleet. Apply with `--grant --yes` only when intended.
+  Check Sharing and Chat before retrying a failed or interrupted send.
+  A grant can succeed before delivery.
+- **remove** requires `--yes` and removes the installation across the fleet.
+  Saved app data and separate grants remain.
+
 ## Create your own app
 
 If someone sent you an app in Chat, choose **Review app** in their message.

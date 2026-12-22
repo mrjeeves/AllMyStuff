@@ -2,12 +2,9 @@
   import { onDestroy, type Snippet } from "svelte";
   import AppInvitation from "./AppInvitation.svelte";
   import { app } from "../../store.svelte";
-  import { inbox } from "../../chat.svelte";
-  import { address } from "../../chat";
-  import { isTauri } from "../../tauri";
   import { sharePackage, chatInvitation, artworkSize, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
   import { compactInvitation } from "../../app-icon-file";
-  import { planAppShare, grantAppShare, privateAudience } from "../../app-sharing";
+  import { planAppShare, deliverAppMessage, appRecipients, privateAudience } from "../../app-sharing";
   import Icon from "./Icon.svelte";
   let {
     message,
@@ -36,11 +33,7 @@
   onDestroy(() => {
     alive = false;
   });
-  const rows = $derived(
-    inbox.threads.filter(
-      (t) => !t.inactive && (!t.unavailable || t.viaFleet) && inbox.prefs[t.key]?.block !== "1"
-    )
-  );
+  const rows = $derived(appRecipients());
   const privateApp = $derived(!!record && record.app.visibility !== "public");
   const favorites = $derived(rows.filter(t => t.key !== "own" && t.kind === "fleet" &&
     (!privateApp || privateAudience(t))).slice(0,4));
@@ -119,11 +112,7 @@
     busy = true;
     error = "";
     try {
-      const params = address(row);
-      if (isTauri() && !inbox.encryptedChat) throw Error("Update the AMS node to send encrypted messages.");
-      if (plan) await grantAppShare(plan, () => (valid() ? review?.plan : undefined));
-      if (!valid()) throw Error("The app or chat changed. Review again.");
-      await inbox.send(params, text);
+      await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan);
       if (!thread) app.toast("ok", "Sent to " + row.title);
       sent?.();
       app.openTask("rooms", undefined, row.key);

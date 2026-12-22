@@ -135,6 +135,12 @@
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
+  onMount(() => {
+    if (mainWindow && isTauri() && !isMobile()) {
+      void import("../app-commands").then(m => m.connectAppCommands(library))
+        .catch(error => console.warn("App commands unavailable", error));
+    }
+  });
   const windowArtwork = $derived.by(() => {
     if (mainWindow || !isTauri() || isMobile()) return;
     if (appTarget === "userApp") {

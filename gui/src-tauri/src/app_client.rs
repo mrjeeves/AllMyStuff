@@ -112,6 +112,37 @@ fn program(
     Ok(command)
 }
 
+// Only the native picker and the authenticated local CLI can supply this path.
+// Never register a program from a renderer argument or an app package.
+pub(crate) fn select_program(
+    app: &tauri::AppHandle,
+    subject: &str,
+    path: PathBuf,
+    preview: bool,
+) -> Result<Client, String> {
+    if subject.is_empty() || subject.len() > 16384 || !path.is_absolute() {
+        return Err("Invalid installation or path.".into());
+    }
+    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    let client = Client {
+        digest: fingerprint(&path)?,
+        path,
+    };
+    if !preview {
+        let dir = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("app-clients");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = dir.join(format!("{:x}.json", Sha256::digest(subject.as_bytes())));
+        let mut next = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        serde_json::to_writer(&mut next, &client).map_err(|e| e.to_string())?;
+        next.persist(file).map_err(|e| e.to_string())?;
+    }
+    Ok(client)
+}
+
 #[tauri::command]
 pub async fn local_client(
     app: tauri::AppHandle,
@@ -146,22 +177,8 @@ pub async fn local_client(
                 else {
                     return Ok(None);
                 };
-                let path = chosen
-                    .into_path()
-                    .map_err(|e| e.to_string())?
-                    .canonicalize()
-                    .map_err(|e| e.to_string())?;
-                let client = Client {
-                    digest: fingerprint(&path)?,
-                    path,
-                };
-                fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-                fs::write(
-                    file,
-                    serde_json::to_vec(&client).map_err(|e| e.to_string())?,
-                )
-                .map_err(|e| e.to_string())?;
-                Ok(Some(client))
+                let path = chosen.into_path().map_err(|e| e.to_string())?;
+                select_program(&app, &subject, path, false).map(Some)
             }
             "forget" => {
                 if file.exists() {

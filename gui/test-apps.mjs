@@ -1236,7 +1236,7 @@ async function previewState(page) {
     window.preview = { app, inbox, hostFolders };
   });
 }
-async function checkAppDelivery() {
+async function deliveryFixture() {
   const p = await view(false);
   await previewState(p);
   await p.evaluate(async () => {
@@ -1283,6 +1283,80 @@ async function checkAppDelivery() {
       return true;
     };
   });
+  return p;
+}
+
+async function checkAppCommands() {
+  const p = await deliveryFixture();
+  const results = await p.evaluate(async () => {
+    const { app, inbox, hostFolders } = window.preview;
+    const { AppLibrary } = await import("/src/app-library.svelte.ts");
+    const { appCommand } = await import("/src/app-commands.ts");
+    const library = new AppLibrary();
+    const stop = library.connect(app.fleetNetworkId ?? "", false);
+    const run = (op, args = {}) => appCommand(library, { op, ...args });
+    async function rejects(op, args) {
+      try { await run(op, args); } catch { return; }
+      throw Error("Unexpected success: " + op);
+    }
+    try {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await hostFolders.choose("studiohost", () => true);
+      const id = "commands.clock", dry = { "dry-run": true };
+      const def = { format: "ams.app/v1", id, name: "Clock", visibility: "private", view: "connection",
+        client: { kind: "browser", server: true },
+        setup: { launch: "client", services: [], apps: [], drives: [{ name: "Files", optional: true }] } };
+      const file = { package: JSON.stringify(def) };
+      const before = (await run("list")).length;
+      const validated = await run("validate", file);
+      await run("create", { ...file, ...dry });
+      if ((await run("list")).length !== before) throw Error("Preview wrote an app");
+      await run("create", file);
+      await rejects("create", file);
+      await rejects("bind", { id, service: "unknown" });
+      const { services, folders } = await run("resources");
+      const service = services.find(s => s.ref.site === "tcp:5173").key;
+      const drive = [folders.find(f => f.ref.id === "exports").key];
+      await run("bind", { id, service, drive });
+      const inspection = await run("inspect", { id });
+      await rejects("update", { id, package: JSON.stringify({ ...def, id: "wrong" }) });
+      const update = await run("update", { id, package: JSON.stringify({ ...def, name: "Clock two" }) });
+      const fleet = (await run("fleets")).find(r => r.key === "fleet:studio-test").key;
+      const send = { id, fleet, mode: "use-mine" };
+      const messages = inbox.demo.length;
+      const plan = await run("share", { ...send, grant: true, ...dry });
+      await rejects("share", { ...send, grant: true });
+      await rejects("share", { ...send, mode: "run-their-own", grant: true, yes: true });
+      if (window.edits.length || inbox.demo.length !== messages) throw Error("Preview had side effects");
+      const copy = await run("share", { ...send, mode: "run-their-own" });
+      const body = inbox.demo.at(-1).text;
+      if (body.includes("tcp:5173") || body.includes("exports") || window.edits.length) throw Error("Copy leaked references");
+      await run("share", send);
+      if (window.edits.length) throw Error("Invitation granted access");
+      await run("share", { ...send, grant: true, yes: true });
+      await rejects("remove", { id });
+      await run("remove", { id, ...dry });
+      await run("remove", { id, yes: true });
+      await rejects("inspect", { id });
+      await run("install", file);
+      await rejects("update", { id, ...file });
+      await rejects("share", { ...send, mode: "run-their-own" });
+      await rejects("launch", { id, allow: ["binary.launch"] });
+      await run("launch", { id, ...dry });
+      const opened = await run("launch", { id });
+      library.securityScope = "different";
+      await rejects("list");
+      return [validated.installed, inspection.record.source, update.record.app.name, update.record.binding.site,
+        update.record.attachments.drives[0].id, plan.grants.length, copy.delivery, window.edits.length, opened.launched];
+    } finally { stop(); }
+  });
+  assert.deepEqual(results, [false, "own", "Clock two", "tcp:5173", "exports", 2, "copy", 1, "app"]);
+  await p.context().close();
+  console.log("App commands passed with offline services and Chat");
+}
+
+async function checkAppDelivery() {
+  const p = await deliveryFixture();
   const d = p.locator("dialog[open]").last();
   await launcherAction(p, "Create app");
   assert.ok(await d.getByRole("radio", { name: "Browser app", exact: true }).isChecked());
@@ -2422,6 +2496,7 @@ try {
   await checkPreparation();
   await checkPages(true);
   await checkClientKinds();
+  await checkAppCommands();
   await checkAppDelivery();
   await checkPages(false);
   await checkSeparateFlows(false);

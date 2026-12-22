@@ -133,6 +133,8 @@ dependencies = [
  "dirs",
  "plist",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

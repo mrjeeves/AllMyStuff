@@ -10,7 +10,9 @@
   import { choices, itemCount } from "../../device-shares";
   import { diffSelection, toggleChoice, type Draft, type Choice } from "../../sharing-grid";
   import Icon from "./Icon.svelte";
-  import RemoteHelp from "./RemoteHelp.svelte";
+  import ShareEditor from "../ShareEditor.svelte";
+  import ShareReview from "../ShareReview.svelte";
+  import { accessDetail, addedAccess, sensitiveAccess } from "../../share-access";
   import RemoteFolderPicker from "../RemoteFolderPicker.svelte";
   import "./sharing.css";
 
@@ -25,7 +27,8 @@
   let searching = $state("");
   let folded = $state(false);
   let more = $state("");
-  let expanded = $state("");
+  let device = $state("");
+  let reviewing = $state(false);
   let pending = $state(false);
   let picking = $state<Draft>();
   let drafts = $state<Record<string,Draft>>({});
@@ -48,7 +51,7 @@
     archive=value;
     folded=false;
     searching="";
-    more=expanded=notice="";
+    more=device=notice="";
     removing=false;
   }
   function showFleet(id: string) {
@@ -115,6 +118,7 @@
       && c.received.some(row => row.grant.id === initial?.grant))
     ?? filtered.find(c => initial?.partner && c.partners.some(p => p.id === initial?.partner)) ?? filtered[0]);
   let lastInitial = $state<string>();
+  const welcome = $derived(!current && !searching && !hiddenCount);
   let lastFleet = $state("");
   $effect(() => {
     const request = fleetRequest ?? initial?.key;
@@ -126,7 +130,8 @@
     }
     if (lastFleet !== (current?.id ?? "")) {
       lastFleet = current?.id ?? "";
-      more = expanded = notice = "";
+      more = device = notice = "";
+      reviewing = false;
       undo = drafts = {};
       removing = false;
       picking = undefined;
@@ -173,16 +178,37 @@
     for (const site of app.availableShareSites(sender)) {
       const id = "site:" + site.id;
       const known = options.find(o => o.key === id);
-      if (known) known.detail = ":" + site.port;
-      else options.push({key:id,label:site.label,detail:":"+site.port,grants:app.shareCapGrants(person,"sites",sender,name,[],[site])});
+      if (known) known.detail = "Port " + site.port;
+      else options.push({key:id,label:site.label,detail:"Port "+site.port,grants:app.shareCapGrants(person,"sites",sender,name,[],[site])});
     }
     return {sender, receiver, route, name, original, options, selected};
   }
   const rows = $derived(current && !dismissed ? sources.map(node => ({node,row:drafts[node.id] ?? source(current!,node)})) : []);
+  const editing = $derived(rows.find(r => r.row.sender === device) ?? rows[0]);
+  // The inventory reflects saved grants, even for an offline or removed source.
+  // Keep pending edits in the editor and review strip until the source accepts them.
+  function selectSource(sender: string, button: HTMLButtonElement) {
+    device = sender;
+    button.closest(".access")?.querySelector(".source-picker")?.scrollIntoView({block:"nearest"});
+  }
   const changes = $derived(Object.values(drafts).map(diffSelection).filter(d => d.changes.length));
   const total = $derived(changes.reduce((n,d) => n + d.changes.length,0));
+  const risks = $derived(changes.flatMap(({row,next}) => addedAccess(row.name, row.original, next)));
   const dirty = $derived(total > 0 || pending || !!picking);
   const showInline = $derived(inline && !folded && !!(dirty || (selected ? current?.id === selected : fleetRequest || initial)));
+  function editOptions(row: Draft) {
+    return row.options.map(option => {
+      const selected = row.selected.includes(option.key);
+      const key = option.key;
+      let detail = option.detail;
+      if (key === "console" || key === "terminal") {
+        detail = option.available === false ? app.shareCapReason(row.sender,key) ?? undefined
+          : key === "console" && row.original.some(g => option.grants.some(v => v.id === g.id))
+            ? option.grants.map(sensitiveAccess).filter(Boolean).join(" · ") : accessDetail(key);
+      }
+      return { ...option, detail, selected };
+    });
+  }
   function toggle(row:Draft,key:string) {
     drafts[row.sender] = toggleChoice(row,key);
     notice = "";
@@ -208,8 +234,10 @@
     finally { pending = false; }
   }
 
-  async function apply() {
+  async function apply(confirmed = false) {
     if (pending || !current) return;
+    if (risks.length && !confirmed) { reviewing = true; return; }
+    reviewing = false;
     pending = true;
     const fleet = current.id;
     const saved: Record<string,Draft> = {};
@@ -277,12 +305,22 @@
       <button class="pill archive" class:active={dismissed} aria-pressed={dismissed} disabled={dirty}
         onclick={()=>showDismissed(!dismissed)}>{dismissed ? "Back to Sharing" : "Dismissed ("+hiddenCount+")"}</button>
     {/if}
-    <button class="pill" disabled={dirty} aria-haspopup="dialog" onclick={()=>connecting=app.direct.requests.length ? "requests" : "find"}>
-      <Icon name="add" />{app.direct.requests.length ? "Connection requests (" + app.direct.requests.length + ")" : "Connect a fleet"}
-    </button>
+    {#if !welcome || app.direct.requests.length}
+      <button class="pill" disabled={dirty} aria-haspopup="dialog" onclick={()=>connecting=app.direct.requests.length ? "requests" : "find"}>
+        <Icon name="add" />{app.direct.requests.length ? "Connection requests (" + app.direct.requests.length + ")" : "Connect a fleet"}
+      </button>
+    {/if}
   </header>
   {#if app.browserWorkspace && !dismissed}<BrowserShares />{/if}
 
+  {#if welcome}
+    <section class="welcome">
+      <div class="symbols"><Icon name="files"/><Icon name="sharing"/><Icon name="sites"/></div>
+      <h2>{app.browserWorkspace ? "Share a file with another device" : "Share a folder or a Site"}</h2>
+      <p>Connect with someone using their Connect Number or a mesh you both use. You choose what to share after you connect.</p>
+      <button class="apply" aria-haspopup="dialog" onclick={()=>connecting="find"}><Icon name="add"/> Find a fleet</button>
+    </section>
+  {:else}
   <div class="body" class:inline>
     <nav class="directory" aria-label="Fleets">
       <div class="navContent">
@@ -302,6 +340,7 @@
               {#if directory.hints.has(c.id)}<em>{directory.hints.get(c.id)}</em>{/if}
               <span class="stats">
                 {#if out}<span><b>↗</b> {out} by you</span>{/if}
+                {#if out && c.sent.some(r => sensitiveAccess(r.grant))}<span class="alert">Device access</span>{/if}
                 {#if inc}<span><b class="cyan">↙</b> {inc} {dismissed ? "dismissed" : "with you"}</span>{/if}
                 {#if !out && !inc}No items shared{/if}
               </span>
@@ -371,78 +410,53 @@
 
         {#if !app.browserWorkspace && !dismissed}
         <section class="sec access">
-          <div class="hrow headline"><b class="pink">↗</b><h3>Share with {name}</h3>
-            <span class="count">{count(rows.reduce((n,r)=>n+r.row.selected.length,0))}</span>
+          <div class="hrow headline"><b class="pink">↗</b><h3>Shared by you</h3>
+            <span class="count">{count(itemCount(c.outgoing))}</span>
           </div>
-          <p class="sub">All current and future devices in {name}’s fleet can use the items you select.</p>
-          <div class="matrix">
-            <div class="grid th">
-              <span>Your devices</span><span>Remote Control<RemoteHelp/></span><span>Terminal</span><span>Folders</span><span>Sites</span>
-            </div>
-            {#each rows as {row,node} (row.sender)}
-              {@const ready = app.shareSourceReady(row.sender,row.receiver)}
-              {@const local = app.isMe(row.sender)}
-              {@const live = local || node.online}
-              {@const disabled = !ready || pending}
-              {@const showFolders = expanded===row.sender+"/folder"}
-              {@const showSites = expanded===row.sender+"/site"}
-              <div class="device" class:expanded={showFolders||showSites} class:unavailable={!ready}>
-                <div class="grid">
-                  {@render machine(row.name,live,local ? "This device" : !live ? "Offline" : !ready ? "Access unavailable" : node.summary?.os || "Online")}
-                  {#each ["console","terminal"] as key}
-                    {@const opt = row.options.find(o=>o.key===key)!}
-                    <div class="cell">
-                      <label class="check" title={opt.available===false ? app.shareCapReason(row.sender,key==="console"?"console":"terminal") || "" : opt.label}>
-                        <input type="checkbox" aria-label={opt.label+" on "+row.name} disabled={disabled||opt.available===false}
-                          checked={row.selected.includes(key)} onchange={()=>toggle(row,key)} />
-                        <span class="mobileLabel">{opt.label}</span>
-                      </label>
-                      {#if key==="console"}<div class="mobileLabel"><RemoteHelp/></div>{/if}
-                    </div>
-                  {/each}
-                  {#each ["folder","site"] as kind}
-                    {@const value = row.sender+"/"+kind}
-                    {@const title = kind==="folder"?"Folders":"Sites"}
-                    {@const n = row.selected.filter(id=>id.startsWith(kind+":")).length}
-                    <div class="cell">
-                      <button class="opt" class:chosen={n>0} aria-expanded={expanded===value}
-                        disabled={pending || (!ready && !n)} aria-label={title+" on "+row.name+", "+n+" selected"}
-                        onclick={()=>expanded=expanded===value?"":value}>
-                        <Icon name={kind==="folder"?"files":"sites"} /><span class="mobileLabel">{title}</span>{n || "–"}{@render caret()}
-                      </button>
-                    </div>
-                  {/each}
-                </div>
-                {#each row.options.filter(o=>o.key.startsWith("other:")) as opt (opt.key)}
-                  <label class="check resource limited">
-                    <input type="checkbox" checked={row.selected.includes(opt.key)} disabled={disabled} onchange={()=>toggle(row,opt.key)}/>
-                    <span class="name">{opt.label}</span>
-                  </label>
-                {/each}
-                {#if showFolders || showSites}
-                  <div class="items">
-                    <div class="listTitle spread">
-                      <strong>{showFolders ? "Folders and drives" : "Sites"} on {row.name}</strong>
-                      {#if showFolders}
-                        <button class="txt" disabled={disabled || !app.shareFlowCapAvailable(node.id,"files")} onclick={()=>folder(row)}>
-                          <Icon name="newFolder" /> Choose a folder or drive
-                        </button>
-                      {/if}
-                    </div>
-                    {#each row.options.filter(o=>o.key.startsWith(showFolders?"folder:":"site:")) as opt (opt.key)}
-                      <label class="check resource">
-                        <input type="checkbox" disabled={disabled} checked={row.selected.includes(opt.key)} onchange={()=>toggle(row,opt.key)}/>
-                        <Icon name={showFolders?"files":"sites"}/><span class="name">{opt.label}</span>
-                        {#if opt.detail}<span class="location">{opt.detail}</span>{/if}
-                      </label>
-                    {:else}
-                      <small>{showFolders ? "Choose a specific folder or drive to share." : "No sites exposed on this device."}</small>
+          <p class="sub">Everyone in {c.name}’s fleet can use these items on current and future devices.</p>
+          {#if c.outgoing.length}
+            <div class="inventory" aria-label="Shares by device" role="group">
+              {#each c.outgoing as group (group.source)}
+                {@const source = rows.find(r => canon(r.row.sender) === group.source)}
+                {@const live = !!source && (app.isMe(source.node.id) || !!source.node.online)}
+                <button class="summary" aria-pressed={!!source && editing?.row.sender === source.row.sender}
+                  disabled={!source || pending} onclick={e=>source && selectSource(source.row.sender, e.currentTarget)}>
+                  <span class="source-name">{@render dot(live)} {source?.row.name || labelFor(group.source)}{!live ? " · Offline" : ""}</span>
+                  <span class="chips">
+                    {#each group.items as item}
+                      {@const risk = item.rows.some(r => sensitiveAccess(r.grant))}
+                      <span class:site={item.kind==="sites"} class:alert={risk}>
+                        <Icon name={risk?"alert":item.kind}/>{item.label}
+                      </span>
                     {/each}
-                  </div>
-                {/if}
-              </div>
-            {/each}
-          </div>
+                  </span>
+                  {#if source}<Icon name="edit"/>{/if}
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <p class="sub">Nothing shared yet. Pick a device, then choose a folder or Site.</p>
+          {/if}
+          {#if editing}
+            {@const row = editing.row}
+            {@const ready = app.shareSourceReady(row.sender,row.receiver)}
+            <label class="source-picker">
+              <strong>Share from</strong>
+              <select value={row.sender} disabled={pending} onchange={e=>device=e.currentTarget.value}>
+                {#each rows as source (source.row.sender)}
+                  <option value={source.row.sender}>{source.row.name}{app.isMe(source.row.sender) ? " · This device" : !source.node.online ? " · Offline" : ""}</option>
+                {/each}
+              </select>
+            </label>
+            {#if !ready}
+              <p class="offline">To edit these shares, bring the source online and use an owner or manager device.</p>
+            {/if}
+            {#key row.sender}
+              <ShareEditor items={editOptions(row)} disabled={!ready || pending}
+                folderReason={app.shareCapReason(row.sender,"files")}
+                onfolder={()=>folder(row)} ontoggle={key=>toggle(row,key)}/>
+            {/key}
+          {/if}
 
           {#if total}
             <div class="changes" aria-live="polite">
@@ -454,7 +468,7 @@
               </div>
               <div class="tools">
                 <button class="txt muted" disabled={pending} onclick={()=>{drafts={};notice=""}}>Discard</button>
-                <button class="apply" disabled={pending} onclick={apply}>{pending?"Applying…":"Apply changes"}</button>
+                <button class="apply" disabled={pending} onclick={()=>apply()}>{pending?"Applying…":risks.length?"Review access":"Apply changes"}</button>
               </div>
             </div>
           {/if}
@@ -529,10 +543,17 @@
     {#if !inline && current}
       {@render connection(current)}
     {:else if !inline}
-      <div class="nothing">{searching ? "Try a different name or item." : "Use their Connect Number or join a mesh you both use."}</div>
+      <div class="nothing">Try a different name or item.</div>
     {/if}
   </div>
+  {/if}
 </div>
+{#if reviewing && current && risks.length}
+  {#key JSON.stringify([current.id, current.name, changes.map(c => [c.row.sender,c.row.receiver,c.row.route,c.next])])}
+    <ShareReview audience={directory.title(current.id,current.name+"’s fleet")} entries={risks}
+      cancel={()=>reviewing=false} confirm={()=>apply(true)}/>
+  {/key}
+{/if}
 {#if picking}
   {@const row = picking}
   <RemoteFolderPicker source={row.sender} onpick={(path,label)=>folder(row,path,label)} oncancel={()=>picking=undefined}/>

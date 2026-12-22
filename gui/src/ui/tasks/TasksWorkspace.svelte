@@ -77,7 +77,7 @@
   let field = $state<HTMLInputElement>();
   let viewport = $state<HTMLElement>();
   let taskWidth = $state(0);
-  let remoteView = $state<"nodes" | "list">("list");
+  let remoteView = $state<"nodes" | "list">("nodes");
   const remoteNodes = $derived(page === "remote" && remoteView === "nodes");
   const screens = $state<Record<string, string>>({});
   const inline = $derived(isMobile() || (taskWidth > 0 && taskWidth <= 760));
@@ -145,7 +145,7 @@
     agents: "Skills & setup",
     security: "Fleet PIN & activity",
     devices: totals.online + " of " + totals.total + " online",
-    sharing: "People & access",
+    sharing: "Folders, Sites & access",
     settings: "Fleet, apps & preferences",
   });
   function launchBuiltIn(id: BuiltIn) {

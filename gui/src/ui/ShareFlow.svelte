@@ -1,17 +1,12 @@
 <script lang="ts">
   import { app, canonicalNodeId, type ShareCap } from "../store.svelte";
   import { sharingDirectory } from "../fleet-groups";
-  import RemoteHelp from "./tasks/RemoteHelp.svelte";
+  import ShareEditor from "./ShareEditor.svelte";
+  import ShareReview from "./ShareReview.svelte";
+  import { addedAccess, accessDetail, type EditorChoice } from "../share-access";
   import RemoteFolderPicker from "./RemoteFolderPicker.svelte";
   import Icon from "./tasks/Icon.svelte";
   import { displayName, isAppNode } from "../types";
-
-  const options: { key: ShareCap; label: string; icon: string; note: string }[] = [
-    { key: "files", label: "Folders and drives", icon: "files", note: "Choose specific folders or drives." },
-    { key: "sites", label: "Sites", icon: "sites", note: "Choose which services they can use." },
-    { key: "console", label: "Remote Control", icon: "remote", note: "All screens, sound, keyboard, mouse and clipboard." },
-    { key: "terminal", label: "Terminal", icon: "terminal", note: "Run commands on this device." },
-  ];
 
   const sender = $derived(app.shareFlowSender);
   const receiver = $derived(app.shareFlowReceiver);
@@ -41,17 +36,22 @@
     return [...known.values()].map(site => ({ ...site, live: advertised.some(s => s.id === site.id) }));
   });
   const selection = $derived(app.deviceSelection(sender,receiver));
+  const folders = $derived([...new Map([
+    ...app.existingShareFolders(sender, receiver), ...app.shareFlowFolders,
+  ].map(f => [f.id, f])).values()]);
   const existing = $derived(selection.length > 0);
   const ready = $derived(app.shareSourceReady(sender,receiver));
   let chosen = $state<Set<ShareCap>>(new Set());
   let pickingFolder = $state(false);
   let confirmStop = $state(false);
+  let reviewing = $state(false);
   let saving = $state(false);
 
   $effect(() => {
     if (app.shareFlowOpen) {
       chosen = new Set(app.shareFlowInitialCaps);
       confirmStop = false;
+      reviewing = false;
       pickingFolder = false;
     }
   });
@@ -76,16 +76,26 @@
     }
   }
 
-  function toggle(key: ShareCap) {
+  function toggle(key: string) {
     const next = new Set(chosen);
-    if (next.has(key)) {
-      next.delete(key);
-      if (key === "files") app.clearShareFolders();
-      if (key === "sites") app.clearShareSites();
-    } else if (key === "files") {
-      void addFolder();
-      return;
-    } else next.add(key);
+    if (key.startsWith("folder:")) {
+      const id = key.slice(7);
+      const folder = folders.find(f => f.id === id);
+      if (!folder) return;
+      if (app.shareFlowFolders.some(f => f.id === id)) app.removeShareFolder(id);
+      else app.shareFlowFolders = [...app.shareFlowFolders, folder];
+      if (app.shareFlowFolders.length) next.add("files");
+      else next.delete("files");
+    } else if (key.startsWith("site:")) {
+      const site = sites.find(s => s.id === key.slice(5));
+      if (!site) return;
+      app.toggleShareSite(site);
+      if (app.shareFlowSites.length) next.add("sites");
+      else next.delete("sites");
+    } else if (key === "console" || key === "terminal") {
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+    }
     chosen = next;
   }
 
@@ -97,8 +107,32 @@
     (!chosen.has("files") || app.shareFlowFolders.length > 0) &&
     (!chosen.has("sites") || !changes.edited.has("sites") || app.shareFlowSites.length > 0));
 
-  async function save(stop = false) {
-    if (saving) return;
+  const senderName = $derived(app.machineByAnyId(sender ?? "")?.label || "This device");
+  const audience = $derived(fleetName || via?.name || target?.label || "Selected fleet");
+  const items = $derived<EditorChoice[]>([
+    ...folders.map(f => ({key:"folder:" + f.id, label:f.label, detail:f.path,
+      selected:app.shareFlowFolders.some(selected => selected.id === f.id)})),
+    ...sites.map(site => ({
+      key:"site:" + site.id, label:site.label, detail:[site.port && "Port " + site.port, !site.live && "Offline"].filter(Boolean).join(" · "),
+      selected:app.shareFlowSites.some(s => s.id === site.id),
+    })),
+    ...(["console","terminal"] as const).map(key => {
+      const selected = chosen.has(key);
+      const available = app.shareFlowCapAvailable(sender,key);
+      const limited = key === "console" && viewOnly;
+      return { key, selected, available, label:limited ? "Screen view" : key === "console" ? "Remote Control" : "Terminal",
+        detail:limited ? "Screen viewing only. No keyboard or mouse control."
+          : !selected && !available ? app.shareCapReason(sender,key) ?? undefined : accessDetail(key) };
+    }),
+  ]);
+  const risks = $derived(addedAccess(senderName, selection,
+    (["console","terminal"] as const).flatMap(cap => sender && receiver && chosen.has(cap) && changes.edited.has(cap)
+      ? app.shareCapGrants("person:" + receiver, cap, sender, senderName) : [])));
+
+  async function save(stop = false, confirmed = false) {
+    if (saving || (!stop && !canSave)) return;
+    if (!stop && risks.length && !confirmed) { reviewing = true; return; }
+    reviewing = false;
     saving = true;
     try {
       const n = await (stop ? app.stopShareFlow() : app.startShareFlow([...chosen]));
@@ -108,7 +142,7 @@
 </script>
 
 <svelte:window onkeydown={(e) => {
-  if (!app.shareFlowOpen || e.key !== "Escape" || saving || pickingFolder) return;
+  if (!app.shareFlowOpen || e.key !== "Escape" || saving || pickingFolder || reviewing || e.defaultPrevented) return;
   if (confirmStop) confirmStop = false;
   else app.closeShareFlow();
 }} />
@@ -125,7 +159,7 @@
       <div class="body">
         <div class="pickers">
           <label>Share from
-            <select value={sender ?? ""} disabled={saving || app.shareFlowFolderPending}
+            <select value={sender ?? ""} disabled={saving || app.shareFlowFolderPending || confirmStop}
               onchange={e => app.openShareFlow(e.currentTarget.value,receiver,[])}>
               {#each sources as n (n.id)}
                 {@const available = app.shareSourceReady(n.id,receiver)}
@@ -135,7 +169,7 @@
           </label>
           <Icon name="Tasks" size={20}/>
           <label>Share with
-            <select value={link ? recipient?.nodeId ?? receiver ?? "" : receiver ?? ""} disabled={saving || app.shareFlowFolderPending}
+            <select value={link ? recipient?.nodeId ?? receiver ?? "" : receiver ?? ""} disabled={saving || app.shareFlowFolderPending || confirmStop}
               onchange={e => chooseFleet(e.currentTarget.value)}>
               <option disabled value="">Choose a fleet</option>
               {#if receiver && fleet && (!recipient || !link && recipient.nodeId !== receiver)}
@@ -150,62 +184,25 @@
         {#if !ready}
           <p>To edit this share, bring the source online and use a fleet owner or manager.</p>
         {:else if !fleets.length && !receiver}
-          <p>Join a shared mesh or connect a fleet in Sharing to get started.</p>
+          <p>Use a Connect Number or a mesh you both use to find another fleet.</p>
+          <button class="btn small" onclick={()=>{app.closeShareFlow();app.openTask("sharing");}}>Open Sharing</button>
         {:else if target}
           <div class="audience">
-            <Icon name="devices" size={19}/>
-            <div><strong>Entire fleet</strong>
-              <small>{receivers.join(", ")} and future devices in this fleet.</small>
+            <Icon name="users" size={18}/>
+            <div><strong>{audience}</strong> · All current and future devices
+              {#if receivers.length}<small>{receivers.join(", ")}</small>{/if}
             </div>
           </div>
         {/if}
-        <h3>What can they use? <span>{changes.count} selected</span></h3>
-        {#each options as opt (opt.key)}
-          {@const selected = chosen.has(opt.key)}
-          {@const available = selected || (opt.key === "sites" && sites.length > 0) || app.shareFlowCapAvailable(sender,opt.key)}
-          <div class="option" class:selected>
-            {#if opt.key === "console"}<div class="control-help"><RemoteHelp /></div>{/if}
-            <button class="toggle" aria-pressed={selected} disabled={!available || !ready || saving || app.shareFlowFolderPending}
-              onclick={() => toggle(opt.key)}>
-              <Icon name={opt.icon} size={19}/>
-              <span><strong>{opt.label}</strong>
-                <small>{selected && viewOnly && opt.key === "console" ? "Screen viewing only. No keyboard or mouse control."
-                  : broadSites && opt.key === "sites" ? "All sites are shared. Changing this list limits access to the sites you select."
-                  : available ? opt.note : app.shareCapReason(sender,opt.key) || "Unavailable on this device"}</small>
-              </span>
-              <span class="check">{selected ? "✓" : ""}</span>
-            </button>
-            {#if selected && opt.key === "files"}
-              <div class="children">
-                {#each app.shareFlowFolders as folder (folder.id)}
-                  <div class="row">
-                    <Icon name="files" size={15}/>
-                    <span title={folder.path}>{folder.label}</span>
-                    <button class="x" aria-label={"Remove " + folder.label} disabled={saving} onclick={() => {
-                      app.removeShareFolder(folder.id);
-                      if (!app.shareFlowFolders.length) toggle("files");
-                    }}>×</button>
-                  </div>
-                {/each}
-                <button class="btn small" disabled={saving || app.shareFlowFolderPending} onclick={addFolder}>
-                  <Icon name="add" size={14}/> Add folder or drive
-                </button>
-              </div>
-            {:else if selected && opt.key === "sites"}
-              <div class="children">
-                {#each sites as site (site.id)}
-                  {@const on = app.shareFlowSites.some(s => s.id === site.id)}
-                  <button class="row" aria-pressed={on} disabled={saving} onclick={() => app.toggleShareSite(site)}>
-                    <Icon name="sites" size={15}/><span>{site.label}{#if site.port} · {site.port}{/if}{#if !site.live} · Offline{/if}</span>
-                    <span class="check">{on ? "✓" : ""}</span>
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/each}
+        {#if broadSites}
+          <p>All Sites are shared. Editing the list limits access to selected Sites.</p>
+        {/if}
+        {#key [sender,receiver].join(":")}
+          <ShareEditor {items} disabled={!ready || saving || app.shareFlowFolderPending || confirmStop}
+            folderReason={app.shareCapReason(sender,"files")} onfolder={addFolder} ontoggle={toggle}/>
+        {/key}
       </div>
-      {#if existing && changed && !confirmStop}
+      {#if changed && !confirmStop}
         <div class="changes" aria-live="polite">
           {#if changes.edited.has("sites") && broadSites}<div>Replacing all-sites access with your selection.</div>{/if}
           {#if changes.added.length}<div><b>Adding</b> {changes.added.join(", ")}</div>{/if}
@@ -219,11 +216,13 @@
           <button class="btn danger" disabled={saving || !ready} onclick={() => save(true)}>Stop sharing</button>
         {:else}
           {#if existing}
-            <button class="stop" disabled={saving || !ready} onclick={() => confirmStop=true}>Stop sharing</button>
+            <button class="stop" disabled={saving || !ready || app.shareFlowFolderPending} onclick={() => confirmStop=true}>Stop sharing</button>
           {/if}
           <button class="btn cancel" disabled={saving} onclick={() => app.closeShareFlow()}>Cancel</button>
-          <button class="btn primary" disabled={saving || !canSave || app.shareFlowFolderPending}
-            onclick={() => save()}>{saving ? "Saving…" : existing ? "Save changes" : "Share"}</button>
+          {#if !existing || chosen.size}
+            <button class="btn primary" disabled={saving || !canSave || app.shareFlowFolderPending}
+              onclick={() => save()}>{saving ? "Saving…" : risks.length ? "Review access" : existing ? "Save changes" : "Share"}</button>
+          {/if}
         {/if}
       </footer>
       {#if pickingFolder && sender}
@@ -238,26 +237,26 @@
   </div>
 {/if}
 
+{#if app.shareFlowOpen && reviewing && risks.length}
+  {#key JSON.stringify([sender,receiver,audience,risks,changes.added,changes.removed])}
+    <ShareReview {audience} entries={risks} cancel={()=>reviewing=false} confirm={()=>save(false,true)}/>
+  {/key}
+{/if}
+
 <style>
-  .option {position:relative}
-  .control-help {position:absolute;right:3em;top:.85em;z-index:1}
-  .control-help + .toggle strong {padding-right:1.3em}
   .backdrop{position:absolute;inset:0;border:0;background:transparent;cursor:default}
   .sheet{position:relative;width:min(39rem,95vw);max-height:92dvh;display:flex;flex-direction:column;
     background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--shadow-lg);overflow:hidden}
-  header,footer,.toggle,.row{display:flex;align-items:center;gap:.85em}
-  header,footer{padding:.85em 1.25em}
+  header,footer{display:flex;align-items:center;gap:.85em;padding:.85em 1.25em}
   header{border-bottom:1px solid var(--line);color:var(--accent-ink)}
-  h2,h3{color:var(--ink);letter-spacing:-.02em;margin:0}
-  h2{font-size:1.35em;flex:1;overflow-wrap:anywhere}
-  .audience{display:flex;align-items:center;gap:.8em;margin:1em 0;color:var(--accent-ink);font-size:.94em}
+  h2{color:var(--ink);letter-spacing:-.02em;margin:0;font-size:1.35em;flex:1;overflow-wrap:anywhere}
+  .audience{display:flex;align-items:center;gap:.8em;margin:1em 0;color:var(--ink-soft);font-size:.94em}
   .audience div{overflow-wrap:anywhere}
   .audience strong{color:var(--ink)}
-  h3 span{float:right;font-size:.82em;font-weight:550;color:var(--ink-soft)}
+  .audience :global(svg){color:var(--accent-ink)}
   .changes{font-size:.91em;line-height:1.55;padding:.8em 1.35em;background:var(--bg);border-top:1px solid var(--line);overflow:auto;max-height:6em;flex-shrink:0;overflow-wrap:anywhere}
   .changes b{color:var(--ok);display:inline-block;min-width:5.5em}
   .changes .remove{color:#ff96a7}
-  h3{font-size:1.08em;margin:1.05em 0 .65em}
   .body{padding:1em 1.25em;overflow:auto}
   .pickers{display:grid;grid-template-columns:1fr auto 1fr;gap:.8em;align-items:end;color:var(--accent-ink)}
   .pickers :global(svg){margin-bottom:.7em}
@@ -266,25 +265,13 @@
     color:var(--ink);font:inherit;padding:.75em;border-radius:.7em;text-overflow:ellipsis;cursor:pointer}
   p,small{display:block;font-size:.9em;color:var(--ink-soft);line-height:1.4}
   small{margin-top:.22em}
-  .option{border:1px solid var(--line);border-radius:.85em;background:var(--bg)}
-  .option+.option{margin-top:.55em}
-  .selected{border-color:color-mix(in srgb,var(--accent) 38%,var(--line));background:color-mix(in srgb,var(--accent) 5%,var(--bg))}
-  button:not(.btn){color:var(--ink);border:none;background:transparent;font:inherit;cursor:pointer}
-  .toggle,button.row{width:100%;text-align:left;border-radius:.8em}
-  .toggle{padding:.7em .9em}
-  .toggle:enabled:hover,button.row:hover{background:var(--surface-2)}
-  .selected :global(svg),.x:hover{color:var(--accent-ink)}
-  .check{margin-left:auto;flex:none;display:grid;place-items:center;box-sizing:border-box;height:1.35em;width:1.35em;border-radius:.4em;border:1px solid var(--line-strong);font-weight:700}
-  [aria-pressed=true]>.check{color:var(--accent-ink);border-color:var(--accent);background:var(--accent-soft)}
-  .children{padding:0 1.15em .65em 3em}
-  .row{padding:.3em 0;overflow-wrap:anywhere}
-  .row span:first-of-type{flex:1}
-  button.x{font-size:1.4em;line-height:1;padding:.2em;color:var(--ink-soft)}
+  button.x{font:inherit;border:none;background:none;cursor:pointer;font-size:1.4em;line-height:1;padding:.2em;color:var(--ink-soft)}
+  button.x:hover{color:var(--accent-ink)}
   button:disabled{opacity:.6;cursor:default}
   footer{border-top:1px solid var(--line);flex-wrap:wrap;justify-content:flex-end}
   footer strong{flex:1;min-width:12em;overflow-wrap:anywhere}
-  button.stop{color:var(--danger,#ff8395);font-size:.94em}
+  button.stop{border:none;background:transparent;cursor:pointer;font-size:.94em;color:var(--danger,#ff8395)}
   .stop:hover{text-decoration:underline}
   .cancel{margin-left:auto}
-  @media(max-width:480px){.pickers{grid-template-columns:1fr}.pickers :global(svg){display:none}.body,header,footer{padding:.95em}.children{padding-left:1em}}
+  @media(max-width:480px){.pickers{grid-template-columns:1fr}.pickers :global(svg){display:none}.body,header,footer{padding:.95em}}
 </style>

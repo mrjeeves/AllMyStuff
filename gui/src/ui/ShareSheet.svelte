@@ -5,21 +5,26 @@
   // grant that unblocks it.
   import { app } from "../store.svelte";
   import { mediaColor } from "../types";
+  import { addedAccess } from "../share-access";
+  import ShareReview from "./ShareReview.svelte";
 
   const share = $derived(app.pendingShare);
 
   const requests = $derived(share?.requests ?? []);
   const who = $derived(requests[0]?.personName ?? "this person");
+  const risks = $derived(requests.flatMap(r => addedAccess(app.machineByAnyId(r.node)?.label ?? r.node, [], [r])));
+  let reviewing = $state(false);
+  $effect(() => { if (!share) reviewing = false; });
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && app.dismissPendingShare()} />
+<svelte:window onkeydown={(e) => e.key === "Escape" && !reviewing && app.dismissPendingShare()} />
 
 {#if share}
   <div class="scrim">
     <button class="backdrop" aria-label="Dismiss" onclick={() => app.dismissPendingShare()}
     ></button>
     <div class="sheet" role="dialog" aria-modal="true" aria-label="Permission needed" tabindex="-1">
-      <div class="emoji">🤝</div>
+      <div class="emoji">{risks.length ? "⚠️" : "🤝"}</div>
       <h3>Share with {who}?</h3>
       <p class="lead">
         To connect <b>{share.fromLabel}</b> and <b>{share.toLabel}</b>, you need to let
@@ -36,18 +41,23 @@
       </ul>
 
       <p class="fine">
-        Only this is shared: nothing else of yours becomes reachable, and you can take
-        it back any time.
+        This permission stays in place until you remove it in Sharing.
       </p>
 
       <div class="actions">
         <button class="btn ghost" onclick={() => app.dismissPendingShare()}> Not now </button>
-        <button class="btn primary" onclick={() => app.approvePendingShare()}>
-          Allow &amp; connect
+        <button class="btn primary" onclick={() => risks.length ? reviewing = true : app.approvePendingShare()}>
+          {risks.length ? "Review access" : "Allow & connect"}
         </button>
       </div>
     </div>
   </div>
+  {#if reviewing && risks.length}
+    {#key JSON.stringify(share)}
+      <ShareReview audience={[...new Set(requests.map(r=>r.personName))].join(", ")} entries={risks} connecting
+        cancel={()=>reviewing=false} confirm={()=>{reviewing=false; app.approvePendingShare();}}/>
+    {/key}
+  {/if}
 {/if}
 
 <style>

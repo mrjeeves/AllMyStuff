@@ -368,6 +368,9 @@ async function checkFrame(p) {
   const frame = p.locator(".grid.frame:not([inert])");
   const titles = () => frame.locator(".tile").evaluateAll((list) => list.map((el) => el.ariaLabel));
   await btn("Tools group").waitFor();
+  const dockKeys = () => p.locator(".dock [data-app]").evaluateAll(els => els.map(el => el.dataset.app));
+  const originalDock = await dockKeys();
+  assert.deepEqual(originalDock, ["settings", "support", "files", "remote", "rooms"]);
   await menu("Layouts");
   await tap("Save current layout");
   await p.getByPlaceholder("Studio", { exact: true }).fill("Travel");
@@ -380,6 +383,13 @@ async function checkFrame(p) {
   await background.waitFor({ state: "hidden" });
   const wallpaper = p.locator(".workspace-wallpaper > [data-preset]");
   assert.equal(await wallpaper.getAttribute("data-preset"), "Sunset");
+  assert.deepEqual(await dockKeys(), originalDock);
+  await menu("Arrange");
+  await tap("Change shortcut 2, Support");
+  await tap("Chat", p.getByRole("dialog", {name:"Choose quick launch app"}));
+  await tap("Done");
+  const travelDock = ["settings", "rooms", "files", "remote", "support"];
+  assert.deepEqual(await dockKeys(), travelDock);
   await menu("Background");
   await background.getByRole("heading", { name: "Background for Travel" }).waitFor();
   await tap("Iris", background);
@@ -390,6 +400,7 @@ async function checkFrame(p) {
   await btn("Change background for Travel", layouts).locator('[data-preset="Iris"]').waitFor();
   await tap("Home", layouts);
   assert.equal(await wallpaper.getAttribute("data-preset"), "Lagoon");
+  assert.deepEqual(await dockKeys(), originalDock);
   // Existing linked pages still work even though Home no longer offers to create one.
   await p.evaluate(async () => {
     const { AppLibrary } = await import("/src/app-library.svelte.ts");
@@ -417,6 +428,7 @@ async function checkFrame(p) {
   await p.reload();
   await frame.waitFor();
   assert.equal(await wallpaper.getAttribute("data-preset"), "Iris");
+  assert.deepEqual(await dockKeys(), travelDock);
   assert.deepEqual(await titles(), initial);
   await menu("Arrange");
   await tap("Security", frame);
@@ -425,6 +437,7 @@ async function checkFrame(p) {
   const changed = await titles();
   assert.notDeepEqual(changed, initial);
   await pick("Home");
+  assert.deepEqual(await dockKeys(), originalDock);
   assert.deepEqual(await titles(), changed);
   await p.setViewportSize({ width: 320, height: 568 });
   await btn("Scroll down for more apps").waitFor();

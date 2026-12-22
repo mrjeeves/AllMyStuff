@@ -12,6 +12,7 @@ import {
   editLauncherGroup,
   pageLayout,
   quickLaunch,
+  snapshotQuickLaunch,
   gridGroups,
   pinShortcut,
   editGroup,
@@ -129,6 +130,27 @@ test("five-slot defaults, explicit gaps, legacy docks and independent offline ch
     allKeys
   );
   assert.equal(collisions.filter((k) => k === user).length, 1);
+});
+
+test("saved layouts freeze Quick launch even if the bar has never been edited", () => {
+  const home = new Map();
+  const copy = update(new Map(), snapshotQuickLaunch(home, false));
+  const current = ["settings", "support", "files", "remote", "rooms"];
+  assert.deepEqual(quickLaunch(copy, allKeys, true), current);
+  assert.deepEqual(snapshotQuickLaunch(copy, true), []);
+  update(copy, pinShortcut(current, 1, "", copy));
+  assert.deepEqual(quickLaunch(copy, allKeys, true), ["settings", "", "files", "remote", "rooms"]);
+  assert.deepEqual(quickLaunch(home, allKeys), current);
+});
+
+test("named layouts from 0.6.2 through 0.6.6 keep their implicit order on copy and first edit", () => {
+  const old = new Map();
+  const original = ["settings", "files", "devices", "remote", "rooms"];
+  assert.deepEqual(quickLaunch(old, allKeys, true), original);
+  const copy = update(new Map(), snapshotQuickLaunch(old, true));
+  update(old, pinShortcut(original, 3, "agents", old));
+  assert.deepEqual(quickLaunch(old, allKeys, true), ["settings", "files", "devices", "agents", "rooms"]);
+  assert.deepEqual(quickLaunch(copy, allKeys, true), original);
 });
 
 test("customized five-slot docks keep their saved order when the defaults change", () => {

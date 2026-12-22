@@ -123,16 +123,29 @@ export function seedGroups(layout: ReadonlyMap<string, unknown>) {
 }
 
 const previousStarters = ["rooms", "devices", "settings", "remote", "support"];
+// Named layouts introduced in 0.6.2 inherited this order until the first edit.
+const savedStarters = ["settings", "files", "devices", "remote", "rooms"];
 const starters = ["settings", "support", "files", "remote", "rooms"];
 export const dockSize = starters.length;
 const slotKey = (index: number) => layoutPrefix + "dock/" + index;
 // Keep an explicit empty slot empty even after tombstone compaction.
 const usedKey = (index: number) => layoutPrefix + "dock-edited/" + index;
-export function quickLaunch(layout: ReadonlyMap<string, unknown>, available: string[]) {
+function dockDefaults(layout: ReadonlyMap<string, unknown>, named: boolean) {
+  if (hasDockEdits(layout)) return previousStarters;
+  return named ? savedStarters : starters;
+}
+
+// Per-slot overrides (including intentional blanks) are copied separately.
+// Give even an untouched copy a base order independent of future defaults.
+export function snapshotQuickLaunch(layout: ReadonlyMap<string, unknown>, named: boolean) {
+  return layout.has(dockKey) ? [] : [change(dockKey, { slots: dockDefaults(layout, named) })];
+}
+
+export function quickLaunch(layout: ReadonlyMap<string, unknown>, available: string[], named = false) {
   const old = (layout.get(dockKey) as { slots?: unknown } | undefined)?.slots;
   // Earlier builds only wrote changed slots. Keep the other slots of an
   // already customized dock anchored to the defaults it was created with.
-  const initial = Array.isArray(old) ? old : hasDockEdits(layout) ? previousStarters : starters;
+  const initial = Array.isArray(old) ? old : dockDefaults(layout, named);
   const valid = new Set(available);
   const slots = starters.map((_, i) => {
     const saved = (layout.get(slotKey(i)) as { key?: unknown } | undefined)?.key;
@@ -182,7 +195,7 @@ export function pinShortcut(
       : [change(usedKey(i), { edited: true }), change(slotKey(i), next ? { key: next } : null)]
   );
   if (edits.length && (!layout || (!layout.has(dockKey) && !hasDockEdits(layout))))
-    edits.unshift(change(dockKey, { slots: starters }));
+    edits.unshift(change(dockKey, { slots: layout ? current : starters }));
   return edits;
 }
 

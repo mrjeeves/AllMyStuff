@@ -38,7 +38,8 @@ In a short window, use the search button beside the pager to reveal search.
 ### Saved layouts
 
 Choose **Home menu → Layouts → Save current layout**. Give it a name such
-as Studio or Travel. This device switches to the new copy. Pick another
+as Studio or Travel. The copy includes the entire Quick launch bar, even
+if you kept the defaults or left slots empty. This device switches to the new copy. Pick another
 layout to make it the default on this device only. Everyone who chooses the
 same layout sees its app order, groups, widgets, Quick launch and background
 change together. Installations, permissions and app data are separate from

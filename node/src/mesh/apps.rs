@@ -77,6 +77,17 @@ fn security_allowed(id: &str, actor: &str, peer: &str, manager: bool) -> bool {
 const MAX_SAFE: u64 = 1 << 53;
 
 impl Mesh {
+    /// A new webview can decide whether it needs the lock screen before
+    /// discovery finishes. Never send PIN material or trust a caller's scope.
+    pub fn app_pin_status(&self) -> Result<Value, String> {
+        let scope = self.ownership.fleet_network_id().unwrap_or_default();
+        let configured = self.apps.for_scope(&scope).contains_live(SECURITY_POLICY);
+        if self.ownership.fleet_network_id().unwrap_or_default() != scope {
+            return Err("Fleet changed while checking PIN settings.".into());
+        }
+        Ok(json!({ "scope": scope, "configured": configured }))
+    }
+
     pub async fn app_library(
         &self,
         scope: String,

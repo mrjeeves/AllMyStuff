@@ -1711,6 +1711,15 @@ async fn app_library_purge_tombstones(
 }
 
 #[tauri::command]
+async fn app_pin_status(state: State<'_, AppState>) -> Result<Value, String> {
+    state
+        .node
+        .request("app_pin_status", json!({}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn app_library_snapshot(state: State<'_, AppState>, scope: String) -> Result<Value, String> {
     state
         .node
@@ -6523,6 +6532,7 @@ fn main() {
             files_namespace_adopt,
             files_namespace_mutate,
             files_namespace_list,
+            app_pin_status,
             app_library_snapshot,
             app_library_purge_tombstones,
             app_library_apply,

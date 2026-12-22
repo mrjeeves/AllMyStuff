@@ -105,6 +105,23 @@ export async function checkSecurity(p) {
   await fill("Fleet PIN", "4826");
   await tap("Unlock");
   await second.locator("dialog.lock[open]").waitFor({ state: "hidden" });
+  // The popout can also unlock the main window without waiting for focus.
+  // Simulate a webview that defers the storage event while in the background.
+  await p.evaluate(() => {
+    window.deferPinStorage = e => {
+      if (e.key?.startsWith("ams.pin.v1.")) e.stopImmediatePropagation();
+    };
+    window.addEventListener("storage", window.deferPinStorage, true);
+  });
+  await tap("Lock now");
+  await second.getByLabel("Fleet PIN").fill("4826");
+  await second.getByRole("button", { name: "Unlock", exact: true }).click();
+  await second.locator("dialog.lock[open]").waitFor({ state: "hidden" });
+  await p.locator("dialog.lock[open]").waitFor({ state: "hidden", timeout: 3000 });
+  await p.evaluate(() => {
+    window.removeEventListener("storage", window.deferPinStorage, true);
+    delete window.deferPinStorage;
+  });
   await second.close();
   await tap("Stop camera");
   await tap("Stop screen");

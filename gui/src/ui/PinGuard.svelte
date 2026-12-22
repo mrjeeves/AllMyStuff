@@ -3,6 +3,9 @@
   import type { AppLibrary } from "../app-library.svelte";
   import { deviceLock as guard } from "../device-lock.svelte";
   import { notifications } from "../notifications.svelte";
+  import { app } from "../store.svelte";
+  import { appPinStatus, isTauri, onApps, onOwned } from "../tauri";
+  import { firstFrameReady, watchInitialPin } from "../window-security";
   import Icon from "./tasks/Icon.svelte";
 
   let { library, mainWindow }: { library: AppLibrary; mainWindow: boolean } = $props();
@@ -11,7 +14,27 @@
     error = $state(""),
     busy = $state(false);
   let field = $state<HTMLInputElement>();
-  const blocked = $derived(!library.ready || guard.locked || library.policy !== guard.policy);
+  let initial = true;
+  let unprotectedScope = $state<string | null>(null);
+  let slow = $state(false);
+  $effect(() => {
+    if (library.ready) {
+      initial = false;
+      unprotectedScope = null;
+      return;
+    }
+    if (!initial || !isTauri()) return;
+    return watchInitialPin(appPinStatus, onApps, onOwned, scope => { unprotectedScope = scope; });
+  });
+  const confirmed = $derived(unprotectedScope !== null && !library.policy && !library.error &&
+    (!app.fleetNetworkId || app.fleetNetworkId === unprotectedScope));
+  const pending = $derived((!library.ready && !confirmed) || library.policy !== guard.policy);
+  const blocked = $derived(pending || guard.locked);
+  $effect(() => {
+    if (!pending) { slow = false; return; }
+    const timer = setTimeout(() => { slow = true; }, 2000);
+    return () => clearTimeout(timer);
+  });
   $effect(() => {
     const policy = library.policy;
     return untrack(() => guard.watch(library, policy));
@@ -27,6 +50,7 @@
       pin = error = "";
       dialog.close();
     }
+    if (!pending || slow || library.error) firstFrameReady();
   });
 
   // A modal makes other windows' equivalent documents inert independently.
@@ -80,11 +104,14 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="lock" aria-labelledby="pin-title" oncancel={(e) => e.preventDefault()}>
-  {#if !library.ready || library.policy !== guard.policy}
-    <h2 id="pin-title">Checking Security…</h2>
-    {#if library.error}<p>{library.error}</p>
-      <button class="btn" onclick={() => location.reload()}>Retry</button>{/if}
+<dialog bind:this={dialog} class="lock" class:pending={pending && !slow && !library.error}
+  aria-labelledby="pin-title" oncancel={(e) => e.preventDefault()}>
+  {#if pending}
+    {#if library.error || slow}
+      <h2 id="pin-title">{library.error ? "Couldn’t load this device’s settings" : "Waiting for AllMyStuff…"}</h2>
+      {#if library.error}<p>{library.error}</p>{/if}
+      <button class="btn" onclick={() => location.reload()}>Retry</button>
+    {/if}
   {:else if guard.locked}
     <div class="lock-icon"><Icon name="lock" size={34} /></div>
     <h2 id="pin-title">AllMyStuff is locked</h2>
@@ -150,6 +177,15 @@
   .lock::backdrop {
     background: radial-gradient(ellipse at top, #351b35, #0a0915 75%);
   }
+  /* Keep the document inert until the node answers, without flashing a
+     second dialog or briefly painting private content on a cold launch. */
+  .lock.pending {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+  }
+  .lock.pending::backdrop { background: var(--bg, #0a0915); }
   .lock-icon {
     color: #ff80c4;
     margin-bottom: 0.75rem;

@@ -422,9 +422,11 @@ opens, check the error in the main window and select **Remote control** again.
   allow popups and screen placement if prompted. Choose **Restore fullscreen**
   if the browser needs another click.
 - On a phone, slide one finger on the picture to move the pointer. Tap
-  **Left** or **Right** to click. Hold **Left** and slide another finger on
-  the picture to drag. Pinch to zoom. Swipe two fingers together to scroll
-  the remote app, even when zoomed in.
+  **Left** or **Right** to click. You can press either button while moving,
+  or hold a button first and slide another finger to drag. Lift the button
+  finger to drop. You can hold both buttons and release them independently.
+- Keep holding a button while you reposition your steering finger, pinch
+  to zoom, or swipe two fingers on the picture to scroll the remote app.
 - On desktop, sync clipboard text, images and files or drop a local file
   onto the remote desktop. In the web app, use
   [Files & drives](#files-in-the-web-app) for file transfers.

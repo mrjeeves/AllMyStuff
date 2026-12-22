@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
-async function desktopDemo(t) {
+async function desktopDemo(t, options = {}) {
   const server = await createServer({
     root: fileURLToPath(new URL(".", import.meta.url)),
     server: { host: "127.0.0.1", port: 0, strictPort: false },
@@ -15,7 +15,7 @@ async function desktopDemo(t) {
   await server.listen();
   const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome" });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1320, height: 825 } });
+  const page = await browser.newPage({ viewport: { width: 1320, height: 825 }, ...options });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => localStorage.setItem("allmystuff.rooms.v1",
@@ -823,6 +823,77 @@ test("Seen statuses remain actionable and do not change notification history", a
   assert.deepEqual(errors, []);
 });
 
+test("Mobile console buttons work during steering, simultaneous holds and scrolling", async t => {
+  const {page, errors} = await desktopDemo(t, {
+    hasTouch:true, isMobile:true, userAgent:"iPhone", viewport:{width:430,height:860},
+  });
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    const { setBrowserRouteTransport } = await import("/src/tauri.ts");
+    window.actions = [];
+    // Only the wire is simulated. Feed one frame to the real console and
+    // observe what it sends in response to concurrent touchscreen contacts.
+    setBrowserRouteTransport({
+      hasVideoTrack:()=>true, feedback(){}, refresh(){}, tune(){}, disconnect(){},
+      watchStatus:()=>()=>{},
+      watchVideo(_, receive) {
+        const frame = requestAnimationFrame(() => receive({
+          kind:"raw", width:640, height:480, data:new Uint8Array(640*480*4)
+        }));
+        return () => cancelAnimationFrame(frame);
+      },
+      input:(_, action) => window.actions.push(action),
+    });
+    app.consoleNodeId = "desk";
+    app.consoleInput = app.consoleVideoInputs("desk").find(c=>c.media==="display").id;
+    app.consoleVideoLive = "test-display";
+    app.consoleControlLive = "test-input";
+    app.consoleControl = true;
+  });
+  const left = page.getByRole("button", {name:"Left click", exact:true});
+  const right = page.getByRole("button", {name:"Right click", exact:true});
+  await left.waitFor();
+  const center = async (button,id) => {
+    const b = await button.boundingBox();
+    return {id, x:b.x+b.width/2, y:b.y+b.height/2};
+  };
+  const l = await center(left,2), r = await center(right,3);
+  const client = await page.context().newCDPSession(page);
+  const touch = (type,...touchPoints) => client.send("Input.dispatchTouchEvent", {type,touchPoints});
+  const finger = (x,y=380) => ({id:1,x,y});
+  const pressed = () => page.evaluate(() => window.actions
+    .filter(a=>a.kind==="mouse_button").map(a=>[a.button,a.down]));
+  await touch("touchStart",finger(120));
+  await touch("touchMove",finger(160));
+  await touch("touchStart",finger(160),l);
+  await touch("touchMove",finger(185),l);
+  await touch("touchStart",finger(185),l,r);
+  assert.deepEqual(await pressed(),[[0,true],[2,true]]);
+  assert.equal(await page.locator(".pad .held").count(),2);
+  await touch("touchMove",finger(200),l,r);
+  await touch("touchEnd");
+  const clicks=await pressed();
+  assert.equal(clicks.length,4);
+  assert.deepEqual(clicks.slice(2).sort(),[[0,false],[2,false]]);
+  assert.ok(await page.evaluate(() => {
+    const start = window.actions.findIndex(a => a.kind==="mouse_button");
+    return window.actions.slice(start+1).some(a=>a.kind==="mouse_move" && a.x>window.actions[start-1].x);
+  }));
+  await page.evaluate(()=>window.actions=[]);
+  await touch("touchStart",r);
+  const pair = y=>[r,finger(100,y),{id:4,x:275,y}];
+  await touch("touchStart",...pair(350));
+  for (let y=360;y<=420;y+=10) await touch("touchMove",...pair(y));
+  assert.ok(await page.evaluate(()=>window.actions.some(a=>a.kind==="wheel")));
+  assert.deepEqual(await pressed(),[[2,true]]);
+  await touch("touchCancel");
+  assert.deepEqual(await pressed(),[[2,true],[2,false]]);
+  assert.equal(await page.locator(".pad .held").count(),0);
+  await client.detach();
+  assert.deepEqual(errors,[]);
+});
+
 test("Remote control keeps the chosen display and sends one explicit mode from either view", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -864,10 +935,18 @@ test("Remote control keeps the chosen display and sends one explicit mode from e
   await page.locator(".graph-tip").getByText("Show in Devices").waitFor();
   await page.mouse.move(0,0);
   await page.locator(".graph-tip").waitFor({state:"detached"});
+  const cards = page.locator(".detail.mini");
+  const layout = await cards.evaluateAll(els => els.map(el => {
+    const {x,y,width,height}=el.getBoundingClientRect();
+    return {x,y,width,height};
+  }));
+  assert.equal(new Set(layout.map(c=>c.y)).size,1, "both fleets share the same row");
+  assert.ok(layout.every(c => c.height < 215),JSON.stringify(layout));
   if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-nodes.png"});
-  for (const width of [320, 390]) {
+  for (const width of [1720, 900, 620, 320, 390]) {
     await page.setViewportSize({width,height:844});
     assert.ok(await page.locator(".viewport").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await cards.evaluateAll(els => els.every(el => el.scrollWidth<=el.clientWidth+1)));
     const heading = await page.locator(".app-title").boundingBox();
     assert.ok(heading.height < 72, JSON.stringify(heading));
   }
@@ -935,6 +1014,59 @@ test("Framed popouts fill the window above and below their initial size", async 
     }
     if (process.env.AMS_SHOTS) await panel.screenshot({path:process.env.AMS_SHOTS+"/"+task+"-resized.png"});
   }
+  assert.deepEqual(errors,[]);
+});
+
+test("Remote nodes fit mixed device names, offline cards and expanded KVM controls", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    const { demoCatalog } = await import("/src/mock.ts");
+    const { nodes, capabilities } = demoCatalog();
+    const labels = ["Audio booth", "Edit suite", "Graphics", "Library", "Office",
+      "Operations", "Preview", "Recording room", "Studio-MacBook-Pro.local", "Studio display"];
+    for (const [i,label] of labels.entries()) {
+      const model = i % 3 === 1 ? "desk" : "tv";
+      const id = "example" + i;
+      app.catalog.nodes.push({...nodes.find(n=>n.id===model),id,label,online:i!==4});
+      for (const cap of capabilities.filter(c=>c.node===model)) {
+        app.catalog.capabilities.push({...cap,id:cap.id.replace(model+":",id+":"),node:id});
+      }
+    }
+    app.showTask({page:"remote"});
+  });
+  await page.getByRole("button", {name:"Nodes",exact:true}).click();
+  const nodes = page.locator(".detail.mini");
+  assert.equal(await nodes.count(),15);
+  const noOverflow = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const boxes=await nodes.evaluateAll(els=>els.map(el=>{
+      const {x,y,right,bottom} = el.getBoundingClientRect();
+      return {x,y,right,bottom,overflow:el.scrollWidth-el.clientWidth};
+    }));
+    for (const [i,a] of boxes.entries()) {
+      assert.ok(a.overflow<=1);
+      for (const b of boxes.slice(i+1)) {
+        assert.ok(a.right<=b.x || b.right<=a.x || a.bottom<=b.y || b.bottom<=a.y, JSON.stringify([a,b]));
+      }
+    }
+  };
+  await noOverflow();
+  const offline = page.getByRole("region", {name:"Office",exact:true});
+  for (const name of ["View","Control"]) assert.ok(await offline.getByRole("button",{name,exact:true}).isDisabled());
+  if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-fleet.png"});
+  await page.getByRole("button", {name:"Power",exact:true}).click();
+  await page.locator(".mini .controls").first().waitFor();
+  for (const width of [1040,570,375]) {
+    await page.setViewportSize({width,height:780});
+    await noOverflow();
+  }
+  const search=page.getByRole("searchbox",{name:"Search remote control"});
+  await search.fill("Studio-MacBook");
+  assert.equal(await nodes.count(),1);
+  await search.fill("No such computer");
+  await page.getByText("Nothing matches this search.").waitFor();
   assert.deepEqual(errors,[]);
 });
 

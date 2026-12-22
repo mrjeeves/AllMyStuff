@@ -537,7 +537,7 @@
         initialFilter={filter} {storageAttention} {onDismissStorageAttention}
         onShare={key => navigate("sharing", "By you", key)} />
     {:else}
-    <div class="body" bind:clientWidth={taskWidth}>
+    <div class="body" class:node-board={remoteNodes} bind:clientWidth={taskWidth}>
       {#if standalone}<div class="head" data-pull-refresh>{@render pageHeading()}</div>{/if}
 
       {#if page === "security"}
@@ -591,28 +591,28 @@
             </div>
             <div class="rows">
               {#each visible as item, i (item.key)}
-                {@const newGroup = visible[i-1]?.group?.key !== item.group?.key}
-                {#if item.group && newGroup}<h3>{item.group.label}</h3>{/if}
-                {#if page === "remote" && filter === "All" && !query && item.subgroup && (newGroup || visible[i-1]?.subgroup !== item.subgroup)}
-                  <h4>{item.subgroup === "Phones" ? "Phones & tablets" : item.subgroup}</h4>
-                {/if}
                 {#if remoteNodes}
                   {@render detail(item, true)}
                 {:else}
-                <button class="row" class:selected={item === active}
-                  aria-pressed={inline ? undefined : item === active} aria-expanded={inline ? item === active : undefined}
-                  class:nested={item.parent && visible.some(other => other.key === item.parent)}
-                  onclick={e => selectRow(item, e.currentTarget)}>
-                  {#if page === "remote" && item.node}
-                    <span class="remote-art"><DeviceArt art={deviceArt(item.node)} /></span>
-                  {:else}
-                    <span data-kind={item.kind}><Icon name={item.kind} size={23} /></span>
+                  {@const newGroup = visible[i-1]?.group?.key !== item.group?.key}
+                  {#if item.group && newGroup}<h3>{item.group.label}</h3>{/if}
+                  {#if page === "remote" && filter === "All" && !query && item.subgroup && (newGroup || visible[i-1]?.subgroup !== item.subgroup)}
+                    <h4>{item.subgroup === "Phones" ? "Phones & tablets" : item.subgroup}</h4>
                   {/if}
-                  {@render rowDescription(item)}
-                  {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
-                  {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>{/if}
-                </button>
-                {#if inline && item === active}{@render detail(item)}{/if}
+                  <button class="row" class:selected={item === active}
+                    aria-pressed={inline ? undefined : item === active} aria-expanded={inline ? item === active : undefined}
+                    class:nested={item.parent && visible.some(other => other.key === item.parent)}
+                    onclick={e => selectRow(item, e.currentTarget)}>
+                    {#if page === "remote" && item.node}
+                      <span class="remote-art"><DeviceArt art={deviceArt(item.node)} /></span>
+                    {:else}
+                      <span data-kind={item.kind}><Icon name={item.kind} size={23} /></span>
+                    {/if}
+                    {@render rowDescription(item)}
+                    {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
+                    {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>{/if}
+                  </button>
+                  {#if inline && item === active}{@render detail(item)}{/if}
                 {/if}
               {:else}
                 <p>{query ? "Nothing matches this search." : "Nothing here yet."}</p>
@@ -824,14 +824,19 @@
   .terminals .row:enabled:hover { border-color:var(--accent); background:var(--surface-2); }
   .terminals .row:disabled { cursor:default; }
   .split.inline { grid-template-columns:minmax(0,1fr); gap:0; }
+  .body.node-board { max-width:none; padding:1em; }
+  .node-board .head { margin-bottom:.85em; }
   .split.nodes { grid-template-columns:minmax(0,1fr); }
+  .nodes .index { display:flex; flex-wrap:wrap; align-items:center; gap:.65em 1em; min-width:0; }
+  .nodes .search { min-width:0; flex:1 1 20em; }
+  .nodes .task-filters { margin:0; border:0; }
   .nodes .rows {
-    display:grid; gap:.9em; grid-template-columns:repeat(auto-fill,minmax(min(100%,19em),1fr));
+    flex:1 0 100%; min-width:0; display:grid; align-items:start; gap:.7em;
+    grid-template-columns:repeat(auto-fill,minmax(min(100%,16.5em),1fr));
     background:radial-gradient(#89719b36 1px,transparent 1px) center / 17px 17px;
   }
-  .nodes .rows > :is(h3,h4,p,button) { grid-column:1 / -1; }
-  .nodes .rows > h4 { margin-block:.15em; }
-  .nodes .details.mini { position:static; min-width:0; max-height:none; overflow:visible; }
+  .nodes .rows > :is(p,button) { grid-column:1 / -1; }
+  .nodes .details.mini { position:static; min-width:0; max-height:none; overflow:visible; container-type:inline-size; }
   .details.inline { position:static; max-height:none; overflow:visible; margin:.35em 0 1em; }
   .row[aria-expanded] { min-height:44px; scroll-margin-top:.55em; }
   .row[aria-expanded=true] { border-color:var(--accent); background:var(--accent-soft); }

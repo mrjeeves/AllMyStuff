@@ -9,7 +9,9 @@
 // picture (and pans it while zoomed), a flat two-finger drag is the
 // scroll wheel, and a two-finger tap is a right click. Mice and pens
 // never come through here — a real pointer keeps the direct absolute
-// mapping. The host keeps the virtual cursor and the follow-camera;
+// mapping. On-screen button contacts are independent of the picture:
+// either hand can start first, and multiple buttons can stay pressed.
+// The host keeps the virtual cursor and the follow-camera;
 // this module only decides WHAT a touch means.
 
 export type ViewTransform = { scale: number; x: number; y: number };
@@ -64,7 +66,8 @@ export function setReverseTouchScroll(reverse: boolean) {
 }
 
 export interface TouchMouse {
-  press(button: 0 | 2, down: boolean): void;
+  /** True when the pad acquired or released this button. */
+  press(button: 0 | 2, down: boolean): boolean;
   down(e: PointerEvent): void;
   move(e: PointerEvent): void;
   up(e: PointerEvent): void;
@@ -84,7 +87,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   let downX = 0;
   let downY = 0;
   let glided = false; // wandered past TAP_SLOP — can't be a tap anymore
-  let held: number | null = null; // remote button this finger is holding
+  let held: 0 | 2 | null = null; // automatic double-tap drag or long press
   let longTimer: ReturnType<typeof setTimeout> | null = null;
   let lastTap: { x: number; y: number; t: number } | null = null;
 
@@ -107,18 +110,25 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   let scrollAccX = 0;
   let scrollAccY = 0;
   let reverseY = false;
-  let padHeld: 0 | 2 | null = null;
+  const padHeld = new Set<0 | 2>();
 
   function press(button: 0 | 2, down: boolean) {
     if (down) {
-      if (!host.active() || padHeld !== null || touches.size) return;
+      if (!host.active() || padHeld.has(button)) return false;
+      // An explicit click while steering consumes the pending tap/hold,
+      // even if its finger lifts before the fingers on the picture.
+      clearLong();
       lastTap = null;
-      padHeld = button;
+      glided = true;
+      gMoved = true;
+      padHeld.add(button);
     } else {
-      if (padHeld !== button) return;
-      padHeld = null;
+      if (!padHeld.delete(button)) return false;
     }
-    host.button(button, down);
+    // The picture and the pad can own the same button. Only the first
+    // press and the last release change its state on the remote.
+    if (held !== button) host.button(button, down);
+    return true;
   }
 
   const clearLong = () => {
@@ -158,13 +168,12 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
 
   const liftHeld = () => {
     if (held != null) {
-      host.button(held, false);
+      if (!padHeld.has(held)) host.button(held, false);
       held = null;
     }
   };
 
   function down(e: PointerEvent) {
-    if (padHeld !== null && touches.size) return;
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (touches.size === 1) {
@@ -174,7 +183,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
       downY = e.clientY;
       // A second hand can steer on the picture while holding a button
       // on the pad. This finger must never start its own click or hold.
-      glided = padHeld !== null;
+      glided = padHeld.size > 0;
       clearLong();
       if (glided) return;
       if (!host.active()) return; // view-only: a lone finger pans (see move)
@@ -197,7 +206,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
       // the cursor.
       longTimer = setTimeout(() => {
         longTimer = null;
-        if (mode !== "single" || glided || held != null) return;
+        if (!host.active() || mode !== "single" || glided || held != null) return;
         held = 2;
         host.button(2, true);
       }, LONG_MS);
@@ -205,9 +214,9 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
     }
 
     if (touches.size === 2) {
-      // Second finger: the remote keeps nothing from the single-finger
-      // story — pending taps die, a held drag lifts (a pinch mid-drag
-      // must not smear the drag around), and the pair drives the view.
+      // A pinch or scroll takes over steering. Only a fresh pair can
+      // right-click. Explicit button holds survive the gesture.
+      gMoved = glided || held !== null || padHeld.size > 0;
       clearLong();
       lastTap = null;
       liftHeld();
@@ -215,7 +224,6 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
       gKind = "pending";
       gStartAt = performance.now();
       rebaseline();
-      gMoved = false;
       scrollAccX = 0;
       scrollAccY = 0;
       reverseY = reverseTouchScroll();
@@ -318,8 +326,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
         if (held != null) {
           // End of a drag (left) or a long-press (right) — the cursor is
           // already where the steering left it; just let go.
-          host.button(held, false);
-          held = null;
+          liftHeld();
           lastTap = null;
         } else if (!glided && now - downAt < TAP_MS) {
           // A clean tap: click at the cursor. The tap is remembered (by
@@ -383,6 +390,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
     if (!touches.delete(e.pointerId)) return;
     clearLong();
     liftHeld();
+    gMoved = true;
     lastTap = null;
     mode = touches.size >= 2 ? "gesture" : touches.size === 1 ? "single" : "idle";
     if (mode === "single") glided = true; // survivors glide, never tap
@@ -391,7 +399,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   }
 
   function reset() {
-    if (padHeld !== null) press(padHeld, false);
+    for (const button of padHeld) press(button, false);
     clearLong();
     liftHeld();
     touches.clear();

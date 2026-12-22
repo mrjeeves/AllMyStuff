@@ -30,7 +30,7 @@
   });
 </script>
 
-<section class="detail" class:mini aria-label={mini ? item.title : "Details"}>
+<section class="detail" class:mini class:hardware={item.kind === "KVMs"} aria-label={mini ? item.title : "Details"}>
   {#if !inline}
     <header>
       {#if item.page === "remote" && node}
@@ -38,8 +38,13 @@
       {:else}
         <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={30} /></span>
       {/if}
-      <div><h2>{item.title}</h2><small>{[item.detail, item.group?.label].filter(Boolean).join(" · ")}</small></div>
-      {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
+      <div>
+        <h2 title={mini ? item.title : undefined}>{item.title}</h2>
+        <small>{item.detail}{#if item.group?.label} · <span class:fleet={mini && item.group.key !== "unknown"}>{item.group.label}</span>{/if}</small>
+      </div>
+      {#if item.status}
+        <small class:live={item.live} class:status-dot={mini} title={item.status}>{item.status}</small>
+      {/if}
     </header>
   {/if}
   {#if item.page === "remote" && node}
@@ -50,6 +55,11 @@
       {#if displays.length && node.online}
         {#if !mini}<strong>Choose a display</strong>{/if}
         <div class="displays"><Displays {node} {source} choose={key => source = key} /></div>
+      {:else if mini && !node.online}
+        <div class="displays">
+          <div class="offline-monitor"><Icon name="remote" size={25} />Offline</div>
+          <small class="unavailable">Displays unavailable</small>
+        </div>
       {:else if !node.online}
         <small>Reconnect this device to check available screens and controls.</small>
       {:else}
@@ -70,8 +80,13 @@
         </button>
       </div>
     {/if}
+    {@const webOnly = mini && item.kind === "KVMs" && access.sites && !access.remote}
+    {#if webOnly}
+      <button class="btn small web-console" disabled={!node.online}
+        onclick={() => app.openConsoleKind(node.id,"sites")}><Icon name="sites" size={16} />Web console</button>
+    {/if}
     {#snippet shortcuts()}
-      {#if item.kind === "KVMs" && access.sites}
+      {#if item.kind === "KVMs" && access.sites && !webOnly}
         <button class="btn small" aria-label="Web console" data-tip={mini ? "Web console" : undefined} disabled={!node.online}
           onclick={() => app.openConsoleKind(node.id,"sites")}>{@render label("Web console", "sites")}</button>
       {/if}
@@ -178,19 +193,54 @@
     box-shadow:var(--shadow-sm), 0 4px 12px -5px var(--accent), inset 0 1px 0 #fff4;
   }
   .session-actions .btn:enabled:active { box-shadow:inset 0 1px 3px #0005; }
-  .mini { gap:.7em; padding:.9em; height:100%; align-content:start; }
-  .mini header { padding-bottom:.65em; gap:.55em; }
-  .mini header h2 { font-size:1.02em; }
-  .mini .remote-art { width:2.3em; }
-  .mini .displays { gap:.45em; }
-  .mini .displays :global(.landscape) { min-height:6.6em; padding:.35em; }
-  .mini .displays :global(.readout) { font-size:.88em; min-height:2rem; }
-  .mini .session-actions { grid-template-columns:repeat(2,minmax(0,6rem)); gap:.45rem; }
+  .mini {
+    grid-template-columns:minmax(0,1fr) 5.6rem; gap:.5em .65em; padding:.72em;
+    border-radius:.95em; align-items:center;
+  }
+  .mini > :global(*) { grid-column:1 / -1; }
+  .mini header { padding:0; border:0; gap:.5em; }
+  .mini header h2 {
+    font-size:1em; line-height:1.24; display:-webkit-box; line-clamp:2; -webkit-line-clamp:2;
+    -webkit-box-orient:vertical; overflow:hidden;
+  }
+  .mini header small { font-size:.82em; }
+  .mini .remote-art { width:2.2em; }
+  .fleet { color:var(--c-fleet-ink); }
+  .status-dot {
+    width:.68em; height:.68em; border-radius:50%; overflow:hidden; text-indent:-999px;
+    flex:none; color:var(--ink-faint); background:currentColor; box-shadow:0 0 0 3px var(--surface-2); align-self:start; margin:.4em;
+  }
+  .status-dot.live { color:var(--ok); box-shadow:0 0 0 3px var(--ok-soft); }
+  /* Place the map beside the session buttons, with its selector and
+     device shortcuts sharing the row below. Keep the same monitor controls. */
+  .mini .displays { display:contents; }
+  .mini .displays :global(.landscape), .mini .offline-monitor {
+    grid-column:1; min-height:4rem; align-self:stretch; padding:.18rem; font-size:.83em;
+  }
+  .offline-monitor { display:grid; place-items:center; align-content:center; gap:.3em;
+    background:var(--bg); color:var(--ink-soft); border:1px dashed var(--line-strong); border-radius:.75em; }
+  .mini .displays :global(.readout) { order:1; grid-column:1; gap:.1em .5em; font-size:.86em; }
+  .mini .displays :global(.readout select) { flex:1; padding:.2rem .3rem; }
+  .mini .displays :global(small) { grid-column:1 / -1; order:2; }
+  .mini .displays .unavailable { grid-column:1; order:1; font-size:.82em; }
+  .mini .session-actions { gap:.35rem; }
+  .mini:has(.displays) .session-actions { grid-column:2; grid-template-columns:minmax(0,1fr); }
+  .mini:has(.displays) > small:not(.live) { order:2; }
   .mini .session-actions .btn { padding:.3em .5em; gap:.32rem; font-size:.87em; min-height:1.8rem; }
-  .mini .buttons { gap:.35em; }
-  .mini :global(button:is([data-tip], .power-icon)) { padding:0; justify-content:center; width:2.1rem; height:2.1rem; }
+  .mini .buttons { gap:.25em; }
+  .mini:has(.displays) .buttons { order:1; grid-column:2; justify-content:flex-end; }
+  .mini:has(.displays) :global(.actions.compact) { order:1; grid-column:1 / -1; }
+  .mini:has(.displays) :global(.actions.compact + .details) { order:2; }
+  .mini.hardware .displays :global(.readout) { grid-column:1 / -1; }
+  .web-console { justify-content:center; color:var(--c-fleet-ink); min-height:2.35rem; }
+  .mini.hardware :global(.actions.compact) { gap:.2em; }
+  .mini :global(button:is([data-tip], .power-icon)) { padding:0; justify-content:center; width:1.7rem; height:1.7rem; }
+  @container (max-width:310px) {
+    .mini .displays :global(.readout span) { display:none; }
+  }
   @media (pointer:coarse) {
-    .mini :global(button:is([data-tip], .power-icon)) { width:2.55rem; height:2.55rem; }
+    .mini { grid-template-columns:minmax(0,1fr) 6.25rem; }
+    .mini :global(button:is([data-tip], .power-icon)) { width:2.4rem; height:2.4rem; }
     .mini .session-actions .btn { min-height:2.4rem; }
   }
   label { display:grid; gap:.5em; }

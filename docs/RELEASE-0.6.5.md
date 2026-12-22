@@ -24,6 +24,8 @@ Working list for the next desktop and web release. Checked items are implemented
 - [x] Show miniature monitor diagrams, a display selector and icon shortcuts with instant tooltips on each supported node.
 - [x] Keep the monitor selection when switching views. Start Control or View directly from either card size.
 - [x] Use a violet pointer for Control and a teal eye for View. Make both buttons smaller on node cards.
+- [x] Fit the monitor map and session buttons side by side. Keep fleet names on the cards so a new fleet can use the rest of the row.
+- [x] Press Left or Right before or during a drag, hold both independently and keep a button down through scrolling or pinch zoom.
 
 ## Release checks
 

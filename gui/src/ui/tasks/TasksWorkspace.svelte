@@ -456,7 +456,7 @@
     </button>
   {/if}
 {/snippet}
-<div class="tasks" hidden={app.settingsOpen} inert={app.settingsOpen}>
+<div class="tasks task-typography" hidden={app.settingsOpen} inert={app.settingsOpen}>
   {#if inApp && !standalone && !(page==="userApp" && launched?.app.client)}
     <div class="app-title">
       <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
@@ -673,7 +673,6 @@
 {/if}
 
 <style>
-  .tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }
   .app-title { flex:none; display:flex; flex-wrap:wrap; gap:.65em; align-items:center; padding:.55em .85em;
     background:var(--surface); border-bottom:1px solid var(--line); }
   @media (pointer:coarse) { .app-title { padding-top:calc(.55em + var(--safe-top)); } }

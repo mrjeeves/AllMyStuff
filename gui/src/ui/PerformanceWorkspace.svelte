@@ -2,9 +2,6 @@
   import { builtInKey } from "../app-options.svelte";
   import { ramUsage } from "../types";
   import BrowserHealth from "./BrowserHealth.svelte";
-  import { frame } from "../window-frame.svelte";
-  import WindowControls from "./WindowControls.svelte";
-  import WindowIcon from "./WindowIcon.svelte";
   import { onMount } from "svelte";
   import {
     busiestGpuEngine, gpuPercent, hottestPerformanceTemperature, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed, performanceTemperature,
@@ -211,16 +208,15 @@
 
 {#if desktop || app.browserWorkspace}
   <div class="dashboard" class:browser={!!app.browserWorkspace}>
-    <header class="toolbar" class:framed={!!onCompact && frame.visible} data-tauri-drag-region={onCompact ? frame.drag : undefined}>
-      <div class="device-heading" data-tauri-drag-region={onCompact ? frame.deepDrag : undefined}>
-        {#if onCompact && frame.visible}<WindowIcon id="performance" />{/if}
+    <header class="toolbar">
+      <div class="device-heading">
         <h2>This device</h2>
         <span class="sample-state" class:live={monitor.foreground}>
           <span aria-hidden="true"></span>{paused ? "Paused" : `${monitor.interval / 1000} s refresh`}
         </span>
       </div>
       {#if desktop}<PerformanceScopeToggle {scope} onChange={monitor.setScope} />{/if}
-      <div class="toolbar-actions" data-tauri-drag-region={onCompact ? frame.drag : undefined}>
+      <div class="toolbar-actions">
         {#if sampleTime}
           <time datetime={sampleTime.toISOString()} title="Last sample">{sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
@@ -229,7 +225,6 @@
         {#if desktop}
         {#if onCompact}
           <button class="btn small" onclick={onCompact}>Compact</button>
-          <WindowControls compact />
         {:else}
           <button class="btn small" onclick={popOut}>Pop out</button>
         {/if}
@@ -465,61 +460,41 @@
   .dashboard {
     display: grid;
     gap: 0.78rem;
-    font-size: var(--performance-font-unit, 1rem);
+    container: performance / inline-size;
+    grid-template-columns: minmax(0, 1fr);
     font-variant-numeric: tabular-nums;
     --ink-soft: color-mix(in oklab, var(--ink) 87%, var(--bg));
     --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2));
   }
-  .toolbar, .device-heading, .toolbar-actions, header { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
-  .toolbar, header { justify-content: space-between; }
-  .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
-  .toolbar-actions { justify-content: flex-end; }
-  .toolbar.framed {
-    display: flex;
-    flex-wrap: nowrap;
-    user-select: none;
-    position: sticky;
-    top: -.72rem;
-    z-index: 5;
-    background: var(--bg);
-    margin: -.72rem -.72rem 0;
-    padding: 0 0 0 .72rem;
-    border-bottom: 1px solid var(--line);
-  }
-  :global(html.mac-titlebar) .toolbar.framed { padding-inline: var(--traffic-lights) .72rem; }
-  .framed .device-heading { flex: 1; min-width: 25px; min-height: 48px; }
-  .dashboard:has(.framed) { grid-template-columns: minmax(0, 1fr); }
-  .framed .toolbar-actions { align-self: stretch; flex-wrap: nowrap; margin-left: auto; }
-  @media (width < 720px) {
-    .toolbar.framed { --performance-control-font-unit: min(1rem, 18px); }
-    .framed, .framed .toolbar-actions { gap: 6px; }
-    .framed .toolbar-actions button { padding-inline: 7px; }
-  }
-  @media (width < 840px) {
-    .framed .toolbar-actions time, .framed .sample-state { display: none; }
-  }
-  @media (width < 680px) {
-    .framed .device-heading h2 { display: none; }
-  }
-  .toolbar-actions time { white-space: nowrap; }
-  .dashboard :global(.btn.small) { font-size: calc(0.78 * var(--performance-font-unit, 1rem)); }
-  .toolbar-actions :global(.btn.small) { font-size: calc(0.78 * var(--performance-control-font-unit, var(--performance-font-unit, 1rem))); }
+  header, .device-heading, .toolbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45em .8em; }
+  header { justify-content: space-between; }
+  .device-heading { white-space: nowrap; flex-wrap: nowrap; margin-right: auto; }
+  .toolbar-actions { justify-content: flex-end; white-space: nowrap; }
   h2, p, dd, dl { margin: 0; }
-  h2 { font-size: var(--performance-font-unit, 1rem); }
-  .device-heading h2 { font-size: calc(1.14 * var(--performance-font-unit, 1rem)); letter-spacing: -0.015em; }
-  .sample-state, time, p, small { color: var(--ink-soft); font-size: calc(0.79 * var(--performance-font-unit, 1rem)); }
-  .sample-state { display: inline-flex; align-items: center; gap: 0.3rem; }
+  h2 { font-size: 1.25em; letter-spacing: -.02em; }
+  .sample-state, time, p, small { color: var(--ink-soft); font-size: .9em; }
+  /* Yield space to the controls as the window narrows or the Tasks font grows. */
+  @container performance (width < 51em) {
+    .toolbar-actions time { display: none; }
+  }
+  @container performance (width < 44em) {
+    .toolbar .device-heading .sample-state { display: none; }
+  }
+  @container performance (width < 37em) {
+    .dashboard:not(.browser) .device-heading { display: none; }
+  }
+  .device-heading > .sample-state { display: inline-flex; align-items: center; gap: 0.3rem; }
   .sample-state > span { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); }
   .sample-state.live > span { background: var(--ok); }
-  .overview { display: grid; grid-template-columns: minmax(10rem, calc(11.5 * var(--performance-font-unit, 1rem))) minmax(0, 1fr); gap: 0.54rem; min-width: 0; }
+  .overview { display: grid; grid-template-columns: minmax(10rem, calc(11.5 * var(--ui-font-unit, 1rem))) minmax(0, 1fr); gap: 0.54rem; min-width: 0; }
   .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.36rem; }
-  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 36%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.42rem 0.56rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
+  .metric { font: inherit; display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 36%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.42rem 0.56rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
   .metric:hover { background: var(--surface-2); }
   .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--surface)); box-shadow: inset 2px 0 var(--metric-ink); }
   .metric-copy { min-width: 0; display: grid; gap: 0.15rem; }
-  .metric-copy > span { color: var(--ink-soft); font-size: calc(0.76 * var(--performance-font-unit, 1rem)); }
-  .metric-copy strong { font-size: calc(1.04 * var(--performance-font-unit, 1rem)); overflow-wrap: anywhere; }
-  .metric-copy strong.ram { font-size:calc(.82 * var(--performance-font-unit, 1rem)); }
+  .metric-copy > span { color: var(--ink-soft); font-size: .95em; }
+  .metric-copy strong { font-size: 1.25em; overflow-wrap: anywhere; }
+  .metric-copy strong.ram { font-size: 1em; }
   .metric-label { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 0.12rem 0.4rem; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
   .storage-track { display: grid; align-items: center; }
@@ -527,15 +502,14 @@
   .notice { padding: 0.55rem 0.7rem; }
   .panel { min-width: 0; }
   .trend { display: grid; grid-template-rows: auto 1fr; gap: 0.56rem; padding: 0.72rem 0.85rem 0.52rem; }
-  .trend-head h2 { font-size: calc(1.28 * var(--performance-font-unit, 1rem)); letter-spacing: -0.02em; }
   .trend-head p { margin-top: 0.18rem; }
   .legend { display: flex; flex-wrap: wrap; align-items: end; gap: 0.32rem 1.05rem; }
   .legend > div { display: grid; gap: 0.14rem; }
-  .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
+  .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: .9em; }
   .legend dt::before, .group-row th > span::before { content: ""; width: 0.45rem; height: 0.45rem; border-radius: 2px; background: var(--series); flex: none; }
-  .legend dd { font-size: calc(1.14 * var(--performance-font-unit, 1rem)); font-weight: 720; }
+  .legend dd { font-size: 1.25em; font-weight: 720; }
   .plot-layout {
-    --temperature-gutter: calc(4.75 * var(--performance-font-unit, 1rem));
+    --temperature-gutter: calc(4.75 * var(--ui-font-unit, 1rem));
     display: grid;
     grid-template-areas: "plot axis" "time .";
     grid-template-columns: minmax(0, 1fr) auto;
@@ -556,8 +530,8 @@
   .plot-capacity { grid-area: plot; display: grid; align-items: center; }
   .plot-temperature { grid-area: temp; min-height: 0; padding-block-start: 0.12rem; }
   .plot { grid-area: plot; position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
-  .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: calc(0.81 * var(--performance-font-unit, 1rem)); pointer-events: none; }
-  .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
+  .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); pointer-events: none; }
+  .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-soft); font-size: .9em; }
   .x-axis { grid-area: time; }
   .y-axis {
     grid-area: axis;
@@ -571,11 +545,11 @@
   .thermal-panel { padding: 0; overflow: hidden; }
   .thermal-panel > summary { display: flex; flex-wrap: wrap; align-items: center; width: auto; min-height: 2.35rem; padding: 0.34rem 0.72rem; gap: 0.35rem 0.75rem; list-style: none; }
   .thermal-panel > summary::-webkit-details-marker { display: none; }
-  .thermal-heading { display: inline-flex; align-items: center; gap: 0.38rem; color: var(--ink); font-size: calc(0.9 * var(--performance-font-unit, 1rem)); font-weight: 650; }
+  .thermal-heading { display: inline-flex; align-items: center; gap: 0.38rem; color: var(--ink); font-size: 1.1em; font-weight: 650; }
   .thermal-heading::before { content: ""; width: 0.33rem; height: 0.33rem; border: solid var(--ink-soft); border-width: 0 1px 1px 0; transform: rotate(-45deg); }
   .thermal-panel[open] .thermal-heading::before { transform: rotate(45deg); }
   .thermal-summary { display: flex; flex-wrap: wrap; gap: 0.25rem 0.4rem; }
-  .thermal-reading { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.42rem; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
+  .thermal-reading { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.42rem; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: .9em; }
   .thermal-reading strong { color: var(--ink); font-weight: 650; }
   .thermal-reading.unavailable strong { color: var(--ink-soft); }
   .thermal-panel .table-wrap { margin: 0; }
@@ -584,35 +558,34 @@
   .breakdown-panel > header { min-height: 2.5rem; padding: 0.38rem 0.72rem; }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { padding: 0.32rem 0.55rem; border-bottom: 1px solid var(--line); text-align: right; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); }
+  th, td { padding: 0.32rem 0.55rem; border-bottom: 1px solid var(--line); text-align: right; }
   th:first-child { text-align: left; padding-left: 0.72rem; }
   td { white-space: nowrap; }
-  thead th { color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); font-weight: 600; background: var(--plot-bg); }
+  thead th { color: var(--ink-soft); font-size: .9em; font-weight: 600; background: var(--plot-bg); }
   tbody th { font-weight: 580; }
   tbody tr:not(.group-row):hover { background: color-mix(in oklab, var(--surface-2) 60%, var(--surface)); }
   .group-row th { background: color-mix(in oklab, var(--series) 6%, var(--surface)); }
-  .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-size: calc(0.87 * var(--performance-font-unit, 1rem)); font-weight: 710; }
+  .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 1.1em; font-weight: 710; }
   .group-row small { float: right; margin-left: 0.35rem; font-weight: 500; }
   td.empty { text-align: left; padding-left: 0.65rem; color: var(--ink-soft); }
   details { padding: 0.45rem 0.72rem; }
   details + details { border-top: 1px solid var(--line); }
-  summary { width: fit-content; cursor: pointer; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); color: var(--ink-soft); }
+  summary { width: fit-content; cursor: pointer; color: var(--ink-soft); }
   summary:hover { color: var(--ink); }
   details .table-wrap, details p { margin-top: 0.3rem; }
   details p { line-height: 1.4; }
-  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.42rem; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); }
+  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.42rem; }
   .process-io dl div { display: flex; align-items: baseline; gap: 0.38rem; }
   .process-io dt { color: var(--ink-soft); }
   .process-io dd { font-weight: 650; }
-  @media (max-width: 950px) { .breakdown { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 680px) {
-    .toolbar { display: flex; }
+  @container performance (width < 64em) { .breakdown { grid-template-columns: minmax(0, 1fr); } }
+  @container performance (width < 46em) {
     .overview { grid-template-columns: minmax(0, 1fr); }
     .metric-list { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .metric { grid-template-columns: minmax(0, 1fr); }
     .sparkline { height: 1.1rem; }
   }
-  @media (max-width: 420px) {
+  @container performance (width < 30em) {
     .metric-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .metric { grid-template-columns: minmax(0, 1fr) minmax(0, 35%); }
   }

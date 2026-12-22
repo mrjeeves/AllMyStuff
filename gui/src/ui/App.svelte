@@ -636,7 +636,6 @@
   .mobile-support-chat { position: fixed; inset: 0; z-index: 55; }
 
   .shell {
-    --performance-font-unit: var(--tasks-font-unit, 1rem);
     display: flex;
     flex-direction: column;
     height: 100vh;

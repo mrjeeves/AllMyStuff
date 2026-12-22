@@ -2,7 +2,6 @@
   import { performanceIntervalPresets, temperatureMetrics, type TemperatureMetric, type TemperatureRange } from "../../performance";
   import { performancePreferences } from "../../performance-settings.svelte";
   import { app } from "../../store.svelte";
-  import FontSizeSlider from "./FontSizeSlider.svelte";
 
   const labels = { cpu: "CPU", gpu: "GPU", memory: "Memory", storage: "Storage" };
   type IntervalKey = "foregroundMs" | "backgroundMs";
@@ -79,9 +78,8 @@
         <output for="performance-opacity">{settings.opacity}%</output></span>
     </div>
     {#if settings.opacity === 0}<small>0% makes the popout invisible. Use this setting to show it again.</small>{/if}
-    <FontSizeSlider label="Performance popout font size" setting="popoutFontScale" />
     <div class="setting">
-      <span>Main Performance view uses the Tasks font size.</span>
+      <span>Performance uses the Tasks font size.</span>
       <button class="btn small" onclick={() => { app.settingsTab = "font_size"; }}>Font Size settings</button>
     </div>
   </fieldset>

@@ -87,6 +87,24 @@ test("the popout caption places launcher artwork before its title for built-in a
   assert.notEqual(icons[0], icons[1]);
 });
 
+test("Performance uses the app caption above its scrolling dashboard and only one set of controls in either size", async t => {
+  const { server } = await renderer(t, "?performance");
+  const { render } = await server.ssrLoadModule("svelte/server");
+  const { default: Popout } = await server.ssrLoadModule("/src/ui/PerformancePopout.svelte");
+  const { frame } = await server.ssrLoadModule("/src/window-frame.svelte.ts");
+  frame.title = "AllMyStuff Performance";
+  for (const [innerWidth, innerHeight, compact] of [[926, 680, false], [530, 680, true], [926, 390, true]]) {
+    Object.assign(window, { innerWidth, innerHeight });
+    const { body } = render(Popout);
+    assert.equal(body.match(/aria-label="Window controls"/g)?.length, 1);
+    assert.equal(body.match(/class="window-icon\b/g)?.length, 1);
+    assert.match(body, /<main class="[^"]*task-typography/);
+    assert.equal(body.includes(frame.title), !compact);
+    assert.equal(body.indexOf('aria-label="Window controls"') < body.indexOf("<main"), !compact);
+    assert.ok(body.includes(compact ? "Expand" : "Compact"));
+  }
+});
+
 test("Devices opens separately and forwards a selection from the main window", async (t) => {
   const { app, calls, flush } = await renderer(t);
   app.openDevices();

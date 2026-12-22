@@ -2105,6 +2105,27 @@ try {
   const changes = securityPage.getByRole("dialog", { name: "What’s changed" });
   for (const action of ["Got it", "Close"]) {
     await click(securityPage, "What’s changed");
+    if (action === "Got it") {
+      await click(changes, "Timeline");
+      const list = changes.getByRole("list", { name: "Release timeline" });
+      await list.waitFor();
+      const count = await list.locator("details").count();
+      await click(changes, "Show older releases");
+      assert.ok(await list.locator("details").count() > count);
+      const filter = changes.getByLabel("Show releases");
+      await filter.selectOption("milestones");
+      assert.ok(await list.locator("details").count() > 0);
+      assert.equal(await list.locator("li:not(.milestone) details").count(), 0);
+      await filter.selectOption("0.1");
+      const search = changes.getByRole("searchbox");
+      await search.fill("0.1.0");
+      await list.getByText("The first public release").click();
+      await list.getByRole("button", { name: "View 0.1.0 on GitHub" }).waitFor();
+      await search.fill("no such release");
+      await click(changes, "Clear filters");
+      await click(changes, "This release");
+      await list.waitFor({state:"hidden"});
+    }
     await click(changes, action);
     await changes.waitFor({ state: "hidden" });
   }

@@ -179,10 +179,19 @@ Use an [icon from the release script](scripts/release_notes.py). Optional
 Omit it for all three. Titles allow 70 characters and details allow 240.
 Run `python3 scripts/bump-version.tests.py` to check the entries.
 
-`just release` collects those files into `gui/changes/current.json` and
-clears the queue for the next release. Keep version numbers out of the
-individual notes. The app bundles the notes for offline use and links to
-the full release on GitHub.
+`just release` moves the previous release into `gui/changes/history.json`,
+collects the new files into `gui/changes/current.json` and records the UTC
+date of the version bump. Keep version numbers out of individual notes.
+The browser build also exports the same published entries to
+`assets/releases.json` for the website. Pending notes stay out of both views.
+
+The timeline through 0.6.4 uses GitHub publication dates in UTC. Earlier
+summaries describe highlights from the changes between consecutive public
+releases. A tag without a public release belongs to the next published version.
+When correcting an entry, check the two tags with
+`git log --first-parent v0.6.2..v0.6.3` and review the relevant PRs.
+Set `"milestone": true` on a release in the archive to include it in the
+short tour of major changes.
 
 ### Cut a release
 

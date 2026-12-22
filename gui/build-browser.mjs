@@ -27,6 +27,10 @@ execFileSync(cargo, ["build", "--locked", "--release", "-p", crate.name, "--targ
   { cwd: root, stdio: "inherit" });
 rmSync(dist, { recursive: true, force: true });
 cpSync(join(gui, "browser"), dist, { recursive: true });
+// The public changelog travels with the matching app. Do not publish pending PR notes.
+const readChanges = name => JSON.parse(readFileSync(join(gui, "changes", name), "utf8"));
+writeFileSync(join(dist, "assets/releases.json"),
+  JSON.stringify([readChanges("current.json"), ...readChanges("history.json")]) + "\n");
 await build({ root: gui, configFile: join(gui, "vite.browser.config.ts") });
 const wasm = join(metadata.target_directory, target, "release", "allmystuff_browser_core.wasm");
 execFileSync(bindgen, [wasm, "--target", "web", "--no-typescript", "--out-dir", output, "--out-name", "ams-browser-core"],

@@ -1,0 +1,1917 @@
+[
+  {
+    "version": "0.6.3",
+    "date": "2026-12-21",
+    "items": [
+      {
+        "title": "Remote typing, scrolling and window placement",
+        "detail": "Remote Control handled special characters and two-finger scrolling while zoomed in. App windows remembered their positions, and Home distinguished unread alerts from items needing attention."
+      }
+    ]
+  },
+  {
+    "version": "0.6.2",
+    "date": "2026-12-21",
+    "items": [
+      {
+        "title": "Home layouts and shared apps",
+        "detail": "Home layouts and page frames could sync across a fleet. Fleet PIN locks and sharing local apps in Chat arrived together."
+      }
+    ]
+  },
+  {
+    "version": "0.6.1",
+    "date": "2026-12-21",
+    "items": [
+      {
+        "title": "Home edits follow your fleet",
+        "detail": "Changes to Home reached other devices, and app launches kept their icons. App connections could recover when a device left."
+      }
+    ]
+  },
+  {
+    "version": "0.6.0",
+    "date": "2026-12-21",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Apps come to Home",
+        "detail": "Launch an app with the drives, services and companion apps it needs, then send the setup in Chat. Each device kept its own permissions. Mobile Chat also recovered from stale keyboard measurements."
+      }
+    ]
+  },
+  {
+    "version": "0.5.17",
+    "date": "2026-12-20",
+    "milestone": true,
+    "items": [
+      {
+        "title": "A choice of fleet connections",
+        "detail": "Fleet settings introduced Full Mesh, Ring and Hub layouts. Device discovery and the controls for meshes, venues and fleet bridges came together in Networking."
+      }
+    ]
+  },
+  {
+    "version": "0.5.16",
+    "date": "2026-12-20",
+    "items": [
+      {
+        "title": "A media gallery in Chat",
+        "detail": "Downloaded videos played inline. Photos and videos shared a gallery, and downloads kept their progress as photos grew. Add Device gained live discovery and setup guides."
+      }
+    ]
+  },
+  {
+    "version": "0.5.15",
+    "date": "2026-12-19",
+    "items": [
+      {
+        "title": "Replies across meshes",
+        "detail": "Desktop and browser Chat could route replies through the sender’s fleet. Managers could move a direct bridge to another eligible device."
+      }
+    ]
+  },
+  {
+    "version": "0.5.14",
+    "date": "2026-12-19",
+    "items": [
+      {
+        "title": "Calls move into Chat",
+        "detail": "Chat groups and calls took over from saved Rooms. This release also fixed a Mac update loop, improved Fleetfiles actions and kept offline computers alongside their KVMs."
+      }
+    ]
+  },
+  {
+    "version": "0.5.13",
+    "date": "2026-12-19",
+    "items": [
+      {
+        "title": "Managers can add devices",
+        "detail": "Add Device became available across platforms. Fleet managers could enroll members, and a bridge move checked all three hosts first."
+      }
+    ]
+  },
+  {
+    "version": "0.5.12",
+    "date": "2026-12-19",
+    "items": [
+      {
+        "title": "Mesh engine 0.4.7",
+        "detail": "Desktop, mobile and browser builds moved together to MyOwnMesh 0.4.7."
+      }
+    ]
+  },
+  {
+    "version": "0.5.11",
+    "date": "2026-12-19",
+    "items": [
+      {
+        "title": "Session recovery on phones and the web",
+        "detail": "Improved how mobile and browser sessions survive interruptions to signaling. AMS moved to MyOwnMesh 0.4.6."
+      }
+    ]
+  },
+  {
+    "version": "0.5.10",
+    "date": "2026-12-18",
+    "items": [
+      {
+        "title": "Web app updates",
+        "detail": "The browser gained update checks and shared Fleet settings. On macOS, Toolbox stopped treating an unavailable disk activity reading as a failed check."
+      }
+    ]
+  },
+  {
+    "version": "0.5.9",
+    "date": "2026-12-18",
+    "milestone": true,
+    "items": [
+      {
+        "title": "The browser uses the native mesh protocol",
+        "detail": "WebAssembly brought the same Rust networking code to the browser. This release also improved Android notification setup, bridge moves and the first resize of remote Toolbox windows."
+      }
+    ]
+  },
+  {
+    "version": "0.5.8",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "title": "A new Devices view",
+        "detail": "Devices connected to externally managed fleets on demand. The agent skill gained a common installation path for standalone agents, Codex and Claude Code."
+      }
+    ]
+  },
+  {
+    "version": "0.5.7",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "title": "Remote consoles reconnect",
+        "detail": "Open consoles and monitor popouts could reconnect when a device returned. The web app could now be built from the main AMS source tree."
+      }
+    ]
+  },
+  {
+    "version": "0.5.6",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "title": "Fleet roster repair",
+        "detail": "Desktop and mobile adopted MyOwnMesh 0.4.2 for signed roster repair. Agent instructions clarified which device should run a task."
+      }
+    ]
+  },
+  {
+    "version": "0.5.5",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "title": "Fleetfiles recovery and offline status",
+        "detail": "Sync recovery protected local edits and showed availability by device. Devices grouped by fleet, and Chat offered Opus audio to compatible receivers."
+      }
+    ]
+  },
+  {
+    "version": "0.5.4",
+    "date": "2026-12-15",
+    "items": [
+      {
+        "title": "Phone linking and Chat calls",
+        "detail": "Phone setup, fleet discovery by Connect Number and Chat calls came together. Queued messages resumed on reconnect and related alerts grouped together."
+      }
+    ]
+  },
+  {
+    "version": "0.5.3",
+    "date": "2026-12-14",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Chat follows you across devices",
+        "detail": "Encrypted conversations synced across a fleet. Chat added file attachments, emoji and shared resources. System notifications and Web Push could alert you to new messages."
+      }
+    ]
+  },
+  {
+    "version": "0.5.2",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "title": "Chat on shared meshes",
+        "detail": "Devices could chat over a shared mesh. Dismissing an incoming share applied across the fleet."
+      }
+    ]
+  },
+  {
+    "version": "0.5.1",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "title": "Local discovery fixes",
+        "detail": "MyOwnMesh 0.4.1 fixed a local discovery issue. Mac service logs gained size limits."
+      }
+    ]
+  },
+  {
+    "version": "0.5.0",
+    "date": "2026-12-13",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Fleet Chat and group messages",
+        "detail": "Chat brought direct fleet conversations, groups and delivery after reconnects. Sharing connected devices to fleets, and MyOwnMesh 0.4.0 introduced hybrid post-quantum key exchange."
+      }
+    ]
+  },
+  {
+    "version": "0.4.7",
+    "date": "2026-12-13",
+    "items": [
+      {
+        "title": "Fleets with the same name",
+        "detail": "Sharing distinguished fleets with matching names. Saving membership changes became more reliable, with feedback when settings could not be saved."
+      }
+    ]
+  },
+  {
+    "version": "0.4.6",
+    "date": "2026-12-13",
+    "items": [
+      {
+        "title": "Consistent fleet grouping",
+        "detail": "Devices and Sharing used stable fleet identifiers. Device cards gained more space around their controls."
+      }
+    ]
+  },
+  {
+    "version": "0.4.5",
+    "date": "2026-12-13",
+    "items": [
+      {
+        "title": "One-time public claiming",
+        "detail": "The Tasks view gained a Devices page. Refresh showed progress, and public claiming could be enabled for one request."
+      }
+    ]
+  },
+  {
+    "version": "0.4.4",
+    "date": "2026-12-13",
+    "items": [
+      {
+        "title": "Native window controls",
+        "detail": "Linux windows regained edge resizing. The maximize button on Windows could open Snap Layouts."
+      }
+    ]
+  },
+  {
+    "version": "0.4.3",
+    "date": "2026-12-13",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Connect fleets by number",
+        "detail": "A Connect Number let fleets find each other. Sharing grouped resources by the device providing them."
+      }
+    ]
+  },
+  {
+    "version": "0.4.2",
+    "date": "2026-12-13",
+    "items": [
+      {
+        "title": "Quick access refresh",
+        "detail": "The Tasks screen received a new layout and a reset set of Quick access shortcuts."
+      }
+    ]
+  },
+  {
+    "version": "0.4.1",
+    "date": "2026-12-12",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Tasks and Devices",
+        "detail": "A new navigation layout separated what you wanted to do from the devices you could use. Quick access kept your shortcuts between visits."
+      }
+    ]
+  },
+  {
+    "version": "0.3.10",
+    "date": "2026-12-09",
+    "items": [
+      {
+        "title": "Local video for hardware KVMs",
+        "detail": "KVM connections used the Sites advertised by each device and could send media directly over the local network."
+      }
+    ]
+  },
+  {
+    "version": "0.3.9",
+    "date": "2026-12-09",
+    "items": [
+      {
+        "title": "Remote menus and clearer memory readings",
+        "detail": "Remote Toolbox displayed native menus and child windows. Performance shared samples across windows and reported private RAM. Device cards stayed put during reconnects."
+      }
+    ]
+  },
+  {
+    "version": "0.3.8",
+    "date": "2026-12-08",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Toolbox and remote applications",
+        "detail": "Run diagnostics and open Event Viewer in its own remote window. Fix All ran on the device being serviced so closing Toolbox didn’t interrupt it."
+      }
+    ]
+  },
+  {
+    "version": "0.3.7",
+    "date": "2026-12-07",
+    "items": [
+      {
+        "title": "Graphics and temperature readings",
+        "detail": "Performance added GPU usage and available sensor temperatures. The Windows updater also refreshed the installed version shown by the system."
+      }
+    ]
+  },
+  {
+    "version": "0.3.6",
+    "date": "2026-12-06",
+    "items": [
+      {
+        "title": "Traffic capture and persistent drive mappings",
+        "detail": "Performance could capture mesh traffic. Remote Control restored windows, KVM power updates used events and mapped drives survived host disconnects."
+      }
+    ]
+  },
+  {
+    "version": "0.3.5",
+    "date": "2026-12-03",
+    "items": [
+      {
+        "title": "Mesh engine update",
+        "detail": "Updated the bundled MyOwnMesh networking engine to 0.3.22."
+      }
+    ]
+  },
+  {
+    "version": "0.3.4",
+    "date": "2026-11-30",
+    "items": [
+      {
+        "title": "A Performance window that remembers",
+        "detail": "The Performance popout returned after a desktop restart. Windows could recover Fleetfiles folders and show restored SMB drives in Explorer."
+      }
+    ]
+  },
+  {
+    "version": "0.3.3",
+    "date": "2026-11-30",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Performance at a glance",
+        "detail": "A new Performance workspace showed resource use. Hardware KVM controls moved into Remote Control, and Fleetfiles gained keyboard shortcuts and Open With on Mac."
+      }
+    ]
+  },
+  {
+    "version": "0.3.2",
+    "date": "2026-11-30",
+    "items": [
+      {
+        "title": "Remote access at the Windows lock screen",
+        "detail": "Always On could follow Windows to the sign-in screen. Workspaces grouped devices by fleet and opening Support made its number reachable."
+      }
+    ]
+  },
+  {
+    "version": "0.3.1",
+    "date": "2026-11-29",
+    "items": [
+      {
+        "title": "Controls inside each workspace",
+        "detail": "Common actions moved onto their feature pages, including controls for Sites, mapped drives, sharing and hardware KVMs."
+      }
+    ]
+  },
+  {
+    "version": "0.3.0",
+    "date": "2026-11-29",
+    "milestone": true,
+    "items": [
+      {
+        "title": "A guided start and feature workspaces",
+        "detail": "A first-run tour walked through setup and claiming. Workspaces grouped related controls, and the first AMS agent skill helped automate setup."
+      }
+    ]
+  },
+  {
+    "version": "0.2.129",
+    "date": "2026-11-27",
+    "items": [
+      {
+        "title": "Sites reconnect after restart",
+        "detail": "Saved Sites mappings reopened automatically and hosts showed exposed ports. Windows accepted custom drive letters, and remote screens fit the console more accurately."
+      }
+    ]
+  },
+  {
+    "version": "0.2.128",
+    "date": "2026-11-16",
+    "items": [
+      {
+        "title": "Drive labels in Windows",
+        "detail": "Published a drive’s SMB label before mounting it and notified Windows promptly when a mapping was removed."
+      }
+    ]
+  },
+  {
+    "version": "0.2.127",
+    "date": "2026-11-16",
+    "items": [
+      {
+        "title": "Fleetfiles and console cleanup",
+        "detail": "Fixed empty directory responses from Windows Cloud Files and improved sync, remote updates and drive mapping."
+      }
+    ]
+  },
+  {
+    "version": "0.2.126",
+    "date": "2026-11-14",
+    "items": [
+      {
+        "title": "Recovery after a Windows update",
+        "detail": "Fixed a repeating node crash, updates stuck partway through and a service that could disappear during reinstallation."
+      }
+    ]
+  },
+  {
+    "version": "0.2.125",
+    "date": "2026-11-14",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Native file access",
+        "detail": "Mapped drives used SMB over AMS on desktop systems. Windows Fleetfiles gained on-demand files, and the file browser handled large uploads and incomplete downloads more reliably."
+      }
+    ]
+  },
+  {
+    "version": "0.2.123",
+    "date": "2026-11-06",
+    "items": [
+      {
+        "title": "Fleetfiles storage and Linux controls",
+        "detail": "Devices contributed a small storage allowance by default. Storage alerts gained actions, and GNOME Wayland screen capture and input used paired sessions."
+      }
+    ]
+  },
+  {
+    "version": "0.2.121",
+    "date": "2026-09-10",
+    "items": [
+      {
+        "title": "Multiple mouse buttons",
+        "detail": "Fixed combinations that hold one mouse button down while pressing another in Remote Control."
+      }
+    ]
+  },
+  {
+    "version": "0.2.120",
+    "date": "2026-09-09",
+    "items": [
+      {
+        "title": "Switching video streams",
+        "detail": "Improved recovery when video changed hands between streams and updated MyOwnMesh to 0.3.21."
+      }
+    ]
+  },
+  {
+    "version": "0.2.119",
+    "date": "2026-09-09",
+    "items": [
+      {
+        "title": "Steadier screen capture",
+        "detail": "Adjusted frame delivery and when screen capture starts and stops. Added controls for investigating video performance."
+      }
+    ]
+  },
+  {
+    "version": "0.2.118",
+    "date": "2026-09-06",
+    "items": [
+      {
+        "title": "MyOwnMesh 0.3.19",
+        "detail": "Updated the mesh engine bundled with AMS."
+      }
+    ]
+  },
+  {
+    "version": "0.2.117",
+    "date": "2026-09-06",
+    "items": [
+      {
+        "title": "Share all displays on a computer",
+        "detail": "A saved screen grant could cover every monitor attached to the machine."
+      }
+    ]
+  },
+  {
+    "version": "0.2.116",
+    "date": "2026-09-06",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Support by number",
+        "detail": "Support numbers replaced the help queue. New approval controls made it easier to review incoming requests."
+      }
+    ]
+  },
+  {
+    "version": "0.2.115",
+    "date": "2026-09-06",
+    "items": [
+      {
+        "title": "MyOwnMesh 0.3.18",
+        "detail": "Desktop and mobile builds moved to the same mesh engine release."
+      }
+    ]
+  },
+  {
+    "version": "0.2.114",
+    "date": "2026-09-05",
+    "items": [
+      {
+        "title": "Video recovery diagnostics",
+        "detail": "Recorded why a video stream needed to recover and updated MyOwnMesh to 0.3.17."
+      }
+    ]
+  },
+  {
+    "version": "0.2.113",
+    "date": "2026-09-05",
+    "items": [
+      {
+        "title": "Video continuity",
+        "detail": "Preserved the frames needed to decode the next part of a stream during handoff. Updated MyOwnMesh to 0.3.16."
+      }
+    ]
+  },
+  {
+    "version": "0.2.112",
+    "date": "2026-09-05",
+    "items": [
+      {
+        "title": "Fewer dropped video packets",
+        "detail": "Adjusted how incoming video work was scheduled and added diagnostics for gaps in delivery."
+      }
+    ]
+  },
+  {
+    "version": "0.2.111",
+    "date": "2026-09-04",
+    "items": [
+      {
+        "title": "Recovery after packet loss",
+        "detail": "Limited the time a video stream could stay frozen while recovering from missing packets."
+      }
+    ]
+  },
+  {
+    "version": "0.2.110",
+    "date": "2026-09-04",
+    "items": [
+      {
+        "title": "MyOwnMesh 0.3.14",
+        "detail": "Updated the transport used by the video pipeline."
+      }
+    ]
+  },
+  {
+    "version": "0.2.109",
+    "date": "2026-09-04",
+    "items": [
+      {
+        "title": "Startup and shell cleanup",
+        "detail": "Removed unnecessary ways of starting the app and invoking shell commands."
+      }
+    ]
+  },
+  {
+    "version": "0.2.108",
+    "date": "2026-09-04",
+    "items": [
+      {
+        "title": "Video delivery under load",
+        "detail": "Fixed a missed signal that could leave video waiting even after new frames were ready."
+      }
+    ]
+  },
+  {
+    "version": "0.2.107",
+    "date": "2026-09-04",
+    "items": [
+      {
+        "title": "Paced video transport",
+        "detail": "Limited queued work and spread video delivery more evenly over time."
+      }
+    ]
+  },
+  {
+    "version": "0.2.106",
+    "date": "2026-09-03",
+    "items": [
+      {
+        "title": "One mesh per live stream",
+        "detail": "Kept each live media route on one mesh when two devices shared several networks."
+      }
+    ]
+  },
+  {
+    "version": "0.2.105",
+    "date": "2026-09-02",
+    "items": [
+      {
+        "title": "Video during bursts of packet loss",
+        "detail": "Improved the stability of Balance and Game streaming when several packets went missing together."
+      }
+    ]
+  },
+  {
+    "version": "0.2.104",
+    "date": "2026-09-02",
+    "items": [
+      {
+        "title": "Optional video pacing",
+        "detail": "Kept the option to space out parts of each encoded frame off by default."
+      }
+    ]
+  },
+  {
+    "version": "0.2.103",
+    "date": "2026-09-02",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Versioned Fleetfiles",
+        "detail": "Fleetfiles started tracking file versions separately from the physical copies stored on individual devices."
+      }
+    ]
+  },
+  {
+    "version": "0.2.102",
+    "date": "2026-09-01",
+    "items": [
+      {
+        "title": "Windows display recovery",
+        "detail": "Improved recovery after a display or stream interruption and moved to MyOwnMesh 0.3.12."
+      }
+    ]
+  },
+  {
+    "version": "0.2.101",
+    "date": "2026-08-31",
+    "items": [
+      {
+        "title": "Keeping live video current",
+        "detail": "Limited how far video could fall behind and improved recovery when it did."
+      }
+    ]
+  },
+  {
+    "version": "0.2.100",
+    "date": "2026-08-31",
+    "items": [
+      {
+        "title": "Membership repair and video pacing",
+        "detail": "Fixed fleet membership recovery and the timing of hardware-encoded video frames."
+      }
+    ]
+  },
+  {
+    "version": "0.2.99",
+    "date": "2026-08-30",
+    "items": [
+      {
+        "title": "File frames and streaming",
+        "detail": "Corrected which overlapping file frame appeared on top and improved H.264 streaming reliability."
+      }
+    ]
+  },
+  {
+    "version": "0.2.98",
+    "date": "2026-08-29",
+    "items": [
+      {
+        "title": "Video under sender load",
+        "detail": "Preserved reference frames when the sender was busy. Normal mode also gained graph node selection."
+      }
+    ]
+  },
+  {
+    "version": "0.2.97",
+    "date": "2026-08-28",
+    "items": [
+      {
+        "title": "Dragging files onto the canvas",
+        "detail": "Refined pointer gestures, dropping files from the operating system and startup of the Files view."
+      }
+    ]
+  },
+  {
+    "version": "0.2.96",
+    "date": "2026-08-28",
+    "milestone": true,
+    "items": [
+      {
+        "title": "A shared Files canvas",
+        "detail": "A fleet-wide canvas gave devices a common space to arrange files."
+      }
+    ]
+  },
+  {
+    "version": "0.2.95",
+    "date": "2026-08-24",
+    "items": [
+      {
+        "title": "MyOwnMesh 0.3.9",
+        "detail": "Updated the bundled networking engine."
+      }
+    ]
+  },
+  {
+    "version": "0.2.94",
+    "date": "2026-08-21",
+    "items": [
+      {
+        "title": "Smoother video pacing",
+        "detail": "Limited bursts of frames produced together by the sender."
+      }
+    ]
+  },
+  {
+    "version": "0.2.93",
+    "date": "2026-08-20",
+    "items": [
+      {
+        "title": "Drive mapping across platforms",
+        "detail": "Expanded drive mapping across desktop platforms and fixed intermittent KVM visibility in support sessions."
+      }
+    ]
+  },
+  {
+    "version": "0.2.92",
+    "date": "2026-08-19",
+    "items": [
+      {
+        "title": "Ubuntu package builds",
+        "detail": "Made the release build more resilient when installing Ubuntu dependencies."
+      }
+    ]
+  },
+  {
+    "version": "0.2.91",
+    "date": "2026-08-19",
+    "items": [
+      {
+        "title": "Drive quotas and removal",
+        "detail": "Corrected drive quota handling and made it safe to repeat a drive removal that had already completed."
+      }
+    ]
+  },
+  {
+    "version": "0.2.90",
+    "date": "2026-08-19",
+    "items": [
+      {
+        "title": "Matching drive status on both computers",
+        "detail": "Kept native drive mapping state in sync between the host and the device using the drive."
+      }
+    ]
+  },
+  {
+    "version": "0.2.89",
+    "date": "2026-08-19",
+    "items": [
+      {
+        "title": "Who shared what",
+        "detail": "Restored details showing the direction of a share. An installed copy of AMS could take over the running service."
+      }
+    ]
+  },
+  {
+    "version": "0.2.88",
+    "date": "2026-08-19",
+    "items": [
+      {
+        "title": "Mac service management",
+        "detail": "Fixed how the service starts and stops on macOS. Unix systems could report which version the service was configured to run."
+      }
+    ]
+  },
+  {
+    "version": "0.2.87",
+    "date": "2026-08-18",
+    "items": [
+      {
+        "title": "Local claims and support sessions",
+        "detail": "Fixed claiming on the same network and kept support peers separate from ordinary devices."
+      }
+    ]
+  },
+  {
+    "version": "0.2.86",
+    "date": "2026-08-18",
+    "items": [
+      {
+        "title": "MyOwnMesh 0.3.7",
+        "detail": "Updated the mesh engine used by the release."
+      }
+    ]
+  },
+  {
+    "version": "0.2.85",
+    "date": "2026-08-17",
+    "items": [
+      {
+        "title": "Drive names and KVM status",
+        "detail": "Corrected Windows drive labels and stopped KVM power checks from repeatedly changing Site routes."
+      }
+    ]
+  },
+  {
+    "version": "0.2.84",
+    "date": "2026-08-16",
+    "items": [
+      {
+        "title": "A fallback for local claiming",
+        "detail": "Improved recovery when a nearby device was visible but the connection stalled during claiming."
+      }
+    ]
+  },
+  {
+    "version": "0.2.83",
+    "date": "2026-08-16",
+    "items": [
+      {
+        "title": "Local claims and terminal connections",
+        "detail": "Fixed the connection to a nearby claimable device and how terminal routes close."
+      }
+    ]
+  },
+  {
+    "version": "0.2.82",
+    "date": "2026-08-16",
+    "items": [
+      {
+        "title": "Claiming across multiple meshes",
+        "detail": "Fixed cases where joining several meshes hid a device that was ready to claim."
+      }
+    ]
+  },
+  {
+    "version": "0.2.81",
+    "date": "2026-08-16",
+    "items": [
+      {
+        "title": "Discovery after a Windows service change",
+        "detail": "Restored claimable devices after moving to the service and reduced repeated network route rejections."
+      }
+    ]
+  },
+  {
+    "version": "0.2.80",
+    "date": "2026-08-16",
+    "items": [
+      {
+        "title": "Finding nearby computers",
+        "detail": "Fixed discovery of laptops and desktops waiting to be claimed."
+      }
+    ]
+  },
+  {
+    "version": "0.2.79",
+    "date": "2026-08-15",
+    "items": [
+      {
+        "title": "Remote pointers on scaled displays",
+        "detail": "Corrected cursor placement on scaled Windows displays, recovered terminal windows that would not reopen and refined KVM power controls."
+      }
+    ]
+  },
+  {
+    "version": "0.2.78",
+    "date": "2026-08-13",
+    "items": [
+      {
+        "title": "Mouse movement at different scales",
+        "detail": "Adjusted relative mouse movement for display scaling."
+      }
+    ]
+  },
+  {
+    "version": "0.2.77",
+    "date": "2026-08-13",
+    "items": [
+      {
+        "title": "Fewer duplicate Site messages",
+        "detail": "Stopped the same network data from being processed repeatedly by Sites."
+      }
+    ]
+  },
+  {
+    "version": "0.2.76",
+    "date": "2026-08-13",
+    "items": [
+      {
+        "title": "Mac clicks stay in place",
+        "detail": "Fixed relative clicks jumping to the center of the screen and improved KVM support connections."
+      }
+    ]
+  },
+  {
+    "version": "0.2.75",
+    "date": "2026-08-13",
+    "items": [
+      {
+        "title": "Native mouse capture on Mac",
+        "detail": "Used macOS mouse input directly for apps that depend on relative movement."
+      }
+    ]
+  },
+  {
+    "version": "0.2.74",
+    "date": "2026-08-12",
+    "items": [
+      {
+        "title": "Relative control on Mac",
+        "detail": "Corrected pointer capture in macOS remote sessions."
+      }
+    ]
+  },
+  {
+    "version": "0.2.73",
+    "date": "2026-08-12",
+    "items": [
+      {
+        "title": "Relative input on Windows",
+        "detail": "Windows hosts could receive native relative mouse movements from the remote viewer."
+      }
+    ]
+  },
+  {
+    "version": "0.2.72",
+    "date": "2026-08-12",
+    "items": [
+      {
+        "title": "Shared sessions and pointer capture",
+        "detail": "Fixed relative mouse capture when controlling a shared session."
+      }
+    ]
+  },
+  {
+    "version": "0.2.71",
+    "date": "2026-08-12",
+    "items": [
+      {
+        "title": "Persistent shares",
+        "detail": "Completed work on shares that stay available across sessions and updated MyOwnMesh to 0.3.5."
+      }
+    ]
+  },
+  {
+    "version": "0.2.70",
+    "date": "2026-08-12",
+    "items": [
+      {
+        "title": "Remote input and clipboard fixes",
+        "detail": "Improved dragging near screen edges, rich clipboard transfers and recovery of KVM connections."
+      }
+    ]
+  },
+  {
+    "version": "0.2.69",
+    "date": "2026-08-11",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Remote boot media and file drops",
+        "detail": "A KVM could stream boot media from another device. Files could be dropped onto the console, and rich clipboard transfers became more reliable."
+      }
+    ]
+  },
+  {
+    "version": "0.2.68",
+    "date": "2026-08-11",
+    "items": [
+      {
+        "title": "Spot and repair version differences",
+        "detail": "Settings showed when installed AMS components were running different versions and offered a repair."
+      }
+    ]
+  },
+  {
+    "version": "0.2.67",
+    "date": "2026-08-11",
+    "items": [
+      {
+        "title": "Updates reach the running service",
+        "detail": "Fixed how the updater reconciled installed files with the backend that was still running."
+      }
+    ]
+  },
+  {
+    "version": "0.2.66",
+    "date": "2026-08-10",
+    "items": [
+      {
+        "title": "Share one folder",
+        "detail": "A folder could be shared on its own without opening the entire Files console."
+      }
+    ]
+  },
+  {
+    "version": "0.2.65",
+    "date": "2026-08-10",
+    "items": [
+      {
+        "title": "Clipboard sync and relative mouse mode",
+        "detail": "Remote Control gained clipboard syncing and a mode for software that reads mouse movement. Updates brought the app and its node forward together."
+      }
+    ]
+  },
+  {
+    "version": "0.2.64",
+    "date": "2026-08-10",
+    "items": [
+      {
+        "title": "Map a Windows drive root",
+        "detail": "Corrected mapping a whole Windows drive as a media source."
+      }
+    ]
+  },
+  {
+    "version": "0.2.63",
+    "date": "2026-08-09",
+    "items": [
+      {
+        "title": "Control across multiple monitors",
+        "detail": "Fixed control refusals on additional displays and stopped hovering over a window from stealing focus."
+      }
+    ]
+  },
+  {
+    "version": "0.2.62",
+    "date": "2026-08-09",
+    "items": [
+      {
+        "title": "More reliable connection offers",
+        "detail": "AMS contacted the intended peer before delivering a request to open a route."
+      }
+    ]
+  },
+  {
+    "version": "0.2.61",
+    "date": "2026-08-08",
+    "items": [
+      {
+        "title": "Windows terminals and service data",
+        "detail": "Fixed a terminal hang and corrected the paths used to store Windows service state."
+      }
+    ]
+  },
+  {
+    "version": "0.2.60",
+    "date": "2026-08-08",
+    "items": [
+      {
+        "title": "Windows Always On repairs",
+        "detail": "Fixed how Always On hosts interactive sessions on Windows."
+      }
+    ]
+  },
+  {
+    "version": "0.2.59",
+    "date": "2026-08-08",
+    "items": [
+      {
+        "title": "Windows startup recovery",
+        "detail": "Stopped a host restart loop and kept upgrades from running over one another."
+      }
+    ]
+  },
+  {
+    "version": "0.2.58",
+    "date": "2026-08-08",
+    "items": [
+      {
+        "title": "Windows interactive host",
+        "detail": "Added the Windows host process needed for privileged interactive sessions."
+      }
+    ]
+  },
+  {
+    "version": "0.2.57",
+    "date": "2026-08-07",
+    "items": [
+      {
+        "title": "Drives in support sessions",
+        "detail": "Support consoles gained native drive mapping. KVM menu actions and administrator terminal commands also received updates."
+      }
+    ]
+  },
+  {
+    "version": "0.2.56",
+    "date": "2026-08-06",
+    "items": [
+      {
+        "title": "Fleet video during support",
+        "detail": "Fixed a conflict between support and fleet identities that could block video."
+      }
+    ]
+  },
+  {
+    "version": "0.2.55",
+    "date": "2026-08-06",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Native mapped drives and KVM media",
+        "detail": "Introduced native drive mapping and virtual media for hardware KVMs. Support sessions gained stronger separation."
+      }
+    ]
+  },
+  {
+    "version": "0.2.54",
+    "date": "2026-08-05",
+    "items": [
+      {
+        "title": "A graph-first view",
+        "detail": "Normal mode put the device graph first, with revised fleet controls, a sidebar and more reliable KVM Site mappings."
+      }
+    ]
+  },
+  {
+    "version": "0.2.53",
+    "date": "2026-08-05",
+    "items": [
+      {
+        "title": "Stale Sites mappings",
+        "detail": "Sites could repair mappings that had stopped working after a route timed out."
+      }
+    ]
+  },
+  {
+    "version": "0.2.52",
+    "date": "2026-08-05",
+    "items": [
+      {
+        "title": "Windows support permissions",
+        "detail": "Windows installations gained an option for administrator access during support sessions. The host could follow changes to the active desktop."
+      }
+    ]
+  },
+  {
+    "version": "0.2.51",
+    "date": "2026-08-02",
+    "items": [
+      {
+        "title": "Less background work at launch",
+        "detail": "Update checks ran once per machine, and the support area used signaling to find requests."
+      }
+    ]
+  },
+  {
+    "version": "0.2.50",
+    "date": "2026-07-30",
+    "items": [
+      {
+        "title": "Reclaiming a device",
+        "detail": "Fixed a case where an old fleet record could override a newer claim. Windows installations in Program Files also gained more reliable update checks."
+      }
+    ]
+  },
+  {
+    "version": "0.2.49",
+    "date": "2026-07-26",
+    "items": [
+      {
+        "title": "Hardware KVM recovery",
+        "detail": "Improved input handling and recovery of local KVM video."
+      }
+    ]
+  },
+  {
+    "version": "0.2.48",
+    "date": "2026-07-25",
+    "items": [
+      {
+        "title": "Fleet removals stay in effect",
+        "detail": "Corrected a case where another owner’s device could bring back a removed member. Updates gained reset options for a stuck node."
+      }
+    ]
+  },
+  {
+    "version": "0.2.47",
+    "date": "2026-07-19",
+    "items": [
+      {
+        "title": "Hardware video processing",
+        "detail": "Improved the hardware encoding and decoding pipeline. Turning off audio in the console stayed in effect."
+      }
+    ]
+  },
+  {
+    "version": "0.2.46",
+    "date": "2026-07-17",
+    "items": [
+      {
+        "title": "Choosing a working network",
+        "detail": "When devices shared multiple networks, AMS could try another route if one failed. Support Site shortcuts opened the tunnel they displayed."
+      }
+    ]
+  },
+  {
+    "version": "0.2.45",
+    "date": "2026-07-17",
+    "items": [
+      {
+        "title": "Sites for KVM support",
+        "detail": "Added a Site shortcut for hardware KVMs requesting support."
+      }
+    ]
+  },
+  {
+    "version": "0.2.44",
+    "date": "2026-07-17",
+    "items": [
+      {
+        "title": "Mobile touch and saved names",
+        "detail": "Improved touch interaction and fixed a saved support name reverting when the field lost focus."
+      }
+    ]
+  },
+  {
+    "version": "0.2.43",
+    "date": "2026-07-15",
+    "items": [
+      {
+        "title": "Support chat delivery",
+        "detail": "Messages traveled over the active support session, and technicians gained more ways to reopen the conversation."
+      }
+    ]
+  },
+  {
+    "version": "0.2.42",
+    "date": "2026-07-15",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Live support chat",
+        "detail": "Technicians could chat with a user in a separate window. Offline devices stopped appearing as available to claim."
+      }
+    ]
+  },
+  {
+    "version": "0.2.41",
+    "date": "2026-07-13",
+    "items": [
+      {
+        "title": "Reopening support video",
+        "detail": "Fixed reopening video streams and connecting to a support device directly from the graph."
+      }
+    ]
+  },
+  {
+    "version": "0.2.40",
+    "date": "2026-07-13",
+    "items": [
+      {
+        "title": "Computer models in Support",
+        "detail": "Device inventory included product and model names, and technicians could see them during support."
+      }
+    ]
+  },
+  {
+    "version": "0.2.39",
+    "date": "2026-07-12",
+    "items": [
+      {
+        "title": "Fresher video frames",
+        "detail": "The viewer dropped stale frames when a newer one was available. Support devices also moved into a shared support area."
+      }
+    ]
+  },
+  {
+    "version": "0.2.38",
+    "date": "2026-07-11",
+    "items": [
+      {
+        "title": "Faster help requests",
+        "detail": "Updated how technicians saw new help requests and added motherboard details to hardware information."
+      }
+    ]
+  },
+  {
+    "version": "0.2.37",
+    "date": "2026-07-11",
+    "items": [
+      {
+        "title": "Watching for help requests",
+        "detail": "Repaired the setting technicians used to watch the help queue."
+      }
+    ]
+  },
+  {
+    "version": "0.2.36",
+    "date": "2026-07-11",
+    "items": [
+      {
+        "title": "Recognizable support devices",
+        "detail": "Technician cards showed each computer’s friendly name and hostname together."
+      }
+    ]
+  },
+  {
+    "version": "0.2.35",
+    "date": "2026-07-11",
+    "items": [
+      {
+        "title": "One support number per device",
+        "detail": "Each device used a single support number. Hardware reports began reading available temperature sensors."
+      }
+    ]
+  },
+  {
+    "version": "0.2.34",
+    "date": "2026-07-11",
+    "items": [
+      {
+        "title": "Connecting the help queue",
+        "detail": "Connected the shared help area so requests could reach technicians."
+      }
+    ]
+  },
+  {
+    "version": "0.2.33",
+    "date": "2026-07-11",
+    "items": [
+      {
+        "title": "Hardware details during support",
+        "detail": "Added a concise hardware report and saved the technician’s preference for watching the queue."
+      }
+    ]
+  },
+  {
+    "version": "0.2.32",
+    "date": "2026-07-11",
+    "items": [
+      {
+        "title": "Ask for Help",
+        "detail": "Introduced a shared help queue and a way for users to signal that they needed assistance. Device views gained subgroups by mesh."
+      }
+    ]
+  },
+  {
+    "version": "0.2.31",
+    "date": "2026-07-11",
+    "items": [
+      {
+        "title": "Cancel a support request",
+        "detail": "Either side could stop a pending connection. A new request could replace a stale session."
+      }
+    ]
+  },
+  {
+    "version": "0.2.30",
+    "date": "2026-07-10",
+    "items": [
+      {
+        "title": "Fewer premature restarts",
+        "detail": "Added a grace period before restarting a node that briefly stopped responding."
+      }
+    ]
+  },
+  {
+    "version": "0.2.29",
+    "date": "2026-07-10",
+    "items": [
+      {
+        "title": "Recovering the local node",
+        "detail": "The desktop app could restart a node after losing its local connection."
+      }
+    ]
+  },
+  {
+    "version": "0.2.28",
+    "date": "2026-07-10",
+    "items": [
+      {
+        "title": "A saved support directory",
+        "detail": "Technicians could find previous clients again and request fresh consent to reconnect."
+      }
+    ]
+  },
+  {
+    "version": "0.2.27",
+    "date": "2026-07-09",
+    "items": [
+      {
+        "title": "Separate support sessions",
+        "detail": "Used network identifiers to keep individual support sessions apart."
+      }
+    ]
+  },
+  {
+    "version": "0.2.26",
+    "date": "2026-07-09",
+    "items": [
+      {
+        "title": "Fewer repeated reconnects",
+        "detail": "Adopted MyOwnMesh 0.2.33 to address repeated network disconnects and reconnects."
+      }
+    ]
+  },
+  {
+    "version": "0.2.25",
+    "date": "2026-07-09",
+    "items": [
+      {
+        "title": "Reliable approval replies",
+        "detail": "Fixed delivery of the client’s approve or deny response to a technician."
+      }
+    ]
+  },
+  {
+    "version": "0.2.24",
+    "date": "2026-07-08",
+    "items": [
+      {
+        "title": "Cleaning up old support connections",
+        "detail": "Leftover support rooms could be removed from the network list."
+      }
+    ]
+  },
+  {
+    "version": "0.2.23",
+    "date": "2026-07-08",
+    "items": [
+      {
+        "title": "Remote Control for support calls",
+        "detail": "Technicians could open Remote Control after connecting to a client. Improved delivery of connection requests."
+      }
+    ]
+  },
+  {
+    "version": "0.2.21",
+    "date": "2026-07-08",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Support connections by number",
+        "detail": "Introduced the technician side of support requests and consent. Users could share a nine-digit number to connect."
+      }
+    ]
+  },
+  {
+    "version": "0.2.19",
+    "date": "2026-07-06",
+    "items": [
+      {
+        "title": "KVM controls in the graph",
+        "detail": "Hardware KVM cards opened a native Remote Control console or a Site. Sites could restore a rejected route after reconnecting."
+      }
+    ]
+  },
+  {
+    "version": "0.2.18",
+    "date": "2026-07-05",
+    "items": [
+      {
+        "title": "Scrollable fleet groups",
+        "detail": "Made the fleet-grouped device graph scrollable so larger fleets were easier to browse."
+      }
+    ]
+  },
+  {
+    "version": "0.2.17",
+    "date": "2026-07-03",
+    "items": [
+      {
+        "title": "Local discovery boundaries",
+        "detail": "Tightened how local claims use the network and improved node startup recovery."
+      }
+    ]
+  },
+  {
+    "version": "0.2.16",
+    "date": "2026-07-03",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Nearby device claiming",
+        "detail": "Devices used mDNS to find each other locally for claiming. Public mesh claiming was off by default."
+      }
+    ]
+  },
+  {
+    "version": "0.2.15",
+    "date": "2026-07-03",
+    "items": [
+      {
+        "title": "Managing KVM membership",
+        "detail": "Added controls to join a mesh, manage KVM membership and release a claimed KVM from the graph."
+      }
+    ]
+  },
+  {
+    "version": "0.2.13",
+    "date": "2026-07-02",
+    "items": [
+      {
+        "title": "Adaptive video on Mac",
+        "detail": "Improved automatic video adaptation and VideoToolbox encoding. Remote Control regained input and a device restart action."
+      }
+    ]
+  },
+  {
+    "version": "0.2.12",
+    "date": "2026-07-01",
+    "items": [
+      {
+        "title": "Managers can remove a member",
+        "detail": "Fleet managers gained the ability to remove members. Updated the bundled mesh daemon."
+      }
+    ]
+  },
+  {
+    "version": "0.2.11",
+    "date": "2026-06-30",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Hardware KVM support",
+        "detail": "Introduced support for KVM appliances and hardware H.264 encoding for remote screens."
+      }
+    ]
+  },
+  {
+    "version": "0.2.10",
+    "date": "2026-06-29",
+    "items": [
+      {
+        "title": "Fleet creation and membership",
+        "detail": "Improved fleet creation, leaving a fleet and reconciling membership. The graph used that membership to group devices."
+      }
+    ]
+  },
+  {
+    "version": "0.2.9",
+    "date": "2026-06-28",
+    "items": [
+      {
+        "title": "Reconnect without leaving",
+        "detail": "Network refresh reconnected to a mesh in place instead of leaving and joining again."
+      }
+    ]
+  },
+  {
+    "version": "0.2.8",
+    "date": "2026-06-28",
+    "items": [
+      {
+        "title": "Per-device connection controls",
+        "detail": "Device cards gained a reconnect indicator and an actions menu. Fixed withdrawing the last exposed Site."
+      }
+    ]
+  },
+  {
+    "version": "0.2.7",
+    "date": "2026-06-27",
+    "items": [
+      {
+        "title": "Reachable routes",
+        "detail": "Used the mesh where a device was actually reachable when sending to it."
+      }
+    ]
+  },
+  {
+    "version": "0.2.6",
+    "date": "2026-06-27",
+    "items": [
+      {
+        "title": "Fleet and mesh settings",
+        "detail": "Separated the fleet from ordinary meshes and kept this computer’s exposed Sites visible."
+      }
+    ]
+  },
+  {
+    "version": "0.2.5",
+    "date": "2026-06-26",
+    "items": [
+      {
+        "title": "A clearer interface",
+        "detail": "Updated colors and controls to make different parts of the app easier to recognize."
+      }
+    ]
+  },
+  {
+    "version": "0.2.4",
+    "date": "2026-06-25",
+    "items": [
+      {
+        "title": "Update key handling",
+        "detail": "Corrected how the updater read a bundled release verification key."
+      }
+    ]
+  },
+  {
+    "version": "0.2.3",
+    "date": "2026-06-24",
+    "items": [
+      {
+        "title": "Local Terminal on Windows",
+        "detail": "Fixed a crash when a Windows computer opened a terminal to itself."
+      }
+    ]
+  },
+  {
+    "version": "0.2.2",
+    "date": "2026-06-24",
+    "milestone": true,
+    "items": [
+      {
+        "title": "A standalone terminal",
+        "detail": "The amst command opened a mesh terminal outside the main app. Remote Control also handled shifted special characters more reliably."
+      }
+    ]
+  },
+  {
+    "version": "0.2.1",
+    "date": "2026-06-24",
+    "items": [
+      {
+        "title": "Multiple remote windows",
+        "detail": "Fixed frames reaching the wrong window, a crash on the host and focus following the wrong display."
+      }
+    ]
+  },
+  {
+    "version": "0.2.0",
+    "date": "2026-06-23",
+    "items": [
+      {
+        "title": "Updater configuration",
+        "detail": "Corrected how the updater handled builds without a configured release key."
+      }
+    ]
+  },
+  {
+    "version": "0.1.23",
+    "date": "2026-06-23",
+    "items": [
+      {
+        "title": "Remote cut and copy",
+        "detail": "The console clipboard could receive content cut or copied on the remote computer. This release also repaired audio, video and leaving networks."
+      }
+    ]
+  },
+  {
+    "version": "0.1.22",
+    "date": "2026-06-22",
+    "items": [
+      {
+        "title": "Start with real devices",
+        "detail": "Fixed launches that stayed in demo mode and restored missing audio and video endpoints."
+      }
+    ]
+  },
+  {
+    "version": "0.1.21",
+    "date": "2026-06-22",
+    "items": [
+      {
+        "title": "Signed updates",
+        "detail": "Introduced signature checks for updates, improved fleet presence and restricted local node control to its owner."
+      }
+    ]
+  },
+  {
+    "version": "0.1.20",
+    "date": "2026-06-21",
+    "items": [
+      {
+        "title": "Recovering the mesh service",
+        "detail": "The node gained daemon recovery. Installers stopped running components before replacing their files."
+      }
+    ]
+  },
+  {
+    "version": "0.1.19",
+    "date": "2026-06-20",
+    "items": [
+      {
+        "title": "Connection diagnostics",
+        "detail": "Added a local node log and more detail about incoming connection requests."
+      }
+    ]
+  },
+  {
+    "version": "0.1.18",
+    "date": "2026-06-20",
+    "items": [
+      {
+        "title": "One node behind the desktop",
+        "detail": "The desktop interface connected to the machine’s shared background node to manage its sessions."
+      }
+    ]
+  },
+  {
+    "version": "0.1.17",
+    "date": "2026-06-20",
+    "items": [
+      {
+        "title": "One node per machine",
+        "detail": "Restored connectivity in cases where competing local nodes interfered with one another."
+      }
+    ]
+  },
+  {
+    "version": "0.1.16",
+    "date": "2026-06-19",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Always On",
+        "detail": "Added a Windows service, automatic startup and background updates. Sharing could persist between sessions and the console gained video quality controls."
+      }
+    ]
+  },
+  {
+    "version": "0.1.15",
+    "date": "2026-06-18",
+    "items": [
+      {
+        "title": "Recognizing other AMS devices",
+        "detail": "Corrected cases where a computer running AMS was shown as missing the app."
+      }
+    ]
+  },
+  {
+    "version": "0.1.14",
+    "date": "2026-06-18",
+    "items": [
+      {
+        "title": "Shared terminals and headless use",
+        "detail": "Several viewers could join the same terminal. Local shells and a way to run AMS without a graphical window arrived too."
+      }
+    ]
+  },
+  {
+    "version": "0.1.13",
+    "date": "2026-06-16",
+    "items": [
+      {
+        "title": "Compatibility across versions",
+        "detail": "Devices could keep communicating when a newer version added information to its messages."
+      }
+    ]
+  },
+  {
+    "version": "0.1.12",
+    "date": "2026-06-15",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Private services through Sites",
+        "detail": "Sites made services on another mesh device reachable through a local address. The device drawer gained update and claiming controls."
+      }
+    ]
+  },
+  {
+    "version": "0.1.11",
+    "date": "2026-06-15",
+    "items": [
+      {
+        "title": "Copy files between machines",
+        "detail": "The clipboard could move files and images between devices. Network settings could also be exported and imported."
+      }
+    ]
+  },
+  {
+    "version": "0.1.10",
+    "date": "2026-06-13",
+    "items": [
+      {
+        "title": "Choose what to share on a call",
+        "detail": "A screen picker and shared downloads arrived in calls. Remote consoles gained a clipboard switch."
+      }
+    ]
+  },
+  {
+    "version": "0.1.9",
+    "date": "2026-06-13",
+    "items": [
+      {
+        "title": "Shortcuts in the console",
+        "detail": "Files and Terminal could open from Remote Control. Fixed video startup on Linux."
+      }
+    ]
+  },
+  {
+    "version": "0.1.8",
+    "date": "2026-06-12",
+    "items": [
+      {
+        "title": "Cameras and popout video",
+        "detail": "Live cameras joined consoles and calls. Video could open in a separate window or fill the screen."
+      }
+    ]
+  },
+  {
+    "version": "0.1.7",
+    "date": "2026-06-12",
+    "items": [
+      {
+        "title": "Calls in their own windows",
+        "detail": "Room calls added a dedicated window and a way to ask the host to join."
+      }
+    ]
+  },
+  {
+    "version": "0.1.6",
+    "date": "2026-06-12",
+    "items": [
+      {
+        "title": "Named fleets and hosted rooms",
+        "detail": "The graph grouped devices into fleets. People could name a fleet, host rooms and share resources within a room."
+      }
+    ]
+  },
+  {
+    "version": "0.1.5",
+    "date": "2026-06-12",
+    "items": [
+      {
+        "title": "A new look for the app",
+        "detail": "The app adopted the dark website theme and magenta logo. Remote sessions improved how they woke the display."
+      }
+    ]
+  },
+  {
+    "version": "0.1.4",
+    "date": "2026-06-12",
+    "items": [
+      {
+        "title": "Waking a remote display",
+        "detail": "Improved display discovery, wake behavior and restoring capture on Wayland."
+      }
+    ]
+  },
+  {
+    "version": "0.1.3",
+    "date": "2026-06-11",
+    "items": [
+      {
+        "title": "The mesh comes with the installer",
+        "detail": "The installer brought in the networking software needed to connect devices."
+      }
+    ]
+  },
+  {
+    "version": "0.1.2",
+    "date": "2026-06-11",
+    "milestone": true,
+    "items": [
+      {
+        "title": "Files, Terminal and remote audio",
+        "detail": "Added a file browser, a built-in remote terminal and audio from the remote computer. Sharing could target an individual."
+      }
+    ]
+  },
+  {
+    "version": "0.1.1",
+    "date": "2026-06-10",
+    "items": [
+      {
+        "title": "Remote screens and input",
+        "detail": "Dedicated console windows brought live screen control, per-display tabs and H.264 video."
+      }
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-06-10",
+    "milestone": true,
+    "items": [
+      {
+        "title": "The first public release",
+        "detail": "The device graph brought network peers, ownership and claiming into one view. Settings managed networks, approvals and updates."
+      }
+    ]
+  }
+]

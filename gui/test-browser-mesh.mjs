@@ -77,6 +77,13 @@ async function homeScreen(t, { skipSetup = true, desktop = false, roomRelay } = 
   return { page, origin, assets, server, button };
 }
 
+test("The website history matches the bundled releases and excludes pending notes", async () => {
+  const read = async path => JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
+  const published = await read("./dist-browser/assets/releases.json");
+  assert.deepEqual(published, [await read("./changes/current.json"), ...await read("./changes/history.json")]);
+  assert.equal(published[0].version, (await read("./package.json")).version);
+});
+
 test("What’s changed skips setup, appears once per release and can be reopened", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(8000);
@@ -97,6 +104,13 @@ test("What’s changed skips setup, appears once per release and can be reopened
   await button("Updates").click();
   await button("What’s changed").click();
   await dialog.waitFor();
+  await button("Timeline").click();
+  const history = dialog.getByRole("list", {name:"Release timeline"});
+  await history.waitFor();
+  await dialog.getByRole("searchbox").fill("versioned fleetfiles");
+  await history.getByText("Versioned Fleetfiles", {exact:true}).click();
+  await history.getByRole("button", {name:"View 0.2.103 on GitHub"}).waitFor();
+  assert.ok(await history.evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.keyboard.press("Escape");
   await dialog.waitFor({state:"hidden"});
   await button("What’s changed").waitFor();

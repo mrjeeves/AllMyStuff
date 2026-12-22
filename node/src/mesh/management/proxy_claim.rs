@@ -1,6 +1,6 @@
-//! A member can see a LAN offer that its owner cannot. The owner reviews one
+//! A member can see a LAN offer that its approver cannot. An owner or manager reviews one
 //! particular identity. The member speaks the ordinary claim protocol and
-//! withholds the fleet key until its own daemon sees the owner's signed grant.
+//! withholds the fleet key until its own daemon sees the signed grant.
 use super::*;
 
 const TTL: Duration = Duration::from_secs(300);
@@ -8,14 +8,14 @@ const EXPIRED: &str = "This request has expired or was already answered.";
 const UNAVAILABLE: &str = "Make this device claimable on the local network and try again.";
 
 // Only these three messages cross the closed fleet. The review action and any
-// authenticator code are local IPC on the signing owner, never wire data.
+// authenticator code are local IPC on the signing device, never wire data.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Ticket {
     id: String,
     fleet: String,
     requester: String,
-    owner: String,
+    approver: String,
     device: String,
     label: String,
 }
@@ -29,6 +29,11 @@ pub(super) enum Step {
 }
 
 impl Ticket {
+    fn authorized(&self, roles: &Roles) -> bool {
+        // Use the same signed owner/controller check as other fleet operations.
+        manager(roles, &self.approver).is_ok() && role(roles, &self.requester) == Some("member")
+    }
+
     fn check(
         &self,
         home: &Contact,
@@ -37,9 +42,9 @@ impl Ticket {
         from: &str,
     ) -> Result<(), String> {
         let (local, remote) = if receiving {
-            (&self.owner, &self.requester)
+            (&self.approver, &self.requester)
         } else {
-            (&self.requester, &self.owner)
+            (&self.requester, &self.approver)
         };
         if local != &home.peer
             || remote != from
@@ -49,8 +54,7 @@ impl Ticket {
             || !valid_device(remote)
             || self.label.len() > 256
             || self.label.chars().any(char::is_control)
-            || roles.get(&self.owner).map(String::as_str) != Some("owner")
-            || roles.get(&self.requester).map(String::as_str) != Some("member")
+            || !self.authorized(roles)
             || roles.contains_key(&self.device)
         {
             return Err(STALE.into());
@@ -108,7 +112,7 @@ impl Mesh {
             .filter(|(t, until)| {
                 *until > now
                     && t.fleet == home.fleet
-                    && (t.owner == home.peer || t.requester == home.peer)
+                    && (t.approver == home.peer || t.requester == home.peer)
             })
             .map(|(ticket, _)| ticket)
             .collect();
@@ -159,14 +163,14 @@ impl Mesh {
         self: &Arc<Self>,
         home: &Contact,
         device: String,
-        owner: String,
+        approver: String,
     ) -> Answer {
         let offer = self.local_offer(&device)?;
         let ticket = Ticket {
             id: random_id()?,
             fleet: home.fleet.clone(),
             requester: home.peer.clone(),
-            owner: owner.clone(),
+            approver: approver.clone(),
             device,
             label: self
                 .peer_label(&NodeId::from(offer))
@@ -175,12 +179,12 @@ impl Mesh {
                 .take(64)
                 .collect(),
         };
-        ticket.check(home, &self.signed_roles(home).await?, false, &owner)?;
+        ticket.check(home, &self.signed_roles(home).await?, false, &approver)?;
         self.queue_claim(ticket.clone()).await?;
         let id = ticket.id.clone();
         let response = self
             .call_manager(
-                &owner,
+                &approver,
                 RequestBody::ProxyClaim {
                     step: Step::Ask { ticket },
                 },
@@ -216,10 +220,7 @@ impl Mesh {
         };
         self.emit_owned().await;
         if matches!(step, Step::Decline { .. }) {
-            self.proxy_result(
-                &ticket.device,
-                Err("The owner declined the request.".into()),
-            );
+            self.proxy_result(&ticket.device, Err("The request was declined.".into()));
             return Ok(Value::Bool(true));
         }
 
@@ -371,9 +372,7 @@ impl Mesh {
             let mut delay = Duration::from_millis(200);
             loop {
                 let roles = self.signed_roles(home).await?;
-                if role(&roles, &ticket.owner) != Some("owner")
-                    || role(&roles, &home.peer) != Some("member")
-                {
+                if !ticket.authorized(&roles) {
                     return Err(STALE.to_string());
                 }
                 match role(&roles, &ticket.device) {
@@ -387,7 +386,7 @@ impl Mesh {
         };
         tokio::time::timeout(CLAIM_REPLY_TIMEOUT, wait)
             .await
-            .map_err(|_| "The signed approval did not arrive. Check the owner’s fleet roster.")??;
+            .map_err(|_| "The signed approval did not arrive. Check the fleet roster.")??;
         let network = self.fleet_network_id().ok_or(STALE)?;
         self.approve_signed_peer(network, ticket).await?;
         self.deliver_fleet_key(node, Some(&ticket.fleet)).await?;
@@ -416,7 +415,7 @@ mod tests {
         let ticket = Ticket {
             id: random_id().unwrap(),
             fleet: owner.fleet.clone(),
-            owner: owner.peer.clone(),
+            approver: owner.peer.clone(),
             requester: requester.peer.clone(),
             device: "c".repeat(52),
             label: "Local display".into(),
@@ -437,14 +436,35 @@ mod tests {
         };
         assert!(t.check(&other, &roles, true, &member.peer).is_err());
         roles.insert(owner.peer.clone(), "controller".into());
+        assert!(t.check(&owner, &roles, true, &member.peer).is_ok());
+        assert!(t.check(&member, &roles, false, &owner.peer).is_ok());
+        roles.insert(owner.peer.clone(), "member".into());
         assert!(t.check(&owner, &roles, true, &member.peer).is_err());
         assert!(t.check(&member, &roles, false, &owner.peer).is_err());
+        assert!(!t.authorized(&roles));
         roles.insert(owner.peer.clone(), "owner".into());
         roles.insert(t.device.clone(), "owner".into());
         assert!(t.check(&owner, &roles, true, &member.peer).is_err());
         roles.remove(&t.device);
         roles.remove(&member.peer);
         assert!(t.check(&owner, &roles, true, &member.peer).is_err());
+    }
+
+    #[test]
+    fn only_the_selected_approver_may_answer_even_if_both_can_admit_members() {
+        let (mut t, owner, member, mut roles) = fixture();
+        let controller = Contact {
+            peer: "f".repeat(52),
+            ..owner.clone()
+        };
+        roles.insert(controller.peer.clone(), "controller".into());
+        t.approver = controller.peer.clone();
+        assert!(t.check(&controller, &roles, true, &member.peer).is_ok());
+        assert!(t.check(&member, &roles, false, &controller.peer).is_ok());
+        assert!(t.check(&owner, &roles, true, &member.peer).is_err());
+        assert!(t.check(&member, &roles, false, &owner.peer).is_err());
+        roles.remove(&controller.peer);
+        assert!(!t.authorized(&roles));
     }
 
     #[test]

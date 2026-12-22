@@ -7591,11 +7591,17 @@ class AppStore {
     return this.canClaimDevice || (this.canRequestLocalClaim && this.localClaimOffers.includes(canonicalNodeId(id)));
   }
 
-  incomingClaims = $derived((this.ownedFleet?.claim_requests ?? []).filter(t => this.isMe(t.owner)));
+  claimApprovers = $derived((this.ownedFleet?.members ?? []).filter(m => {
+    if ((m.role !== "owner" && m.role !== "controller") || this.isMe(m.device)) return false;
+    const node = this.machineByAnyId(m.device);
+    return node?.online && !this.isKvm(node);
+  }));
+  incomingClaims = $derived(this.canManageFleet ?
+    (this.ownedFleet?.claim_requests ?? []).filter(t => this.isMe(t.approver)) : []);
   outgoingClaim = $derived(this.ownedFleet?.claim_requests?.find(t => this.isMe(t.requester)));
   claimStatus = $derived(
     this.incomingClaims.length ? this.incomingClaims.length + " to review" :
-    this.outgoingClaim ? "Awaiting owner" :
+    this.outgoingClaim ? "Awaiting approval" :
     this.claimables.length ? this.claimables.length + " ready" : ""
   );
 

@@ -493,7 +493,7 @@
       </div>
     {:else}
       <div class="options">
-        <FleetOption icon="claim" title="Device claiming" claiming description={app.canRequestLocalClaim ? "Ask an owner to add a nearby device." : "Discover nearby devices or claim one by ID."}
+        <FleetOption icon="claim" title="Device claiming" claiming description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Discover nearby devices or claim one by ID."}
           ontoggle={open => { if (open) claimVisited = true; }}
           status={app.claimStatus} active={!!app.claimStatus}>
           {@render claimingBlock()}

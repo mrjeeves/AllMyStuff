@@ -260,18 +260,19 @@ If a device is missing, expand **Don’t see the device you’re looking for?**
 at the bottom of the window. Check Local on both computers or join the same
 mesh at the same venue. A browser needs a shared mesh or a remote claim ID.
 
-### Ask an owner to add a nearby device
+### Ask an owner or manager to add a nearby device
 
 A fleet Member can use an installed copy of AllMyStuff to request approval
-for a computer or KVM on its local network. The Owner can be elsewhere.
-Both the requesting computer and the reviewing Owner need an updated desktop app.
+for a computer or KVM on its local network. The Owner or Manager can be
+elsewhere. Both the requester and approver need an updated desktop app.
 
 1. Make the new device claimable. On the Member computer, choose
-   **Add device → Other device → Review**, pick an online Owner and select **Ask owner**.
-2. On that Owner’s computer, open **Notifications → Needs attention** or
+   **Add device → Other device → Review**, pick an online Owner or Manager
+   and select **Request approval**.
+2. On the selected computer, open **Notifications → Needs attention** or
    **Settings → Fleet → Device claiming**. Verify the requester and compare
    the full device ID with the one on the Member computer.
-3. Choose **Approve member** or **Decline**. If prompted, enter the Owner’s
+3. Choose **Approve member** or **Decline**. If prompted, enter the approver’s
    authenticator code. Keep all three devices online until the new device appears.
 
 An unanswered request expires after five minutes. Approval covers one device

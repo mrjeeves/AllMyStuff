@@ -36,9 +36,9 @@
   </button>
 {/each}
 {#if app.outgoingClaim}
-  <p role="status">Waiting for {app.deviceLabel(app.outgoingClaim.owner) || "the owner"} to approve {app.outgoingClaim.label || "this device"}. Requests expire in five minutes.</p>
+  <p role="status">Waiting for {app.deviceLabel(app.outgoingClaim.approver) || "the selected approver"} to approve {app.outgoingClaim.label || "this device"}. Requests expire in five minutes.</p>
 {:else if app.canRequestLocalClaim}
-  <p>Ask a fleet owner to approve a device on this local network. Keep both devices online until they join.</p>
+  <p>Ask a fleet owner or manager to approve a device on this local network. Keep both devices online until they join.</p>
 {/if}
 <div class="discovery" class:found={nearby.length > 0} role="status">
   <span class="signal" class:looking={!nearby.length && (local || shared.length > 0)}>

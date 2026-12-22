@@ -466,7 +466,7 @@
   {#if page === "devices"}
     <div class="device-claiming">
       <FleetOption icon="claim" title="Device claiming" claiming bind:open={claimingOpen}
-        description={app.canRequestLocalClaim ? "Ask an owner to add a nearby device." : "Find a nearby device or claim one by ID."}
+        description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Find a nearby device or claim one by ID."}
         status={app.claimStatus} active={!!app.claimStatus}>
         {#if claimingOpen}
           {#if addBlocked}<p>{addBlocked}</p>
@@ -661,7 +661,7 @@
   {/if}
   <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); setupPage = "computer"; }}>
     <span><DeviceArt art={{icon:"desktop"}} /></span>
-    <strong>Other device<small>{app.canRequestLocalClaim ? "Ask an owner to add a nearby computer or KVM" : "Link a computer, KVM or browser"}</small></strong><Icon name="next" />
+    <strong>Other device<small>{app.canRequestLocalClaim ? "Request approval for a nearby computer or KVM" : "Link a computer, KVM or browser"}</small></strong><Icon name="next" />
   </button>
   <button class="btn" onclick={() => picker.close()}>Cancel</button>
 </dialog>

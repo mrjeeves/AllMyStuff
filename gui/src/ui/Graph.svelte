@@ -1089,7 +1089,7 @@
       <button
         class="node-drawer claim-go"
         onclick={(e) => { e.stopPropagation(); app.openClaim(n.id); claimRevealed = null; }}
-      >＋ {app.canRequestLocalClaim ? "Ask owner" : "Claim this device"}</button>
+      >＋ {app.canRequestLocalClaim ? "Request approval" : "Claim this device"}</button>
     {:else if bar.targets.link && app.kvmRevealed === n.id}
       {@const targets = attachmentTargets(n)}
       <!-- The attach picker, dropped out by the card's link button: pick

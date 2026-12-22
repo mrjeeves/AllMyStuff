@@ -716,7 +716,7 @@
             Check the device and its destination before granting access to fleet resources.
           </p>
           {#if app.canReviewClaim(node.id)}
-            <button class="btn primary claim-go" onclick={claimThis}>{app.canRequestLocalClaim ? "Ask owner to approve" : "Claim this device"}</button>
+            <button class="btn primary claim-go" onclick={claimThis}>{app.canRequestLocalClaim ? "Request approval" : "Claim this device"}</button>
           {:else}
             <p class="muted">Only an owner or manager can claim remotely. Members can request approval on the local network.</p>
           {/if}

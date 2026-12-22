@@ -711,7 +711,7 @@ impl Mesh {
         enum Local {
             RequestClaim {
                 device: String,
-                owner: String,
+                approver: String,
             },
             ReviewClaim {
                 id: String,
@@ -752,8 +752,8 @@ impl Mesh {
         let home = self.manager_home()?;
         let (gateway, body) =
             match serde_json::from_value(input).map_err(|_| "Invalid management command")? {
-                Local::RequestClaim { device, owner } => {
-                    return self.request_proxy_claim(&home, device, owner).await
+                Local::RequestClaim { device, approver } => {
+                    return self.request_proxy_claim(&home, device, approver).await
                 }
                 Local::ReviewClaim { id, approve, code } => {
                     return self.review_proxy_claim(&home, id, approve, code).await

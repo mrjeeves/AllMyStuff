@@ -129,12 +129,18 @@ test("local requests leave member privileges and remote claims restricted", asyn
   });
   globalThis.window = { location: { search: "" }, __TAURI_INTERNALS__: {} };
   const { app } = await server.ssrLoadModule("/src/store.svelte.ts");
-  const request = { id: "invite", requester: "assistant", owner: "owner", device: "target", label: "Computer" };
+  const request = { id: "invite", requester: "assistant", approver: "owner", device: "target", label: "Computer" };
   app.localId = "assistant-12345";
   app.backendConnected = true;
   app.ownedFleet = { in_fleet: true, network_id: "closed", members: [
     { device: "assistant", role: "member" }, { device: "owner", role: "owner" },
+    { device: "manager", role: "controller" }, { device: "offline", role: "controller" },
+    { device: "other", role: "member" },
   ], claim_requests: [request] };
+  app.catalog.nodes = app.ownedFleet.members.map(({device}) => ({
+    id: device, online: device !== "offline", app: true, relationship: { kind: "none" },
+  }));
+  assert.deepEqual(app.claimApprovers.map(m => m.device), ["owner", "manager"]);
   assert.equal(app.canRequestLocalClaim, true);
   app.applySessionSnapshot({ready:true, local_claim_offers:["target"]});
   assert.equal(app.canReviewClaim("target-12345"), true);
@@ -145,11 +151,15 @@ test("local requests leave member privileges and remote claims restricted", asyn
   assert.equal(app.canClaimDevice, false);
   assert.equal(app.canManageFleet, false);
   assert.equal(app.outgoingClaim.id, "invite");
-  assert.equal(app.claimStatus, "Awaiting owner");
+  assert.equal(app.claimStatus, "Awaiting approval");
   assert.deepEqual(app.incomingClaims, []);
   app.localId = "owner";
   assert.equal(app.incomingClaims[0].id, "invite");
   assert.equal(app.claimStatus, "1 to review");
+  app.ownedFleet.claim_requests[0].approver = "manager";
+  assert.deepEqual(app.incomingClaims, []);
+  app.localId = "manager";
+  assert.equal(app.incomingClaims[0].id, "invite");
   assert.equal(app.canRequestLocalClaim, false);
   assert.equal(app.canClaimDevice, true);
   app.localId = "assistant";

@@ -1334,7 +1334,7 @@ const CLAIM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(75);
 struct PendingClaim {
     until: Instant,
     fleet: Option<String>,
-    // A LAN proxy must wait for the owner's signed grant before key handoff.
+    // A LAN proxy must wait for a signed grant before key handoff.
     prepared: Option<oneshot::Sender<Result<(), String>>>,
 }
 
@@ -8782,7 +8782,7 @@ impl Mesh {
         const COMPLETED_ROUTE_HISTORY: usize = 256;
         let mut st = self.state.lock();
         let network = st.network.clone();
-        // A member can ask an owner about LAN offers only. A peer may also
+        // A member can request approval for LAN offers only. A peer may also
         // advertise on a public mesh, so a display label is not sufficient.
         let local_claim_offers: Vec<_> = st
             .peer_claimable_networks
@@ -12390,7 +12390,7 @@ impl Mesh {
                 self.fleet_signed_role(&network).await.as_deref(),
                 Some("owner" | "controller")
             ) {
-                return Err("Ask a fleet owner to approve this nearby device.".into());
+                return Err("Ask a fleet owner or manager to approve this nearby device.".into());
             }
         }
         self.dispatch_claim(

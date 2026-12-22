@@ -589,7 +589,7 @@ export interface OwnedMember {
  *  haven't claimed anything yet. */
 export interface OwnedRoster {
   claim_requests?: {
-    id: string; requester: string; owner: string; device: string; label: string;
+    id: string; requester: string; approver: string; device: string; label: string;
   }[];
   key: string;
   /** The fleet's display name ("Casey") — cosmetic. Absent/empty = unnamed. */

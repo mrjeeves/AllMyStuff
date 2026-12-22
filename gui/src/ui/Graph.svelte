@@ -706,7 +706,7 @@
       // Resolve the destination again at release. Unknown or unconnected
       // fleets must never silently pick one of their devices.
       const receiver = app.shareFleetOptions().find(r => r.key === group.key);
-      if (app.browserWorkspace && receiver) app.openTask("sharing", "By you", "share-fleet:" + receiver.key);
+      if (app.browserWorkspace && receiver) app.reviewShare({peer:receiver.nodeId,direction:"out"});
       else app.openShareFlow(n.id, receiver?.nodeId ?? null);
     } else {
       // Didn't move — it's a plain click: select (the old behaviour).

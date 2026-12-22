@@ -15,7 +15,7 @@ type Plan = {
   route: string;
   fleet: string;
   identity: string;
-  scopes: { label: string; host: string; existing: boolean }[];
+  scopes: { label: string; host: string; source: string; choice: string; existing: boolean }[];
   changes: Change[];
 };
 
@@ -105,7 +105,8 @@ export function planAppShare(record: Installation, type: Share, row: Conversatio
         []
       );
     }
-    scopes.push({ label, host: source.label, existing });
+    scopes.push({ label, host: source.label, source: sender, existing,
+      choice: "site" in ref ? "site:" + ref.site : "folder:" + ref.id });
     if (!existing) change.additions.push(grant);
   }
   return { ...target, scopes, changes: changes.filter((c) => c.additions.length) };
@@ -123,6 +124,8 @@ export async function grantAppShare(review: Plan, current: () => Plan | undefine
         (scope, i) =>
           scope.label !== review.scopes[i]?.label ||
           scope.host !== review.scopes[i]?.host ||
+          scope.source !== review.scopes[i]?.source ||
+          scope.choice !== review.scopes[i]?.choice ||
           (review.scopes[i]?.existing && !scope.existing)
       )
     ) {

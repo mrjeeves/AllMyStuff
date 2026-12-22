@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
+  import { matchesResource, readShareKey, resolveShare, type ShareTarget } from "../../sharing-target";
+  import { sharedFolders } from "../../app-folders";
   import { SvelteSet } from "svelte/reactivity";
   import { fleetColor } from "../../fleet-grid";
   import { fleetOverview, managementLabel, managementDetail, withManagement, type Management, type Fleet, type Group, type ShareRow } from "../../sharing-overview";
@@ -28,8 +30,22 @@
   let connecting = $state<"find" | "requests" | null>(null);
   let { initial, inline }: { initial?: Item; inline: boolean } = $props();
   const number = useSupportNumber();
-  const fleetRequest = $derived(app.taskLocation.selected?.startsWith("share-fleet:")
-    ? app.taskLocation.selected.slice("share-fleet:".length) : undefined);
+  const request = $derived.by(():ShareTarget | undefined=>{
+    const explicit=readShareKey(app.taskLocation.selected);
+    if (explicit || !initial?.partner) return explicit;
+    const {partner,grant}=initial;
+    if (initial.filter==="With you") {
+      // A legacy bundle may contain a device that has since moved fleets.
+      const record=app.sharingRecords.find(p=>p.person.id===partner);
+      const host=record?.sharedWithYou.find(r=>r.grant.id===grant)?.grant.capability?.split(":")[0];
+      return host ? {peer:canon(host),source:canon(host),grant,direction:"inc"} : {partner,grant,direction:"inc"};
+    }
+    return {partner,grant,direction:grant ? "out" : undefined};
+  });
+  let focus = $state<ShareTarget>();
+  let focusFleet = $state("");
+  let requestedPeer = $state("");
+  let linkedNotice = $state("");
   let selected = $state("");
   let searching = $state("");
   let more = $state("");
@@ -47,6 +63,7 @@
   const directory = $derived(sharingDirectory());
   const management = sharingManagement();
   const connections = $derived(withManagement(directory.connections,management()));
+  const requestedFleet = $derived(request && resolveShare(connections,request));
   let archive = $state(false);
   const hiddenCount = $derived(connections.reduce((sum,c)=>sum+itemCount(c.dismissed),0));
   const dismissed = $derived(archive && hiddenCount > 0);
@@ -101,7 +118,7 @@
   // outgoing share. Search still finds available recipients on the mesh.
   function listed(c: Fleet) {
     if (c.management || c.link || c.incoming.length || c.outgoing.length) return true;
-    if (c.id === fleetRequest || c.partners.some(p => p.id === initial?.partner)) return true;
+    if (c.id === requestedFleet?.id) return true;
     return c.targets.length > 0 && !c.dismissed.length;
   }
   function inDirectory(c: Fleet) {
@@ -141,7 +158,7 @@
   let editor: ShareEditor | undefined = $state();
 
   function closePanel() {
-    selected = device = notice = more = forget = "";
+    selected = device = notice = more = forget = requestedPeer = "";
     removing = reviewing = access = false;
     undo = drafts = {};
     picking = undefined;
@@ -156,22 +173,51 @@
     const target = editor ? row?.querySelector<HTMLElement>(".panel") : row;
     target?.scrollIntoView({block:"nearest", inline:"nearest"});
   }
-
-  let lastInitial = $state<string>();
+  let handled = $state.raw<typeof app.taskLocation>();
   $effect(() => {
-    // Wait for the requested fleet to arrive instead of opening the first result.
-    const request = fleetRequest ?? initial?.key;
-    if (!request) { lastInitial = undefined; return; }
-    if (request === lastInitial || dirty) return;
-    const match = fleetRequest ? connections.find(c => c.id === fleetRequest)
-      : connections.find(c => initial?.grant && initial.filter === "With you"
-        && c.received.some(row => row.grant.id === initial?.grant))
-        ?? connections.find(c => initial?.partner && c.partners.some(p => p.id === initial?.partner));
-    if (match) {
-      lastInitial = request;
-      showFleet(match.id);
-    }
+    const location = app.taskLocation;
+    if (handled===location || dirty) return;
+    if (!request) { focus=undefined; focusFleet=linkedNotice=""; return; }
+    if (!requestedFleet) return;
+    const target = request;
+    const fleet = requestedFleet;
+    handled = location;
+    untrack(()=>void follow(fleet,target));
   });
+
+  async function follow(c:Fleet, target:ShareTarget) {
+    showFleet(c.id);
+    focusFleet=c.id;
+    focus=target;
+    linkedNotice="";
+    const side = target.direction;
+    if (!side) return;
+    if (c.management?.[side]) return;
+    const groups = side==="inc" ? c.incoming : c.outgoing;
+    const hit = groups.find(g=>g.items.some(item=>matchesResource(target,{direction:side,source:g.source,item})));
+    if (target.grant && !hit) {
+      linkedNotice="This permission is no longer listed. Review the current access below.";
+      return;
+    }
+    if (side==="inc" || app.browserWorkspace) {
+      await tick();
+      root?.querySelector<HTMLElement>(".port.linked")?.scrollIntoView({block:"nearest"});
+      return;
+    }
+    const sourceId=hit?.source ?? target.source;
+    const host=sourceId ? sources.find(n=>canon(n.id)===sourceId) : undefined;
+    if (!host || c.managementOnly) {
+      if (sourceId && !host) linkedNotice="The sharing device is unavailable. The fleet map shows its saved access.";
+      return;
+    }
+    manage(c,"access",host.id);
+    requestedPeer=target.peer ?? "";
+    await tick();
+    if (current?.id!==c.id || editing?.sender!==host.id) return;
+    const option=editing.options.find(o=>target.grant ? o.grants.some(g=>g.id===target.grant) : o.key===target.choice);
+    if (option || target.choice==="files") await editor?.revealChoice(option?.key ?? "files");
+    else if (target.grant || target.choice) linkedNotice="This item is unavailable on the selected device. Review its current shares.";
+  }
   $effect(() => {
     if (selected && !current && !pending) closePanel();
   });
@@ -231,9 +277,12 @@
   function source(c:Fleet, node:MeshNode): Draft {
     const sender = node.id;
     const key = canon(sender);
-    const bound = app.isMe(sender) ? app.sharingRecords.find(p => p.sharedByYou.length && c.partners.some(peer=>peer.id===p.person.id))?.bound
-      : app.direct.meshSources?.[key]?.find(r => r.nodes.some(n => c.members.has(canon(n))))?.nodes;
-    const receiver = c.link?.remote.anchor || bound?.[0] || c.targets.find(n => n.online)?.id || c.devices[0]?.id || "";
+    const grant=focusFleet===c.id && focus?.direction==="out" ? focus.grant : undefined;
+    const bound = app.isMe(sender) ? app.sharingRecords.find(p => p.sharedByYou.some(r=>!grant || r.grant.id===grant) && c.partners.some(peer=>peer.id===p.person.id))?.bound
+      : app.direct.meshSources?.[key]?.find(r => r.nodes.some(n => c.members.has(canon(n))) && (!grant || r.grants.some(g=>g.id===grant)))?.nodes;
+    const exact = requestedPeer && c.members.get(requestedPeer);
+    const receiver = c.link?.remote.anchor || (grant && bound?.[0]) || (exact && (exact.node?.id || exact.id)) || bound?.[0] ||
+      c.targets.find(n => n.online)?.id || c.targets[0]?.id || "";
     const route = app.shareRoute(receiver);
     const original = app.deviceSelection(sender, receiver);
     const options:Choice[] = choices(original, sender, canon);
@@ -249,6 +298,13 @@
       const known = options.find(o => o.key === id);
       if (known) known.detail = "Port " + site.port;
       else options.push({key:id,label:site.label,detail:"Port "+site.port,grants:app.shareCapGrants(person,"sites",sender,name,[],[site])});
+    }
+    // A linked app folder may be available but not yet shared with this fleet.
+    // Only resolve local records and leave the new option unchecked.
+    if (focusFleet===c.id && focus?.source===key && focus.choice?.startsWith("folder:") && !selected.includes(focus.choice)) {
+      const folder=sharedFolders().find(f=>f.ref.host===key && "folder:"+f.ref.id===focus?.choice);
+      if (folder) options.push({key:focus.choice,label:folder.label,
+        grants:app.shareCapGrants(person,"files",sender,name,[{id:folder.ref.id,label:folder.label,path:""}])});
     }
     return {sender, receiver, route, name, original, options, selected};
   }
@@ -374,7 +430,12 @@
       </button>
     {/if}
   </header>
-  {#if app.browserWorkspace && !dismissed}<BrowserShares />{/if}
+  {#if app.browserWorkspace && !dismissed}<BrowserShares peer={request?.direction==="out" ? request.peer : undefined}/>{/if}
+  {#if request && !requestedFleet && !dirty}
+    <p class="link-note" role="status">The requested fleet isn’t available. Showing current connections.</p>
+  {:else if linkedNotice}
+    <p class="link-note" role="status">{linkedNotice}</p>
+  {/if}
 
   {#if welcome}
     <section class="welcome">
@@ -504,7 +565,7 @@
               {/if}
             </div>
             {#if shown}
-              <SharingMap views={[v]} {dismissed} locked={dirty}
+              <SharingMap views={[v]} {dismissed} locked={dirty} focus={focusFleet===c.id ? focus : undefined}
                 manage={manageRow} inspect={fleet=>manage(fleet,"devices")} open={launch} {hide}/>
               {#if v.inc.length || c.dismissed.length}
                 <div class="incoming-actions">

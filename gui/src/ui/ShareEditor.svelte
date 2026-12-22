@@ -18,11 +18,14 @@
   const active = $derived(access.filter(i => i.selected));
   let expanded = $state(false);
   let editor: HTMLDivElement;
+  let linked = $state("");
 
   // Locate the saved choice without changing its selection. Labels can repeat.
   export async function revealChoice(key: string) {
+    linked = key;
     if (access.some(i => i.key === key)) expanded = true;
     await tick();
+    if (!editor) return;
     const button = [...editor.querySelectorAll<HTMLButtonElement>("[data-choice]")]
       .find(el => el.dataset.choice === key);
     button?.focus({preventScroll:true});
@@ -31,7 +34,7 @@
 </script>
 
 {#snippet item(option: EditorChoice)}
-  <button type="button" class="resource" data-choice={option.key} aria-pressed={option.selected}
+  <button type="button" class="resource" class:linked={linked===option.key} data-choice={option.key} aria-pressed={option.selected}
     disabled={disabled || (!option.selected && option.available === false)} onclick={() => ontoggle(option.key)}>
     <span class="mark" aria-hidden="true">{option.selected ? "✓" : ""}</span>
     <span><strong>{option.label}</strong>{#if option.detail}<small>{option.detail}</small>{/if}</span>
@@ -54,7 +57,7 @@
             : folderReason || "Choose a single folder to keep the rest of the drive private."}</p>
         {/each}
         {#if !index}
-          <button type="button" class="choose" disabled={disabled || !!folderReason}
+          <button type="button" class="choose" class:linked={linked==="files"} data-choice="files" disabled={disabled || !!folderReason}
             title={folderReason || undefined} onclick={onfolder}><Icon name="add" size={16}/> Choose folder or drive</button>
         {/if}
       </section>
@@ -85,6 +88,7 @@
 </div>
 
 <style>
+  .share-editor button.linked { outline:2px solid var(--accent-ink);outline-offset:-2px }
   .share-editor {container:editor / inline-size;min-width:0;text-align:left;overflow-wrap:anywhere}
   .resources {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8em}
   section {--tone:#d0adff;background:var(--bg);border:1px solid var(--line);border-radius:13px;

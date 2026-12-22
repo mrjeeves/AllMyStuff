@@ -108,7 +108,7 @@
           onclick={() => app.openTerminal(node.id)}>{@render label("Terminal", "terminal")}</button>
       {/if}
     {/snippet}
-    {#if item.kind === "KVMs"}
+    {#if item.kind === "KVMs" && app.kvmDoors(node)}
       <KvmControls {node} compact={mini} children={shortcuts} />
     {:else}
       <div class="buttons">

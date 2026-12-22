@@ -274,10 +274,8 @@
     }
   }
 
-  function manageShare(source = sharedDevices[0]?.source) {
-    if (!node) return;
-    const sender = source && app.machineByAnyId(source)?.id;
-    app.openShareFlow(sender || app.localId, node.id);
+  function manageShare(source?: string, grant?: string) {
+    if (node) app.reviewShare({peer:node.id, source, grant, direction:source ? "out" : undefined});
   }
 
   // Open the Share Flow builder primed with this device: if it's yours it's the
@@ -660,7 +658,7 @@
         {#if st.claimable && app.canClaimDevice}
           <button class="btn primary small" onclick={claimThis}>Claim device</button>
         {:else if st.shared}
-          <button class="btn small" onclick={() => app.openTask("sharing")}>View shared resources</button>
+          <button class="btn small" onclick={()=>manageShare()}>View shared resources</button>
         {:else if st.self || st.claimable}
           <p class="muted">{st.self ? "Join an existing fleet by making this browser claimable." : "Claim this device from the fleet owner's app."}</p>
           <button class="btn small" onclick={() => app.openTask("networking")}>Private Networking</button>
@@ -699,7 +697,7 @@
                     <summary>{item.label}</summary>
                     {#each item.rows as {node:holder, grant:g} (g.id)}
                       <div class="grant-part">
-                        <span>{sensitiveAccess(g) || g.label || MEDIA[g.media].label}</span>
+                        <button class="linklike" onclick={()=>manageShare(device.source,g.id)}>{sensitiveAccess(g) || g.label || MEDIA[g.media].label}</button>
                         <button class="revoke" aria-label={"Revoke " + g.label} title="Revoke access"
                           onclick={() => app.revokeGrant(holder.id,g.id)}>✕</button>
                       </div>
@@ -707,7 +705,7 @@
                   </details>
                 {:else}
                   {@const entry = item.rows[0]}
-                  <span class="g-label">{item.label}</span>
+                  <button class="linklike g-label" onclick={()=>manageShare(device.source,entry.grant.id)}>{item.label}</button>
                   <button class="revoke" aria-label={"Revoke " + item.label} title="Revoke access"
                     onclick={() => app.revokeGrant(entry.node.id, entry.grant.id)}>✕</button>
                 {/if}

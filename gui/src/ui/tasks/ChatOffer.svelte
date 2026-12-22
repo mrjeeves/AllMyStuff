@@ -61,7 +61,8 @@
   {#if error}<p role="alert">{error}</p>{/if}
   <div class="row">
     {#if target && spec.cap}
-      <button class="btn small" onclick={()=>app.openShareFlow(app.localId,target,spec.cap?[spec.cap]:[])}>Review sharing</button>
+      <button class="btn small" onclick={()=>target && app.reviewShare({peer:target,source:app.localId,direction:"out",
+        choice:selection ? (kind==="site"?"site:":"folder:")+selection.id : spec.cap ?? undefined})}>Review sharing</button>
     {/if}
     <button class="btn primary" disabled={!ready||busy} onclick={send}>Send card ↑</button>
   </div>

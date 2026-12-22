@@ -6,10 +6,10 @@ import type { Management } from "./sharing-overview";
 
 // Read only direct agreements. A saved destination is a return address,
 // so require a live answer from its pinned signer before showing access.
-export function sharingManagement() {
+export function sharingManagement(enabled:()=>boolean = ()=>true) {
   let links = $state.raw<Management[]>([]);
   const hosts = $derived(bridgeHosts());
-  const session = $derived(app.backendConnected && !app.browserWorkspace && !app.settingsOpen && !app.refreshing &&
+  const session = $derived(enabled() && app.backendConnected && !app.browserWorkspace && !app.settingsOpen && !app.refreshing &&
     app.ownedFleet?.key && (app.myFleetRole === "owner" || app.myFleetRole === "manager")
     ? JSON.stringify([app.localId,app.ownedFleet.key,app.myFleetRole,hosts]) : "");
   $effect(() => {

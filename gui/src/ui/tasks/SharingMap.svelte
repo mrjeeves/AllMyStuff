@@ -8,7 +8,11 @@
   import DeviceArt from "../DeviceArt.svelte";
   import Icon from "./Icon.svelte";
 
-  let { views, overview = false, dismissed, locked, manage, inspect, open, hide }: {
+  import { matchesResource, type ShareTarget } from "../../sharing-target";
+  let { views, overview = false, dismissed, locked, manage, inspect, open, hide, focus, preview = false, beforeSettings }: {
+    focus?: ShareTarget;
+    preview?: boolean;
+    beforeSettings?: ()=>void;
     views: Overview[];
     overview?: boolean;
     dismissed: boolean;
@@ -16,15 +20,20 @@
     manage: (row: ShareRow) => void;
     inspect: (c: Fleet) => void;
     open: (row: ShareRow) => (() => void) | undefined;
-    hide: (row: ShareRow) => void;
+    hide?: (row: ShareRow) => void;
   } = $props();
 
+  function linked(row:ShareRow) { return !!focus && matchesResource(focus,row); }
+  function settings(link:Management) {
+    beforeSettings?.();
+    reviewManagement(link.target,link.side==="out");
+  }
   const expanded = new SvelteSet<string>();
   const crowded = $derived(overview && views.reduce((sum, v) => sum + v.out.length + v.inc.length, 0) > 32);
   const pairs = $derived(views.map(view => ({
     view,
     lanes: (["out", "inc"] as const).map(side => ({
-      side, manager:view.management?.[side], hosts: shareHosts(view, side, expanded, crowded), count: view[side].length,
+      side, manager:view.management?.[side], hosts: shareHosts(view, side, expanded, crowded, linked), count: view[side].length,
     })).filter(lane => lane.count || lane.manager),
   })));
   const mine = $derived(app.catalog.nodes.filter(n => app.isMyDevice(n.id)));
@@ -138,7 +147,7 @@
   aria-label={overview ? "All fleet shares" : "Sharing map for " + views[0].fleet.name}>
   <svg class="wires" aria-hidden="true">
     {#each lines as line}
-      {@const lit = highlight === line.hub || (line.port ? highlight === line.port : highlight?.dataset.side === (line.out ? "out" : "inc"))}
+      {@const lit = highlight === line.hub || (line.port ? highlight?.contains(line.port) : highlight?.dataset.side === (line.out ? "out" : "inc"))}
       <g class={line.out ? "out" : "inc"} class:management={line.managed} class:lit class:faint={highlight && !lit}>
         <circle cx={line.start.x} cy={line.start.y} r="3.2" fill="currentColor"/>
         {#each line.legs as leg}
@@ -172,7 +181,7 @@
         {#if lane.manager}
           {@const link = lane.manager}
           <div class="management {lane.side}" data-port={fleet.id} data-side={lane.side}>
-            <button class="open-share" disabled={locked} onclick={()=>reviewManagement(link.target,outgoing)}
+            <button class="open-share" disabled={locked} onclick={()=>settings(link)}
               onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}>
               <Icon name="shield"/>
               <span><strong>{managementLabel(link)}</strong>
@@ -193,8 +202,9 @@
             {@const node = app.machineByAnyId(host.source)}
             {@const live = !!node?.online || app.isMe(host.source)}
             {@const label = node ? displayName(node) : host.ports[0].row.fleet.members.get(host.source)?.label || host.source.slice(0,10)+"…"}
-            <section class="share-host" class:offline-host={!live}>
-              <div class="host-heading">
+            <section class="share-host" class:offline-host={!live} data-side={lane.side}>
+              <div class="host-heading" role="group" aria-label={label}
+                onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}>
                 {#if node}<span class="host-art"><DeviceArt art={deviceArt(node)}/></span>{:else}<Icon name="remote"/>{/if}
                 <strong>{label}</strong><i class="dot" class:on={live}></i>
                 {#if !live}<small>Offline</small>{/if}
@@ -209,7 +219,7 @@
                 {@const launch = !outgoing && !dismissed && !bundle ? open(row) : undefined}
                 {@const editable = outgoing && !app.browserWorkspace && !!node && app.isMyDevice(node.id) && !app.isKvm(node)}
                 {@const title = bundle ? "Show " + port.count + " more" : item.label}
-                <div class="port" data-port={row.fleet.id} data-side={lane.side} class:risky={!!row.warning}>
+                <div class="port" data-port={row.fleet.id} data-side={lane.side} class:risky={!!row.warning} class:linked={!bundle && linked(row)}>
                   <button class="open-share" title={row.warning ? row.warning + " on " + label : title}
                     aria-label={bundle ? title+" on "+label : (outgoing ? "Manage " : "Open ") + title+" on "+label+" · "+row.fleet.audience}
                     disabled={!bundle && (outgoing ? !editable || locked : !launch)}
@@ -223,11 +233,11 @@
                     {/if}
                     {#if bundle || editable || launch}<Icon name="next"/>{/if}
                   </button>
-                  {#if !outgoing && !bundle}
+                  {#if !outgoing && !bundle && !preview}
                     <button class="visibility" disabled={locked}
                       aria-label={(dismissed ? "Restore " : "Dismiss ")+item.label+" from "+label}
                       title={dismissed ? "Restore to your fleet" : "Dismiss for your fleet"}
-                      onclick={()=>hide(row)}>{dismissed ? "Restore" : "×"}</button>
+                      onclick={()=>hide?.(row)}>{dismissed ? "Restore" : "×"}</button>
                   {/if}
                 </div>
               {/each}
@@ -240,7 +250,7 @@
         <div class="no-shares">Nothing shared yet</div>
       {/if}
     </div>
-    <button class="participant share-hub" data-hub={fleet.id} style:--row={i+1} style:--tint={v.color} onclick={()=>fleet.managementOnly && fleet.management ? reviewManagement((fleet.management.out ?? fleet.management.inc!).target,!!fleet.management.out) : inspect(fleet)} disabled={locked}
+    <button class="participant share-hub" data-hub={fleet.id} style:--row={i+1} style:--tint={v.color} onclick={()=>fleet.managementOnly && fleet.management ? settings(fleet.management.out ?? fleet.management.inc!) : inspect(fleet)} disabled={locked}
       onpointerenter={e=>highlight=e.currentTarget} onpointerleave={()=>highlight=undefined}
       onfocus={e=>highlight=e.currentTarget} onblur={()=>highlight=undefined}
       aria-label={"Devices in "+fleet.audience+(v.hint ? " · "+v.hint : "")}>

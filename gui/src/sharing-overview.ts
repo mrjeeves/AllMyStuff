@@ -101,7 +101,7 @@ export type ShareRow = Overview["out"][number];
 
 // Group only within a single fleet and direction. Each "Show more" belongs
 // to one device in one pair, and sensitive shares are always visible.
-export function shareHosts(view: Overview, direction: Direction, expanded: ReadonlySet<string>, crowded: boolean) {
+export function shareHosts(view: Overview, direction: Direction, expanded: ReadonlySet<string>, crowded: boolean, linked?: (row:ShareRow)=>boolean) {
   const hosts = new Map<string, ShareRow[]>();
   for (const row of view[direction]) {
     const rows = hosts.get(row.source) ?? [];
@@ -111,7 +111,7 @@ export function shareHosts(view: Overview, direction: Direction, expanded: Reado
   return [...hosts].map(([source, rows]) => {
     const key = JSON.stringify([view.fleet.id, direction, source]);
     const ordinary = rows.filter(r => !r.warning);
-    const canFold = ordinary.length > (crowded ? 1 : 4);
+    const canFold = ordinary.length > (crowded ? 1 : 4) && !(linked && ordinary.some(linked));
     const limit = canFold && !expanded.has(key) ? (crowded ? 0 : 2) : ordinary.length;
     const visible = [...rows.filter(r => r.warning), ...ordinary.slice(0, limit)];
     const ports = visible.map(row => ({row, count:1}));

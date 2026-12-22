@@ -154,7 +154,7 @@
         app.openTask("rooms", undefined, chat.key);
         break;
       }
-      case "share": app.openShareFlow(app.localId, target, app.existingShareCaps(app.localId, target)); break;
+      case "share": app.reviewShare({peer:target}); break;
       case "remote": case "terminal": case "sites": case "files": app.openConsoleKind(target, key); break;
       case "drives": case "media": openDriveMenu(rect, n.id, target); break;
       case "power": openKvmPowerMenu(rect, target); break;

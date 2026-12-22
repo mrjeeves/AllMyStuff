@@ -28,6 +28,7 @@ import {
 import { reconcileCecOnlyCanons } from "./cec-provenance";
 import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
 import { sharingRecords, shareChanges } from "./device-shares";
+import { shareKey, type ShareTarget } from "./sharing-target";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
 import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
@@ -3199,6 +3200,13 @@ class AppStore {
     this.pendingShare = null;
   }
 
+  reviewShare(target: ShareTarget) {
+    const peer = target.peer && canonicalNodeId(target.peer);
+    const source = target.source && canonicalNodeId(target.source);
+    this.openTask("sharing", target.direction==="inc" ? "With you" : "By you",
+      shareKey({...target,peer,source}));
+  }
+
   // ---- share flow builder ------------------------------------------
   //
   // The Sender → Receiver composer. It doesn't invent any new wiring: each
@@ -3241,7 +3249,8 @@ class AppStore {
       return;
     }
     if (this.browserWorkspace) {
-      this.openTask("sharing");
+      if (receiver) this.reviewShare({peer:receiver,direction:"out"});
+      else this.openTask("sharing");
       return;
     }
     if (sender !== undefined) this.shareFlowSender = this.isMyDevice(sender) ? sender : null;
@@ -5736,6 +5745,9 @@ class AppStore {
    *  grant authorizes the person wherever it's recorded). */
   private shareGrantsFor(node: MeshNode): Grant[] {
     if (node.relationship.kind !== "shared") return [];
+    // An attached appliance can be listed under the computer that sent
+    // its offer. Keep its access scoped to that appliance's own record.
+    if (this.isKvm(node)) return [...node.relationship.grants];
     const pid = node.relationship.person.id;
     const out: Grant[] = [];
     for (const n of this.catalog.nodes) {
@@ -6413,7 +6425,8 @@ class AppStore {
   }
 
   hardwareKvms = $derived(this.catalog.nodes.filter((node) =>
-    isAppNode(node) && !this.isCecOnlyNode(node) && this.kvmDoors(node),
+    isAppNode(node) && !this.isCecOnlyNode(node) && this.isKvm(node) &&
+      (this.kvmDoors(node) || this.consoleAccess(node).remote),
   ));
 
   /** Session doors for a KVM reached *through* the ordinary customer computer
@@ -11530,6 +11543,24 @@ class AppStore {
       const share = byPerson.get(`person:${canonicalNodeId(n.id)}`)
         ?? shares.find(s => s.nodes?.some(id => sameMachine(n.id,id)))
         ?? byPerson.get(this.personFor(n).id);
+      // An attached computer can publish separately scoped KVM resources.
+      // Match its identity against the appliance's own attachment. Never
+      // copy host access, or promote a screen grant to appliance authority.
+      if (this.isKvm(n) && !share) {
+        const host = n.kvm?.attachedTo;
+        const offer = host ? byPerson.get("person:" + canonicalNodeId(host)) : undefined;
+        const grants = offer?.in_grants?.filter(g =>
+          g.capability?.includes(":") && sameMachine(g.capability.split(":")[0],n.id));
+        if (offer && grants?.length) {
+          if (n.relationship.kind !== "shared" || !sameMeshSnapshot(n.relationship.person,offer.person)
+            || !sameMeshSnapshot(n.relationship.grants,grants)) {
+            n.relationship = { kind:"shared", person:offer.person, grants };
+          }
+        } else if (n.relationship.kind === "shared" && byPerson.has(n.relationship.person.id)) {
+          n.relationship = { kind:"unclaimed" };
+        }
+        continue;
+      }
       if (share && (n.relationship.kind !== "shared"
         || !sameMeshSnapshot(n.relationship.person, share.person)
         || !sameMeshSnapshot(n.relationship.grants, share.grants))) {

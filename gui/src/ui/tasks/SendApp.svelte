@@ -171,7 +171,11 @@
       {#each plan.scopes as scope}
         <div class="scope">
           <div>
-            {scope.label}{#if !commonHost}<small>{scope.host}</small>{/if}
+            <button class="review-link" disabled={busy} title="Review in Sharing" aria-label={"Review " + scope.label + " in Sharing"}
+              onclick={e => {
+                e.currentTarget.closest("dialog")?.close();
+                app.reviewShare({peer:plan.receiver,source:scope.source,direction:"out",choice:scope.choice});
+              }}>{scope.label} ↗</button>{#if !commonHost}<small>{scope.host}</small>{/if}
           </div>
           <small class:accent={scope.existing || grant}
             >{scope.existing ? "Already shared" : grant ? "Will share" : "Not shared"}</small
@@ -214,6 +218,8 @@
 </div>
 
 <style>
+  .review-link { color:var(--accent-ink);text-align:left;padding:0;border:0;background:none;font:inherit;cursor:pointer }
+  .review-link:hover { text-decoration:underline }
   .send-app {
     display: flex;
     align-items: center;

@@ -1,6 +1,12 @@
 <script lang="ts">
   import { app, canonicalNodeId, type ShareCap } from "../store.svelte";
   import { sharingDirectory } from "../fleet-groups";
+  import { fleetColor } from "../fleet-grid";
+  import { fleetOverview, withManagement, type ShareRow } from "../sharing-overview";
+  import { sharingManagement } from "../sharing-management.svelte";
+  import { resolveShare } from "../sharing-target";
+  import SharingMap from "./tasks/SharingMap.svelte";
+  import "./tasks/sharing.css";
   import ShareEditor from "./ShareEditor.svelte";
   import ShareSourcePicker from "./ShareSourcePicker.svelte";
   import ShareReview from "./ShareReview.svelte";
@@ -15,6 +21,13 @@
   const sources = $derived(app.catalog.nodes.filter(n => isAppNode(n) && app.isMyDevice(n.id) && !app.isKvm(n)));
   const directory = $derived(sharingDirectory());
   const fleets = $derived(directory.recipients);
+  const management = sharingManagement(()=>app.shareFlowOpen && !!receiver);
+  const view = $derived.by(()=>{
+    if (!app.shareFlowOpen || !receiver) return;
+    const connections=withManagement(directory.connections,management());
+    const c=resolveShare(connections,{peer:canonicalNodeId(receiver)});
+    return c && fleetOverview(c,directory.hints.get(c.id),fleetColor(c.id,connections.indexOf(c)),false);
+  });
   const fleetName = $derived(fleet && directory.title(fleet.key, fleet.label));
   const link = $derived(app.directConnection(receiver));
   const target = $derived(receiver ? app.node(receiver) : undefined);
@@ -31,7 +44,7 @@
     return [...names.values()];
   });
   const sites = $derived.by(() => {
-    const advertised = app.availableShareSites();
+    const advertised = app.availableShareSites(sender);
     const known = new Map(app.existingShareSites(sender, receiver).map(s => [s.id, s]));
     for (const site of [...app.shareFlowSites, ...advertised]) known.set(site.id,site);
     return [...known.values()].map(site => ({ ...site, live: advertised.some(s => s.id === site.id) }));
@@ -102,6 +115,14 @@
 
   const changes = $derived(app.shareFlowChanges([...chosen]));
   const changed = $derived(changes.edited.size > 0);
+  const managed = $derived(!!view?.management?.out);
+  const locked = $derived(saving || pickingFolder || reviewing || app.shareFlowFolderPending || confirmStop || (!managed && changed));
+  function review(row?:ShareRow) {
+    if (!view || locked) return;
+    const fleet=view.fleet.id;
+    app.closeShareFlow();
+    app.reviewShare({fleet,source:row?.source,direction:row?.direction,grant:row?.item.rows[0].grant.id});
+  }
   const viewOnly = $derived(selection.some(g => g.media === "display") && !selection.some(g => g.media === "input"));
   const broadSites = $derived(selection.some(g => g.capability?.endsWith(":sites")));
   const canSave = $derived(ready && changed && sender && receiver && chosen.size > 0 &&
@@ -131,7 +152,7 @@
       ? app.shareCapGrants("person:" + receiver, cap, sender, senderName) : [])));
 
   async function save(stop = false, confirmed = false) {
-    if (saving || (!stop && !canSave)) return;
+    if (managed || saving || (!stop && !canSave)) return;
     if (!stop && risks.length && !confirmed) { reviewing = true; return; }
     reviewing = false;
     saving = true;
@@ -151,7 +172,7 @@
 {#if app.shareFlowOpen}
   <div class="scrim">
     <button class="backdrop" aria-label="Close" disabled={saving} onclick={() => app.closeShareFlow()}></button>
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="share-heading" tabindex="-1">
+    <div class="sheet" class:split={!!view && !managed} role="dialog" aria-modal="true" aria-labelledby="share-heading" tabindex="-1">
       <header>
         <Icon name="sharing" size={22}/>
         <h2 id="share-heading">{existing ? "Manage share" : "New share"}</h2>
@@ -159,10 +180,6 @@
       </header>
       <div class="body">
         <div class="pickers">
-          <ShareSourcePicker {sources} connections={directory.connections} value={sender}
-            disabled={saving || app.shareFlowFolderPending || confirmStop}
-            available={id=>app.shareSourceReady(id,receiver)}
-            choose={id=>app.openShareFlow(id,receiver,[])}/>
           <label>Share with
             <select value={link ? recipient?.nodeId ?? receiver ?? "" : receiver ?? ""} disabled={saving || app.shareFlowFolderPending || confirmStop}
               onchange={e => chooseFleet(e.currentTarget.value)}>
@@ -175,7 +192,27 @@
               {/each}
             </select>
           </label>
+          {#if view}
+            <div class="summary">
+              <span>{view.management?.out ? "They manage us" : view.out.length+" by you"} · {view.management?.inc ? "You manage them" : view.inc.length+" with you"}</span>
+              <button class="btn small" disabled={locked} onclick={()=>review()}>Open in Sharing ↗</button>
+            </div>
+            {#if view.alerts.length}<strong class="risk">{view.alerts.length} high-risk {view.alerts.length===1?"share":"shares"}</strong>{/if}
+            <div class="sharing-preview">
+              <SharingMap views={[view]} preview dismissed={false} {locked} manage={review} inspect={()=>review()}
+                open={row=>locked ? undefined : ()=>review(row)} beforeSettings={()=>app.closeShareFlow()}/>
+            </div>
+            {#if managed}
+              <p>Their external managers already have access to this fleet. Review management to change it.</p>
+            {/if}
+          {/if}
         </div>
+        {#if !managed}
+        <div class="editor">
+          <ShareSourcePicker {sources} connections={directory.connections} value={sender}
+            disabled={saving || app.shareFlowFolderPending || confirmStop}
+            available={id=>app.shareSourceReady(id,receiver)}
+            choose={id=>app.openShareFlow(id,receiver,[])}/>
         {#if !ready}
           <p>To edit this share, bring the source online and use a fleet owner or manager.</p>
         {:else if !fleets.length && !receiver}
@@ -196,8 +233,10 @@
           <ShareEditor {items} disabled={!ready || saving || app.shareFlowFolderPending || confirmStop}
             folderReason={app.shareCapReason(sender,"files")} onfolder={addFolder} ontoggle={toggle}/>
         {/key}
+        </div>
+        {/if}
       </div>
-      {#if changed && !confirmStop}
+      {#if !managed && changed && !confirmStop}
         <div class="changes" aria-live="polite">
           {#if changes.edited.has("sites") && broadSites}<div>Only the selected services will stay shared.</div>{/if}
           {#if changes.added.length}<div><b>Adding</b> {changes.added.join(", ")}</div>{/if}
@@ -205,7 +244,9 @@
         </div>
       {/if}
       <footer>
-        {#if confirmStop}
+        {#if managed}
+          <button class="btn" onclick={()=>app.closeShareFlow()}>Done</button>
+        {:else if confirmStop}
           <strong>Stop this share from {app.machineByAnyId(sender ?? "")?.label} with {link ? fleetName : via?.name || fleetName}? Other shares stay in place.</strong>
           <button class="btn small" disabled={saving} onclick={() => confirmStop=false}>Cancel</button>
           <button class="btn danger" disabled={saving || !ready} onclick={() => save(true)}>Stop sharing</button>
@@ -232,7 +273,7 @@
   </div>
 {/if}
 
-{#if app.shareFlowOpen && reviewing && risks.length}
+{#if app.shareFlowOpen && !managed && reviewing && risks.length}
   {#key JSON.stringify([sender,receiver,audience,risks,changes.added,changes.removed])}
     <ShareReview {audience} entries={risks} cancel={()=>reviewing=false} confirm={()=>save(false,true)}/>
   {/key}
@@ -253,7 +294,17 @@
   .changes b{color:var(--ok);display:inline-block;min-width:5.5em}
   .changes .remove{color:#ff96a7}
   .body{padding:1em 1.25em;overflow:auto}
-  .pickers{display:grid;grid-template-columns:minmax(0,1fr);color:var(--accent-ink)}
+  .pickers{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;color:var(--accent-ink)}
+  .editor{min-width:0;margin-top:.9em}
+  .summary{display:flex;align-items:center;justify-content:space-between;gap:.5em;flex-wrap:wrap;margin:.85em 0;font-size:.95em}
+  .risk{color:#ffb375;font-size:.92em;margin-bottom:.5em}
+  .sharing-preview{background:var(--bg);border:1px solid var(--line-strong);overflow:auto;max-height:36dvh}
+  @media(min-width:960px){
+    .split{width:min(72rem,95vw)}
+    .split .body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:1.3em}
+    .split .editor{margin-top:0}
+    .split .sharing-preview{max-height:52dvh}
+  }
   label{min-width:0;font-size:.93em;font-weight:650;color:var(--ink-soft)}
   select{display:block;width:100%;margin-top:.5em;background:var(--bg);border:1px solid var(--line-strong);
     color:var(--ink);font:inherit;padding:.75em;border-radius:.7em;text-overflow:ellipsis;cursor:pointer}

@@ -10,11 +10,22 @@
     if (group.key === "unknown" || group.key.startsWith("device:")) return label;
     return group.label + " · " + label;
   }
+  let { peer }: { peer?: string } = $props();
   let selected = $state.raw<File[]>([]);
   let recipient = $state("");
   const recipients = $derived(app.webPeers.filter(peer => !app.isMe(peer) && !app.isFleetMember(peer)));
   let error = $state("");
   let picking = $state(false);
+  let applied = $state("");
+  $effect(() => {
+    if (!peer || applied===peer || selected.length) return;
+    const match = recipients.find(id=>app.isSameMachine(id,peer));
+    if (match) {
+      applied=peer;
+      recipient=match;
+      picking=true;
+    }
+  });
   const label = $derived(selected[0]?.webkitRelativePath.split("/")[0] || (selected.length === 1 ? selected[0].name : selected.length + " files"));
   function pick(input: HTMLInputElement) {
     selected = Array.from(input.files || []);

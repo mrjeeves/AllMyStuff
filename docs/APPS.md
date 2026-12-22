@@ -622,7 +622,8 @@ mappings and server grants remain separately managed.
 
 ## Share in Chat
 
-Right-click an app on Home or press and hold it, then release without moving.
+Right-click an app on Home and choose **Share app**. On a touch screen,
+press and hold it, then release without moving.
 You can also choose **Share** on an app widget or in App Library, or start in
 a conversation with **Share app in Chat**. Select a fleet and check the preview.
 Choose **Use mine** to connect them to your service or **Run their own** to

@@ -465,6 +465,10 @@
   <AppShareOverview bind:this={appShares} {tiles} share={shareApp} />
   <AppGrid
     {shareApp}
+    shareShortcut={id => {
+      void show("Share app");
+      shortcut = id;
+    }}
     {overview}
     {recover}
     {utilities}

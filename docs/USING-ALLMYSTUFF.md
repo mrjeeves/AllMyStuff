@@ -55,6 +55,14 @@ starts with **Settings**, **Support**, **Files & drives**, **Remote control** an
 **Performance**, **Devices**, **Agents**, **Security** and **Sharing** start on the grid.
 Right-click an empty part of Home to open the menu near your pointer.
 On a phone or in a small window it opens beside **Add device**.
+
+Right-click an icon or press **Shift+F10** while it has focus. Open the
+app, share it, change its settings or pin it to Quick launch. If all five
+slots are full, choose which shortcut to replace. Right-click a pinned
+shortcut to move it, replace it or return it to Home or its group.
+Right-click a widget to edit, resize, move or remove it. Removing a widget
+or shortcut leaves the app installed. Press **Escape** to close the menu.
+
 Choose **Arrange** from the top-right Home menu beside **Add device**. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose

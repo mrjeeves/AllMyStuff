@@ -42,6 +42,10 @@
   async function press(tile: AppTile | undefined, index: number) {
     if (!editing) return tile?.run();
     if (canPin) return pinSelected(index, selected);
+    await replace(index);
+  }
+
+  export async function replace(index: number) {
     error = "";
     slot = index;
     choosing = true;
@@ -72,6 +76,7 @@
       <button
         type="button"
         data-app={tile.key}
+        aria-keyshortcuts="Shift+F10"
         class:held={canPin && selected === tile.key}
         data-drop={canPin ? "dock:" + i : undefined}
         class:over={over === "dock:" + i}

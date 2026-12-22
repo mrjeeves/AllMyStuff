@@ -609,6 +609,9 @@ async function checkIconGestures(mobile) {
   await controls.waitFor({ state: "hidden" });
   await grid.locator(".tile").first().click({ button: "right" });
   assert.equal(await controls.count(), 0);
+  await p.getByRole("menuitem", {name:"Arrange Home"}).waitFor();
+  await p.keyboard.press("Escape");
+  await p.locator(".home-actions-menu[open]").waitFor({state:"detached"});
   await down(blank);
   await button(p, "Done").waitFor();
   await up();
@@ -1424,10 +1427,11 @@ async function checkAppDelivery() {
   await click(d, "Review app");
   await click(d.getByRole("group", { name: "Use this server", exact: true }), "Allow");
   await click(d, "Create app");
-  // The icon goes straight to the real, preselected composer. A delivery
+  // The icon's Share action opens the preselected composer. A delivery
   // change preserves the chat, never approval to edit the host's grants.
   const tile = button(p.locator(".pages"), "Studio clock");
   await tile.click({ button: "right" });
+  await p.getByRole("menuitem", {name:"Share app", exact:true}).click();
   await d.getByRole("heading", { name: "Share Studio clock" }).waitFor();
   await d.locator(".favorites button").filter({hasText:"Alex"}).click();
   await d.getByLabel(/Give .* access/).check();

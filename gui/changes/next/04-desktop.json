@@ -1,0 +1,6 @@
+{
+  "icon": "devices",
+  "title": "More room for Devices and Chat",
+  "detail": "The device list and Chat now fill the window as you resize it. Find Device claiming directly below Search in the Devices list.",
+  "platform": "desktop"
+}

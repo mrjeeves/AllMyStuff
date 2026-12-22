@@ -3,7 +3,8 @@
   import { app } from "../../store.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
   import { displayName } from "../../types";
-  import { shareHosts, type Fleet, type Overview, type ShareRow } from "../../sharing-overview";
+  import { shareHosts, managementLabel, managementDetail, type Management, type Fleet, type Overview, type ShareRow } from "../../sharing-overview";
+  import { reviewManagement } from "../../managed-controls.svelte";
   import DeviceArt from "../DeviceArt.svelte";
   import Icon from "./Icon.svelte";
 
@@ -23,8 +24,8 @@
   const pairs = $derived(views.map(view => ({
     view,
     lanes: (["out", "inc"] as const).map(side => ({
-      side, hosts: shareHosts(view, side, expanded, crowded), count: view[side].length,
-    })).filter(lane => lane.count),
+      side, manager:view.management?.[side], hosts: shareHosts(view, side, expanded, crowded), count: view[side].length,
+    })).filter(lane => lane.count || lane.manager),
   })));
   const mine = $derived(app.catalog.nodes.filter(n => app.isMyDevice(n.id)));
   function toggle(key: string) {
@@ -49,7 +50,7 @@
       arrow: `M${to.x} ${to.y} l${-10*sign} -5.5 v11 Z`,
     };
   }
-  type Line = { port?: HTMLElement; hub: HTMLElement; out: boolean; start: Point; legs: ReturnType<typeof segment>[] };
+  type Line = { managed?: boolean; port?: HTMLElement; hub: HTMLElement; out: boolean; start: Point; legs: ReturnType<typeof segment>[] };
   let lines = $state.raw<Line[]>([]);
 
   // The row button also serves as the keyboard target for its wider SVG hit area.
@@ -63,18 +64,18 @@
 
   // Small inline maps show one direct arrow for each direction in use.
   // The matching items remain grouped under the two fleets.
-  function directLinks(base: DOMRect, hub: HTMLElement, lanes: {side: "out" | "inc"}[]): Line[] {
+  function directLinks(base: DOMRect, hub: HTMLElement, lanes: {manager?: Management; side: "out" | "inc"}[]): Line[] {
     const a = local.getBoundingClientRect();
     const b = hub.getBoundingClientRect();
     const mid = a.top + a.height/2 - base.top;
-    return lanes.map(({side}) => {
+    return lanes.map(({side,manager}) => {
       const out = side === "out";
       const offset = lanes.length === 1 ? 0 : out ? -10 : 10;
       const y = mid+offset;
       const left = {x:a.right-base.left, y};
       const right = {x:b.left-base.left, y};
       const start = out ? left : right;
-      return {hub,out,start,legs:[segment(start,out ? right : left,offset*.6)]};
+      return {hub,out,managed:!!manager,start,legs:[segment(start,out ? right : left,offset*.6)]};
     });
   }
 
@@ -123,7 +124,7 @@
           const legs = out
             ? [segment(start,left), segment(right,theirs[i])]
             : [segment(start,right), segment(left,yours[index])];
-          next.push({port,hub,out,start,legs});
+          next.push({port,managed:port.classList.contains("management"),hub,out,start,legs});
         });
       }
       lines = next;
@@ -138,7 +139,7 @@
   <svg class="wires" aria-hidden="true">
     {#each lines as line}
       {@const lit = highlight === line.hub || (line.port ? highlight === line.port : highlight?.dataset.side === (line.out ? "out" : "inc"))}
-      <g class={line.out ? "out" : "inc"} class:lit class:faint={highlight && !lit}>
+      <g class={line.out ? "out" : "inc"} class:management={line.managed} class:lit class:faint={highlight && !lit}>
         <circle cx={line.start.x} cy={line.start.y} r="3.2" fill="currentColor"/>
         {#each line.legs as leg}
           <path class="wire" d={leg.path}/>
@@ -168,6 +169,18 @@
     <div class="routes" style:--row={i+1}>
       {#each lanes as lane (lane.side)}
         {@const outgoing = lane.side === "out"}
+        {#if lane.manager}
+          {@const link = lane.manager}
+          <div class="management {lane.side}" data-port={fleet.id} data-side={lane.side}>
+            <button class="open-share" disabled={locked} onclick={()=>reviewManagement(link.target,outgoing)}
+              onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}>
+              <Icon name="shield"/>
+              <span><strong>{managementLabel(link)}</strong>
+                <span>{managementDetail(link)}</span></span>
+              <Icon name="next"/>
+            </button>
+          </div>
+        {:else}
         <div class="lane {lane.side}">
           <div class="lane-heading">
             <svg class="lane-arrow" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
@@ -221,12 +234,13 @@
             </section>
           {/each}
         </div>
+        {/if}
       {/each}
-      {#if !v.out.length && !v.inc.length}
+      {#if !lanes.length}
         <div class="no-shares">Nothing shared yet</div>
       {/if}
     </div>
-    <button class="participant share-hub" data-hub={fleet.id} style:--row={i+1} style:--tint={v.color} onclick={()=>inspect(fleet)} disabled={locked}
+    <button class="participant share-hub" data-hub={fleet.id} style:--row={i+1} style:--tint={v.color} onclick={()=>fleet.managementOnly && fleet.management ? reviewManagement((fleet.management.out ?? fleet.management.inc!).target,!!fleet.management.out) : inspect(fleet)} disabled={locked}
       onpointerenter={e=>highlight=e.currentTarget} onpointerleave={()=>highlight=undefined}
       onfocus={e=>highlight=e.currentTarget} onblur={()=>highlight=undefined}
       aria-label={"Devices in "+fleet.audience+(v.hint ? " · "+v.hint : "")}>
@@ -239,8 +253,9 @@
           </span>
         {/each}
       </span>
-      <small>{fleet.devices.length} {fleet.devices.length===1?"device":"devices"} ›</small>
-      {#if overview}<span class="hub-counts"><b class="pink">→ {v.out.length}</b><b class="cyan">← {v.inc.length}</b></span>{/if}
+      {#if fleet.devices.length}<small>{fleet.devices.length} {fleet.devices.length===1?"device":"devices"} ›</small>{/if}
+      {#if v.management?.out && v.management?.inc}<small>Mutual management</small>
+      {:else if overview && !v.management}<span class="hub-counts"><b class="pink">→ {v.out.length}</b><b class="cyan">← {v.inc.length}</b></span>{/if}
     </button>
   {/each}
 </div>

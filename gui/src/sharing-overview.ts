@@ -1,7 +1,67 @@
 import type { sharingConnections } from "./device-shares";
 import { sensitiveAccess } from "./share-access";
 
-export type Fleet = ReturnType<typeof sharingConnections>[number];
+import type { Contact, Destination } from "./claim-destinations";
+
+export interface Management {
+  side: Direction;
+  target: Destination;
+  contact: Contact;
+  include?: boolean;
+  devices: {id:string; label:string}[];
+}
+export type Fleet = ReturnType<typeof sharingConnections>[number] & {
+  management?: Partial<Record<Direction,Management>>;
+  managementOnly?: boolean;
+};
+
+// Never infer authority from a label or turn a management route into an
+// ordinary share recipient. Keep independent approvals in separate columns.
+export function withManagement(connections: Fleet[], links: Management[]): Fleet[] {
+  const groups = new Map<string,Management[]>();
+  for (const link of links) {
+    if (!link.contact.fleet || !link.contact.peer) continue;
+    const id = "fleet:id:"+link.contact.fleet;
+    groups.set(id,[...(groups.get(id)??[]),link]);
+  }
+  const rows = [...connections];
+  for (const [id,group] of groups) {
+    const management: Fleet["management"] = {};
+    const members: Fleet["members"] = new Map();
+    for (const link of group) {
+      if (!management[link.side] || link.include) management[link.side] = link;
+      for (const device of link.devices) members.set(device.id,device);
+    }
+    // A remote roster alone must never suppress a different recipient's warning.
+    const keys = new Set(group.map(link=>link.contact.peer));
+    let index = rows.findIndex(c=>c.id===id);
+    if (index<0) {
+      const matches = rows.filter(c=>c.id!=="mine" && c.id!=="unknown" && !c.id.startsWith("fleet:id:") &&
+        !c.management && c.devices.some(d=>keys.has(d.id)));
+      if (matches.length===1) index=rows.indexOf(matches[0]);
+    }
+    if (index<0) {
+      const name = group[0].contact.name.trim() || "Fleet "+group[0].contact.fleet.slice(0,8);
+      rows.push({id,name,audience:name,members,devices:[...members.values()],management,managementOnly:true,
+        targets:[],partners:[],sent:[],received:[],hidden:[],incoming:[],outgoing:[],dismissed:[]});
+    } else {
+      const c = rows[index];
+      for (const d of c.devices) members.set(d.id,d);
+      rows[index] = {...c,management,members,devices:[...members.values()],
+        ...(management.out ? {outgoing:[]} : {}),
+        ...(management.inc ? {incoming:[],dismissed:[]} : {})};
+    }
+  }
+  return rows;
+}
+
+export function managementLabel(link: Management) {
+  return link.side==="out" ? "They manage us" : "We manage them";
+}
+export function managementDetail(link: Management) {
+  return link.side==="out" ? (link.include ? "Their owners and managers" : "Their owners")+" can manage your devices"
+    : (link.include === undefined ? "Your fleet" : link.include ? "Your owners and managers" : "Your owners")+" can manage their devices";
+}
 export type Group = Fleet["outgoing"][number];
 export type Resource = Group["items"][number];
 export type Direction = "out" | "inc";
@@ -32,7 +92,8 @@ export function fleetOverview(fleet: Fleet, hint: string | undefined, color: str
   const out = collect(dismissed ? [] : fleet.outgoing, "out");
   const inc = collect(dismissed ? fleet.dismissed : fleet.incoming, "inc");
   const alerts = out.filter(row => row.warning);
-  return { fleet, hint, color, out, inc, alerts };
+  const management = dismissed ? undefined : fleet.management;
+  return { fleet, hint, color, out, inc, alerts, management };
 }
 
 export type Overview = ReturnType<typeof fleetOverview>;

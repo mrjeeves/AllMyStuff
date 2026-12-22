@@ -125,6 +125,22 @@
 #ams-inline-sharing .archive-view {--columns:minmax(0,35%) 1fr}
 #ams-inline-sharing .out {--flow:var(--pink)}
 #ams-inline-sharing .inc {--flow:var(--sea)}
+#ams-inline-sharing :is(.manager-summary,.management).out {--flow:#ffc079}
+#ams-inline-sharing :is(.manager-summary,.management).inc {--flow:#bfa6ff}
+#ams-inline-sharing .share-summary.manager-summary {display:flex;align-items:center;gap:10px}
+#ams-inline-sharing .manager-summary>svg {color:var(--flow);width:22px;height:22px}
+#ams-inline-sharing .management .open-share {
+  display:flex;align-items:center;text-align:left;gap:10px;padding:12px 14px;width:100%;height:100%;
+  border:1px solid color-mix(in srgb,var(--flow) 38%,transparent);border-radius:14px;
+  background:linear-gradient(120deg,color-mix(in srgb,var(--flow) 13%,#171628),#171628);
+}
+#ams-inline-sharing .management .open-share:enabled:hover {border-color:var(--flow)}
+#ams-inline-sharing .management .open-share>span {display:grid;gap:3px;white-space:normal}
+#ams-inline-sharing .management .open-share>span>span {font-size:.93em;color:#d2cfe2}
+#ams-inline-sharing .management .open-share :is(strong,svg) {color:var(--flow)}
+#ams-inline-sharing .management .open-share>svg:first-child {width:24px;height:24px;color:var(--flow)}
+#ams-inline-sharing .management .open-share>svg:last-child {margin-left:auto}
+#ams-inline-sharing .wires .management .wire {stroke-width:3;opacity:.9}
 #ams-inline-sharing .headings {display:grid;grid-template-columns:var(--columns);padding-right:45px;align-items:center;font-weight:700;min-height:48px;margin-top:6px;font-size:1.095em}
 #ams-inline-sharing .headings>span {padding-left:16px;display:flex;align-items:center;gap:9px}
 #ams-inline-sharing .headings>span:first-child {color:var(--soft);font-size:.94em}

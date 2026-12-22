@@ -11,6 +11,8 @@ import { verifiedControls, type FleetControl,
 export interface ManagedPage {
   home: Contact;
   host_version?: string;
+  managers?: { contact: Contact; include: boolean }[];
+  include_managers?: boolean;
   validator?: string;
   device_access?: boolean;
   destinations: Link[];
@@ -59,7 +61,11 @@ export async function connectManagedDevice(d: Destination, device: string, appli
 
 // The destination is consumed once by the settings panel. Keep only routes
 // the user visited, never a cached entitlement or a copy of the remote roster.
-let pending: Destination | null = null;
+let pending: (Destination & { access?: boolean }) | null = null;
+export function reviewManagement(target: Destination, access = false) {
+  pending = { ...target, access };
+  app.openSettings("fleet");
+}
 const visited = new Map<string, Destination>();
 export function takeManagedTarget() {
   const target = pending;
@@ -72,7 +78,7 @@ export function rememberRoute(d: Destination) {
   visited.set(routeKey(d), $state.snapshot(d));
 }
 
-function bridgeHosts() {
+export function bridgeHosts() {
   const gateways = new Set<string>();
   if (app.myFleetRole === "owner" || app.myFleetRole === "manager") gateways.add(canonicalNodeId(app.localId));
   for (const m of app.ownedFleet?.members ?? []) {

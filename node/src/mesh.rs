@@ -10354,7 +10354,7 @@ impl Mesh {
             .selection_for(node.as_str())
             .map(|r| r.person)
             .unwrap_or_else(|| self.peer_person(&node, Some(&person.name)));
-        self.shares.grant(&person, &node, grant);
+        self.shares.try_grant(&person, &node, grant)?;
         self.mesh_inventory_changed().await;
         self.emit_snapshot();
         self.send_share_invite(&person, &node).await

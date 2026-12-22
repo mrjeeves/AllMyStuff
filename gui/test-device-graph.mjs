@@ -948,6 +948,77 @@ test("Mobile console buttons work during steering, simultaneous holds and scroll
   assert.deepEqual(errors,[]);
 });
 
+test("Sharing distinguishes one-way and mutual external management from ordinary shares", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.setViewportSize({width:1330,height:950});
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    const contacts = ["Alex","Studio","Operations","Old link"].map((name,i)=>({
+      name,peer:i===0?"alex":"bridge"+i,fleet:"fleet-"+i,
+    }));
+    const alex = app.node("alex");
+    const id = contacts[1].peer;
+    app.catalog.nodes.push({...alex,id,label:"Studio desktop",owner:id,
+      relationship:{kind:"shared",person:{id:"person:"+id,name:"Studio"},
+        grants:app.shareCapGrants("person:"+id,"console","this",app.node("this").label)}});
+    registerBrowserBackend({
+      fleet_management: ({input}) => {
+        if (input.route?.length) {
+          const home = contacts[Number(input.route[0])];
+          if (home.name==="Old link") throw new Error("Removed");
+          return {home,device_access:true,devices:[{id:home.peer,label:home.name+" laptop",role:"owner"}],destinations:[]};
+        }
+        const home = {peer:input.gateway,fleet:"home",name:"My fleet"};
+        if(input.gateway!=="this") return {home,managers:[],grants:[],inactive:[],destinations:[],devices:[]};
+        const managers=contacts.slice(1,3).map((contact,i)=>({contact,include:!i}));
+        const destinations=contacts.map((contact,i)=>({contact,id:String(i),include:false,device_access:i!==2}));
+        return {home,managers,share_sync_pending:["laptop"],grants:managers.map((g,i)=>({...g,id:"grant"+i,device_access:true})),inactive:[],destinations,devices:[]};
+      },
+    });
+    app.backendConnected = true;
+    app.showTask({page:"sharing"});
+  });
+  const panel=page.locator("#ams-inline-sharing");
+  const studio=panel.locator(".fleet-row").filter({hasText:"Studio"});
+  const alex=panel.locator(".fleet-row").filter({hasText:"Alex"});
+  await studio.getByText("We manage them",{exact:true}).waitFor();
+  await studio.getByText("They manage us",{exact:true}).waitFor();
+  await alex.getByText("We manage them",{exact:true}).waitFor();
+  await panel.getByText("Can view screens on My MacBook").waitFor();
+  assert.equal(await studio.locator(".danger").count(),0);
+  assert.equal(await alex.locator(".manager-summary.out").count(),0);
+  assert.equal(await panel.getByText("Old link").count(),0);
+  await panel.locator(".share-alerts").getByText(/Studio.*Mutual management/).waitFor();
+  await panel.getByText("Operations · External management").waitFor();
+  await studio.locator("button.person").click();
+  await studio.locator(".wires g.management.inc").waitFor();
+  assert.equal(await studio.locator(".wires g.management.out").count(),1);
+  assert.equal(await studio.locator(".add-share,.port,.no-shares").count(),0);
+  const shot=async name=>{
+    if(process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png"});
+  };
+  await shot("sharing-management");
+  await panel.getByRole("button",{name:"Map",exact:true}).click();
+  await panel.locator(".overview .wires g.management.out").first().waitFor();
+  assert.equal(await panel.locator(".overview .wires g.management").count(),4);
+  await shot("sharing-management-map");
+  await panel.getByRole("button",{name:"List",exact:true}).click();
+  await page.setViewportSize({width:390,height:890});
+  await studio.locator(".wires g.management.inc").waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll("#ams-inline-sharing .wires g.management .wire").length===2);
+  await studio.scrollIntoViewIfNeeded();
+  assert.ok(await alex.locator(".manager-summary").evaluate(el=>el.offsetHeight<86));
+  await shot("sharing-management-phone");
+  assert.equal(await studio.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  await studio.locator("div.management.out button").click();
+  await page.getByRole("button",{name:/Who manages us/}).waitFor();
+  await page.getByText(/1 device hasn’t confirmed share cleanup/).click();
+  await page.getByText(/Old shares may still work/).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test("Sharing opens scoped fleet maps and preserves counts across views and narrow layouts", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(5000);

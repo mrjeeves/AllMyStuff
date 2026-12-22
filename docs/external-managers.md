@@ -11,6 +11,16 @@ Use this only for a fleet you trust with Remote Control, Terminal, files, Sites 
 
 Use an updated native AMS app on the linked devices and any computer you want to open. A manager code is a one-time invitation. A Connect Number helps locate the already identified computer. The number alone grants no access.
 
+## What happens to shares
+
+Management replaces ordinary shares in the direction of access. If you manage Studio, Studio’s existing shares to your fleet retire. Your shares to Studio stay independent. To manage each other, repeat the setup with the fleets switched. Each owner approves the other fleet separately and decides whether to include managers. A delegated request still cannot loop back to the starting fleet.
+
+**Remove access** ends that approval. To give that fleet a particular folder or console afterward, make a new share. Pausing the bridge, forgetting a destination or changing which managers are included does not restore any previous share. A legacy roster-only grant leaves ordinary device shares alone.
+
+**Check every source device.** Update AMS on the bridge host and the devices that shared resources. In **Who manages us**, expand the cleanup notice to see devices that have not confirmed the change. Keep the bridge host online until those devices reconnect and refresh the list. A disconnected or older source can still honor its local permissions until it processes the update. Check outstanding shares directly before relying on withdrawal or retiring the bridge computer.
+
+The signing host records the most recent retirement for each known recipient. It sends the history to its own fleet over the closed fleet network, including when a device reconnects after both approval and removal. Each source checks the host’s current role and saves the retirement and updated grants together before confirming. The update uses the linked device key, connected fleet roster and confirmed invitation bindings. A matching display name alone cannot retire a share.
+
 ## Connection and device controls
 
 After approval, AMS creates a dedicated mesh for the two linked devices. Ordinary fleet members do not join that mesh. It carries management messages between those two identities. AMS can also reach the linked device over an existing mesh or use its Connect Number for a temporary rendezvous. It checks the full device identity on every route.

@@ -833,6 +833,22 @@ screens, choose **Map** to see your fleet alongside all matching fleets.
 
 [See the same fleet on a phone](design/sharing-inline-phone.png)
 
+### When fleets manage each other
+
+A violet shield and an arrow toward you mean **We manage them**. An
+amber shield and an arrow toward them mean **They manage us**. Each
+arrow points to the fleet receiving access. A fleet can have both.
+Select a shield in the map to open External managers.
+
+If you manage Alex’s fleet, your shares to Alex still get individual
+warnings. If Alex’s fleet also manages yours, you’ll see one warning
+about that broader access. Management permanently replaces existing
+shares in its direction as devices sync. Removing management leaves
+those shares off. Check [External managers](external-managers.md#what-happens-to-shares)
+for devices that still need to confirm the change.
+
+![One-way and mutual management in the demo fleet](design/sharing-management-map.png)
+
 ### Choose what to share
 
 On desktop, find the fleet by name, device or item. If two fleets use the

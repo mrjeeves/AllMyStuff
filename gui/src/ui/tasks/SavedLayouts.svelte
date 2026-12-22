@@ -3,8 +3,8 @@
   import AppWallpaper from "./AppWallpaper.svelte";
   import Icon from "./Icon.svelte";
 
-  let { library, close, dismiss, editBackground }: {
-    library: AppLibrary; close: () => void; dismiss: () => void; editBackground: (id: string) => void;
+  let { library, dismiss, editBackground }: {
+    library: AppLibrary; dismiss: () => void; editBackground: (id: string) => void;
   } = $props();
   let action = $state<"new" | "rename" | "delete" | "">("");
   let id = $state(""),
@@ -36,7 +36,6 @@
 </script>
 
 <div class="layouts" role="group" aria-label="Saved layouts">
-  <button class="btn" onclick={close}><Icon name="back" size={16} /> Layouts</button>
   {#if action}
     <form
       onsubmit={(e) => {

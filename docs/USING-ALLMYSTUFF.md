@@ -70,7 +70,8 @@ use the title bar’s **Back** button to return.
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
 Choose **Background** to set a preset or photo for the current layout.
-Under **Layouts**, select a thumbnail to change another layout’s background.
+Hover over **Layouts** in the Home menu to see saved layouts beside it. On a phone,
+tap **Layouts** to expand the list in place. Select a thumbnail to change that layout’s background.
 App order, groups, shortcuts, widgets and the background sync across
 devices using the same layout. In Arrange,
 use **Add** or **Remove from Quick launch** to keep up to five shortcuts.

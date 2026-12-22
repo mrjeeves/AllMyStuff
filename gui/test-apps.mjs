@@ -996,6 +996,15 @@ async function checkLayout(mobile) {
   await p.keyboard.press("Escape");
   await button(p, "Install app").waitFor({ state: "hidden" });
   assert.ok(await apps.evaluate(b => b === document.activeElement));
+  const layoutsTrigger = button(p.getByRole("group", {name:"Launcher controls"}), "Layouts");
+  await layoutsTrigger.focus();
+  await p.keyboard.press("ArrowRight");
+  const layoutsPanel = p.getByRole("group", { name: "Saved layouts" });
+  await layoutsPanel.waitFor();
+  assert.ok(await layoutsPanel.locator('button[aria-pressed=true]').evaluate(b => b === document.activeElement));
+  await p.keyboard.press("Escape");
+  await layoutsPanel.waitFor({ state: "hidden" });
+  assert.ok(await layoutsTrigger.evaluate(b => b === document.activeElement));
   await p.keyboard.press("Escape");
   await apps.waitFor({ state: "hidden" });
   async function replaceSlot(from, to) {
@@ -1979,6 +1988,30 @@ async function checkSeparateFlows(mobile) {
   assert.equal(await button(menu, "Manage apps").count(), 0);
   assert.deepEqual(await menu.getByRole("button").evaluateAll(els => els.map(el => el.innerText.trim())),
     ["Apps", "Arrange", "New group", "Add widget", "Background", "Layouts", "Sync Page…"]);
+  const layouts = button(menu, "Layouts");
+  const saved = menu.getByRole("group", { name: "Saved layouts" });
+  if (mobile) await layouts.tap();
+  else await layouts.hover();
+  await saved.waitFor();
+  assert.ok(await button(menu, "Arrange").isVisible());
+  const box = await saved.boundingBox();
+  const parent = await menu.boundingBox();
+  if (mobile) {
+    assert.ok(box.x >= parent.x && box.x + box.width <= parent.x + parent.width);
+    await layouts.tap();
+    await saved.waitFor({ state: "hidden" });
+    await layouts.tap();
+    await saved.waitFor();
+    await button(menu, "Sync Page…").tap();
+    await p.getByRole("dialog", { name: "Sync Page" }).waitFor();
+    await p.keyboard.press("Escape");
+    await click(p, "Launcher menu");
+  } else {
+    assert.ok(box.x >= 0 && box.x + box.width <= parent.x);
+    await button(saved, "Save current layout").hover();
+    await button(menu, "Arrange").hover();
+  }
+  await saved.waitFor({ state: "hidden" });
   const apps = button(menu, "Apps");
   if (mobile) {
     await apps.tap();

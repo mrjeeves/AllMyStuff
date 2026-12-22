@@ -50,9 +50,9 @@ and notification history.
 
 Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
-starts with **Settings**, **Files & drives**, **Devices**, **Remote control** and **Chat**.
+starts with **Settings**, **Support**, **Files & drives**, **Remote control** and **Chat**.
 **Tools** contains **Services** and **Terminal**.
-**Performance**, **Sharing**, **Support**, **Agents** and **Security** start on the grid.
+**Performance**, **Devices**, **Agents**, **Security** and **Sharing** start on the grid.
 Right-click an empty part of Home to open the menu near your pointer.
 On a phone or in a small window it opens beside **Add device**.
 Choose **Arrange** from the top-right Home menu beside **Add device**. Tap an

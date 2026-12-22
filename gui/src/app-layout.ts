@@ -123,7 +123,7 @@ export function seedGroups(layout: ReadonlyMap<string, unknown>) {
 }
 
 const previousStarters = ["rooms", "devices", "settings", "remote", "support"];
-const starters = ["settings", "files", "devices", "remote", "rooms"];
+const starters = ["settings", "support", "files", "remote", "rooms"];
 export const dockSize = starters.length;
 const slotKey = (index: number) => layoutPrefix + "dock/" + index;
 // Keep an explicit empty slot empty even after tombstone compaction.

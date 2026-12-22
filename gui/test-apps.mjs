@@ -109,8 +109,8 @@ async function view(mobile, emptyGrid = false) {
   assert.equal(await page.locator(".tile").count(), 6);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Settings",
+    "Support",
     "Files & drives",
-    "Devices",
     "Remote control",
     "Chat",
   ]);
@@ -118,7 +118,7 @@ async function view(mobile, emptyGrid = false) {
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
   assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
-  for (const name of ["Support", "Agents", "Sharing", "Performance"]) await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Devices", "Agents", "Sharing", "Performance"]) await button(page.locator(".pages"), name).waitFor();
   for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
   assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
@@ -412,7 +412,7 @@ async function checkFrame(p) {
   await p.reload();
   await frame.waitFor();
   const initial = await titles();
-  assert.ok(initial.includes("Support"));
+  assert.ok(initial.includes("Devices"));
   await pick("Travel");
   await p.reload();
   await frame.waitFor();
@@ -420,7 +420,7 @@ async function checkFrame(p) {
   assert.deepEqual(await titles(), initial);
   await menu("Arrange");
   await tap("Security", frame);
-  await tap("Support", frame);
+  await tap("Devices", frame);
   await tap("Done");
   const changed = await titles();
   assert.notDeepEqual(changed, initial);
@@ -524,7 +524,7 @@ async function checkPages(mobile) {
   assert.match(await p.locator(".hint").innerText(), /1\s*\/\s*2/);
   await click(shown, "Tools group");
   const manual = await names();
-  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "Support"]);
+  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "Performance"]);
   assert.equal(new Set(manual).size, size + 1);
   await click(p, "Auto A–Z");
   assert.deepEqual(await names(), [...manual].sort());
@@ -612,11 +612,11 @@ async function checkIconGestures(mobile) {
   await button(p, "Launcher menu").waitFor();
 
   // Holding an icon and releasing in place must not launch it.
-  const support = button(grid, "Support");
-  await lift(support);
+  const devices = button(grid, "Devices");
+  await lift(devices);
   await up();
   await button(p, "Done").waitFor();
-  await lift(support);
+  await lift(devices);
   const gap = grid.locator(".empty-slot").last();
   const address = el => [el.style.gridRow, el.style.gridColumn];
   const expected = await gap.evaluate(address);
@@ -625,17 +625,17 @@ async function checkIconGestures(mobile) {
   await screenshot(p, "placing-" + (mobile ? "mobile" : "desktop"));
   await drop(await point(gap));
   await p.locator(".hint").getByText(/Moved/).waitFor();
-  assert.deepEqual(await support.evaluate(address), expected);
+  assert.deepEqual(await devices.evaluate(address), expected);
   await click(p, "Auto A–Z");
-  assert.notDeepEqual(await support.evaluate(address), expected);
+  assert.notDeepEqual(await devices.evaluate(address), expected);
   await click(p, "Manual");
   await click(p, "Done");
   await p.reload();
-  await support.waitFor();
-  assert.deepEqual(await support.evaluate(address), expected);
+  await devices.waitFor();
+  assert.deepEqual(await devices.evaluate(address), expected);
 
   // A canceled drag never changes the persisted position.
-  await lift(support);
+  await lift(devices);
   await move(await point(button(grid, "Sharing")));
   if (mobile) await touch("touchCancel");
   else {
@@ -643,37 +643,37 @@ async function checkIconGestures(mobile) {
     await up();
   }
   await p.locator(".ghost").waitFor({ state: "detached" });
-  assert.deepEqual(await support.evaluate(address), expected);
-  await lift(support);
+  assert.deepEqual(await devices.evaluate(address), expected);
+  await lift(devices);
   const first = grid.locator(".tile").first();
   await move(await point(first, 0.1));
   await grid.locator(".before").waitFor();
   await up();
-  await grid.locator(".tile").first().filter({ hasText: "Support" }).waitFor();
+  await grid.locator(".tile").first().filter({ hasText: "Devices" }).waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
 
   // The edge offers one temporary page. A real drop makes it permanent.
-  await lift(support);
+  await lift(devices);
   await move(await point(grid, 0.99));
   await p.locator(".hint").getByText(/New page/).waitFor();
   await drop(await point(grid.locator(".empty-slot").first()));
-  await support.waitFor();
+  await devices.waitFor();
   await click(p, "Done");
   assert.equal(await p.locator(".pages .grid").count(), 2);
   await p.reload();
   await click(p, "Next page");
-  await support.waitFor();
-  await lift(support);
+  await devices.waitFor();
+  await lift(devices);
   await drop(await point(dock.locator("button").first()));
-  await button(dock, "Change shortcut 1, Support").waitFor();
+  await button(dock, "Change shortcut 1, Devices").waitFor();
   assert.equal(await p.locator(".pages .grid").count(), 1);
   await lift(dock.locator("button").first());
   await drop(await point(dock.locator("button").nth(1)));
-  await button(dock, "Change shortcut 2, Support").waitFor();
+  await button(dock, "Change shortcut 2, Devices").waitFor();
   await lift(dock.locator("button").nth(1));
   await drop(await point(grid.locator(".empty-slot").last()));
   await button(dock, "Add shortcut 2").waitFor();
-  await support.waitFor();
+  await devices.waitFor();
   await click(p, "Done");
 
   // Dragging a member past a folder's boundary dissolves a two-app folder.
@@ -684,30 +684,30 @@ async function checkIconGestures(mobile) {
   await button(grid, "Services").waitFor();
   assert.equal(await button(grid, "Tools group").count(), 0);
   await launcherAction(p, "Arrange");
-  await click(grid, "Remove Support from Home");
+  await click(grid, "Remove Devices from Home");
   await click(p, "Cancel");
-  await support.waitFor();
-  await click(grid, "Remove Support from Home");
+  await devices.waitFor();
+  await click(grid, "Remove Devices from Home");
   await click(p, "Remove from Home");
-  await support.waitFor({state:"detached"});
+  await devices.waitFor({state:"detached"});
   await click(p, "Done");
   await p.reload();
   await launcherAction(p, "App Library");
   const library = p.getByRole("dialog", { name: "App Library" });
   await library.waitFor();
-  await library.getByRole("searchbox").fill("supp");
-  await button(library, "Support").waitFor();
+  await library.getByRole("searchbox").fill("devi");
+  await button(library, "Devices").waitFor();
   assert.equal(await library.locator(".entry").count(), 1);
   await screenshot(p, "library-" + (mobile ? "mobile" : "desktop"));
-  await click(library, "Add Support to Home");
-  await support.waitFor();
+  await click(library, "Add Devices to Home");
+  await devices.waitFor();
   const terminal = button(grid, "Terminal");
-  const [row, column] = await support.evaluate(address);
+  const [row, column] = await devices.evaluate(address);
   await lift(terminal);
-  await drop(await point(support, 0.1));
+  await drop(await point(devices, 0.1));
   await p.locator(".hint").getByText(/Moved/).waitFor();
   assert.deepEqual(await terminal.evaluate(address), [row, String(Number(column) - 1)]);
-  assert.deepEqual(await support.evaluate(address), [row, column]);
+  assert.deepEqual(await devices.evaluate(address), [row, column]);
   await client?.detach();
   await p.context().close();
   console.log("Home icon gestures passed on " + (mobile ? "touch" : "desktop"));
@@ -913,7 +913,8 @@ async function checkLayout(mobile) {
   await screenshot(p, "settings-home-" + label);
   const content = settings.locator(".content");
   await button(content.getByRole("region", { name: "Quick launch" }), "Chat").waitFor();
-  await button(content.getByRole("region", { name: "Home" }), "Support").waitFor();
+  await button(content.getByRole("region", { name: "Quick launch" }), "Support").waitFor();
+  await button(content.getByRole("region", { name: "Home" }), "Devices").waitFor();
   await button(content.getByRole("region", { name: "Tools" }), "Terminal").waitFor();
   for (const name of ["Performance", "Sharing"])
     await button(content.getByRole("region", { name: "Home" }), name).waitFor();
@@ -1086,7 +1087,7 @@ async function checkLayout(mobile) {
   await launcherAction(p, "Arrange");
   if (mobile) {
     await button(p, "Studio notes").tap();
-    await button(p, "Replace shortcut 2, Files & drives").tap();
+    await button(p, "Replace shortcut 2, Support").tap();
   } else {
     await button(p, "Studio notes").dragTo(p.locator(".dock button").nth(1));
   }
@@ -1103,7 +1104,7 @@ async function checkLayout(mobile) {
   await group.click();
   await button(p.locator("dialog[open]"), "Terminal").waitFor();
   await click(p, "Close group");
-  await replaceSlot("Studio notes", "Files & drives");
+  await replaceSlot("Studio notes", "Support");
   await button(p.locator(".pages"), "Studio notes").waitFor();
   await group.click();
   assert.deepEqual(await p.locator("dialog[open] .tile").allInnerTexts(), [

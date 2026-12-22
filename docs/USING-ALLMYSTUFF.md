@@ -809,14 +809,31 @@ If someone needs to manage a fleet, see [External managers](external-managers.md
 for how to grant, move, and revoke that authority. For access to a file,
 service, or device, choose the resource below.
 
+### Review your shares
+
+**Sharing** opens in **List**. Each row shows what you share with a fleet
+and what that fleet shares with you. The warning strip calls out ongoing
+device access and broad permissions, even if a device is offline.
+Check the contents of shared folders separately. The saved folder name
+alone doesn’t tell you how much of a drive it covers.
+
+Expand a row to see that fleet’s map without leaving the list. You can open
+several rows to compare them. Pink lines show what you share. Blue lines
+show what you receive. Select the center of the map to see the fleet’s
+devices. On a phone the two directions stack beside the fleet. On wider
+screens, **Map** shows the connections across all listed fleets.
+
+![Sharing with one fleet expanded in the demo](design/sharing-inline.png)
+
 ### Choose what to share
 
 On desktop, find the fleet by name, device or item. If two fleets use the
 same name, look for the device name or short ID underneath. Select the
 device count to see who belongs to the fleet.
 
-1. Under **Shared by you**, select an existing share or pick a computer
-   under **Share from**. To edit another computer in your own fleet,
+1. Expand the fleet. Select an item under **Shared by you** to find its
+   permission, or select **+ Share** and pick a computer under
+   **Share from**. To edit another computer in your own fleet,
    it must be online and you must be an owner or manager.
 2. Use **Choose folder or drive** to share only what they need.
    Under **Services**, pick the individual services they can reach.
@@ -843,7 +860,7 @@ New, different items still appear. Dismissing an item leaves the sender’s
 grant, your outgoing shares and the connection intact.
 
 To revoke an item you shared, deselect it and apply the change. To remove the direct route,
-expand the connection details next to the fleet name and select
+open **•••** next to the fleet name and select
 **Disconnect** on the computer that manages it. Your permissions stay
 saved. If you share a mesh you can still use them. Otherwise they become
 usable again when the fleets can reach each other.

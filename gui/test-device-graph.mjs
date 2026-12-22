@@ -219,7 +219,7 @@ test("This Device includes active drive and Site routes without picker capabilit
   assert.deepEqual(errors,[]);
 });
 
-test("mobile task lists expand one detail immediately after the selected row", async t => {
+test("mobile task lists expand details in place and allow comparing Sharing maps", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(4200);
   await page.setViewportSize({width:390,height:750});
@@ -232,12 +232,12 @@ test("mobile task lists expand one detail immediately after the selected row", a
     if (task === "remote") await page.getByRole("button", {name:"List", exact:true}).click();
     const share = task === "sharing";
     const rows = page.locator(share ? "#ams-inline-sharing button.person" : ".tasks .row");
-    const panel = share ? ".panel" : ".details";
+    const panel = share ? ".share-map" : ".details";
     await rows.first().waitFor();
     const count = await rows.count();
     const chosen = rows.nth(count > 2 ? 1 : 0);
     await chosen.click();
-    const below = chosen.locator("xpath=following-sibling::*[1]");
+    const below = chosen.locator(share ? "xpath=../following-sibling::*[1]" : "xpath=following-sibling::*[1]");
     assert.ok(await below.evaluate((el,selector) => el.matches(selector), panel), task);
     if (!share) assert.equal(await below.locator(".detail > header").count(), 0, task);
     assert.equal(await chosen.getAttribute("aria-expanded"), "true", task);
@@ -247,7 +247,8 @@ test("mobile task lists expand one detail immediately after the selected row", a
     assert.ok(await page.locator(".tasks .viewport").evaluate(v => v.scrollWidth <= v.clientWidth + 1),task);
     if (count > 1) {
       await rows.last().click();
-      assert.equal(await chosen.getAttribute("aria-expanded"), "false", task);
+      assert.equal(await chosen.getAttribute("aria-expanded"), share ? "true" : "false", task);
+      if (share) await chosen.click();
     }
     await rows.last().click();
     assert.equal(await page.locator(".tasks " + panel).count(),0,task);
@@ -947,6 +948,99 @@ test("Mobile console buttons work during steering, simultaneous holds and scroll
   assert.deepEqual(errors,[]);
 });
 
+test("Sharing opens scoped fleet maps and preserves counts across views and narrow layouts", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(5000);
+  await page.setViewportSize({width:1320,height:1040});
+  const panel = page.locator("#ams-inline-sharing");
+  const snapshot = async name => {
+    if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png",animations:"disabled"});
+  };
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const me = app.node("this");
+    const alex = app.node("alex");
+    const folders = (id,labels) => app.shareCapGrants("person:"+id,"files","this",me.label,
+      labels.map((label,i)=>({id:"folder-"+i,label,path:""})));
+    alex.relationship.grants.push(...folders("alex",["Project media"]));
+    for (const [id,name,labels] of [
+      ["cutroom","Studio",["Voice tracks","Sync notes","Cuts","Mixes","Client review","Artwork"]],
+      ["family","Family",["Photos"]],
+    ]) {
+      const grants = folders(id,labels);
+      if (id==="cutroom") grants.push(...app.shareCapGrants("person:cutroom","console","this",me.label));
+      app.catalog.nodes.push({...alex,id,owner:id,label:name+" laptop",online:id!=="family",
+        relationship:{kind:"shared",person:{id:"person:"+id,name},grants}});
+    }
+    app.showTask({page:"sharing"});
+  });
+  const alex = panel.locator(".fleet-row").filter({has:page.locator("button.person").filter({hasText:"Alex"})}).first();
+  const studio = panel.locator(".fleet-row").filter({hasText:"Studio"}).first();
+  await alex.waitFor();
+  assert.equal(await panel.locator(".share-map").count(),0);
+  await panel.getByText("Can view screens on My MacBook").waitFor();
+  await snapshot("sharing-list");
+  await alex.locator("button.person").click();
+  await alex.locator(".wires g").first().waitFor({state:"attached"});
+  assert.equal(await alex.locator(".out .port").count(),3);
+  assert.equal(await alex.locator(".inc .port").count(),4);
+  assert.equal(await alex.locator(".wires g").count(),7);
+  await page.mouse.move(0,0);
+  await snapshot("sharing-map");
+  await studio.locator("button.person").click();
+  assert.equal(await panel.locator(".share-map").count(),2);
+  assert.equal(await studio.locator(".inc .port").count(),0);
+  assert.equal(await studio.locator(".risky").count(),1);
+  await studio.getByRole("button",{name:/Show 4 more/}).click();
+  await studio.locator(".wires g").nth(6).waitFor({state:"attached"});
+  assert.equal(await studio.locator(".out .port").count(),7);
+  await panel.getByRole("button",{name:"Map",exact:true}).click();
+  await panel.locator(".overview .share-hub").first().waitFor();
+  assert.equal(await panel.locator(".overview .share-host").filter({hasText:"My MacBook"}).count(),1);
+  await snapshot("sharing-overview");
+  await panel.getByRole("button",{name:"List",exact:true}).click();
+  await studio.locator("button.person").click();
+  await page.setViewportSize({width:390,height:844});
+  await alex.locator("button.person").evaluate(b=>b.scrollIntoView({block:"start"}));
+  await snapshot("sharing-inline-phone");
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await panel.getByRole("searchbox").fill("Family");
+  assert.equal(await panel.locator(".share-map").count(),0);
+  await panel.getByRole("searchbox").clear();
+  assert.equal(await alex.locator(".share-map").count(),1);
+  await panel.getByRole("searchbox").fill("Project media");
+  await alex.getByRole("button",{name:/Manage Terminal/}).click();
+  await alex.locator('[data-choice="terminal"]:focus[aria-pressed="true"]').waitFor();
+  await alex.getByRole("button",{name:/Manage Project media/}).click();
+  await alex.locator('[data-choice="folder:folder-0"]:focus[aria-pressed="true"]').waitFor();
+  assert.equal(await alex.getByLabel("Share from").inputValue(),"this");
+  await alex.locator(".share-editor").getByRole("button",{name:/Project media/}).click();
+  assert.ok(await alex.locator("button.person").isDisabled());
+  assert.ok(await panel.getByRole("searchbox").isDisabled());
+  // A refresh can make this fleet stop matching the query during an edit.
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const grants = app.node("alex").relationship.grants;
+    grants.find(g=>g.capability==="this:folder:folder-0").label = "My MacBook: share New label";
+  });
+  await alex.getByText("Discard",{exact:true}).click();
+  await panel.getByText("No matching fleets").waitFor();
+  await panel.getByRole("searchbox").clear();
+
+  // Dismissed shares have their own direction and never become outgoing access.
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {person,grants} = app.node("alex").relationship;
+    app.durableShares = [{person,nodes:["alex"],out_grants:[],in_grants:[],
+      dismissed_grants:grants.filter(g=>g.capability==="alex:terminal")}];
+  });
+  await panel.getByRole("button",{name:/Dismissed \(1\)/}).click();
+  await panel.getByRole("button",{name:/Restore Terminal from Alex/}).waitFor();
+  assert.equal(await panel.locator(".out .port").count(),0);
+  await panel.getByRole("button",{name:"Back to Sharing"}).click();
+  assert.deepEqual(errors,[]);
+});
+
 test("Sharing and Devices review persistent access twice and leave routine edits alone", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(5500);
@@ -977,6 +1071,7 @@ test("Sharing and Devices review persistent access twice and leave routine edits
   const panel = page.locator("#ams-inline-sharing");
   const fleet = panel.locator("button.person").filter({hasText:"Alex"}).first();
   await fleet.click();
+  await panel.locator(".add-share").click();
   const edit = panel.locator(".share-editor");
   await button(edit,/Project photos/).waitFor();
   await edit.getByText("Services", {exact:true}).waitFor();
@@ -1014,7 +1109,7 @@ test("Sharing and Devices review persistent access twice and leave routine edits
   await button(panel,"Discard").click();
   assert.equal((await writes()).length,3);
   await page.setViewportSize({width:390,height:780});
-  if (!(await edit.isVisible())) await fleet.click();
+  assert.equal(await fleet.getAttribute("aria-expanded"), "true");
   await edit.waitFor();
   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await snapshot("sharing-phone");
@@ -1581,7 +1676,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     await dialog.getByText("Work", { exact: true }).click();
     await dialog.getByRole("button", { name: "Show fleet" }).click();
     await dialog.waitFor({ state: "hidden" });
-    assert.match(await view.locator("#ams-inline-sharing .panel .who").innerText(), /Alex/);
+    assert.match(await view.locator("#ams-inline-sharing .share-map .share-hub").innerText(), /Alex/);
     await view.locator('button[title="Home"]').click();
     await view.getByRole("button", {name:"Chat",exact:true}).click();
     await view.getByRole("button", { name: "Chat options" }).click();

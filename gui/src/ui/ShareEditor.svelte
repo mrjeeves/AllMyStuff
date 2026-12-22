@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { EditorChoice } from "../share-access";
   import Icon from "./tasks/Icon.svelte";
 
@@ -16,17 +17,28 @@
   const access = $derived(items.filter(i => i.key === "console" || i.key === "terminal"));
   const active = $derived(access.filter(i => i.selected));
   let expanded = $state(false);
+  let editor: HTMLDivElement;
+
+  // Locate the saved choice without changing its selection. Labels can repeat.
+  export async function revealChoice(key: string) {
+    if (access.some(i => i.key === key)) expanded = true;
+    await tick();
+    const button = [...editor.querySelectorAll<HTMLButtonElement>("[data-choice]")]
+      .find(el => el.dataset.choice === key);
+    button?.focus({preventScroll:true});
+    button?.scrollIntoView({block:"nearest"});
+  }
 </script>
 
 {#snippet item(option: EditorChoice)}
-  <button type="button" class="resource" aria-pressed={option.selected}
+  <button type="button" class="resource" data-choice={option.key} aria-pressed={option.selected}
     disabled={disabled || (!option.selected && option.available === false)} onclick={() => ontoggle(option.key)}>
     <span class="mark" aria-hidden="true">{option.selected ? "✓" : ""}</span>
     <span><strong>{option.label}</strong>{#if option.detail}<small>{option.detail}</small>{/if}</span>
   </button>
 {/snippet}
 
-<div class="share-editor">
+<div class="share-editor" bind:this={editor}>
   <div class="resources">
     {#each [folders, sites] as options, index}
       <section class:sites={index === 1}>
@@ -86,6 +98,7 @@
   .total {border-radius:99px;margin-left:auto;font-weight:650;padding:.14em .55em;font-size:.85em}
   button {font:inherit;background:none;color:var(--ink);text-align:left;border:1px solid transparent;
     border-radius:9px;cursor:pointer;white-space:normal;overflow-wrap:anywhere;padding:.52em;line-height:1.35}
+  .resource:focus {outline:2px solid var(--tone);outline-offset:1px}
   button:focus-visible {outline:2px solid var(--accent-ink);outline-offset:2px}
   .resource {font-size:.95em;width:100%;min-height:2.75em;background:var(--surface)}
   button:disabled {cursor:default;opacity:.65}

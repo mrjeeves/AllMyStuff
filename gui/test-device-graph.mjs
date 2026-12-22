@@ -942,11 +942,34 @@ test("Remote control keeps the chosen display and sends one explicit mode from e
   }));
   assert.equal(new Set(layout.map(c=>c.y)).size,1, "both fleets share the same row");
   assert.ok(layout.every(c => c.height < 215),JSON.stringify(layout));
+  const home = page.locator(".fleets .section.mine");
+  assert.equal(await home.locator(".section-count").textContent(),"4 / 4 online");
+  assert.deepEqual(await home.locator(".node-label").allTextContents(),["Desk PC","KVM-Desk PC","Conference puck","Living-room TV"]);
+  assert.equal(await home.locator(".role-badge.owner").count(),1);
+  assert.equal(await home.locator(".role-badge.manager").count(),1);
+  const alex = page.locator('.fleets [data-section-key="fleet:person:alex"]');
+  const tint = locator => locator.evaluate(el => getComputedStyle(el).getPropertyValue("--group"));
+  const otherFleetColor = await tint(alex);
+  assert.ok(otherFleetColor && otherFleetColor !== await tint(home));
   if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-nodes.png"});
+  await home.locator(".section-head").click();
+  assert.equal(await cards.count(),1);
+  const search=page.getByRole("searchbox",{name:"Search remote control"});
+  await search.fill("Alex");
+  assert.equal(await tint(alex),otherFleetColor);
+  await search.fill("Desk PC");
+  assert.equal(await screens.inputValue(),id,"search opens a folded match with its selected screen");
+  await search.fill("");
+  assert.equal(await cards.count(),1,"clearing search restores the previous folds");
+  await home.locator(".section-head").click();
+  assert.equal(await screens.inputValue(),id);
   for (const width of [1720, 900, 620, 320, 390]) {
     await page.setViewportSize({width,height:844});
     assert.ok(await page.locator(".viewport").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     assert.ok(await cards.evaluateAll(els => els.every(el => el.scrollWidth<=el.clientWidth+1)));
+    if (width === 900) {
+      assert.equal((await home.boundingBox()).y,(await alex.boundingBox()).y);
+    }
     const heading = await page.locator(".app-title").boundingBox();
     assert.ok(heading.height < 72, JSON.stringify(heading));
   }
@@ -1056,6 +1079,7 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
   const offline = page.getByRole("region", {name:"Office",exact:true});
   for (const name of ["View","Control"]) assert.ok(await offline.getByRole("button",{name,exact:true}).isDisabled());
   if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-fleet.png"});
+  assert.deepEqual(await page.locator(".section.unknown .status-band").allTextContents(),["Online · 9","Offline · 1"]);
   await page.getByRole("button", {name:"Power",exact:true}).click();
   await page.locator(".mini .controls").first().waitFor();
   for (const width of [1040,570,375]) {
@@ -1067,6 +1091,22 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
   assert.equal(await nodes.count(),1);
   await search.fill("No such computer");
   await page.getByText("Nothing matches this search.").waitFor();
+  await search.fill("");
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    for (const node of app.catalog.nodes) if (["desk","example0","example1","example2"].includes(node.id)) node.online=false;
+  });
+  const paired=page.locator(".section.mine .band").filter({hasText:"Offline · KVM attached"});
+  assert.deepEqual(await paired.locator(".node-label").allTextContents(),["Desk PC","KVM-Desk PC"]);
+  const more=page.locator(".section.unknown .band-toggle");
+  assert.equal(await more.getAttribute("aria-expanded"),"false");
+  assert.equal(await offline.count(),0);
+  await search.fill("Office");
+  assert.equal(await offline.count(),1);
+  await search.fill("");
+  await more.click();
+  assert.equal(await more.getAttribute("aria-expanded"),"true");
+  assert.equal(await offline.count(),1);
   assert.deepEqual(errors,[]);
 });
 

@@ -17,6 +17,12 @@ type GridOptions<T> = {
 };
 
 export const gridMargin = 16;
+export function fleetColor(key: string, index: number) {
+  if (key === "mine") return "#51e4c0";
+  if (key === "unknown") return "#9498ab";
+  return ["#8bc0fa", "#bd99ff", "#f2a0c0", "#f4bc7d"][index % 4];
+}
+
 const padding = 12;
 const gap = 12;
 

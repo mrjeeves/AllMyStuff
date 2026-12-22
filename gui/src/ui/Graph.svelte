@@ -12,7 +12,9 @@
   import DeviceMenus, { cicon } from "./DeviceMenus.svelte";
   import { appearance, deviceArt, importAppearance } from "../device-appearance.svelte";
   import { systemLabel } from "../device-map";
-  import { deviceBands, fleetGrid, gridMargin as GRID_MARGIN, type StatusBand } from "../fleet-grid";
+  import { deviceBands, fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
+  import FleetSection from "./FleetSection.svelte";
+  import FleetBand from "./FleetBand.svelte";
   import DevicePicker from "./DevicePicker.svelte";
   import DeviceCardFace from "./DeviceCardFace.svelte";
   import { compareFleetDevices, fleetGroupForDevice, graphFleetDevices, groupFleetRows, type FleetGroup } from "../fleet-groups";
@@ -1100,17 +1102,6 @@
   </div>
 {/snippet}
 
-{#snippet bandLabel(band: StatusBand, key: string)}
-  {#if band.collapsible}
-    <button class="band-toggle" aria-expanded={!band.collapsed}
-      onclick={() => band.collapsed ? expandedOffline.add(key) : expandedOffline.delete(key)}>
-      <span aria-hidden="true">{band.collapsed ? "▸" : "▾"}</span> {band.label} · {band.count}
-    </button>
-  {:else}
-    <span>{band.label} · {band.count}</span>
-  {/if}
-{/snippet}
-
 <svelte:window onblur={cancelDrag} onkeydown={e => { if (e.key === "Escape") cancelDrag(); }} />
 
 {#if appearance.editing}
@@ -1267,35 +1258,16 @@
   <!-- node layer (HTML, shares the same transform) -->
   <div class="nodes" style="transform: {layerTransformCss};">
     {#each sections as s, i (s.key)}
-      <!-- grid view only: one labelled band per fleet -->
-      <div
-        class="section"
-        class:mine={s.key === "mine"}
-        class:unknown={s.key === "unknown"}
-        class:dragover={s.key !== "mine" && dragOverSection === s.key}
-        data-section-key={s.key}
-        data-section-label={s.label}
-        style:--group={s.key === "mine" ? "#51e4c0" : s.key === "unknown" ? "#9498ab" : ["#8bc0fa","#bd99ff","#f2a0c0","#f4bc7d"][i%4]}
-        style="left: {s.x}px; top: {s.y}px; width: {s.w}px; height: {s.h}px;"
-      >
-        <div class="section-header" style:height="{Math.ceil(42 * cardScale)-2}px">
-          <button class="section-head"
-          aria-expanded={!sharing && !folded.has(s.key)}
-          onclick={() => folded.has(s.key) ? folded.delete(s.key) : folded.add(s.key)}>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <path d="m2 4 4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none"/>
-          </svg>
-          <span class="section-name" title={s.label}>{s.label}</span>
-          </button>
-          {@render fleetGear(s.key, s.label)}
-          <span class="section-count">{s.online} / {s.count} online</span>
-        </div>
+      <FleetSection fleet={s} index={i} placement={s} headerHeight={Math.ceil(42 * cardScale)-2}
+        {sharing} dragover={s.key !== "mine" && dragOverSection === s.key}
+        expanded={!sharing && !folded.has(s.key)}
+        toggle={() => folded.has(s.key) ? folded.delete(s.key) : folded.add(s.key)}>
+        {#snippet gear()}{@render fleetGear(s.key, s.label)}{/snippet}
         {#each s.bands as band (band.label)}
-          <div class="status-band placed" style:top="{band.top}px" style:height="{statusHeight}px">
-            {@render bandLabel(band, s.key)}
-          </div>
+          <FleetBand {band} top={band.top} height={statusHeight}
+            toggle={() => band.collapsed ? expandedOffline.add(s.key) : expandedOffline.delete(s.key)} />
         {/each}
-      </div>
+      </FleetSection>
     {/each}
     {#each layout as p (p.node.id)}
       {@render deviceCard(p.node, p)}
@@ -1338,7 +1310,7 @@
                 {#each deviceBands(g.rows, { online: isOnline, hasKvm, attachedTo,
                   expanded: expandedOffline.has(g.key), searching: !!listQueryNorm }) as band (band.label)}
                   {#if g.key !== CLAIMABLE_KEY}
-                    <div class="status-band">{@render bandLabel(band, g.key)}</div>
+                    <FleetBand {band} toggle={() => band.collapsed ? expandedOffline.add(g.key) : expandedOffline.delete(g.key)} />
                   {/if}
                   {#if !band.collapsed || g.key === CLAIMABLE_KEY}
                     {#each band.hosts.flat() as n (n.id)}
@@ -1593,36 +1565,9 @@
     transform-origin: 0 0;
     pointer-events: none;
   }
-  /* Grid view's fleet bands — quiet containers behind the nodes. */
-  .section {
-    position: absolute; border: 1px solid color-mix(in srgb,var(--group) 36%,var(--line));
-    background: linear-gradient(150deg,color-mix(in srgb,var(--group) 6%,transparent),transparent 78%),#11101d99;
-    border-radius: 16px;
-  }
-  .section.unknown { border-style:dashed; }
-  .status-band { display:flex; align-items:center; gap:.6em; color:var(--ink-soft); font-size:.8em; font-weight:600; }
-  .status-band.placed { position:absolute; inset-inline:12px; }
-  .status-band::after { content:""; height:1px; flex:1; background:var(--line); }
-  .band-toggle { pointer-events:auto; padding:0 .5em 0 0; min-height:28px; background:none; border:none; color:inherit; font:inherit; }
-  .band-toggle:hover { color:var(--accent-ink); }
   /* Hidden cards must not extend the folded stage's scroll range. */
   .scroller.sharing .stage { overflow: clip; }
   .scroller.sharing .node, .scroller.sharing .edges { visibility: hidden; }
-  .scroller.sharing .section { pointer-events: auto; }
-  .section.dragover {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent-soft);
-    background-color: var(--accent-soft);
-  }
-  .section-header {
-    position:relative; display:flex; align-items:center; gap:5px; padding:0 11px; color:var(--group);
-    font-size:calc(.88 * var(--ui-font-unit)); pointer-events:auto;
-  }
-  .section-head {
-    display:flex; min-width:0; align-items:center; gap:7px; padding:0;
-    border:none; background:transparent; color:inherit; font:inherit; cursor:pointer; text-align:left;
-  }
-  .section-head::after { content:""; position:absolute; inset:0; border-radius:14px; }
   .fleet-gear {
     position:relative; flex:none; display:grid; place-items:center; width:1.85em; height:1.85em;
     border:1px solid color-mix(in srgb,currentColor 25%,transparent); border-radius:7px;
@@ -1632,11 +1577,6 @@
   .fleet-gear :global(svg) { width:1.1em; height:1.1em; }
   .fleet-gear:hover, .fleet-gear:focus-visible { background:var(--accent-soft); color:var(--accent); border-color:currentColor; }
   .list-group-head .fleet-gear { width:30px; height:30px; }
-  .section-head svg { flex:none; }
-  .section-head[aria-expanded=false] svg { transform:rotate(-90deg); }
-  .section-head:hover .section-name { text-decoration:underline; }
-  .section-name { font-weight:700; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-  .section-count { margin-left:auto; color:var(--ink-soft); font-size:.86em; white-space:nowrap; }
   .node {
     position:absolute; pointer-events:auto; background:#191828; border:1px solid #343248;
     border-radius:12px; padding:9px; display:flex; flex-direction:column; gap:6px;

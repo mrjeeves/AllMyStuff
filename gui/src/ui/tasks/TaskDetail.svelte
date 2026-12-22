@@ -8,6 +8,7 @@
   import Displays from "./Displays.svelte";
   import Icon from "./Icon.svelte";
   import DeviceArt from "../DeviceArt.svelte";
+  import DeviceCardFace from "../DeviceCardFace.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
   import { consoleChannels } from "../../device-map";
   import { displayChoice, connectDisplay, type Item } from "./catalog";
@@ -17,6 +18,7 @@
   } = $props();
   let name = $derived(item.filter === "Hosted" ? item.title : "");
   const node = $derived(item.node);
+  const art = $derived(mini && node ? deviceArt(node) : undefined);
   const access = $derived(app.consoleAccess(node));
   const mapping = $derived(item.mapping);
   const streams = $derived.by(() => {
@@ -30,8 +32,15 @@
   });
 </script>
 
-<section class="detail" class:mini class:hardware={item.kind === "KVMs"} aria-label={mini ? item.title : "Details"}>
-  {#if !inline}
+<section class="detail" class:mini class:hardware={item.kind === "KVMs"} aria-label={mini ? item.title : "Details"}
+  class:tinted={!!art?.color} style:--tint={art?.color} class:offline={mini && !item.live}>
+  {#if mini && node && art}
+    {@const st = app.standingOf(node)}
+    <DeviceCardFace label={item.title} {art} online={node.online} needsTurn={node.needsTurn}
+      subtitle={item.detail} hint={item.kind === "KVMs" ? item.detail : node.summary?.cpu}
+      role={st.inFleet ? st.role ?? "member" : undefined}
+      fallback={st.shared ? "Shared" : st.mine ? "Yours" : ""} />
+  {:else if !inline}
     <header>
       {#if item.page === "remote" && node}
         <span class="remote-art"><DeviceArt art={deviceArt(node)} /></span>
@@ -39,11 +48,11 @@
         <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={30} /></span>
       {/if}
       <div>
-        <h2 title={mini ? item.title : undefined}>{item.title}</h2>
-        <small>{item.detail}{#if item.group?.label} · <span class:fleet={mini && item.group.key !== "unknown"}>{item.group.label}</span>{/if}</small>
+        <h2>{item.title}</h2>
+        <small>{item.detail}{#if item.group?.label} · {item.group.label}{/if}</small>
       </div>
       {#if item.status}
-        <small class:live={item.live} class:status-dot={mini} title={item.status}>{item.status}</small>
+        <small class:live={item.live}>{item.status}</small>
       {/if}
     </header>
   {/if}
@@ -195,22 +204,12 @@
   .session-actions .btn:enabled:active { box-shadow:inset 0 1px 3px #0005; }
   .mini {
     grid-template-columns:minmax(0,1fr) 5.6rem; gap:.5em .65em; padding:.72em;
-    border-radius:.95em; align-items:center;
+    border-radius:12px; align-items:center; border-color:#343248; background:#191828;
   }
+  .mini.offline { background:#141321; }
+  .mini.tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }
+  .mini:hover { border-color:#686681; }
   .mini > :global(*) { grid-column:1 / -1; }
-  .mini header { padding:0; border:0; gap:.5em; }
-  .mini header h2 {
-    font-size:1em; line-height:1.24; display:-webkit-box; line-clamp:2; -webkit-line-clamp:2;
-    -webkit-box-orient:vertical; overflow:hidden;
-  }
-  .mini header small { font-size:.82em; }
-  .mini .remote-art { width:2.2em; }
-  .fleet { color:var(--c-fleet-ink); }
-  .status-dot {
-    width:.68em; height:.68em; border-radius:50%; overflow:hidden; text-indent:-999px;
-    flex:none; color:var(--ink-faint); background:currentColor; box-shadow:0 0 0 3px var(--surface-2); align-self:start; margin:.4em;
-  }
-  .status-dot.live { color:var(--ok); box-shadow:0 0 0 3px var(--ok-soft); }
   /* Place the map beside the session buttons, with its selector and
      device shortcuts sharing the row below. Keep the same monitor controls. */
   .mini .displays { display:contents; }
@@ -235,6 +234,11 @@
   .web-console { justify-content:center; color:var(--c-fleet-ink); min-height:2.35rem; }
   .mini.hardware :global(.actions.compact) { gap:.2em; }
   .mini :global(button:is([data-tip], .power-icon)) { padding:0; justify-content:center; width:1.7rem; height:1.7rem; }
+  @media (pointer:fine) {
+    .mini.hardware :global(.actions.compact button) {
+      width:clamp(25px, (100cqi - 2.5rem) / 7, 1.7rem);
+    }
+  }
   @container (max-width:310px) {
     .mini .displays :global(.readout span) { display:none; }
   }

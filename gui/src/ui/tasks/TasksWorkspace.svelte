@@ -41,6 +41,7 @@
   import DesktopDownload from "../DesktopDownload.svelte";
   import QuickAccess from "./QuickAccess.svelte";
   import TaskDetail from "./TaskDetail.svelte";
+  import RemoteNodes from "./RemoteNodes.svelte";
   import FilesTask from "./FilesTask.svelte";
   import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
@@ -590,10 +591,11 @@
               {/each}
             </div>
             <div class="rows">
-              {#each visible as item, i (item.key)}
-                {#if remoteNodes}
-                  {@render detail(item, true)}
-                {:else}
+              {#if remoteNodes}
+                <RemoteNodes items={visible} {query} card={detail}/>
+              {/if}
+              {#if !remoteNodes || !visible.length}
+                {#each visible as item, i (item.key)}
                   {@const newGroup = visible[i-1]?.group?.key !== item.group?.key}
                   {#if item.group && newGroup}<h3>{item.group.label}</h3>{/if}
                   {#if page === "remote" && filter === "All" && !query && item.subgroup && (newGroup || visible[i-1]?.subgroup !== item.subgroup)}
@@ -613,15 +615,15 @@
                     {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>{/if}
                   </button>
                   {#if inline && item === active}{@render detail(item)}{/if}
-                {/if}
-              {:else}
-                <p>{query ? "Nothing matches this search." : "Nothing here yet."}</p>
-                {#if filter !== "All" || query}
-                  <button class="btn small" onclick={() => navigate(page)}>Show all</button>
-                {:else if page === "remote" || (app.browserWorkspace && page === "sites")}
-                  <button class="btn small" onclick={addDevice}>Add device</button>
-                {/if}
-              {/each}
+                {:else}
+                  <p>{query ? "Nothing matches this search." : "Nothing here yet."}</p>
+                  {#if filter !== "All" || query}
+                    <button class="btn small" onclick={() => navigate(page)}>Show all</button>
+                  {:else if page === "remote" || (app.browserWorkspace && page === "sites")}
+                    <button class="btn small" onclick={addDevice}>Add device</button>
+                  {/if}
+                {/each}
+              {/if}
               {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
             </div>
           </section>
@@ -662,8 +664,11 @@
 
 {#snippet detail(item: Item, mini = false)}
   <div class="details" class:inline={inline && !mini} class:mini onclickcapture={e => {
-    if ((e.target as Element).closest("button")) remember(item.key);
-  }}>
+    if ((e.target as Element).closest("button")) {
+      if (mini) selected = item.key;
+      remember(item.key);
+    }
+  }} onchangecapture={() => { if (mini) selected = item.key; }}>
     {#key item.key}<TaskDetail {item} inline={inline && !mini} {mini} bind:source={screens[item.key]} />{/key}
   </div>
 {/snippet}
@@ -672,7 +677,7 @@
   <label class="search">
     <Icon name="search" size={16} />
     <input type="search" aria-label={placeholder} {placeholder} bind:this={field} bind:value={query}
-      oninput={() => { limit = 50; selected = ""; }}
+      oninput={() => { limit = 50; if (!remoteNodes) selected = ""; }}
       onkeydown={e => { if (e.key === "Enter" && isHome(page)) quick?.firstResult(); }} />
     <kbd>/</kbd>
   </label>
@@ -830,12 +835,7 @@
   .nodes .index { display:flex; flex-wrap:wrap; align-items:center; gap:.65em 1em; min-width:0; }
   .nodes .search { min-width:0; flex:1 1 20em; }
   .nodes .task-filters { margin:0; border:0; }
-  .nodes .rows {
-    flex:1 0 100%; min-width:0; display:grid; align-items:start; gap:.7em;
-    grid-template-columns:repeat(auto-fill,minmax(min(100%,16.5em),1fr));
-    background:radial-gradient(#89719b36 1px,transparent 1px) center / 17px 17px;
-  }
-  .nodes .rows > :is(p,button) { grid-column:1 / -1; }
+  .nodes .rows { flex:1 0 100%; min-width:0; }
   .nodes .details.mini { position:static; min-width:0; max-height:none; overflow:visible; container-type:inline-size; }
   .details.inline { position:static; max-height:none; overflow:visible; margin:.35em 0 1em; }
   .row[aria-expanded] { min-height:44px; scroll-margin-top:.55em; }

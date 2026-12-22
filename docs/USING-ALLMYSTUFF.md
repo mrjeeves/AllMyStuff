@@ -390,8 +390,13 @@ Connection preferences leave fleet roles and sharing permissions intact.
 
 Open **Remote control** from Home or a device card. The default **List**
 view shows details for the computer you select. Switch to **Nodes** beside
-**Add device** to see compact cards with monitor layouts and shortcuts.
-Hover over a shortcut or focus it with the keyboard to see its name.
+**Add device** to see monitor layouts and shortcuts grouped by fleet.
+The colors, role badges and online counts match the Devices graph for the
+devices available here. Select a fleet heading to fold or reopen it.
+Offline computers with an attached KVM stay together. When more than three
+other devices are offline, open **Offline** to see them. Search also shows
+matches inside folded groups. Hover over a shortcut or focus it with the
+keyboard to see its name.
 
 Pick a monitor in the diagram or the display menu. Your selection follows
 that computer when you switch views. Choose **Control** to use the mouse and

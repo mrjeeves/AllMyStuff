@@ -774,6 +774,41 @@ test("Add device waits for an offer on desktop and reviews only the selected dev
   assert.deepEqual(errors, []);
 });
 
+test("Device claiming stays below the Devices heading and only resizes the grid or list", async t => {
+  const { page, errors } = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    app.showTask({ page: "devices" });
+  });
+  const map = page.locator(".device-map");
+  const drawer = page.locator(".workspace > .drawer");
+  const claim = map.locator(".device-claiming");
+  const toggle = claim.locator("summary");
+  await toggle.waitFor();
+  await drawer.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  for (const view of ["Grid", "List"]) {
+    await map.getByRole("button", { name: view + " view, grouped by fleet" }).click();
+    await map.locator(view === "Grid" ? ".scroller" : ".list-view").waitFor();
+    const before = await drawer.boundingBox();
+    const head = await map.locator(".map-head").boundingBox();
+    for (const expanded of [false, true]) {
+      if (expanded) await toggle.click();
+      assert.equal(await claim.locator("details").evaluate(el => el.open), expanded);
+      const bar = await claim.boundingBox();
+      const canvas = await map.locator(".canvas").boundingBox();
+      assert.ok(bar.y >= head.y + head.height && bar.y + bar.height <= canvas.y + 1);
+      assert.ok(bar.x >= canvas.x && bar.x + bar.width <= before.x);
+      assert.ok(canvas.height > 0 && before.y <= head.y);
+      assert.deepEqual(await drawer.boundingBox(), before);
+    }
+    await toggle.click();
+    if (process.env.AMS_SHOTS) await page.screenshot({ path: process.env.AMS_SHOTS + "/device-claiming-" + view + ".png",
+      clip: { x: 0, y: 0, width: 1320, height: 410 } });
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("drag-to-share folds the existing graph, restores it and targets the selected fleet", async t => {
   const { page, errors, server, browser } = await desktopDemo(t);
   await page.locator('button[data-app="devices"]').click();

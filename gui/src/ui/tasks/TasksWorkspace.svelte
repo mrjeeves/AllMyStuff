@@ -2,8 +2,6 @@
   import Apps from "./Apps.svelte";
   import AppSession from "./AppSession.svelte";
   import Security from "../Security.svelte";
-  import FleetOption from "../settings/FleetOption.svelte";
-  import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import { deviceLock } from "../../device-lock.svelte";
   import {appOptions, builtInKey} from "../../app-options.svelte";
   import {permissions} from "../../app-permissions.svelte";
@@ -286,8 +284,6 @@
     void localFileLocations().then(list => { if (request === id) locations = list; }).catch(() => {});
   }
   const inGraph = $derived(page === "devices");
-  let claimingOpen = $state(false);
-  $effect(()=>{ if (!inGraph) claimingOpen=false; });
   $effect(() => {
     if (inGraph) {
       query = "";
@@ -464,16 +460,6 @@
     </div>
   {/if}
   {#if page === "devices"}
-    <div class="device-claiming">
-      <FleetOption icon="claim" title="Device claiming" claiming bind:open={claimingOpen}
-        description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Find a nearby device or claim one by ID."}
-        status={app.claimStatus} active={!!app.claimStatus}>
-        {#if claimingOpen}
-          {#if addBlocked}<p>{addBlocked}</p>
-          {:else}<ClaimDiscovery review={id=>app.openClaim(id)} onclaimed={()=>claimingOpen=false} />{/if}
-        {/if}
-      </FleetOption>
-    </div>
     {@render devices()}
   {:else}
   <div class="viewport" class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
@@ -690,12 +676,6 @@
     .app-title .add-device { width:2.65rem; padding:0; justify-content:center; }
   }
   .tasks { display:flex; flex-direction:column; flex:1; min-width:0; background:var(--workspace-bg,var(--bg)); }
-  .device-claiming {
-    flex:none; max-height:55dvh; overflow:auto; overscroll-behavior:contain;
-    margin:.65rem .85rem 0; border:1px solid var(--line); border-radius:1rem;
-    background:var(--surface);
-  }
-  .device-claiming :global(summary.row) { padding:.58rem .85rem; }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
   .remote-art { width:2em; flex:none; }

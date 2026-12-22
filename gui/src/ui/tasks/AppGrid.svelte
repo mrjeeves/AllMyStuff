@@ -18,7 +18,8 @@
   import SavedLayouts from "./SavedLayouts.svelte";
   import AppBackground from "./AppBackground.svelte";
   import QuickLaunch from "./QuickLaunch.svelte";
-  import { appDrag, type Drag } from "./app-drag";
+  import HomeLibrary from "./HomeLibrary.svelte";
+  import { appDrag, type Drag, type Side } from "./app-drag";
   import type { AppTile as Tile } from "./catalog";
   type Folder = {
     key: string;
@@ -60,7 +61,8 @@
     drag = $state.raw<Drag | null>(null),
     busy = $state(false),
     error = $state("");
-  const unpinned = $derived(tiles.filter((t) => !library.shortcuts.includes(t.key)));
+  let appLibrary: ReturnType<typeof HomeLibrary>;
+  const unpinned = $derived(tiles.filter(t => !library.shortcuts.includes(t.key) && !library.hidden.has(t.key)));
   const byKey = $derived(new Map(tiles.map((t) => [t.key, t])));
   const grouped = $derived(new Map(library.groups.flatMap((g) => g.members.map((key) => [key, g] as const))));
   const naturalCards = $derived.by(() => {
@@ -161,23 +163,23 @@
       });
   }
   let pending = $state.raw<Widget | null>(null);
+  let moving = $state("");
   let relocating = $state(false);
   const dragging = $derived(board?.pins.find((w) => drag?.key === "widget:" + w.id));
   const placing = $derived(dragging ?? pending);
-  // A temporary extra page lets a widget start a page of its own.
+  const positioning = $derived(!opened && !placing && !library.automatic && (drag?.key || moving));
+  const extra = $derived({
+    apps: [],
+    widgets: [],
+    slots: new Map<Tile | Folder, number>(),
+    occupied: new Set<number>(),
+    frame: "",
+    rows,
+    normal: Math.max(-1, ...packed.map((p) => p.normal)) + 1,
+  });
+  // The extra page exists only while an item is in hand.
   const pages = $derived(
-    placing
-      ? [
-          ...packed,
-          {
-            apps: [],
-            widgets: [],
-            frame: "",
-            rows,
-            normal: Math.max(-1, ...packed.map((p) => p.normal)) + 1,
-          },
-        ]
-      : packed
+    placing || positioning ? [...packed, extra] : packed
   );
   const count = $derived(pages.length);
   const positions = $derived(
@@ -232,7 +234,7 @@
     if (exists && !editing) w=exists;
     busy = true;
     try {
-      const target = pages[cell.page];
+      const target = packed[cell.page] ?? (cell.page === packed.length ? extra : undefined);
       if (!target) return;
       const dest = { ...cell, page: Math.max(0, target.normal) };
       if (
@@ -415,13 +417,13 @@
 
   const custom = $derived(library.customBackground);
   let arranging = $state(false),
-    moving = $state(""),
     notice = $state("");
   const contents = $derived(folder?.items ?? []);
   const selected = $derived((opened ? contents : cards).find((t) => t.key === moving));
   const active = $derived(!opened && (arranging || !!drag || !!pending));
-  const movingCard = $derived(drag ? cards.find((c) => c.key === drag?.key) : selected);
+  const movingCard = $derived(drag ? cards.find((c) => c.key === drag?.key) ?? byKey.get(drag.key) : selected);
   const dropTarget = $derived(drag?.over && cards.find((c) => c.key === drag?.over));
+  const grouping = $derived(!!dropTarget && !drag?.side && free.some(t => t.key === drag?.key));
   const shortcutTarget = $derived(
     drag?.over.startsWith("dock:") ? byKey.get(library.shortcuts[Number(drag.over.slice(5))]) : undefined
   );
@@ -431,18 +433,19 @@
       if (edge) return "Hold to turn the page";
       return drag ? "Drop to place" : "Tap a spot or turn page";
     }
-    if (shortcutTarget) return "Replace " + shortcutTarget.title;
+    if (shortcutTarget) return (drag && library.shortcuts.includes(drag.key) ? "Swap with " : "Replace ") + shortcutTarget.title;
     if (edge) return "Hold to turn the page";
-    if (drag && !arranging) {
-      if (!dropTarget) return "Drop to group apps";
+    if (grouping && dropTarget)
       return "group" in dropTarget ? "Add to " + dropTarget.title : "Group with " + dropTarget.title;
-    }
+    if (drag?.side && dropTarget) return "Move " + drag.side + " " + dropTarget.title;
+    if (drag && library.shortcuts.includes(drag.key)) return "Drag to Home or a shortcut";
+    if (targetCell) return "Drop to place";
     if (movingCard) {
       if ("group" in movingCard) return "Choose a new spot";
       return drag ? "Drop to move or pin" : "Tap a spot or shortcut";
     }
-    if (library.automatic) return "Edit widgets or shortcuts";
-    return "Tap an app or widget";
+    if (library.automatic) return "Choose Manual to move icons";
+    return "Drag or tap an icon";
   });
 
   function pin(index: number, key: string) {
@@ -468,7 +471,7 @@
       busy = false;
     }
   }
-  function move(from: string, to: string) {
+  function move(from: string, to: string, side?: Side) {
     const entries = opened ? contents : ordered;
     const source = entries.find((t) => t.key === from);
     if (!source || from === to || library.automatic) {
@@ -478,8 +481,8 @@
     const keys = entries.map((t) => t.key);
     if (!keys.includes(to)) return;
     void update(
-      () => library.move(keys, from, to, !!opened, current ? current.members.map(key => ({key})) : naturalCards),
-      source.title + " moved to position " + (keys.indexOf(to) + 1) + "."
+      () => library.move(keys, from, to, !!opened, current ? current.members.map(key => ({key})) : naturalCards, side),
+      source.title + " moved"
     );
   }
   function activate(card: Tile | Folder) {
@@ -496,8 +499,9 @@
       card.run();
     }
   }
-  function canDrag() {
-    return library.ready && !busy && (!arranging || !library.automatic);
+  function startArranging() {
+    moving = notice = error = "";
+    arranging = true;
   }
   function open(group: AppGroup) {
     error = "";
@@ -528,7 +532,41 @@
       busy = false;
     }
   }
-  function drop(from: string, to: string) {
+  function place(from: string, cell: Cell, displaced?: string) {
+    const target = packed[cell.page] ?? (cell.page === packed.length ? extra : undefined);
+    if (!target || !from || library.automatic) return;
+    const dest = { ...cell, page: Math.max(0, target.normal) };
+    void update(async () => {
+      await library.place(from, dest, target.frame, naturalCards, displaced);
+      library.reveal = from;
+    }, "Moved");
+  }
+  async function makeFolder(to: string, from: string) {
+    let title = "Folder";
+    for (let i = 2; library.groups.some(g => g.name === title); i++) title = "Folder " + i;
+    await update(async () => {
+      const id = await library.saveGroup(undefined, title, [to, from], naturalCards);
+      const created = library.groups.find(g => g.id === id);
+      if (!created) return;
+      library.reveal = id;
+      setArranging(false);
+      open(created);
+      name = created.name;
+      naming = true;
+    }, "");
+    await tick();
+    if (naming) input?.select();
+  }
+  function outsideFolder(key: string) {
+    const group = current;
+    if (!group || folder?.local || !group.members.includes(key)) return;
+    void update(async () => {
+      await library.saveGroup(group, group.name, group.members.filter(k => k !== key), naturalCards);
+      library.reveal = key;
+      dialog?.close();
+    }, "Moved to Home");
+  }
+  function drop(from: string, to: string, side?: Side) {
     if (from.startsWith("widget:")) {
       const widget = board?.pins.find((w) => "widget:" + w.id === from);
       const cell = dropCell(to);
@@ -536,18 +574,40 @@
       return;
     }
     if (arranging && to.startsWith("dock:")) return pin(Number(to.slice(5)), from);
-    if (arranging) return move(from, to);
-    const destination = cards.find((t) => t.key === to);
-    if (!destination || !free.some((t) => t.key === from)) return;
+    if (library.automatic) return;
+    const cell = dropCell(to);
+    if (cell) return place(from, cell);
+    const destination = ordered.find(t => t.key === to);
+    if (!destination) return;
+    const shortcut = library.shortcuts.includes(from);
+    if (shortcut || side) {
+      const i = packed.findIndex(p => p.slots.has(destination));
+      const target = packed[i];
+      const slot = target?.slots.get(destination);
+      if (slot === undefined) return;
+      const at = (n: number) => ({ page: i, row: Math.floor(n / layout.columns), column: n % layout.columns });
+      // Prefer an actual gap beside a deliberately spaced icon. A rank
+      // change alone could put the dragged app on a different page.
+      if (side) {
+        const neighbor = slot + (side === "before" ? -1 : 1);
+        if (neighbor >= 0 && neighbor < target.rows * layout.columns &&
+            !target.occupied.has(neighbor) && ![...target.slots.values()].includes(neighbor))
+          return place(from, at(neighbor));
+      }
+      if (shortcut) return place(from, at(slot), to);
+    }
+    if (side || !free.some(t => t.key === from)) return move(from, to, side);
     if ("group" in destination) {
       const group = destination.group;
       void save(group, group.name, [...group.members, from]);
-    } else void edit(undefined, [to, from]);
+    } else void makeFolder(to, from);
   }
+  let naming = $state(false);
   function dismiss() {
     if (arranging) setArranging(false);
     opened = "";
     editing = false;
+    naming = false;
     original = undefined;
     selection = [];
     error = "";
@@ -557,11 +617,17 @@
 <svelte:window onkeydown={pageKey} onpointerdown={outsideMenu} onfocusin={outsideMenu} />
 <SyncPage bind:this={sync} {library} layouts={() => {submenu="layouts";menuOpen=true}} />
 <AppBackground bind:this={background} {library} {fleet} trigger={false} />
+<HomeLibrary bind:this={appLibrary} {library} {tiles} {fleet} />
 <section class="canvas" class:custom bind:contentRect={area} data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
   <div
     class="launcher"
+    class:arranging={arranging && !opened && !placing}
     use:appDrag={{
-      enabled: (key) => !dialog?.open && !pending && (key.startsWith("widget:") ? arranging && !busy : canDrag()),
+      enabled: (key) => !dialog?.open && !pending && library.ready && !busy &&
+        (!key || (key.startsWith("widget:") ? arranging : !arranging || !library.automatic || library.shortcuts.includes(key))),
+      editing: () => arranging,
+      arrange: startArranging,
+      wallpaper: () => { if (arranging && !pending && !busy) setArranging(false); },
       paint: (v) => (drag = v),
       drop,
     }}
@@ -614,6 +680,10 @@
                       <button class="btn small" disabled={!canShare} title="Choose an app to send in Chat and review what the recipient gets"
                         onclick={() => choose(() => show("Share app"))}>
                         <Icon name="sharing" size={18} />Share app
+                      </button>
+                      <button class="btn small" title="Open any app or restore an icon to Home"
+                        onclick={() => choose(() => appLibrary.show())}>
+                        <Icon name="apps" size={18} />App Library
                       </button>
                     </div>
                   {/if}
@@ -744,7 +814,27 @@
               </div>
             {/each}
           {/if}
-          {@render icons(items.apps)}
+          {@render icons(items.apps, items.slots)}
+          {#if !cards.length && !items.widgets.length && !active && library.hidden.size}
+            <button class="btn library-link" onclick={() => appLibrary.show()}>App Library</button>
+          {/if}
+          {#if positioning && i === page}
+            {@const occupied = new Set([...items.occupied, ...items.slots.values()])}
+            {#each positions as pos, index}
+              {#if !occupied.has(index)}
+                {@const key = "cell:" + i + ":" + pos.row + ":" + pos.column}
+                <button
+                  class="empty-slot"
+                  class:over={drag?.over === key}
+                  data-drop={key}
+                  style:grid-column={pos.column + 1}
+                  style:grid-row={pos.row + 1}
+                  aria-label={"Move to row " + (pos.row + 1) + ", column " + (pos.column + 1)}
+                  onclick={() => place(moving, { page: i, ...pos })}
+                ></button>
+              {/if}
+            {/each}
+          {/if}
           {#if placing && i === page}
             {@const w = placing}
             <div class="targets" role="group" aria-label="Choose widget position">
@@ -798,13 +888,13 @@
         {#if active}
           <div class="hint" role="status" aria-atomic="true">
             <span>
-              {#if count > 1}{page + 1}/{count} ·
+              {#if count > 1}{page + 1}/{positioning && page < packed.length ? packed.length : count} ·
               {/if}{placing
                 ? page === packed.length
                   ? "New page"
                   : "Place widget"
-                : drag && !arranging
-                  ? "Group apps"
+                : page === packed.length
+                  ? "New page"
                   : movingCard
                     ? "Move"
                     : notice || (library.automatic ? "Auto A–Z" : "Arrange apps")}</span
@@ -825,7 +915,7 @@
         {/if}
         <button
           aria-label="Next page"
-          title={placing && page === packed.length - 1 ? "New page" : undefined}
+          title={(placing || positioning) && page === packed.length - 1 ? "New page" : undefined}
           disabled={page === count - 1}
           onclick={() => goTo(page + 1)}><Icon name="next" size={16} /></button
         >
@@ -906,16 +996,22 @@
   </span>
 {/snippet}
 
-{#snippet icons(items: (Tile | Folder)[])}
+{#snippet icons(items: (Tile | Folder)[], slots: Map<Tile | Folder, number>)}
   {#each items as card (card.key)}
     {@const local = "group" in card && card.local}
+    {@const slot = slots.get(card)!}
     <button
       class="tile"
-      class:over={drag?.over === card.key}
+      style:grid-column={slot % layout.columns + 1}
+      style:grid-row={Math.floor(slot / layout.columns) + 1}
+      class:over={drag?.over === card.key && !drag.side}
+      class:combine={drag?.over === card.key && grouping}
+      class:before={drag?.over === card.key && drag.side === "before"}
+      class:after={drag?.over === card.key && drag.side === "after"}
       class:held={drag?.key === card.key}
       aria-label={"group" in card ? card.title + " group" : card.title}
       aria-describedby={"app-detail-" + card.key}
-      data-app={local || ((!arranging || opened) && "group" in card) ? undefined : card.key}
+      data-app={local ? undefined : card.key}
       inert={!!placing}
       disabled={arranging && !opened && (local || library.automatic || busy)}
       aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
@@ -937,6 +1033,16 @@
         <strong>{card.title}</strong><small id={"app-detail-" + card.key}>{card.detail}</small>
       </span>
     </button>
+    {#if arranging && !opened && !local && !placing && !moving && !drag}
+      <button
+        class="minus"
+        style:grid-column={slot % layout.columns + 1}
+        style:grid-row={Math.floor(slot / layout.columns) + 1}
+        disabled={busy}
+        aria-label={"group" in card ? "Ungroup " + card.title : "Remove " + card.title + " from Home"}
+        onclick={() => appLibrary.show(card)}
+      ><span aria-hidden="true">−</span></button>
+    {/if}
   {/each}
 {/snippet}
 
@@ -956,9 +1062,19 @@
 
 <dialog bind:this={dialog} aria-labelledby="group-title" onclose={dismiss} closedby="any">
   <div class="head">
-    <h2 id="group-title">{editing ? (original ? "Edit group" : "New group") : (current?.name ?? "App group")}</h2>
+    {#if naming && current}
+      <form class="rename" onsubmit={e => {
+        e.preventDefault();
+        if (current && validGroupName(name)) void save(current, name, current.members);
+      }}>
+        <input id="group-title" type="text" aria-label="Group name" bind:this={input} bind:value={name} maxlength="40" required />
+        <button class="btn primary small" disabled={busy || !validGroupName(name)}>Done</button>
+      </form>
+    {:else}
+      <h2 id="group-title">{editing ? (original ? "Edit group" : "New group") : (current?.name ?? "App group")}</h2>
+    {/if}
     <div class="actions">
-      {#if current && !folder?.local && !editing && !arranging}{@render arrangeButton()}<button
+      {#if current && !folder?.local && !editing && !arranging && !naming}{@render arrangeButton()}<button
           class="btn small"
           onclick={() => edit(current)}>Edit</button
         >{/if}
@@ -1018,8 +1134,15 @@
     {#if arranging}{@render orderBar()}{/if}
     <div
       class="grid inside"
+      class:arranging
       class:pair={contents.length === 2}
-      use:appDrag={{ enabled: () => arranging && canDrag(), paint: (v) => (drag = v), drop: move }}
+      use:appDrag={{
+        enabled: () => !folder?.local && !naming && !busy && !library.automatic && library.ready,
+        editing: () => arranging,
+        arrange: startArranging,
+        paint: v => drag = v,
+        drop: (from, to) => to === "outside" ? outsideFolder(from) : move(from, to)
+      }}
     >
       {#each contents as tile (tile.key)}
         <button
@@ -1028,7 +1151,7 @@
           class:held={drag?.key === tile.key}
           data-app={tile.key}
           data-drop={tile.key}
-          disabled={arranging && (library.automatic || busy)}
+          disabled={naming || (arranging && (library.automatic || busy))}
           aria-pressed={arranging && !library.automatic ? selected?.key === tile.key : undefined}
           aria-label={tile.title}
           onclick={() => activate(tile)}
@@ -1041,6 +1164,13 @@
         </button>
       {/each}
     </div>
+    {#if arranging && !folder?.local && !library.automatic}
+      {#if selected}
+        <button class="btn small" disabled={busy} onclick={() => outsideFolder(moving)}>Move to Home</button>
+      {:else}
+        <p class:outside={drag?.over === "outside"}>{drag?.over === "outside" ? "Release to move to Home" : "Drag an app outside this folder to move it to Home."}</p>
+      {/if}
+    {/if}
     {@render ghost()}
   {:else if opened}<p>This group is no longer available.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
@@ -1095,11 +1225,96 @@
     margin: 0.6rem 0 0;
     overflow-wrap: anywhere;
   }
-  .tile[aria-pressed="false"] .tile-face {
-    box-shadow: inset 0 0 0 1px var(--line-strong);
+  .arranging .tile[data-app],
+  .widget-move {
+    cursor: grab;
+    touch-action: none;
   }
-  .custom .tile[aria-pressed="false"] .tile-face {
-    box-shadow: inset 0 0 0 1px #ffffff24;
+  .library-link {
+    grid-area: 1 / 1 / -1 / -1;
+    place-self: center;
+  }
+  .minus {
+    place-self: center;
+    position: relative;
+    translate: -25px -49px;
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    background: none;
+    border: 0;
+    padding: 0;
+    border-radius: 50%;
+    z-index: 1;
+  }
+  .minus span {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    font: 700 19px/1 system-ui;
+    border-radius: 50%;
+    color: #171820;
+    background: #f1f1f4ed;
+    box-shadow: 0 1px 4px #0004;
+  }
+  .minus:hover span { background: white; }
+  .tile.before, .tile.after {
+    position: relative;
+  }
+  .tile.before::before, .tile.after::after {
+    content: "";
+    position: absolute;
+    inset-block: 14%;
+    width: 4px;
+    border-radius: 8px;
+    background: var(--accent-ink);
+    box-shadow: 0 0 0 1px var(--surface);
+  }
+  .tile.before::before { left: 0; }
+  .tile.after::after { right: 0; }
+  .tile.combine .art {
+    scale: 1.08;
+    border-radius: 24%;
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent-ink) 25%, transparent);
+  }
+  .empty-slot {
+    background: none;
+    border: none;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    cursor: crosshair;
+  }
+  .empty-slot::before {
+    content: "";
+    width: min(58px, 85%);
+    aspect-ratio: 1;
+    translate: 0 -22px;
+    border-radius: 24%;
+    border: 1px dashed color-mix(in srgb, currentColor 38%, transparent);
+  }
+  .empty-slot:is(.over, :focus-visible, :hover)::before {
+    background: var(--accent-soft);
+    border: 2px solid var(--accent-ink);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .arranging .grid:not([inert]) .tile[data-app]:enabled:not(.held,.over) .art,
+    .inside.arranging .tile:enabled:not(.held,.over) .art,
+    .arranging :global(.dock.editing button:not(.over,.held) .image) {
+      animation: jiggle 145ms ease-in-out var(--phase, 0ms) infinite alternate;
+    }
+    .arranging :global(button:nth-child(2n)) { --phase: -115ms; }
+    .arranging :global(button:nth-child(3n)) { --phase: -70ms; }
+    .arranging .tile[data-app] .art,
+    .arranging :global(.dock.editing button .image) {
+      transition: scale 140ms;
+    }
+  }
+  @keyframes jiggle {
+    from { rotate: -1.8deg; }
+    to { rotate: 1.8deg; }
   }
   .tile[aria-pressed="true"] .tile-face,
   .tile.over .tile-face {
@@ -1328,6 +1543,8 @@
     display: none;
   }
   .pages .grid {
+    -webkit-touch-callout: none;
+    user-select: none;
     flex: 0 0 100%;
     box-sizing: border-box;
     scroll-snap-align: start;
@@ -1738,6 +1955,15 @@
   dialog h2 {
     font-size: 1.3rem;
   }
+  .rename {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+    gap: 0.5rem;
+  }
+  .rename input { min-width: 0; }
+  .outside { color: var(--accent-ink); font-weight: 650; }
   dialog p {
     font-size: 0.9rem;
   }
@@ -1828,6 +2054,14 @@
     }
     .pages .tile {
       justify-content: flex-start;
+    }
+    .minus {
+      align-self: start;
+      translate: -24px -5px;
+    }
+    .empty-slot::before {
+      align-self: start;
+      translate: 0 6px;
     }
     .pages .tile-face {
       flex: none;

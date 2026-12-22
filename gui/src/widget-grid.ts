@@ -102,12 +102,23 @@ export function placeWidget(pins: Widget[], widget: Widget, cell: Cell, layout: 
   return [{ id, pin, size, ...origin(widget, cell, layout) }, ...pins.filter((p) => p.id !== widget.id)];
 }
 
-export function homePages<T>(layout: Layout, apps: T[], pins: Widget[], starter = false) {
+export function homePages<T>(
+  layout: Layout,
+  apps: T[],
+  pins: Widget[],
+  starter = false,
+  preferred?: (app: T) => Cell | undefined
+) {
   const { columns, size } = layout;
-  type Page = { apps: T[]; widgets: (Widget & { width: number; height: number })[]; occupied: Set<number> };
+  type Page = {
+    apps: T[];
+    widgets: (Widget & { width: number; height: number })[];
+    occupied: Set<number>;
+    slots: Map<T, number>;
+  };
   const pages: Page[] = [];
   function pageAt(index: number) {
-    while (pages.length <= index) pages.push({ apps: [], widgets: [], occupied: new Set() });
+    while (pages.length <= index) pages.push({ apps: [], widgets: [], occupied: new Set(), slots: new Map() });
     return pages[index];
   }
   // Keep the launcher icons in reach on a fresh small screen. Explicit
@@ -149,13 +160,43 @@ export function homePages<T>(layout: Layout, apps: T[], pins: Widget[], starter 
   const displaced: Widget[] = [];
   for (const pin of pins) if (!fit(pin, true)) displaced.push(pin);
   for (const pin of displaced) fit(pin, false);
-  // CSS grid fills the unoccupied cells in the existing app order.
-  let index = 0,
-    page = pageAt(index);
-  for (const app of apps) {
-    while (page.apps.length + page.occupied.size === size) page = pageAt(++index);
+  // Widgets own their footprints. Reserve deliberate gaps before filling in
+  // ranked icons. A smaller screen or competing edit never hides an app.
+  function assign(page: Page, app: T, slot: number) {
+    page.slots.set(app, slot);
     page.apps.push(app);
   }
+  const reserved = new Set<T>();
+  const taken = new Map<Page, Set<number>>();
+  function free(page: Page, slot: number) {
+    return !page.occupied.has(slot) && !taken.get(page)?.has(slot);
+  }
+  if (preferred) {
+    for (const app of apps) {
+      const cell = preferred(app);
+      if (!cell) continue;
+      const page = pageAt(cell.page);
+      const slot = Math.min(cell.row, size / columns - 1) * columns + Math.min(cell.column, columns - 1);
+      if (!free(page, slot)) continue;
+      if (!taken.has(page)) taken.set(page, new Set());
+      taken.get(page)!.add(slot);
+      assign(page, app, slot);
+      reserved.add(app);
+    }
+  }
+  let index = 0, slot = 0;
+  let page = pageAt(index);
+  for (const app of apps) {
+    if (reserved.has(app)) continue;
+    while (slot >= size || !free(page, slot)) {
+      if (++slot >= size) {
+        page = pageAt(++index);
+        slot = 0;
+      }
+    }
+    assign(page, app, slot++);
+  }
+  for (const p of taken.keys()) p.apps.sort((a, b) => p.slots.get(a)! - p.slots.get(b)!);
   return pages;
 }
 

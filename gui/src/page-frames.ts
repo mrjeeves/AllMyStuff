@@ -1,4 +1,4 @@
-import { autoArrange, change, launcherGroups, seedGroups, tileRanks, type AppGroup } from "./app-layout";
+import { autoArrange, change, iconCell, launcherGroups, placeIcon, seedGroups, tileRanks, type AppGroup } from "./app-layout";
 import { fleetWidgets, homePages, portableWidget, widgetEdits, type Widget } from "./widget-grid";
 import { starterKeys } from "./quick-access";
 import { projectHome, routeHome, savedLayouts } from "./saved-layouts";
@@ -74,7 +74,9 @@ export function framePages<T extends Card>(
     (sections.get(frameOf(layout, appFrame + key)) ?? regular).apps.push(card);
   }
   for (const pin of pins) (sections.get(frameOf(layout, widgetFrame + pin.id)) ?? regular).widgets.push(pin);
-  const normal = homePages(grid, regular.apps, regular.widgets, starter);
+  const automatic = autoArrange(layout);
+  const preferred = (card: T) => automatic || card.local ? undefined : iconCell(layout, card.key);
+  const normal = homePages(grid, regular.apps, regular.widgets, starter, preferred);
   const pages = normal.map((page, index) => ({
     ...page,
     normal: index,
@@ -83,9 +85,9 @@ export function framePages<T extends Card>(
   }));
   // Widgets remember their original page number. Removing a whole page
   // from the normal flow must not leave an empty stop in front of a frame.
-  if (groups.length)
-    for (let i = pages.length - 1; i >= 0; i--)
-      if (!pages[i].apps.length && !pages[i].widgets.length) pages.splice(i, 1);
+  for (let i = pages.length - 1; i >= 0; i--)
+    if (!pages[i].apps.length && !pages[i].widgets.length && (groups.length || pages.length > 1))
+      pages.splice(i, 1);
   let last = -1;
   for (const group of groups) {
     const { apps, widgets } = sections.get(group.id)!;
@@ -100,10 +102,15 @@ export function framePages<T extends Card>(
     const [page] = homePages(
       { columns, size: columns * (rows + 2 * widgets.length) },
       apps,
-      widgets.map((w) => ({ ...w, page: 0 }))
+      widgets.map((w) => ({ ...w, page: 0 })),
+      false,
+      (card) => {
+        const cell = preferred(card);
+        return cell && { ...cell, page: 0, row: Math.min(cell.row, rows - 1) };
+      }
     );
     const used = Math.max(
-      Math.ceil((apps.length + page.occupied.size) / columns),
+      ...Array.from(page.slots.values(), slot => Math.floor(slot / columns) + 1),
       ...page.widgets.map((w) => w.row + w.height)
     );
     last = Math.min(pages.length, Math.max(last + 1, group.page));
@@ -179,7 +186,7 @@ function mirror(from: Layout, target: Home, id: string, keys: string[], initial:
     if (!apps.has(key) && !movingBetweenFrames(appFrame + key)) put(appFrame + key, null);
   for (const key of apps) {
     copy(appFrame + key);
-    for (const field of ["member/", "inside/", "position/"]) {
+    for (const field of ["member/", "inside/", "position/", "hidden/"]) {
       const name = base + field + key;
       if (edits.has(name) && from.get(name) === undefined) edits.set(name, change(name, null));
       else copy(name);
@@ -241,7 +248,7 @@ export function syncPage(
     for (const [index, card] of cards.entries()) {
       const order = autoArrange(source.layout) ? index * 1024 : ranks.get(card.key);
       if (order === undefined) throw Error("Page changed. Reopen Sync Page.");
-      current.push(change(base + "position/" + card.key, { order }));
+      current.push(placeIcon(card.key, order, iconCell(source.layout, card.key)));
       for (const key of card.group?.members ?? [card.key]) {
         if (!keys.includes(key) || frameOf(source.layout, appFrame + key))
           throw Error("Page changed. Reopen Sync Page.");

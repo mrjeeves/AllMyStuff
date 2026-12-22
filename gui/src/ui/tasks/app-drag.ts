@@ -1,50 +1,93 @@
 // Allow native swipes and scrolling until a long press starts the drag.
 // All operations also have buttons.
-export type Drag = { key: string; x: number; y: number; over: string };
+export type Side = "before" | "after";
+export type Drag = { key: string; x: number; y: number; over: string; side?: Side };
 type Options = {
   enabled: (key: string) => boolean;
+  editing: () => boolean;
+  arrange: () => void;
+  wallpaper?: () => void;
   paint: (drag: Drag | null) => void;
-  drop: (from: string, to: string) => void;
+  drop: (from: string, to: string, side?: Side) => void;
 };
 export function appDrag(grid: HTMLElement, options: Options) {
   let start: Drag | null = null,
     dragging = false,
+    moved = false,
     hold: ReturnType<typeof setTimeout> | undefined;
   let blockClickUntil = 0;
   const events = new AbortController();
   const { signal } = events;
   function reset() {
+    if (!start) return;
     if (dragging) blockClickUntil = performance.now() + 450;
     clearTimeout(hold);
     start = null;
-    dragging = false;
+    moved = dragging = false;
     options.paint(null);
   }
   function handleClick(event: MouseEvent) {
     if (event.detail && performance.now() < blockClickUntil) {
       event.preventDefault();
       event.stopImmediatePropagation();
+    } else if (wallpaper(event.target)) {
+      options.wallpaper?.();
     }
   }
+  function wallpaper(target: EventTarget | null) {
+    return target instanceof Element && target.matches(".pages, .pages > .grid");
+  }
+  function lift() {
+    if (!start || !options.enabled(start.key)) return reset();
+    dragging = true;
+    options.arrange();
+    if (start.key && options.enabled(start.key)) options.paint(start);
+  }
   function begin(target: EventTarget | null, x: number, y: number) {
+    if (start || !(target instanceof Element)) return;
     blockClickUntil = 0;
-    const key =
-      target instanceof Element &&
-      target.closest<HTMLElement>(".tile[data-app], .widget-move[data-app]")?.dataset.app;
-    if (!key || !options.enabled(key) || start) return false;
+    const key = target.closest<HTMLElement>(".tile[data-app],.widget-move[data-app],.dock [data-app]")?.dataset.app ?? "";
+    if ((!key && (!options.wallpaper || !wallpaper(target))) || !options.enabled(key)) return;
     start = { key, x, y, over: "" };
-    return true;
+    hold = setTimeout(lift, key && options.editing() ? 160 : 400);
   }
   function move(x: number, y: number, touch: boolean) {
     if (!start) return;
-    if (!dragging) {
+    if (!moved) {
       if (Math.hypot(x - start.x, y - start.y) < 8) return;
-      if (touch) return reset();
+      if (!start.key || (!dragging && touch && !options.editing())) return reset();
+      clearTimeout(hold);
+      if (!dragging) lift();
+      if (!start || !dragging || !options.enabled(start.key)) return;
+      moved = true;
     }
-    dragging = true;
-    const target = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop]");
-    const key = target?.dataset.drop;
-    start = { key: start.key, x, y, over: key && key !== start.key && grid.contains(target!) ? key : "" };
+    const hit = document.elementFromPoint(x, y);
+    let target = hit?.closest<HTMLElement>("[data-drop]");
+    // The narrow gutter between two icons is a natural insertion point.
+    if (!target && hit?.matches(".pages > .grid") && grid.contains(hit)) {
+      for (const tile of hit.querySelectorAll<HTMLElement>(".tile[data-drop]")) {
+        const rect = tile.getBoundingClientRect();
+        if (y >= rect.top && y <= rect.bottom && x >= rect.left - 5 && x <= rect.right + 5) {
+          target = tile;
+          break;
+        }
+      }
+    }
+    let over = target && grid.contains(target) ? target.dataset.drop ?? "" : "";
+    let side: Side | undefined;
+    if (over === start.key) over = "";
+    if (over && target?.matches(".pages .tile")) {
+      const rect = target.getBoundingClientRect();
+      const dx = x - rect.left - rect.width / 2;
+      if (Math.abs(dx) > Math.min(34, rect.width * 0.28))
+        side = dx < 0 ? "before" : "after";
+    }
+    const dialog = grid.closest("dialog");
+    if (dialog) {
+      const r = dialog.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) over = "outside";
+    }
+    start = { key: start.key, x, y, over, side };
     options.paint(start);
   }
   function finish(x: number, y: number) {
@@ -55,7 +98,7 @@ export function appDrag(grid: HTMLElement, options: Options) {
     // immediately dismiss it as a tap outside an open dialog.
     if (drag?.over)
       requestAnimationFrame(() => {
-        if (!signal.aborted && options.enabled(drag.key)) options.drop(drag.key, drag.over);
+        if (!signal.aborted && options.enabled(drag.key)) options.drop(drag.key, drag.over, drag.side);
       });
   }
   grid.addEventListener("click", handleClick, { signal, capture: true });
@@ -96,13 +139,7 @@ export function appDrag(grid: HTMLElement, options: Options) {
     (e) => {
       if (e.touches.length !== 1) return reset();
       const t = e.touches[0];
-      if (!begin(e.target, t.clientX, t.clientY)) return;
-      hold = setTimeout(() => {
-        if (start) {
-          dragging = true;
-          options.paint(start);
-        }
-      }, 380);
+      begin(e.target, t.clientX, t.clientY);
     },
     { signal, passive: true }
   );
@@ -111,8 +148,8 @@ export function appDrag(grid: HTMLElement, options: Options) {
     (e) => {
       if (!start) return;
       if (e.touches.length !== 1) return reset();
-      if (dragging && e.cancelable) e.preventDefault();
       move(e.touches[0].clientX, e.touches[0].clientY, true);
+      if (dragging && e.cancelable) e.preventDefault();
     },
     { signal, passive: false }
   );
@@ -120,6 +157,7 @@ export function appDrag(grid: HTMLElement, options: Options) {
     "touchend",
     (e) => {
       if (!start) return;
+      if (e.touches.length) return reset();
       if (dragging && e.cancelable) e.preventDefault();
       finish(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
     },
@@ -129,7 +167,7 @@ export function appDrag(grid: HTMLElement, options: Options) {
   grid.addEventListener(
     "contextmenu",
     (e) => {
-      if (start && dragging) e.preventDefault();
+      if (start) e.preventDefault();
     },
     { signal }
   );

@@ -9,7 +9,7 @@ import {
   validTitle,
   isPlacement,
 } from "./saved-layouts";
-import { portableWidget, fleetWidgets, widgetEdits, type Widget } from "./widget-grid";
+import { portableWidget, fleetWidgets, widgetEdits, type Cell, type Widget } from "./widget-grid";
 import {
   appFrame,
   frameOf,
@@ -36,6 +36,9 @@ import {
   autoArrange,
   setAutoArrange,
   forgetPosition,
+  iconCell,
+  placeIcon,
+  tileRanks,
   moveTile,
   editLauncherGroup,
   memberKey,
@@ -106,8 +109,10 @@ export class AppLibrary {
   }
   private keys = $derived([...appIds, ...this.installed.map(memberKey)]);
   shortcuts = $derived(quickLaunch(this.layout, this.keys));
+  hidden = $derived(new Set(this.keys.filter(key => !this.shortcuts.includes(key) &&
+    (this.layout.get(layoutPrefix + "hidden/" + key) as { hidden?: unknown } | undefined)?.hidden === true)));
   private allGroups = $derived(launcherGroups(this.layout, this.keys));
-  groups = $derived(gridGroups(this.allGroups, this.shortcuts));
+  groups = $derived(gridGroups(this.allGroups, [...this.shortcuts, ...this.hidden]));
   // The visible page is local to this screen, independent of fleet order.
   launcherOffset = -1;
   launcherWidget = "";
@@ -115,7 +120,15 @@ export class AppLibrary {
   reveal = $state("");
   pin(index: number, key: string) {
     if (key && !this.keys.includes(key)) throw Error("This app is no longer installed.");
-    return this.apply(pinShortcut(this.shortcuts, index, key, this.layout));
+    const edits = pinShortcut(this.shortcuts, index, key, this.layout);
+    if (this.hidden.has(key)) edits.push(change(layoutPrefix + "hidden/" + key, null));
+    return this.apply(edits);
+  }
+  async showOnHome(key: string, visible: boolean) {
+    if (!this.keys.includes(key) || this.shortcuts.includes(key))
+      throw Error("This app moved. Reopen App Library.");
+    await this.write(layoutPrefix + "hidden/" + key, visible ? null : { hidden: true });
+    if (visible) this.reveal = this.groups.find(g => g.members.includes(key))?.id ?? key;
   }
   automatic = $derived(autoArrange(this.layout));
   arrange<T extends { key: string; title: string }>(tiles: T[], inside = false) {
@@ -124,20 +137,50 @@ export class AppLibrary {
   setAutomatic(enabled: boolean) {
     return this.apply([setAutoArrange(enabled)]);
   }
+  place(
+    from: string,
+    cell: Cell,
+    frame: string,
+    natural: { key: string; group?: AppGroup }[],
+    displaced?: string
+  ) {
+    const slot = this.shortcuts.indexOf(from);
+    const source = natural.find(t => t.key === from);
+    if (this.automatic || (!source && slot < 0)) throw Error("Choose an app in Manual order.");
+    const edits = slot < 0 ? [] : pinShortcut(this.shortcuts, slot, "", this.layout);
+    // A deliberate drag out of the dock puts the app on Home even when
+    // removing it via the shortcut picker would restore a previous folder.
+    if (slot >= 0) {
+      const group = this.allGroups.find(g => g.members.includes(from));
+      if (group)
+        edits.push(...editLauncherGroup(this.layout, group, group.name, group.members.filter(k => k !== from)));
+    }
+    const ranks = tileRanks(this.layout, source ? natural : [...natural, { key: from }], false);
+    edits.push(placeIcon(from, ranks.get(from)!, cell));
+    if (displaced && iconCell(this.layout, displaced) && ranks.has(displaced))
+      edits.push(placeIcon(displaced, ranks.get(displaced)!));
+    for (const key of source?.group?.members ?? [from])
+      if (frameOf(this.layout, appFrame + key) !== frame)
+        edits.push(change(appFrame + key, frame ? { id: frame } : null));
+    return this.apply(edits);
+  }
   move(
     keys: string[],
     from: string,
     to: string,
     inside = false,
-    natural?: { key: string; group?: AppGroup }[]
+    natural?: { key: string; group?: AppGroup }[],
+    side?: "before" | "after"
   ) {
     if (inside || !natural || this.automatic)
       return this.apply(moveTile(this.layout, keys, from, to, inside, natural));
     const members = (key: string) => natural.find((t) => t.key === key)?.group?.members ?? [key];
     const frame = (key: string) => frameOf(this.layout, appFrame + members(key)[0]);
     const id = frame(to);
+    const target = iconCell(this.layout, to);
+    if (target && from !== to) return this.place(from, target, id, natural, to);
     const within = keys.filter((k) => k === from || frame(k) === id);
-    const edits = moveTile(this.layout, within, from, to, false, natural);
+    const edits = moveTile(this.layout, within, from, to, false, natural, side);
     if (frame(from) !== id)
       for (const key of members(from)) edits.push(change(appFrame + key, id ? { id } : null));
     return this.apply(edits);
@@ -409,25 +452,43 @@ export class AppLibrary {
       }
     }
   }
-  async saveGroup(original: AppGroup | undefined, name: string, members: string[]) {
+  async saveGroup(
+    original: AppGroup | undefined,
+    name: string,
+    members: string[],
+    natural?: { key: string; group?: AppGroup }[]
+  ) {
     const current = this.groups.find((g) => g.id === original?.id);
     if (
       original &&
       (!current || current.name !== original.name || current.members.join("/") !== original.members.join("/"))
     )
       throw Error("This group changed. Reopen it to review the latest apps.");
-    const available = new Set(this.keys.filter((key) => !this.shortcuts.includes(key)));
+    const available = new Set(this.keys.filter((key) => !this.shortcuts.includes(key) && !this.hidden.has(key)));
     for (const group of this.groups)
       if (group !== current) for (const key of group.members) available.delete(key);
     if (members.some((k) => !available.has(k))) throw Error("An app moved or was removed. Reopen the group.");
     const stored = this.allGroups.find((g) => g.id === current?.id);
-    const pinned = stored?.members.filter((key) => this.shortcuts.includes(key)) ?? [];
+    const tuckedAway = stored?.members.filter((key) => this.shortcuts.includes(key) || this.hidden.has(key)) ?? [];
+    const id = stored?.id ?? crypto.randomUUID();
     const edits = editLauncherGroup(
       this.layout,
       stored,
       name,
-      members.length < 2 ? [] : [...members, ...pinned]
+      members.length < 2 ? [] : [...members, ...tuckedAway],
+      id
     );
+    // A folder dropped onto an icon inherits its location. Leave the last
+    // member there when the other app is dragged back out.
+    if (natural && !current && members.length >= 2) {
+      const order = tileRanks(this.layout, natural, false).get(members[0]);
+      if (order !== undefined) edits.push(placeIcon(id, order, iconCell(this.layout, members[0])));
+      members.forEach((key, i) => edits.push(change(layoutPrefix + "inside/" + key, { order: i * 1024 })));
+    }
+    if (natural && current && members.length === 1) {
+      const order = tileRanks(this.layout, natural, false).get(current.id);
+      if (order !== undefined) edits.push(placeIcon(members[0], order, iconCell(this.layout, current.id)));
+    }
     const frame = frameOf(this.layout, appFrame + (current?.members[0] ?? members[0]));
     if (members.length >= 2)
       for (const key of members) {
@@ -436,6 +497,7 @@ export class AppLibrary {
       }
     if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
     await this.apply(edits);
+    return id;
   }
   private backgroundRecords(id: string) {
     if (id === this.activeLayout) return this.layout;
@@ -522,6 +584,7 @@ export class AppLibrary {
         )
       : [];
     if (key) {
+      if (this.layout.has(layoutPrefix + "hidden/" + key)) edits.push(change(layoutPrefix + "hidden/" + key, null));
       if (frameOf(this.layout, appFrame + key)) edits.push(change(appFrame + key, null));
       edits.push(...forgetPosition(this.layout, key));
       const slot = this.shortcuts.indexOf(key);

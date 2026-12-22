@@ -68,6 +68,7 @@
       <button
         type="button"
         data-app={tile.key}
+        class:held={canPin && selected === tile.key}
         data-drop={canPin ? "dock:" + i : undefined}
         class:over={over === "dock:" + i}
         disabled={editing && (busy || (!!selected && !canPin))}
@@ -153,6 +154,9 @@
   }
   .choice.remove { color: var(--accent-ink); }
   .dock button {
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -186,6 +190,11 @@
     background: var(--accent-soft);
     outline: 2px solid var(--accent-ink);
   }
+  .editing button {
+    cursor: grab;
+    touch-action: none;
+  }
+  .dock .held { opacity: 0.4; }
   .dock button:disabled {
     opacity: 0.6;
     cursor: default;

@@ -1,5 +1,6 @@
 import type { CanvasMutation } from "./tauri";
 import type { Installation } from "./fleet-apps";
+import type { Cell } from "./widget-grid";
 
 // Leading ':' is outside both package IDs and checklist row IDs. Group names,
 // individual placements and the background can be edited independently.
@@ -38,13 +39,17 @@ export function readGroups(layout: ReadonlyMap<string, unknown>, available: stri
   return [...groups.values()].filter((g) => g.members.length >= 2);
 }
 
-export function editGroup(before: AppGroup | undefined, name: string, members: string[]): CanvasMutation[] {
+export function editGroup(
+  before: AppGroup | undefined,
+  name: string,
+  members: string[],
+  id = before?.id ?? crypto.randomUUID()
+): CanvasMutation[] {
   if (!validGroupName(name)) throw Error("Enter a group name up to 40 characters.");
   const next = new Set(members);
   if (!before && next.size < 2) throw Error("Choose at least two apps.");
   if (next.size < 2) next.clear();
   const previous = new Set(before?.members);
-  const id = before?.id ?? crypto.randomUUID();
   const changes: CanvasMutation[] = [];
   if (!next.size || name.trim() !== before?.name)
     changes.push(change(groupPrefix + id, next.size ? { name: name.trim() } : null));
@@ -58,6 +63,19 @@ const positionKey = (key: string, inside: boolean) => layoutPrefix + (inside ? "
 export const autoArrange = (layout: ReadonlyMap<string, unknown>) =>
   (layout.get(autoKey) as { enabled?: unknown } | undefined)?.enabled === true;
 export const setAutoArrange = (enabled: boolean) => change(autoKey, { enabled });
+
+// Keep a free placement and its fallback rank in one register. An ordinary
+// rank move replaces the register, releasing the icon back into the flow.
+export function iconCell(layout: ReadonlyMap<string, unknown>, key: string): Cell | undefined {
+  const cell = (layout.get(positionKey(key, false)) as { cell?: Cell } | undefined)?.cell;
+  if (!cell || ![cell.page, cell.row, cell.column].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 1024))
+    return;
+  return { page: cell.page, row: cell.row, column: cell.column };
+}
+
+export function placeIcon(key: string, order: number, cell?: Cell) {
+  return change(positionKey(key, false), cell ? { order, cell } : { order });
+}
 
 // A fresh fleet can render the starter folder offline without writing a
 // preference on every device. Its stable ID also gives it a shared position.
@@ -84,9 +102,10 @@ export function editLauncherGroup(
   layout: ReadonlyMap<string, unknown>,
   before: AppGroup | undefined,
   name: string,
-  members: string[]
+  members: string[],
+  id?: string
 ) {
-  const mutations = editGroup(before, name, members);
+  const mutations = editGroup(before, name, members, id);
   return [...new Map([...seedGroups(layout), ...mutations].map((m) => [m.id, m])).values()];
 }
 
@@ -233,13 +252,15 @@ export function moveTile(
   from: string,
   to: string,
   inside = false,
-  natural: Pick<Tile, "key" | "group">[] = keys.map((key) => ({ key }))
+  natural: Pick<Tile, "key" | "group">[] = keys.map((key) => ({ key })),
+  side?: "before" | "after"
 ): CanvasMutation[] {
-  const start = keys.indexOf(from),
-    end = keys.indexOf(to);
+  const start = keys.indexOf(from);
+  let end = keys.indexOf(to);
   if (autoArrange(layout) || start < 0 || end < 0 || start === end) return [];
   const next = [...keys];
   next.splice(start, 1);
+  if (side) end = next.indexOf(to) + Number(side === "after");
   next.splice(end, 0, from);
   const ranks = tileRanks(layout, natural, inside);
   const left = ranks.get(next[end - 1]),

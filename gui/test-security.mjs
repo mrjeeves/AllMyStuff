@@ -43,7 +43,9 @@ export async function checkSecurity(p) {
   await p.locator(".security input[type=file]").setInputFiles(file);
   await p.getByText("PIN active.", { exact: false }).waitFor();
   await tap("Back");
-  if (!(await btn("Lock now").count())) await tap("Security");
+  await p.getByRole("button", { name: /^App permissions/ }).waitFor();
+  await tap("Back");
+  await btn("Lock now").waitFor();
   const permission = await p.evaluate(async () => {
     const { deviceLock } = await import("/src/device-lock.svelte.ts");
     const { app } = await import("/src/store.svelte.ts");

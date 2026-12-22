@@ -148,6 +148,7 @@
   ]);
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
+  let settingsPanel = $state<ReturnType<typeof SettingsPanel>>();
   let chatDialog = $state<{filter: string; selected: string}>();
   function chatApp(filter:string, selected:string) {
     if (standalone && filter!=="share" && !(filter==="install" && privateCard(selected))) app.openTask("apps",filter,selected);
@@ -192,6 +193,11 @@
   function popped() {
     if (!browserDepth || history.state?.amsApp === browserDepth) return;
     if (app.settingsOpen) {
+      // The browser has one history entry for Settings, including its subpages.
+      if (settingsPanel?.backWithinSettings()) {
+        history.pushState({ ...history.state, amsApp: browserDepth }, "");
+        return;
+      }
       browserDepth--;
       exitSettings();
       return;
@@ -427,7 +433,7 @@
 <svelte:window onstorage={recentChanged} onpopstate={popped} onkeydown={keyboard} />
 
 {#if app.settingsOpen}
-  <SettingsPanel {resources} {library} {addDevice} back={closeSettings}>
+  <SettingsPanel bind:this={settingsPanel} {resources} {library} {addDevice} back={closeSettings}>
     {#snippet device()}
       <ThisDeviceTask {performanceMonitor} {peerProfiles} attention={liveAlerts} />
     {/snippet}

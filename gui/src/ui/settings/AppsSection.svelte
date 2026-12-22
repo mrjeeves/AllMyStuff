@@ -20,6 +20,7 @@
     usesServer,
     setupNeedsRefs,
     type Binding,
+    type Installation,
     type FolderRef,
     type Mode,
   } from "../../fleet-apps";
@@ -43,7 +44,12 @@
   import PerformanceSection from "./PerformanceSection.svelte";
   import AppPermissionsSection from "./AppPermissionsSection.svelte";
 
-  let { library, resources }: { library: AppLibrary; resources: Item[] } = $props();
+  let { library, resources, builtin, record }: {
+    library: AppLibrary;
+    resources: Item[];
+    builtin: BuiltIn | undefined;
+    record: Installation | undefined;
+  } = $props();
   const sections = $derived.by(() => {
     const groups = library.groups;
     const placed = new Set([...library.shortcuts, ...groups.flatMap((group) => group.members)]);
@@ -58,8 +64,6 @@
   });
   const installed = $derived(new Map(library.installed.map((item) => [memberKey(item), item])));
   const selected = $derived(app.appSettingsTarget);
-  const builtin = $derived(appIds.find((id) => builtInKey(id) === selected));
-  const record = $derived(library.installed.find((r) => appKey(r.app.id) === selected));
   const hostName = (id: string) => (app.isMe(id) ? "This device" : (app.machineByAnyId(id)?.label ?? id));
   const folders = $derived(record && sharedFolders());
   const serviceLabel = (ref?: Binding) =>
@@ -166,9 +170,6 @@
   </label>
 {/snippet}
 
-{#if selected}
-  <button class="back" onclick={() => show("")}><Icon name="back" size={17} /> Apps</button>
-{/if}
 {#if selected === "permissions"}
   <AppPermissionsSection />
 {:else if record || builtin}
@@ -519,14 +520,13 @@
     margin: 1.55em 0.8em 0.55em;
   }
   .identity,
-  .row,
-  .back {
+  .row {
     display: flex;
     align-items: center;
     gap: 0.8em;
   }
   .identity {
-    margin: 1.4em 0;
+    margin: 0 0 1.4em;
   }
   .identity h2 {
     margin: 0;
@@ -548,20 +548,13 @@
   .row span {
     flex: 1 1 9em;
   }
-  button.row,
-  .back {
+  button.row {
     border: 0;
     background: none;
     color: var(--ink);
     font: inherit;
     text-align: left;
     cursor: pointer;
-  }
-  .back {
-    width: 100%;
-    color: var(--accent-ink);
-    padding: 0.4em 0;
-    gap: 0.3em;
   }
   button.row:hover {
     background: var(--surface-2);

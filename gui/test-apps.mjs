@@ -52,6 +52,12 @@ async function launcherAction(page, name) {
   await click(page, "Launcher menu");
   await click(page, name);
 }
+async function backToApps(settings) {
+  const header = settings.locator(":scope > header");
+  await click(header, "Back");
+  await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
+  assert.equal(await header.locator("strong").innerText(), "Apps");
+}
 const open = (page, name) => click(page, name);
 async function view(mobile, emptyGrid = false) {
   const context = await browser.newContext(
@@ -710,15 +716,23 @@ async function checkLayout(mobile) {
   await button(content.getByRole("region", { name: "Tools" }), "Terminal").waitFor();
   for (const name of ["Performance", "Sharing"])
     await button(content.getByRole("region", { name: "Home" }), name).waitFor();
-  for (const name of ["Chat", "Agents", "Performance", "Remote control"]) {
+  const header = settings.locator(":scope > header");
+  for (const name of ["Settings", "Chat", "Agents", "Performance", "Remote control"]) {
     await click(content, name);
     await content.getByRole("switch", { name: "Show in Recent" }).waitFor();
+    assert.deepEqual(await header.locator("h1, .parent, strong").allInnerTexts(),
+      ["Settings", "Apps", name === "Settings" ? "Settings App" : name]);
+    assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await button(content, "Apps").count(), 0);
     if (name === "Agents") await content.getByRole("heading", { name: "Setup guides" }).waitFor();
     if (name === "Remote control" && !mobile)
       await content.getByRole("switch", { name: "Auto-Hide Mouse" }).waitFor();
     if (name === "Chat") await content.getByText(/Show my device name alongside/).waitFor();
     if (name === "Performance" && !mobile) await content.getByText("Appearance", { exact: true }).waitFor();
-    await click(content, "Apps");
+    if (name === "Chat") await click(header, "Apps");
+    else if (mobile && name === "Agents") await p.goBack();
+    else await backToApps(settings);
+    await content.getByRole("button", { name: /^App permissions/ }).waitFor();
   }
   if (mobile) await p.goBack();
   else await click(settings, "Back");
@@ -728,6 +742,7 @@ async function checkLayout(mobile) {
   await click(p, "Agents");
   await click(p, "App settings");
   await content.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+  await backToApps(settings);
   await click(settings, "Back");
   await p.getByRole("button", { name: "Copy setup prompt" }).waitFor();
   await click(p.locator(".app-title"), "Back");
@@ -1248,6 +1263,8 @@ async function checkAppDelivery() {
   assert.ok(await settings.getByRole("switch", { name: /Map service when opening/ }).isChecked());
   await external.check();
   await r.keyboard.press("Escape");
+  await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
+  await r.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
   assert.equal(r.context().pages().length, 1);
   await click(r, "Back");
@@ -1339,6 +1356,7 @@ async function checkAppDelivery() {
   await click(rd, "Open app settings");
   await settings.getByRole("heading", { name: "Studio clock", exact: true }).waitFor();
   assert.equal(await button(settings, "Edit connections").count(), 0);
+  await backToApps(settings);
   await click(settings, "Back");
   await click(r, "Share app in Chat");
   await rd.locator(".choice").filter({ hasText: "Studio clock" }).click();
@@ -1994,6 +2012,9 @@ async function checkPermissionSync() {
   const initial = a.getByRole("region", { name: "Settings", exact: true });
   await initial.getByRole("heading", { name: "Sound check" }).waitFor();
   assert.equal(await initial.getByText("Ask when requested", { exact: true }).count(), 3);
+  assert.equal(await initial.locator(":scope > header strong").innerText(), "Sound check");
+  await a.keyboard.press("Escape");
+  await initial.getByRole("button", { name: /^App permissions/ }).waitFor();
   await a.keyboard.press("Escape");
   await initial.waitFor({ state: "hidden" });
   // A failed write must not activate the session-only part of the same review.
@@ -2020,8 +2041,9 @@ async function checkPermissionSync() {
   await settings.getByRole("button", { name: "Forget", exact: true }).first().click();
   await a.getByText(/^Device name ·/).waitFor({ state: "hidden" });
   assert.equal(await access(a).count(), 0);
-  await settings.locator("button.back").click();
+  await backToApps(settings);
   await settings.getByRole("button", { name: /^App permissions/ }).click();
+  assert.equal(await settings.locator(":scope > header strong").innerText(), "App permissions");
   await settings.getByLabel("Default duration").selectOption("36");
   await click(a, "Review permissions");
   assert.equal(await term(a, "Device name").inputValue(), "36");
@@ -2158,11 +2180,11 @@ try {
   await a.getByText(/^Device name ·/).waitFor();
   await click(a, "App settings");
   const settings = a.getByRole("region", { name: "Settings", exact: true });
-  await settings.locator("button.back").click();
+  await backToApps(settings);
   await screenshot(a, "settings");
   await settings.getByRole("button", { name: /^App permissions/ }).click();
   await a.getByLabel("Default duration").selectOption("12");
-  await settings.locator("button.back").click();
+  await backToApps(settings);
   await settings.getByRole("button", { name: /^Studio labels/ }).click();
   const duration = a.getByLabel("Device name duration");
   assert.equal(await duration.inputValue(), "6");
@@ -2177,6 +2199,7 @@ try {
   await settings.getByText(/^Allowed until/).waitFor();
   await settings.getByRole("switch", { name: "Show in Recent" }).uncheck();
   await a.getByRole("button", { name: "Forget", exact: true }).last().click();
+  await backToApps(settings);
   await click(settings.locator("header").first(), "Back");
   await click(a, "Review permissions");
   assert.equal(await term(a, "Device name").inputValue(), "12");
@@ -2193,6 +2216,7 @@ try {
   if (!(await duration.count())) await settings.getByRole("button", { name: /^Studio labels/ }).click();
   assert.equal(await duration.inputValue(), "12");
   assert.equal(await a.getByLabel("One private fleet mesh duration").inputValue(), "3");
+  await backToApps(settings);
   await click(settings.locator("header").first(), "Back");
   await click(a, "Back");
   await checkService(a);

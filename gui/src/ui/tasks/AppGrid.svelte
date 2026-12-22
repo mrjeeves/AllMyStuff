@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick, type Snippet } from "svelte";
+  import { isMobile } from "../../tauri";
   import {
     footprint,
     origin,
@@ -266,6 +267,48 @@
   let menuHost = $state<HTMLDivElement>();
   let menuButton = $state<HTMLButtonElement>();
   let menuOpen = $state(false);
+  let menuPanel = $state<HTMLDivElement>();
+  let opensRight = $state(false);
+  let anchor = $state.raw<{ x: number; y: number } | null>(null);
+  function backgroundMenu(event: MouseEvent) {
+    if (active || event.defaultPrevented || !(event.target instanceof Element) ||
+        !event.target.matches(".canvas, .launcher, .launcher > .head, .pages, .pages > .grid, .pager")) return;
+    event.preventDefault();
+    submenu = null;
+    anchor = isMobile() ? null : { x: event.clientX, y: event.clientY };
+    menuOpen = true;
+    menuButton?.focus({ preventScroll: true });
+  }
+  $effect(() => {
+    const panel = menuPanel, host = menuHost, point = anchor;
+    if (!panel || !host || !point || !area) return;
+    // The scrollable (inline) menu always stays under the hamburger. On
+    // desktop reserve room for the wider Layouts panel before choosing a side.
+    const style = getComputedStyle(panel);
+    if (style.overflowX !== "visible") return;
+    const canvas = host.closest(".canvas")!.getBoundingClientRect();
+    const origin = host.getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    const left = Math.max(0, canvas.left) + 8, right = Math.min(innerWidth, canvas.right) - 8;
+    const top = Math.max(0, canvas.top) + 8, bottom = Math.min(innerHeight, canvas.bottom) - 8;
+    const reserve = Math.min(20 * parseFloat(getComputedStyle(document.documentElement).fontSize) + 6,
+      area.width * 0.94 - box.width);
+    if (box.height > bottom - top || box.width + reserve > right - left) return;
+    const x = Math.max(left, Math.min(point.x, right - box.width));
+    const y = Math.max(top, Math.min(point.y, bottom - box.height));
+    const toRight = x - left < reserve;
+    const placedX = toRight ? Math.min(x, right - box.width - reserve) : x;
+    panel.style.left = (placedX - origin.left) + "px";
+    panel.style.top = (y - origin.top) + "px";
+    panel.style.setProperty("--flyout-height", (bottom - y) + "px");
+    opensRight = toRight;
+    return () => {
+      panel.style.removeProperty("left");
+      panel.style.removeProperty("top");
+      panel.style.removeProperty("--flyout-height");
+      opensRight = false;
+    };
+  });
   type Submenu = "apps" | "layouts";
   let submenu = $state<Submenu | null>(null);
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -649,7 +692,8 @@
 <SyncPage bind:this={sync} {library} layouts={() => { menuOpen = true; showSubmenu("layouts", true); }} />
 <AppBackground bind:this={background} {library} {fleet} trigger={false} />
 <HomeLibrary bind:this={appLibrary} {library} {tiles} {fleet} />
-<section class="canvas" class:custom bind:contentRect={area} data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
+<div class="canvas" class:custom role="region" aria-label="Home workspace" bind:contentRect={area} oncontextmenu={backgroundMenu}
+  data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
   <div
     class="launcher"
     class:arranging={arranging && !opened && !placing}
@@ -674,14 +718,15 @@
             bind:this={menuButton}
             class="btn menu-toggle"
             aria-label="Launcher menu"
-            title="Manage apps, arrange Home or sync this page across layouts"
+            title="Manage apps, arrange Home or switch layouts"
             aria-expanded={menuOpen}
-            onclick={() => { submenu=null; menuOpen = !menuOpen; }}
+            onclick={() => { anchor = null; submenu = null; menuOpen = !menuOpen; }}
           >
             <Icon name={menuOpen ? "close" : "menu"} size={21} />
           </button>
           {#if menuOpen}
-            <div class="tools" class:layoutsOpen={submenu === "layouts"} role="group" aria-label="Launcher controls">
+            <div class="tools" bind:this={menuPanel} class:opens-right={opensRight}
+              class:layoutsOpen={submenu === "layouts"} role="group" aria-label="Launcher controls">
               {#snippet appActions()}
                 <button class="btn small" title="Open an app file or paste an invitation to review and install it"
                   onclick={() => choose(() => show("Install app"))}>
@@ -724,10 +769,6 @@
                   editBackground={id => choose(() => background.open(id))} />
               {/snippet}
               {@render branch("layouts", "Layouts", "Switch layouts, save this one or manage saved layouts", !library.ready || busy, layoutActions)}
-              <button class="btn small" title="Keep this page’s apps and widgets in sync across selected layouts"
-                disabled={!library.ready || busy} onclick={() => choose(syncCurrentPage)}>
-                <Icon name="refresh" size={18} />Sync Page…
-              </button>
             </div>
           {/if}
         </div>
@@ -952,7 +993,7 @@
       over={drag?.over ?? ""}
     />
   </div>
-</section>
+</div>
 
 {#snippet arrangeButton()}
   <button
@@ -1810,7 +1851,7 @@
     }
     .panel {
       pointer-events: auto;
-      max-height: max(8rem, calc(100cqh - 6rem));
+      max-height: var(--flyout-height, max(8rem, calc(100cqh - 6rem)));
       overflow: auto;
       padding: 5px;
       background: var(--surface);
@@ -1821,6 +1862,13 @@
     .branch > button[aria-expanded="true"] .chevron {
       transform: rotate(180deg);
     }
+    .opens-right .flyout {
+      left: 100%;
+      right: auto;
+      padding: 0 0 0 6px;
+    }
+    .opens-right .flyout.layouts::after { left: 0; right: auto; }
+    .opens-right .branch > button[aria-expanded="true"] .chevron { transform: none; }
   }
   .tools button {
     background: none;

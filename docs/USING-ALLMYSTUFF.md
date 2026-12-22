@@ -53,9 +53,8 @@ sideways or use the page arrows to browse. **Quick launch** at the bottom
 starts with **Settings**, **Files & drives**, **Devices**, **Remote control** and **Chat**.
 **Tools** contains **Services** and **Terminal**.
 **Performance**, **Sharing**, **Support**, **Agents** and **Security** start on the grid.
-To keep a page together in more than one layout, open the Home menu beside
-**Add device**, choose [Sync Page…](APPS.md#sync-a-page-across-layouts)
-and check the layouts. Scroll down in a tall frame to see the remaining apps.
+Right-click an empty part of Home to open the menu near your pointer.
+On a phone or in a small window it opens beside **Add device**.
 Choose **Arrange** from the top-right Home menu beside **Add device**. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose

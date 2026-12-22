@@ -11,9 +11,10 @@ its layout allows.
 
 **Quick launch** starts with **Settings**, **Files & drives**, **Devices**,
 **Remote control** and **Chat**. The page indicator stays above the shortcuts even with one page.
-Open the top-right menu beside **Add device**. Hover over or tap **Apps** to
+Open the top-right menu beside **Add device** or right-click the Home background.
+Hover over or tap **Apps** to
 install, create or share an app. The main menu has **Arrange**, **New group**,
-**Add widget**, **Background**, **Layouts** and **Sync Page…**.
+**Add widget**, **Background** and **Layouts**.
 
 **Settings** opens to **This Device**. Choose a panel from the labeled sidebar
 on desktop. On phones and in narrow windows, use the top-right menu or tap
@@ -46,8 +47,7 @@ delete it for everyone. Devices using a deleted layout return to **Home**.
 
 ### Sync a page across layouts
 
-Go to the page you want to share. Choose **Home menu → Sync Page…**, check
-the layouts to link, then **Save**. The apps, groups and portable widgets
+Existing linked pages keep syncing. The apps, groups and portable widgets
 on this page stay together in a frame. On a smaller screen, scroll down
 inside the frame or tap **More ↓**. Swipe sideways to change pages as usual.
 
@@ -56,9 +56,9 @@ frame. Each layout keeps its own Quick launch, background and Auto A–Z
 preference. Apps pinned to Quick launch stay there. Device-only items stay
 local. A copy made with **Save current layout** starts unlinked.
 
-To stop syncing, open **Sync Page…** again and uncheck a layout. It keeps
+To stop syncing, choose **Frame** on a linked page and uncheck a layout. It keeps
 a separate copy of the frame. To let its contents flow across regular pages
-again, open that copy and choose **Sync Page… → Return to regular pages**.
+again, open that copy and choose **Frame → Return to regular pages**.
 
 ### Share a built-in shortcut
 
@@ -76,6 +76,9 @@ Open **Security → Set up PIN**. Owners and managers can set a fleet PIN of
 4 to 12 digits. Download the recovery file and select the saved file to
 confirm it before the PIN takes effect. Keep it somewhere private. Anyone
 with it can unlock AMS. A replacement PIN creates a new recovery file.
+
+Enter the PIN in any locked AMS window to unlock all AMS windows in the
+same profile on this device. Other devices stay locked.
 
 The default is 30 minutes since your last action in an AMS window on this
 device. Screen sleep and switching apps do not trigger a lock. To change the

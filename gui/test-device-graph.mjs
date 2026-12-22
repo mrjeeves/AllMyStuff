@@ -1065,6 +1065,88 @@ test("Sharing and Devices review persistent access twice and leave routine edits
   assert.deepEqual(errors,[]);
 });
 
+test("Console launches prefer management and exact shares over Support history", async t => {
+  const {page, errors} = await desktopDemo(t);
+  const result = await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const node = app.node("alex");
+    const grants = node.relationship.grants;
+    const attempts = [];
+    app.cecCustomers = [{node:"alex-A1234", online:true, label:"Alex"}];
+    app.openCecSupportFlowFor = id => attempts.push(["request", id]);
+    // Stop at the OS window boundary. Keep the actual launch and permission checks.
+    app.openConsoleHere = (id, source, view) => attempts.push(["console", id, source ?? null, view]);
+    app.openConsole("alex-A1234", "screen:2");
+    app.openTerminal("alex-A1234");
+    attempts.push(["terminal", app.terminalNodeId]);
+    app.closeTerminal();
+    const initial = app.consoleAccess(node);
+    const control = app.ownedConnect(app.localId + ":keyboard-mouse", "alex:control");
+    const wired = !!control && !app.pendingShare;
+    if (control) await app.disconnect(control.id);
+    const session = {session_id:"test", peer:node.id};
+    app.applyCecSession({...session, state:"active"});
+    const shared = ["remote", "control", "terminal"].map(kind => app.consoleSource(node, kind));
+    app.openConsole(node.id);
+    app.backendConnected = true;
+    app.managedDevices = [node.id];
+    const managed = ["remote", "control", "terminal"].map(kind => app.consoleSource(node, kind));
+    app.openConsole(node.id);
+    app.managedDevices = [];
+    app.backendConnected = false;
+    app.applyCecSession({...session, state:"ended"});
+
+    node.relationship.grants = grants.filter(g => g.id === "g-alex-screen");
+    app.openConsole(node.id, "screen:2", true);
+    const view = app.consoleAccess(node);
+    node.relationship.grants = grants.filter(g => g.id === "g-alex-term");
+    const terminalOnly = app.consoleAccess(node);
+    app.openTerminal(node.id);
+    attempts.push(["terminal", app.terminalNodeId]);
+    app.closeTerminal();
+    app.openConsole(node.id);
+    app.applyCecSession({session_id:"approved", peer:node.id, state:"active"});
+    app.openConsole(node.id);
+    const approved = app.consoleSource(node, "remote");
+    node.relationship.grants = grants.filter(g => g.id.startsWith("g-out-"));
+    const noTerminal = !app.terminalAllowed(node);
+    app.applyCecSession({session_id:"approved", peer:node.id, state:"ended"});
+    app.cecCustomers = [];
+    const denied = app.consoleSource(node, "remote");
+    // The browser can be in a live Support chat with the same shared peer.
+    app.browserWorkspace = {};
+    app.browserSupportNode = node.id;
+    node.features.push("toolbox-v1");
+    const browser = () => [app.usesSupportConsole(node.id), app.webToolboxAccess(node.id), app.terminalAllowed(node)];
+    const supportOnly = browser();
+    node.relationship.grants = grants;
+    const overlap = browser();
+    app.browserSupportNode = null;
+    const after = browser();
+    app.browserWorkspace = undefined;
+    return {attempts, initial, wired, shared, managed, view, terminalOnly, approved, noTerminal, denied,
+      supportOnly, overlap, after};
+  });
+  assert.deepEqual(result.attempts, [
+    ["console","alex","screen:2",false], ["terminal","alex"],
+    ["console","alex",null,false], ["console","alex",null,false],
+    ["console","alex","screen:2",true], ["terminal","alex"], ["request","alex"], ["console","alex",null,false],
+  ]);
+  assert.ok(result.initial.remote && result.initial.control && result.initial.terminal);
+  assert.ok(result.wired, "shared keyboard and mouse connect without a grant prompt");
+  assert.deepEqual(result.shared, ["share", "share", "share"]);
+  assert.deepEqual(result.managed, ["management", "management", "management"]);
+  assert.ok(result.view.remote && !result.view.control && !result.view.clipboard && !result.view.terminal);
+  assert.ok(result.terminalOnly.terminal && !result.terminalOnly.remote && !result.terminalOnly.control);
+  assert.deepEqual(result.supportOnly, [true, "support", false]);
+  assert.deepEqual(result.overlap, [false, "mesh", true]);
+  assert.deepEqual(result.after, result.overlap);
+  assert.equal(result.approved, "support");
+  assert.equal(result.noTerminal, true);
+  assert.equal(result.denied, null);
+  assert.deepEqual(errors, []);
+});
+
 test("Remote control shares verified fleet gears between List and Nodes", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);

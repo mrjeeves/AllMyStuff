@@ -507,6 +507,15 @@ mod tests {
             )
             .unwrap();
         assert!(!mesh.sender_may_control(peer));
+        assert_eq!(
+            mesh.access_source(
+                peer,
+                |_| panic!("management must precede shares"),
+                None,
+                || panic!("management must precede calls"),
+            ),
+            Some(crate::mesh::AccessSource::Management)
+        );
         assert!(mesh.sender_may_drive(peer, DrivePlane::Terminal));
         assert!(mesh.sender_may_drive(peer, DrivePlane::Files));
         assert!(mesh.sender_may_drive(peer, DrivePlane::Sites(None)));

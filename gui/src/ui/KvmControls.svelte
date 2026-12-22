@@ -12,7 +12,8 @@
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
   import Icon from "./tasks/Icon.svelte";
 
-  let { node, inDrawer = false, compact = false, expanded = $bindable(null), children }: {
+  let { node, inDrawer = false, compact = false, expanded = $bindable(null), children, prepare }: {
+    prepare?: (action:(live:MeshNode)=>void)=>Promise<void>;
     node: MeshNode;
     compact?: boolean;
     inDrawer?: boolean;
@@ -21,6 +22,10 @@
   } = $props();
   const owned = $derived(app.kvmAllowed(node));
   const mediaAllowed = $derived(owned || app.managedAccess(node.id));
+  function request(panel:"power"|"media") {
+    if (prepare && section!==panel) void prepare(live=>toggle(live.id,panel));
+    else toggle(node.id,panel);
+  }
   const attached = $derived(app.kvmTargetNode(node));
   const section = $derived(expanded?.node === node.id ? expanded.panel : null);
   const name = $derived(displayName(node));
@@ -46,12 +51,12 @@
       <button class="btn small" class:power-on={app.kvmPowerIndicatorOn(node.id)}
         aria-expanded={section === "power"} aria-describedby={description}
         aria-label="Power" class:power-icon={compact}
-        disabled={!node.online} onclick={() => toggle(node.id, "power")}>{@render label("Power","power")}</button>
+        disabled={!node.online} onclick={() => request("power")}>{@render label("Power","power")}</button>
     {/snippet}
   </KvmPowerTooltip>
-  {#if mediaAllowed}
+  {#if mediaAllowed || prepare}
     <button class="btn small" aria-label="Install media" data-tip={compact ? "Install media" : undefined}
-      aria-expanded={section === "media"} disabled={!node.online} onclick={() => toggle(node.id, "media")}>{@render label("Install media","Drives")}</button>
+      aria-expanded={section === "media"} disabled={!node.online} onclick={() => request("media")}>{@render label("Install media","Drives")}</button>
   {/if}
   {#if owned}
     <button class="btn small" aria-label="Wi-Fi" data-tip={compact ? "Wi-Fi" : undefined}
@@ -73,7 +78,7 @@
   {/if}
 </div>
 
-{#if node.online && section === "power"}
+{#if node.online && app.kvmDoors(node) && section === "power"}
   <div class="details controls" aria-label="Power controls for {name}">
     {#each kvmPowerActions(node.kvm?.powerControl) as item (item.action)}
       <button class="btn small" title={item.detail} onclick={() => {

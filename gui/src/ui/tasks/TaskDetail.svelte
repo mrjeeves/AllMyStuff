@@ -11,7 +11,8 @@
   import DeviceCardFace from "../DeviceCardFace.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
   import { consoleChannels } from "../../device-map";
-  import { displayChoice, connectDisplay, type Item } from "./catalog";
+  import { displayChoice, connectDisplay, runRemote, type Item } from "./catalog";
+  import { matchEndpoint } from "../../catalog";
 
   let { item, inline = false, mini = false, source = $bindable() }: {
     item: Item; inline?: boolean; mini?: boolean; source?: string;
@@ -19,7 +20,22 @@
   let name = $derived(item.filter === "Hosted" ? item.title : "");
   const node = $derived(item.node);
   const art = $derived(mini && node ? deviceArt(node) : undefined);
-  const access = $derived(app.consoleAccess(node));
+  const access = $derived.by(()=>{
+    const current=app.consoleAccess(node);
+    // Preview only endpoints the peer advertises. runRemote obtains the
+    // management session and the actual launch rechecks current access.
+    if (!item.manager || !node?.online || app.managedAccess(node.id)) return current;
+    return {...current, remote: !app.isKvm(node) || app.kvmHasNativeScreen(node),
+      control:!!matchEndpoint(app.catalog,node.id,"input","consume"),
+      sites:!!app.kvmWebSite(node), terminal:app.terminalSupported(node)};
+  });
+  let connecting=$state(false);
+  async function launch(action:(node:NonNullable<Item["node"]>)=>void) {
+    if (!node || connecting) return;
+    connecting=true;
+    try { await runRemote(node,item.manager,action); }
+    finally { connecting=false; }
+  }
   const mapping = $derived(item.mapping);
   const streams = $derived.by(() => {
     if (item.page !== "remote" || !node || !access.remote) return [];
@@ -39,7 +55,7 @@
     <DeviceCardFace label={item.title} {art} online={node.online} needsTurn={node.needsTurn}
       subtitle={item.detail} hint={item.kind === "KVMs" ? item.detail : node.summary?.cpu}
       role={st.inFleet ? st.role ?? "member" : undefined}
-      fallback={st.shared ? "Shared" : st.mine ? "Yours" : ""} />
+      fallback={item.manager ? "Managed" : st.shared ? "Shared" : st.mine ? "Yours" : ""} />
   {:else if !inline}
     <header>
       {#if item.page === "remote" && node}
@@ -57,7 +73,10 @@
     </header>
   {/if}
   {#if item.page === "remote" && node}
-    {#if access.remote}
+    {#if item.manager && !node.online}
+      <button class="btn primary" disabled={connecting} onclick={()=>launch(()=>{})}>
+        {connecting ? "Connecting…" : "Connect via fleet"}</button>
+    {:else if access.remote}
       {#if streams.length}<small class="live">Streaming here · {streams.join(", ")}</small>{/if}
       {@const displays = displayChoice(node, source).inputs}
       {@const channels = consoleChannels(access)}
@@ -79,12 +98,12 @@
         <small>Mouse and keyboard control unavailable.</small>
       {/if}
       <div class="session-actions">
-        <button class="btn primary control" disabled={!node.online || !access.control}
-          onclick={() => connectDisplay(node, source, false)}>
+        <button class="btn primary control" disabled={connecting || !node.online || !access.control}
+          onclick={() => launch(live=>connectDisplay(live,source,false))}>
           <Icon name="pointer" size={mini ? 15 : 19} />Control
         </button>
-        <button class="btn primary view" disabled={!node.online}
-          onclick={() => connectDisplay(node, source, true)}>
+        <button class="btn primary view" disabled={connecting || !node.online}
+          onclick={() => launch(live=>connectDisplay(live,source,true))}>
           <Icon name="eye" size={mini ? 15 : 19} />View
         </button>
       </div>
@@ -92,27 +111,30 @@
     {@const webOnly = mini && item.kind === "KVMs" && access.sites && !access.remote}
     {#if webOnly}
       <button class="btn small web-console" disabled={!node.online}
-        onclick={() => app.openConsoleKind(node.id,"sites")}><Icon name="sites" size={16} />Web console</button>
+        onclick={() => launch(live=>app.openConsoleKind(live.id,"sites"))}><Icon name="sites" size={16} />Web console</button>
     {/if}
     {#snippet shortcuts()}
       {#if item.kind === "KVMs" && access.sites && !webOnly}
         <button class="btn small" aria-label="Web console" data-tip={mini ? "Web console" : undefined} disabled={!node.online}
-          onclick={() => app.openConsoleKind(node.id,"sites")}>{@render label("Web console", "sites")}</button>
+          onclick={() => launch(live=>app.openConsoleKind(live.id,"sites"))}>{@render label("Web console", "sites")}</button>
       {/if}
       {#if (app.browserWorkspace || (isTauri() && !isMobile())) && access.control && node.features?.includes("toolbox-v1")}
         <button class="btn small" aria-label="Open Toolbox" data-tip={mini ? "Open Toolbox" : undefined} disabled={!node.online}
-          onclick={() => app.openToolbox(node.id)}>{@render label("Open Toolbox", "toolbox")}</button>
+          onclick={() => launch(live=>app.openToolbox(live.id))}>{@render label("Open Toolbox", "toolbox")}</button>
       {/if}
       {#if access.terminal}
         <button class="btn small" aria-label="Terminal" data-tip={mini ? "Terminal" : undefined} disabled={!node.online}
-          onclick={() => app.openTerminal(node.id)}>{@render label("Terminal", "terminal")}</button>
+          onclick={() => launch(live=>app.openTerminal(live.id))}>{@render label("Terminal", "terminal")}</button>
       {/if}
     {/snippet}
-    {#if item.kind === "KVMs" && app.kvmDoors(node)}
-      <KvmControls {node} compact={mini} children={shortcuts} />
+    {#if item.kind === "KVMs" && (app.kvmDoors(node) || (item.manager && node.online))}
+      <KvmControls {node} compact={mini} children={shortcuts} prepare={item.manager ? launch : undefined}/>
     {:else}
       <div class="buttons">
         {@render shortcuts()}
+        {#if !mini && !item.manager && app.hasShareGrant(node,"remote")}
+          <button class="btn small" onclick={()=>app.reviewShare({peer:node.id,source:node.id,direction:"inc",choice:"console"})}>View sharing</button>
+        {/if}
         <button class="btn small" aria-label="Show in Devices" data-tip={mini ? "Show in Devices" : undefined}
           onclick={() => app.focusNode(node.id)}>{@render label("Show in Devices", "devices")}</button>
       </div>
@@ -120,9 +142,15 @@
   {:else if item.page === "terminal" && node}
     <div class="buttons">
       <button class="btn primary" disabled={!item.open} onclick={item.open}>Open terminal</button>
+      {#if app.hasShareGrant(node,"terminal")}
+        <button class="btn small" onclick={()=>app.reviewShare({peer:node.id,source:node.id,direction:"inc",choice:"terminal"})}>View sharing</button>
+      {/if}
       <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
     </div>
   {:else if item.page === "sites"}
+    {#if item.site && node && app.sharedSitesFrom(node).some(s=>s.id===item.site?.id)}
+      <button class="btn small" onclick={()=>app.reviewShare({peer:node.id,source:node.id,direction:"inc",choice:"site:"+item.site?.id})}>View sharing</button>
+    {/if}
     {#if item.filter === "Hosted" || (item.site && node && app.isMyDevice(node.id))}
       <div class="buttons"><button class="btn small" onclick={() => app.openTask("apps", "create-service", item.key)}>Create app from service</button></div>
     {/if}
@@ -150,7 +178,11 @@
       </div>
     {:else if item.site && node}
       {@const site = item.site}
-      <button class="btn primary" disabled={!node.online} onclick={() => app.mapSite(node.id,site)}>Map service</button>
+      <button class="btn primary" disabled={!node.online || connecting} onclick={() => launch(live=>{
+        const current=app.visibleSitesFrom(live).find(s=>s.id===site.id);
+        if (current) void app.mapSite(live.id,current);
+        else app.toast("warn","This service is no longer available.");
+      })}>Map service</button>
     {:else if item.portId}
       {@const portId = item.portId}
       {#if item.filter === "Hosted"}

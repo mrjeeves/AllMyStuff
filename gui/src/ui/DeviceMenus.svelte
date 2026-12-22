@@ -112,7 +112,8 @@
   const opening = new SvelteSet<string>();
   export async function runAction(e: MouseEvent, n: MeshNode, key: DeviceAction) {
     e.stopPropagation();
-    const target = actionsFor(n).targets[key];
+    const preview = actionsFor(n);
+    const target = preview.targets[key];
     if (!target || opening.has(n.id)) return;
     if ((key === "restartDevice" || key === "restartApp" || key === "forget") &&
         !(nodeMenu?.id === n.id && nodeMenu.confirm === key)) {
@@ -124,7 +125,9 @@
     // before opening the lease, then re-check both permission and binding.
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     nodeMenu = null;
-    if (actionsFor(n,false).targets[key] !== target) {
+    const managementFirst = preview.canConnect && target===n.id && !app.managedAccess(target)
+      && ["remote","terminal","sites","files","drives","power","media"].includes(key);
+    if (managementFirst || actionsFor(n,false).targets[key] !== target) {
       if (!connect) return;
       opening.add(n.id);
       try {

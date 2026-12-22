@@ -405,6 +405,17 @@ In **List** or **Nodes**, the gear beside your fleet opens **Fleet settings**.
 On desktop, the gear beside a fleet you manage opens its roster once AMS
 verifies the management link. A shared screen alone doesn't grant management.
 
+When you manage another fleet, **Remote control** lists its verified computers
+and KVMs even if nobody shared them separately. Devices that haven’t appeared
+on the mesh yet have a **Connect via fleet** button. Choosing a device action
+requests a management session for that device. If the request fails, check
+the management link and the device’s status. AMS won't retry the action
+under a different permission.
+
+A KVM can also have its own screen share. A share of the attached computer’s
+screen covers only that computer. Viewing a shared KVM screen doesn't give
+you keyboard, mouse, power or appliance administration access.
+
 Pick a monitor in the diagram or the display menu. Your selection follows
 that computer when you switch views. Choose **Control** to use the mouse and
 keyboard, or **View** to watch without sending input. Each button starts
@@ -488,7 +499,13 @@ computer available as a terminal host, install the desktop app or the
 
 ### Run a command with amst
 
-The desktop and headless installs include `amst`. List devices first.
+The desktop and headless installs include `amst`. Its `--list` command
+shows the local computer and visible peers. A peer can advertise terminal
+support even if you lack permission to open a shell. Use **Sharing** to
+review or change persistent grants and **Fleet settings → External managers**
+to review management. Neither `amst` nor `allmystuff` has a sharing editor.
+
+List devices first.
 Replace `Studio-PC` with the device name from the list. Use quotes around
 a name containing spaces.
 
@@ -822,7 +839,20 @@ several rows to compare them. Your fleet stays on the left and the other
 fleet on the right. Pink arrows point right for access you give. Teal
 arrows point left for access you receive. The arrows show who grants
 access even when the devices are idle. If your device uses reduced motion,
-the arrows stay still.
+the arrows stay still. Hover over a device heading to highlight all the
+connections from that device, including its shares with other fleets in **Map**.
+
+Use **Manage access** on a device to see the relevant fleet. Choosing a
+saved permission opens its source and highlights the matching item.
+**View sharing** on an incoming resource shows the corresponding share.
+When you review a service or folder in an app invitation, the same view
+shows whether you’ve shared it with that recipient.
+
+The share dialog also shows the selected fleet’s map. Use **Open in Sharing**
+for the full view. Reviewing a link doesn’t start a session, send an
+invitation or change a permission.
+
+[See the share dialog and its fleet map](design/sharing-review.png)
 
 On a phone, the arrows run directly between the two fleet cards. You
 see one arrow for each direction in use, with the shared items grouped

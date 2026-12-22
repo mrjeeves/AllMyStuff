@@ -32,7 +32,7 @@
   const number = useSupportNumber();
   const request = $derived.by(():ShareTarget | undefined=>{
     const explicit=readShareKey(app.taskLocation.selected);
-    if (explicit || !initial?.partner) return explicit;
+    if (!initial?.partner) return explicit;
     const {partner,grant}=initial;
     if (initial.filter==="With you") {
       // A legacy bundle may contain a device that has since moved fleets.
@@ -200,6 +200,7 @@
       return;
     }
     if (side==="inc" || app.browserWorkspace) {
+      if (side==="inc" && !hit && target.choice) linkedNotice="This resource isn’t listed in the current shares.";
       await tick();
       root?.querySelector<HTMLElement>(".port.linked")?.scrollIntoView({block:"nearest"});
       return;
@@ -219,7 +220,7 @@
     else if (target.grant || target.choice) linkedNotice="This item is unavailable on the selected device. Review its current shares.";
   }
   $effect(() => {
-    if (selected && !current && !pending) closePanel();
+    if (selected && (!current || (!dirty && access && current.management?.out)) && !pending) closePanel();
   });
 
   function toggleFleet(c: Fleet) {
@@ -280,9 +281,12 @@
     const grant=focusFleet===c.id && focus?.direction==="out" ? focus.grant : undefined;
     const bound = app.isMe(sender) ? app.sharingRecords.find(p => p.sharedByYou.some(r=>!grant || r.grant.id===grant) && c.partners.some(peer=>peer.id===p.person.id))?.bound
       : app.direct.meshSources?.[key]?.find(r => r.nodes.some(n => c.members.has(canon(n))) && (!grant || r.grants.some(g=>g.id===grant)))?.nodes;
-    const exact = requestedPeer && c.members.get(requestedPeer);
-    const receiver = c.link?.remote.anchor || (grant && bound?.[0]) || (exact && (exact.node?.id || exact.id)) || bound?.[0] ||
-      c.targets.find(n => n.online)?.id || c.targets[0]?.id || "";
+    // An appliance shown with its host can be a shared resource but can
+    // never receive a new share. Roster-only devices aren't recipients either.
+    const targets = c.targets.filter(n=>app.canReceiveShare(n.id));
+    const exact = targets.find(n=>canon(n.id)===requestedPeer);
+    const receiver = c.link?.remote.anchor || (grant && bound?.[0]) || exact?.id || bound?.[0] ||
+      (requestedPeer ? "" : targets.find(n=>n.online)?.id || targets[0]?.id || "");
     const route = app.shareRoute(receiver);
     const original = app.deviceSelection(sender, receiver);
     const options:Choice[] = choices(original, sender, canon);
@@ -651,9 +655,11 @@
           <p class="sub">Everyone in {c.name}’s fleet can use these items on current and future devices.</p>
           {#if editing}
             {@const row = editing}
-            {@const ready = app.shareSourceReady(row.sender,row.receiver)}
+            {@const ready = !!row.receiver && app.shareSourceReady(row.sender,row.receiver)}
             <ShareSourcePicker {sources} {connections} value={row.sender} disabled={pending} choose={id=>device=id}/>
-            {#if !ready}
+            {#if !row.receiver}
+              <p class="offline">No connected recipient is available in this fleet.</p>
+            {:else if !ready}
               <p class="offline">To edit these shares, bring the source online and use an owner or manager device.</p>
             {/if}
             {#key row.sender}

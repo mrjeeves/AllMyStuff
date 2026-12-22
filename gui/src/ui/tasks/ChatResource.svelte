@@ -75,6 +75,10 @@
   {:else}
     <small>{node?.online?"Access unavailable. Ask the sender to review Sharing.":"Waiting for this device to reconnect."}</small>
   {/if}
+  {#if node && !self && !app.isMyDevice(node.id) && !support && spec.cap}
+    <button class="btn small" onclick={()=>app.reviewShare({peer:card.device,source:card.device,direction:"inc",
+      choice:card.kind==="site" ? "site:"+card.item : folder ? "folder:"+folder.id : spec.cap ?? undefined})}>View sharing</button>
+  {/if}
 </div>
 <style>
   .link{display:grid;grid-template-columns:2.7em minmax(0,1fr);gap:.7em;align-items:center;min-width:min(14em,45vw);padding:.2em;white-space:normal;text-align:left}

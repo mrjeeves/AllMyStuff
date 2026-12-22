@@ -1098,7 +1098,18 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
     },narrow);
     assert.ok(result.ordered && result.counts && result.directions && result.fits, JSON.stringify(result));
   };
+  const checkHost=async map=>{
+    const host=map.locator(".lane.out .share-host").first();
+    await host.locator(".host-heading").hover();
+    await map.locator(".wires g.lit").first().waitFor({state:"attached"});
+    const id=await host.getAttribute("data-host");
+    const expected=await map.locator(".port").evaluateAll((ports,key)=>ports.filter(p=>p.dataset.source===key).length,id);
+    assert.equal(await map.locator(".wires g.lit").count(),expected);
+    assert.equal(await map.locator(".wires g.inc.lit").count(),0);
+    await page.mouse.move(0,0);
+  };
   await checkMap(alex.locator(".share-map"),1);
+  await checkHost(alex);
   const moving = alex.locator(".traveler").first();
   const checkMotion = async () => {
     for (const [side,sign] of [["out",1],["inc",-1]]) {
@@ -1130,6 +1141,7 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
   await panel.getByRole("button",{name:"Map",exact:true}).click();
   await panel.locator(".overview .share-hub").first().waitFor();
   await checkMap(panel.locator(".overview"),3);
+  await checkHost(panel.locator(".overview"));
   assert.equal(await panel.locator(".overview .local-fleet .host-art[title='My MacBook']").count(),1);
   await snapshot("sharing-overview");
   const overview = panel.locator(".overview");
@@ -1458,6 +1470,134 @@ test("Console launches prefer management and exact shares over Support history",
   assert.equal(result.noTerminal, true);
   assert.equal(result.denied, null);
   assert.deepEqual(errors, []);
+});
+
+test("Sharing review links focus exact resources without changing access", async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.setViewportSize({width:1320,height:940});
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    window.writes=0;
+    app.replaceDeviceShare=async()=>{window.writes++;return false};
+    app.showTask({page:"sharing",selected:JSON.stringify(["share","person:alex","By you","g-out-term"])});
+  });
+  const panel=page.locator("#ams-inline-sharing");
+  const choice=panel.locator('[data-choice="terminal"].linked');
+  await choice.waitFor();
+  assert.equal(await choice.getAttribute("aria-pressed"),"true");
+  assert.equal(await panel.locator(".port.linked").count(),1);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.reviewShare({peer:"alex",source:"alex",direction:"inc",grant:"g-alex-term"});
+  });
+  await panel.locator(".inc .port.linked").filter({hasText:"Terminal"}).waitFor();
+  assert.equal(await panel.locator(".share-editor").count(),0);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.reviewShare({peer:"alex",source:"this",direction:"out",grant:"revoked"});
+  });
+  await panel.getByText(/no longer listed/).waitFor();
+  assert.equal(await panel.locator(".share-editor").count(),0);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.showTask({page:"devices"});
+    app.openShareFlow("this","alex");
+  });
+  const preview=page.locator(".sharing-preview");
+  await preview.locator(".wires .wire").first().waitFor({state:"attached"});
+  if(process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/sharing-review.png"});
+  await page.setViewportSize({width:390,height:810});
+  assert.ok(await preview.evaluate(p=>p.scrollWidth<=p.clientWidth+1));
+  await preview.locator(".out .open-share").filter({hasText:"Terminal"}).click();
+  await choice.waitFor();
+  assert.equal(await page.evaluate(()=>window.writes),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("Managed Remote Control discovers a fleet with no shares and connects a KVM on demand",async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(7000);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    const contact={peer:"alex",fleet:"studio-test",name:"Studio"};
+    Object.assign(app.node("alex"),{relationship:{kind:"unclaimed"}});
+    const kvm={...app.node("kvm"),id:"switch",label:"Managed switch",owner:"alex",fleetId:"studio-test",kvm:{attachedTo:"alex",web:"tcp:80"},relationship:{kind:"unclaimed"}};
+    app.catalog.nodes.push(kvm);
+    for(const [id,media,flow] of [["screen","display","source"],["control","input","sink"]])
+      app.catalog.capabilities.push({node:"switch",id:"switch:"+id,media,flow,label:id});
+    window.connections=[];window.launches=[];
+    registerBrowserBackend({fleet_management:({input})=>{
+      if(input.kind==="connect"){
+        window.connections.push(input.device);
+        if(!window.allow) throw Error("Access removed");
+        app.managedDevices=[input.device];
+        return {};
+      }
+      if(input.route?.length) return {home:contact,device_access:true,destinations:[],devices:[
+        {id:"alex",label:"Laptop",role:"owner",device_access:true},
+        {id:"switch",label:"Managed switch",role:"member",fixed:true,kvm_host:"alex",device_access:true},
+        {id:"archived",label:"Roster only",role:"member",device_access:true},
+        {id:"excluded",label:"Excluded member",role:"member",device_access:false},
+        {id:"unclaimed",label:"Unclaimed offer",role:"available",device_access:true}
+      ]};
+      return {home:{name:"Home",peer:input.gateway,fleet:"home"},devices:[],
+        destinations:input.gateway==="this"?[{id:"link",contact,device_access:true}]:[]};
+    }});
+    app.openConsole=(id,screen,view)=>window.launches.push([id,view,app.consoleSource(app.node(id),"remote")]);
+    app.backendConnected=true;
+    app.showTask({page:"remote"});
+  });
+  await page.getByRole("button",{name:"List",exact:true}).click();
+  await page.locator(".row").filter({hasText:"Managed switch"}).waitFor();
+  await page.locator(".row").filter({hasText:"Roster only"}).waitFor();
+  assert.equal(await page.locator(".row").filter({hasText:/Excluded member|Unclaimed offer/}).count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.connections),[]);
+  await page.getByRole("button",{name:"Nodes",exact:true}).click();
+  const card=page.locator(".detail.mini").filter({hasText:"Managed switch"});
+  await card.getByRole("button",{name:"View",exact:true}).click();
+  await page.waitForFunction(()=>window.connections.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.launches),[]);
+  await page.evaluate(()=>{window.allow=true;});
+  await card.getByRole("button",{name:"Control",exact:true}).click();
+  await page.waitForFunction(()=>window.launches.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.launches),[["switch",false,"management"]]);
+  assert.equal(await card.getByRole("button",{name:"Wi-Fi"}).count(),0);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.showTask({page:"terminal"});
+  });
+  await page.locator(".row").filter({hasText:"Alex's laptop"}).waitFor();
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.showTask({page:"sites"});
+  });
+  await page.locator(".row").filter({hasText:"Alex's laptop"}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.connections),["switch","switch"]);
+  assert.deepEqual(errors,[]);
+});
+
+test("A scoped screen from the attached host lists only that KVM and cannot administer it",async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const kvm={...app.node("kvm"),id:"switch",label:"Shared switch",owner:"other",kvm:{attachedTo:"alex"},relationship:{kind:"unclaimed"}};
+    app.catalog.nodes.push(kvm);
+    app.catalog.capabilities.push({node:"switch",id:"switch:screen",media:"display",flow:"source",label:"screen"});
+    window.offer=grants=>app.applyDurableShares([{person:{id:"person:alex",name:"Alex"},nodes:["alex"],in_grants:grants,out_grants:[],grants}]);
+    window.offer([{id:"screen",media:"display",role:"provide",capability:"switch:screen"}]);
+    app.showTask({page:"remote"});
+  });
+  await page.getByRole("button",{name:"Nodes",exact:true}).click();
+  const card=page.locator(".detail.mini").filter({hasText:"Shared switch"});
+  await card.getByRole("button",{name:"View",exact:true}).waitFor();
+  assert.ok(await card.getByRole("button",{name:"Control",exact:true}).isDisabled());
+  assert.equal(await card.getByRole("button",{name:/Power|Install media|Web console/}).count(),0);
+  await page.evaluate(()=>window.offer([{id:"host",media:"display",role:"provide",capability:"alex:screen"}]));
+  await card.waitFor({state:"detached"});
+  assert.deepEqual(errors,[]);
 });
 
 test("Remote control shares verified fleet gears between List and Nodes", async t => {

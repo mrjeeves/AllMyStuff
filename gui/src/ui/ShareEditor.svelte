@@ -25,7 +25,7 @@
     linked = key;
     if (access.some(i => i.key === key)) expanded = true;
     await tick();
-    if (!editor) return;
+    if (!editor || linked!==key) return;
     const button = [...editor.querySelectorAll<HTMLButtonElement>("[data-choice]")]
       .find(el => el.dataset.choice === key);
     button?.focus({preventScroll:true});

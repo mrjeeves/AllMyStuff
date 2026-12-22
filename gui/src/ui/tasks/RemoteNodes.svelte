@@ -18,8 +18,8 @@
   const resultsFolded = $derived(search && new SvelteSet<string>());
   const closed = $derived(resultsFolded || folded);
 
-  const kvmHosts = $derived(new Set(app.hardwareKvms.flatMap(n =>
-    n.kvm?.attachedTo ? [canonicalNodeId(n.kvm.attachedTo)] : [])));
+  const kvmHosts = $derived(new Set(items.flatMap(({node}) =>
+    node?.kvm?.attachedTo ? [canonicalNodeId(node.kvm.attachedTo)] : [])));
   $effect(() => {
     if (app.deviceStyles) for (const item of items) if (item.node) importAppearance(item.node);
   });

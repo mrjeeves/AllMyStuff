@@ -147,7 +147,9 @@
   aria-label={overview ? "All fleet shares" : "Sharing map for " + views[0].fleet.name}>
   <svg class="wires" aria-hidden="true">
     {#each lines as line}
-      {@const lit = highlight === line.hub || (line.port ? highlight?.contains(line.port) : highlight?.dataset.side === (line.out ? "out" : "inc"))}
+      {@const lit = highlight === line.hub || (line.port
+        ? highlight===line.port || (!!highlight?.dataset.host && highlight.dataset.host===line.port.dataset.source)
+        : highlight?.dataset.side === (line.out ? "out" : "inc"))}
       <g class={line.out ? "out" : "inc"} class:management={line.managed} class:lit class:faint={highlight && !lit}>
         <circle cx={line.start.x} cy={line.start.y} r="3.2" fill="currentColor"/>
         {#each line.legs as leg}
@@ -202,7 +204,7 @@
             {@const node = app.machineByAnyId(host.source)}
             {@const live = !!node?.online || app.isMe(host.source)}
             {@const label = node ? displayName(node) : host.ports[0].row.fleet.members.get(host.source)?.label || host.source.slice(0,10)+"…"}
-            <section class="share-host" class:offline-host={!live} data-side={lane.side}>
+            <section class="share-host" class:offline-host={!live} data-host={host.source} data-side={lane.side}>
               <div class="host-heading" role="group" aria-label={label}
                 onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}>
                 {#if node}<span class="host-art"><DeviceArt art={deviceArt(node)}/></span>{:else}<Icon name="remote"/>{/if}
@@ -219,9 +221,9 @@
                 {@const launch = !outgoing && !dismissed && !bundle ? open(row) : undefined}
                 {@const editable = outgoing && !app.browserWorkspace && !!node && app.isMyDevice(node.id) && !app.isKvm(node)}
                 {@const title = bundle ? "Show " + port.count + " more" : item.label}
-                <div class="port" data-port={row.fleet.id} data-side={lane.side} class:risky={!!row.warning} class:linked={!bundle && linked(row)}>
+                <div class="port" data-port={row.fleet.id} data-side={lane.side} data-source={host.source} class:risky={!!row.warning} class:linked={!bundle && linked(row)}>
                   <button class="open-share" title={row.warning ? row.warning + " on " + label : title}
-                    aria-label={bundle ? title+" on "+label : (outgoing ? "Manage " : "Open ") + title+" on "+label+" · "+row.fleet.audience}
+                    aria-label={bundle ? title+" on "+label : (preview ? "Review " : outgoing ? "Manage " : "Open ") + title+" on "+label+" · "+row.fleet.audience}
                     disabled={!bundle && (outgoing ? !editable || locked : !launch)}
                     onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}
                     onfocus={e=>highlight=e.currentTarget.parentElement!} onblur={()=>highlight=undefined}

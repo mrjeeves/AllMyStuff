@@ -17,6 +17,13 @@ export const shareKey = (target:ShareTarget) => prefix + JSON.stringify(target);
 export function readShareKey(key?:string): ShareTarget | undefined {
   if (!key) return;
   if (key.startsWith("share-fleet:")) return {fleet:key.slice("share-fleet:".length)};
+  if (key.startsWith('["share",')) {
+    try {
+      const [kind,partner,side,grant]=JSON.parse(key);
+      if (kind==="share" && typeof partner==="string" && partner && typeof grant==="string" && grant &&
+          (side==="By you" || side==="With you")) return {partner,grant,direction:side==="With you" ? "inc" : "out"};
+    } catch { return; }
+  }
   if (!key.startsWith(prefix)) return;
   try {
     const value = JSON.parse(key.slice(prefix.length));

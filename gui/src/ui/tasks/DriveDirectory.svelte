@@ -5,7 +5,7 @@
   import { mappedDrivePath } from "../../files-mapped-drives";
   import { fleetGroupForDevice, fleetGroupForDeviceId } from "../../fleet-groups";
   import { inFleetOrder } from "../../fleet-order";
-  import { matches, type Item } from "./catalog";
+  import { matches, runRemote, type Item } from "./catalog";
   import DrivePanel from "../DrivePanel.svelte";
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import Icon from "./Icon.svelte";
@@ -103,6 +103,14 @@
   }
 
   function toggle(item: Item, row: HTMLElement) {
+    if (item.manager && item.node && expanded!==item.key && !app.managedAccess(item.node.id)) {
+      void runRemote(item.node,item.manager,()=>{ if (row.isConnected) expand(item,row); });
+      return;
+    }
+    expand(item,row);
+  }
+
+  function expand(item: Item, row: HTMLElement) {
     confirm = "";
     expanded = expanded === item.key ? "" : item.key;
     if (expanded) {

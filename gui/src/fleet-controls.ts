@@ -2,6 +2,8 @@ export type FleetRole = "owner" | "manager" | "member";
 export type FleetControl = {
   fleet: string;
   roles: ReadonlyMap<string, FleetRole>;
+  name?: string;
+  labels?: ReadonlyMap<string,string>;
   open: () => void;
   devices?: ReadonlySet<string>;
   kvmHosts?: ReadonlyMap<string, string>;

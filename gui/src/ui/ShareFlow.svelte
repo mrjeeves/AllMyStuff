@@ -203,7 +203,7 @@
                 open={row=>locked ? undefined : ()=>review(row)} beforeSettings={()=>app.closeShareFlow()}/>
             </div>
             {#if managed}
-              <p>Their external managers already have access to this fleet. Review management to change it.</p>
+              <p>This fleet manages yours. Review external management to change its access.</p>
             {/if}
           {/if}
         </div>

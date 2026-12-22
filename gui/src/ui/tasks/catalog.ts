@@ -7,6 +7,8 @@ import { isMobile, isTauri, type LocalFileLocation } from "../../tauri";
 import { displayName, humanBytes, isAppNode, MEDIA, siteIsWeb, type MeshNode, type SiteAdvert, type SiteMapping } from "../../types";
 import { pages, shortcuts, type Page, type ShortcutTarget } from "../../task-navigation";
 import type { Shortcut } from "../../quick-access";
+import { controlForDevice, type FleetControl } from "../../fleet-controls";
+import { fleetLabel } from "../../claim-destinations";
 
 export { pages, type Page };
 export const actions = {
@@ -40,6 +42,7 @@ export type Item = {
   parent?: string;
   subgroup?: Kind;
   node?: MeshNode;
+  manager?: FleetControl;
   status?: string;
   live?: boolean;
   warning?: string;
@@ -77,8 +80,21 @@ export function recentDescription(item: Item) {
   return [item.live ? "" : item.status, "Display " + number, name].filter(Boolean).join(" · ");
 }
 
-// Always pass the displayed selection, even if the user never touched the
-// primary picker. A console can already be open on a different monitor.
+// A signed roster enables discovery. Only the node's live session authorizes
+// a launch. Never silently fall back to an older share on a failed connection.
+export async function runRemote(node: MeshNode, manager: FleetControl | undefined, run: (live:MeshNode)=>void) {
+  if (!manager) return run(node);
+  const id=canonicalNodeId(node.id);
+  try {
+    if (!manager.connect || !controlForDevice(manager,id)) return;
+    if (!app.managedAccess(id) || !node.online) await manager.connect(id);
+    const live=app.machineByAnyId(id);
+    if (!app.managedAccess(id) || !live?.online || !isAppNode(live) ||
+        app.isKvm(live)!==manager.kvmHosts?.has(id)) throw new Error("Refresh the managed device and try again.");
+    run(live);
+  } catch (error) { app.toast("warn",String(error)); }
+}
+
 export function connectDisplay(node: MeshNode, source?: string, viewOnly = false) {
   const access = app.consoleAccess(node);
   if (!node.online || !access.remote) return;
@@ -102,20 +118,47 @@ export function folderShortcut(path: string): Item | undefined {
   };
 }
 
-export function catalog(locations: LocalFileLocation[]): Item[] {
+export function catalog(locations: LocalFileLocation[], controls:ReadonlyMap<string,FleetControl>=new Map()): Item[] {
   const items: Item[] = [];
   const devices = app.catalog.nodes.filter(n => isAppNode(n) && !app.isCecOnlyNode(n)).sort(compareFleetDevices);
-  const computers = devices.filter(n => !app.isMe(n.id) && !app.isKvm(n) && app.consoleAccess(n).remote);
-  const hardware = [...app.hardwareKvms].sort(compareFleetDevices);
+  // Roster-only rows are local to this view. Never synthesize a mesh peer,
+  // an online signal, a relationship, or a capability in the session store.
+  const remoteDevices=new Map(devices.map(n=>[canonicalNodeId(n.id),n]));
+  const routes=new Map<string,{manager:FleetControl;group:FleetIdentity}>();
+  for (const [key,control] of controls) {
+    for (const id of control.devices ?? []) {
+      const manager=controlForDevice(control,id);
+      if (!manager || app.isMe(id) || app.isFleetMember(id)) continue;
+      const node=remoteDevices.get(id);
+      const appliance=!!manager.kvmHosts?.has(id);
+      const group=node && fleetGroupForDevice(node);
+      if (node && (app.isKvm(node)!==appliance || (group?.key.startsWith("fleet:id:") && group.key!=="fleet:id:"+manager.fleet))) continue;
+      if (routes.has(id) && group?.key!==key) continue;
+      routes.set(id,{manager, group:group && group.key!=="unknown" ? group : {key,label:fleetLabel(manager.name ?? "")}});
+      if (!node) remoteDevices.set(id, {
+        id, label:manager.labels?.get(id) || id.slice(0,10)+"…", kind:"machine", online:false,
+        relationship:{kind:"unclaimed"}, app:false,
+        ...(appliance ? {features:["kvm"], kvm:{attachedTo:manager.kvmHosts?.get(id)}} : {}),
+      });
+    }
+  }
+  const route=(n:MeshNode)=>routes.get(canonicalNodeId(n.id));
+  const isKvm=(n:MeshNode)=>app.isKvm(n) || !!route(n)?.manager.kvmHosts?.has(canonicalNodeId(n.id));
+  const computers = [...remoteDevices.values()].filter(n => !app.isMe(n.id) && !isKvm(n) &&
+    (route(n) || app.consoleAccess(n).remote)).sort(compareFleetDevices);
+  const managedKvms = [...remoteDevices.values()].filter(n=>isKvm(n) && route(n));
+  const hardware = [...new Set([...app.hardwareKvms,...managedKvms])].sort(compareFleetDevices);
   const device = (node: MeshNode, parent?: Item): Item => {
-    const kvm = app.isKvm(node);
+    const kvm = isKvm(node);
+    const managed=route(node);
     const kind = kvm ? "KVMs" : deviceCategory(node.summary?.os, node.summary?.product, node.label);
     const target = kvm && app.kvmTargetNode(node);
     return {
       key: "remote:" + canonicalNodeId(node.id), title: displayName(node), node, kind,
-      page: "remote", filter: kind, subgroup: parent?.kind ?? kind, group: parent?.group ?? fleetGroupForDevice(node), parent: parent?.key,
+      page: "remote", filter: kind, subgroup: parent?.kind ?? kind, group: parent?.group ?? managed?.group ?? fleetGroupForDevice(node), parent: parent?.key,
+      manager:managed?.manager,
       detail: kvm ? target ? "Attached to " + displayName(target) : "Hardware KVM" : systemLabel(node.summary?.os) || "Computer",
-      status: node.online ? "Online" : "Offline", live: node.online,
+      status: node.online ? "Online" : managed ? "Managed" : "Offline", live: node.online,
     };
   };
   const remote: Item[] = [];
@@ -127,9 +170,9 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     const parent = device(node);
     remote.push(parent);
     for (const kvm of hardware) {
-      if (app.kvmTargetNode(kvm)?.id !== node.id) continue;
+      if (!kvm.kvm?.attachedTo || canonicalNodeId(kvm.kvm.attachedTo)!==canonicalNodeId(node.id)) continue;
       // A cable can cross fleet boundaries. Preserve a known KVM fleet.
-      const group = fleetGroupForDevice(kvm);
+      const group = route(kvm)?.group ?? fleetGroupForDevice(kvm);
       if (group.key !== "unknown" && group.key !== parent.group?.key) continue;
       remote.push(device(kvm, parent));
       nested.add(kvm.id);
@@ -141,15 +184,16 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   // A terminal-only grant does not require access to the remote desktop.
   const hosts: Item[] = [];
   for (const node of devices) {
-    if (!app.consoleAccess(node).terminal) continue;
+    const manager=route(node)?.manager;
+    if (!app.consoleAccess(node).terminal && !(manager && app.terminalSupported(node))) continue;
     const local = app.isMe(node.id);
     hosts.push({
       key: "terminal:" + canonicalNodeId(node.id), title: displayName(node), kind: "Terminals",
-      page: "terminal", node, filter: local ? "Local shell" : "Authorized hosts",
+      page: "terminal", node, manager, filter: local ? "Local shell" : "Authorized hosts",
       detail: local ? "Terminal on this device" : "Open or join a shell",
       group: local ? { key: "local", label: "This computer" } : fleetGroupForDevice(node),
       status: node.online ? "Online" : "Offline", live: node.online,
-      open: node.online ? () => app.openTerminal(node.id) : undefined,
+      open: node.online ? () => runRemote(node,manager,live=>app.openTerminal(live.id)) : undefined,
     });
   }
   items.push(...inFleetOrder(hosts));
@@ -179,11 +223,13 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     items.push({ key, title: place.label, kind, detail: place.path, capacity,
       page: "files", filter: "Local", directory: place.path });
   }
-  for (const node of app.driveSources.sort(compareFleetDevices)) {
+  const managedFiles=devices.filter(n=>route(n) && n.online && !isKvm(n) && app.filesSupported(n));
+  for (const node of [...new Set([...app.driveSources,...managedFiles])].sort(compareFleetDevices)) {
     const host = canonicalNodeId(node.id);
-    if (app.filesAllowed(node)) items.push({
-      key: "browse:" + host, title: displayName(node), kind: "Folders", page: "files",
-      filter: "Available", detail: "Browse folders and drives", node, open: () => app.openFiles(node.id),
+    const manager=route(node)?.manager;
+    if (app.filesAllowed(node) || (manager && app.filesSupported(node))) items.push({
+      key: "browse:" + host, title: displayName(node), kind: "Folders", page: "files", manager,
+      filter: "Available", detail: "Browse folders and drives", node, open: () => runRemote(node,manager,live=>app.openFiles(live.id)),
     });
     for (const folder of app.sharedFoldersFrom(node)) items.push({
       key: "folder:" + host + ":" + folder.id, title: folder.label, kind: "Folders", page: "files",
@@ -200,14 +246,16 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   }
   const serviceKey = (id: string, site: string) => "service:" + canonicalNodeId(id) + ":" + site;
   const represented = new Set<string>();
-  for (const { node, sites } of app.sitesByMachine) {
+  const siteHosts=new Map(app.sitesByMachine.map(({node,sites})=>[node,sites]));
+  for (const node of devices) if (route(node) && node.sites?.length) siteHosts.set(node,node.sites);
+  for (const [node,sites] of siteHosts) {
     for (const site of sites) {
       const key = serviceKey(node.id, site.id);
       represented.add(key);
       const mapping = app.siteMappingFor(node.id, site.id);
       const active = mapping && mapping.active !== false;
       items.push({
-        key, node, site, mapping, title: site.label, kind: "Services", page: "sites", filter: mapping ? "Mapped" : "Available",
+        key, node, site, mapping, manager:route(node)?.manager, title: site.label, kind: "Services", page: "sites", filter: mapping ? "Mapped" : "Available",
         detail: displayName(node) + " · " + site.port, live: active || (!mapping && node.online),
         status: active ? "Connected" : mapping ? "Waiting" : node.online ? "Available" : "Offline",
         open: mapping && active && siteIsWeb(mapping) ? () => app.openSite(mapping) : undefined,

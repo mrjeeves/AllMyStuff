@@ -661,12 +661,14 @@
         {:else}
           <p class="muted">Ask the owner to share a folder or Site with this browser.</p>
         {/if}
+      {:else if st.shared && app.isKvm(node)}
+        {@const peer=node.id}
+        <button class="btn small add-share" onclick={()=>app.reviewShare({peer,source:peer,direction:"inc",
+          choice:app.hasShareGrant(node,"remote") ? "console" : undefined})}><Icon name="sharing" size={15}/> View sharing</button>
       {:else if st.shared}
         <div class="block-head">
           <h4>Shared with {st.shared.name}</h4>
-          {#if !app.isKvm(node)}
-            <button class="btn small add-share" onclick={()=>manageShare()}><Icon name="sharing" size={15}/> Manage access</button>
-          {/if}
+          <button class="btn small add-share" onclick={()=>manageShare()}><Icon name="sharing" size={15}/> Manage access</button>
         </div>
         {#if outGrants.length === 0}
           <p class="muted">Choose a folder or Site to share with their fleet.</p>

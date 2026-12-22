@@ -96,8 +96,12 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
     (app.myFleetRole === "owner" || app.myFleetRole === "manager")
     ? JSON.stringify([app.localId,app.ownedFleet.key,app.myFleetRole]) : "");
   const hasOtherFleet = $derived(visible().some(g => g.key !== "mine" && g.key !== "unknown"));
-  const session = $derived(app.taskLocation.page === page && identity && !app.settingsOpen &&
-    !app.refreshing && hasOtherFleet ? JSON.stringify([identity, gateways]) : "");
+  // A managed roster can be the only way to discover remote machines.
+  // Don't require a pre-existing share or an open management session.
+  const inScope = $derived(page==="devices" ? app.taskLocation.page==="devices"
+    : ["remote","terminal","sites","files"].includes(app.taskLocation.page));
+  const session = $derived(inScope && identity && !app.settingsOpen &&
+    !app.refreshing && (page==="remote" || hasOtherFleet) ? JSON.stringify([identity, gateways]) : "");
 
   $effect(() => {
     if (!session) {
@@ -118,7 +122,8 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
       const groups = visible();
       for (const d of links) {
         const key = routeKey(d);
-        if (!requested.has(key) && visibleDestination(d, groups)) {
+        const roster = page==="remote" && d.route.length===1 && d.route[0].device_access===true && !d.route[0].moving;
+        if (!requested.has(key) && (roster || visibleDestination(d, groups))) {
           requested.add(key);
           queue.push(d);
         }
@@ -142,6 +147,7 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
       }
       if (!active) return;
       if (!d.route.length) {
+        if (canonicalNodeId(page.home.peer)!==d.gateway) return;
         const direct = nextDestinations(d, page);
         const nested = [...visited.values()].filter(v => v.gateway === d.gateway &&
           direct.some(first => first.route[0].id === v.route[0].id));
@@ -149,17 +155,23 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
         return;
       }
       const roles = new Map<string,FleetRole>();
+      const labels = new Map<string,string>();
       const devices = new Set<string>();
       const kvmHosts = new SvelteMap<string,string>();
       for (const device of page.devices) {
         if (device.role === "available") continue;
         const id = canonicalNodeId(device.id);
-        if (device.device_access) devices.add(id);
+        if (device.device_access===true) devices.add(id);
+        labels.set(id,device.label);
         if (device.fixed) kvmHosts.set(id,device.kvm_host ? canonicalNodeId(device.kvm_host) : "");
         roles.set(id, device.role === "controller" ? "manager" : device.role);
       }
-      const connect = !page.validator && page.device_access && d.route.every(l => l.device_access !== false)
-        ? (id:string) => connectManagedDevice(d,id,kvmHosts.has(id)) : undefined;
+      const connect = !page.validator && page.device_access && d.route.every(l => l.device_access !== false && !l.moving)
+        ? async (id:string) => {
+            if (!active || !devices.has(id)) throw new Error("Refresh the managed fleet before connecting.");
+            await connectManagedDevice(d,id,kvmHosts.has(id));
+            if (!active) throw new Error("The fleet changed while connecting. Select the device again.");
+          } : undefined;
       const attach = connect && (async (device:string, target:string) => {
         if (!active || !kvmHosts.has(device) || !devices.has(device) ||
             !devices.has(target) || kvmHosts.has(target)) throw new Error("Refresh the fleet and choose a computer in it.");
@@ -168,7 +180,7 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
         // Wait for the appliance's own advertisement to agree before enabling its controls.
         kvmHosts.set(device,target);
       });
-      found.push({ fleet: endpoint(d).fleet, roles, devices, kvmHosts, connect, attach, open() {
+      found.push({ fleet: endpoint(d).fleet, name:page.home.name, labels, roles, devices, kvmHosts, connect, attach, open() {
         if (!active) return;
         pending = d;
         app.openSettings("fleet");
@@ -177,7 +189,14 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
     }
     return () => { active = false; };
   });
-  return () => verifiedControls(visible(), controls);
+  return () => {
+    const result=verifiedControls(visible(),controls);
+    if (page==="remote") for (const control of controls) {
+      if (!control.connect || !control.devices?.size || [...result.values()].some(c=>c.fleet===control.fleet)) continue;
+      result.set("fleet:id:"+control.fleet,control);
+    }
+    return result;
+  };
 }
 
 export function watchManagementIdentity() {

@@ -91,6 +91,7 @@ import {
   emitRoomLocal,
   emitVideoLocal,
   cachedChatPhoto,
+  chatAttachmentSources,
   fileDownload,
   fileDownloadCancel,
   fileSend,
@@ -768,6 +769,7 @@ class AppStore {
   dragFrom = $state<string | null>(null);
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
+  whatsChangedOpen = $state(false);
   settingsTab = $state<SettingsTab>("device");
   deviceSettingsTarget = $state("");
   appSettingsTarget=$state("");
@@ -839,6 +841,7 @@ class AppStore {
    *  the top-bar nudge or a device's drawer. Claiming is the step right after
    *  joining a network, so it gets the same prominence the join nudge has. */
   claimSheet = $state<{ deviceId?: string; confirmPublic?: boolean; fromList?: boolean } | null>(null);
+  claimReview = $state<string | null>(null);
   private sendingClaims = $state<string[]>([]);
   manageShareNodeId = $state<string | null>(null);
   /** The KVM node whose attach-target dropdown is currently dropped out
@@ -1726,6 +1729,7 @@ class AppStore {
         n.online === true &&
         n.relationship.kind === "unclaimed" &&
         n.claimable === true &&
+        (!this.canRequestLocalClaim || this.localClaimOffers.includes(canonicalNodeId(n.id))) &&
         !(n.owner && !this.isMe(n.owner)),
     ),
   );
@@ -2722,6 +2726,8 @@ class AppStore {
    *  nodes (keeping any relationship the user already set), and live route
    *  states are reflected. */
   applySessionSnapshot(snap: SessionSnapshot) {
+    const offers = snap.local_claim_offers ?? [];
+    if (!sameMeshSnapshot(this.localClaimOffers, offers)) this.localClaimOffers = offers;
     const managed = snap.ready ? snap.managed_devices ?? [] : [];
     if (!sameMeshSnapshot(this.managedDevices,managed)) this.managedDevices=managed;
     if (!snap.ready) return;
@@ -3034,12 +3040,13 @@ class AppStore {
    *  actually visible. A no-op selection (id resolves to no live node) still
    *  closes settings and selects the id, so the drawer can show what it knows. */
   focusNode(idOrDevice: string) {
-    if (this.appWindow) {
+    // Forward the selection with the launch. The Devices renderer consumes
+    // the same request locally once showTask has selected the graph.
+    if (this.taskLocation.page !== "devices") {
       this.settingsOpen = false;
       this.openTask("devices", undefined, idOrDevice);
       return;
     }
-    if (this.taskLocation.page !== "devices") this.openDevices();
     const n = this.machineByAnyId(idOrDevice);
     const id = n?.id ?? idOrDevice;
     this.selectedNodeId = id;
@@ -7571,6 +7578,36 @@ class AppStore {
     return !this.inFleet || this.canManageFleet;
   }
 
+  // LAN offers only. Phone invites and remote-ID claims still require a signer.
+  get canRequestLocalClaim() {
+    return isTauri() && !this.browserWorkspace && this.backendConnected && this.inFleet &&
+      !!this.ownedFleet?.network_id && !this.canManageFleet && this.myFleetRole === "member";
+  }
+
+  get nearbyClaimBlockReason() {
+    return this.canRequestLocalClaim ? null : this.addDeviceBlockReason;
+  }
+
+  private localClaimOffers = $state.raw<string[]>([]);
+
+  canReviewClaim(id: string) {
+    return this.canClaimDevice || (this.canRequestLocalClaim && this.localClaimOffers.includes(canonicalNodeId(id)));
+  }
+
+  claimApprovers = $derived((this.ownedFleet?.members ?? []).filter(m => {
+    if ((m.role !== "owner" && m.role !== "controller") || this.isMe(m.device)) return false;
+    const node = this.machineByAnyId(m.device);
+    return node?.online && !this.isKvm(node);
+  }));
+  incomingClaims = $derived(this.canManageFleet ?
+    (this.ownedFleet?.claim_requests ?? []).filter(t => this.isMe(t.approver)) : []);
+  outgoingClaim = $derived(this.ownedFleet?.claim_requests?.find(t => this.isMe(t.requester)));
+  claimStatus = $derived(
+    this.incomingClaims.length ? this.incomingClaims.length + " to review" :
+    this.outgoingClaim ? "Awaiting approval" :
+    this.claimables.length ? this.claimables.length + " ready" : ""
+  );
+
   get addDeviceBlockReason(): string | null {
     if (!this.backendConnected) return "Waiting for this device to reconnect.";
     if (this.browserWorkspace) {
@@ -8473,6 +8510,19 @@ class AppStore {
           if (!preview) this.toast("ok", "Saved “" + file.name + "”" + (folder ? "" : " to Downloads"));
           return;
         }
+      }
+      if (id) {
+        // The node remembers the authenticated ingress, including a sibling
+        // which delivered an attachment from an otherwise unreachable fleet.
+        const sources = await chatAttachmentSources(id).catch(error => {
+          if (errMsg(error).includes("Unknown chat operation")) return [from]; // older Always On
+          throw error;
+        });
+        if (this.sharedDownloads[file.token] !== attempt) return;
+        const online = sources.map(peer => this.machineByAnyId(peer)).find(node => node?.online);
+        const source = online?.id ?? sources[0];
+        if (!source) throw Error("No connected Chat device can supply this attachment.");
+        from = source;
       }
       routeId = await this.sharedConnect(from);
       if (this.sharedDownloads[file.token] !== attempt) { void disconnectRoute(routeId); return; }

@@ -49,7 +49,10 @@
 </script>
 
 <div class="section">
-  <h3>{mobile ? "About" : "Updates"}</h3>
+  <div class="heading">
+    <h3>{mobile ? "About" : "Updates"}</h3>
+    <button class="btn small" aria-haspopup="dialog" onclick={() => app.whatsChangedOpen = true}>What’s changed</button>
+  </div>
 
   {#if mobile}
     <section class="block head">
@@ -245,8 +248,16 @@
     display: flex;
     flex-direction: column;
   }
+  .heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-bottom: .4rem;
+  }
   h3 {
-    margin: 0 0 0.4rem;
+    margin: 0;
     font-size: 1.2rem;
   }
   /* Inline result of the last "Check now": replaces the old toast. */

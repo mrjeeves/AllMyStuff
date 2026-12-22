@@ -9,6 +9,7 @@
 #   - gui/src-tauri/Cargo.toml      [package].version  (separate workspace)
 #   - gui/src-tauri/Cargo.lock      every affected local package version
 #   - gui/package.json              "version"
+#   - gui/changes/                  collect pending PR notes for the app
 #   - skills/.{claude,codex}-plugin/plugin.json  "version"
 #   - node/Cargo.toml               [package].version  (separate workspace)
 #   - node/Cargo.lock               every affected local package version
@@ -241,4 +242,5 @@ for manifest in "$WORKSPACE_TOML" "$NODE_TOML" "$GUI_TAURI_TOML" "$MOBILE_TOML" 
     fi
 done
 
+python3 "$ROOT/scripts/release_notes.py" "$VERSION"
 echo "ok"

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { performancePreferences } from "../../performance-settings.svelte";
-  import { isMobile } from "../../tauri";
   import FontSizeSlider from "./FontSizeSlider.svelte";
 
   const overallSizes = [80, 90, 100, 110, 125, 150];
@@ -25,9 +24,6 @@
   <p>Each area scales relative to the overall font size.</p>
   <FontSizeSlider label="Tasks" setting="featureFontScale" />
   <FontSizeSlider label="Node graph" setting="graphFontScale" />
-  {#if !isMobile()}
-    <FontSizeSlider label="Performance popout" setting="popoutFontScale" />
-  {/if}
   <FontSizeSlider label="Remote control consoles" setting="consoleFontScale" />
 </fieldset>
 {#if performancePreferences.error}<p class="error" role="status">{performancePreferences.error}</p>{/if}

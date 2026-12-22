@@ -1,5 +1,7 @@
 <script lang="ts">
   import Icon from "./tasks/Icon.svelte";
+  import ClaimDiscovery from "./tasks/ClaimDiscovery.svelte";
+  import FleetOption from "./settings/FleetOption.svelte";
   import { tick } from "svelte";
   import { controlForDevice, type FleetRole } from "../fleet-controls";
   import { createControls } from "../managed-controls.svelte";
@@ -28,6 +30,7 @@
   const mobile = isMobile();
   const coarsePointer = new MediaQuery("(pointer: coarse)");
   const menuOnly = $derived(mobile || coarsePointer.current);
+  let claimingOpen = $state(false);
 
   // Viewport size tracked via ResizeObserver so the layout fits its container
   // (same approach as the MyOwnMesh NodeMap). We OBSERVE the outer canvas —
@@ -769,7 +772,7 @@
    *  same `standing().claimable` the node's visual reads, so the tap target
    *  and the look never disagree. */
   function isAdoptable(n: MeshNode): boolean {
-    return app.canClaimDevice && app.standingOf(n).claimable;
+    return app.standingOf(n).claimable && app.canReviewClaim(n.id);
   }
 
   /** The claimable node whose inline "Claim" button is currently dropped out
@@ -1084,12 +1087,12 @@
         data-tip="Offer this device so another of your machines can adopt it into a fleet"
         onclick={(e) => { e.stopPropagation(); void app.setLocalClaimable(true); }}
       >🔒 Make claimable</button>
-    {:else if st.claimable && app.canClaimDevice && claimRevealed === n.id}
+    {:else if st.claimable && app.canReviewClaim(n.id) && claimRevealed === n.id}
       <!-- A claimable device you tapped: the Claim button slides in. -->
       <button
         class="node-drawer claim-go"
         onclick={(e) => { e.stopPropagation(); app.openClaim(n.id); claimRevealed = null; }}
-      >＋ Claim this device</button>
+      >＋ {app.canRequestLocalClaim ? "Request approval" : "Claim this device"}</button>
     {:else if bar.targets.link && app.kvmRevealed === n.id}
       {@const targets = attachmentTargets(n)}
       <!-- The attach picker, dropped out by the card's link button: pick
@@ -1179,6 +1182,16 @@
       </div>
     </div>
   {/if}
+  <div class="device-claiming">
+    <FleetOption icon="claim" title="Device claiming" claiming bind:open={claimingOpen}
+      description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Find a nearby device or claim one by ID."}
+      status={app.claimStatus} active={!!app.claimStatus}>
+      {#if claimingOpen}
+        {#if app.nearbyClaimBlockReason}<p>{app.nearbyClaimBlockReason}</p>
+        {:else}<ClaimDiscovery review={id => app.openClaim(id)} onclaimed={() => claimingOpen = false} />{/if}
+      {/if}
+    </FleetOption>
+  </div>
 <div
   class="canvas"
   class:panning
@@ -1972,6 +1985,13 @@
   .map-head { display:flex; align-items:center; gap:10px; padding:14px 16px 0; flex-wrap:wrap; }
   .map-head strong { font-size:calc(1.35 * var(--graph-font-unit, 1rem)); }
   .map-head span { color:var(--ink-soft); font-size:.8rem; }
+  .device-claiming {
+    flex:none; max-height:55%; overflow:auto; overscroll-behavior:contain;
+    margin:.65rem 16px 0; border:1px solid var(--line); border-radius:1rem;
+    background:var(--surface);
+  }
+  .device-claiming :global(summary.row) { padding:.58rem .85rem; }
+  .device-claiming p { margin:0; font-size:.9em; color:var(--ink-soft); }
   @container (max-width:460px) { .map-head > span {display:none} }
   .zoombar {
     margin-left:auto; display:flex; align-items:center; gap:2px;

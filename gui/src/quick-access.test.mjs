@@ -249,12 +249,12 @@ test("four displays use the host's two-by-two positions, preserving selection or
   assert.equal(screenLayout(screens.map(() => ({}))), null);
 });
 
-test("Home handles old Apps links and the new built-ins open in the content area", () => {
+test("Home handles old Apps links and Devices joins the windowed apps", () => {
   assert.deepEqual(taskLocation("apps", "install", "link"), {page:"home",filter:"install",selected:"link"});
   for (const page of ["home","apps"]) assert.equal(isHome(page), true);
   for (const page of ["devices","sharing","settings","agents"]) {
     assert.equal(appIds.includes(page), true);
-    assert.equal(windowApp(page), false);
+    assert.equal(windowApp(page), page === "devices");
     assert.equal(isHome(page), false);
   }
   assert.equal(windowApp("rooms"), true);

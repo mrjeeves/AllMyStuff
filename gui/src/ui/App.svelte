@@ -1,5 +1,8 @@
 <script lang="ts">
   import PinGuard from "./PinGuard.svelte";
+  import { deviceLock } from "../device-lock.svelte";
+  import { shouldShowChanges } from "../whats-changed";
+  import WhatsChanged from "./WhatsChanged.svelte";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import WindowBar from "./WindowBar.svelte";
@@ -11,7 +14,7 @@
   import { watchChatViewport } from "../chat-viewport";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
-  import { isMobile, isTauri, onOwned, ownedRoster } from "../tauri";
+  import { isMobile, isTauri, meshIdentity, onOwned, ownedRoster } from "../tauri";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
@@ -51,6 +54,7 @@
   import NetworkingButton from "./NetworkingButton.svelte";
   import { isHome } from "../task-navigation";
   import ClaimSheet from "./ClaimSheet.svelte";
+  import ProxyClaimReview from "./ProxyClaimReview.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
   import CecApprovalPrompt from "./CecApprovalPrompt.svelte";
   import SupportModal from "./SupportModal.svelte";
@@ -156,13 +160,17 @@
   // Performance deliberately skips app.init(). Follow the roster without
   // starting hardware discovery or opening a second full session there.
   let performanceScope = $state<string>();
+  let performanceDevice = $state<string>();
   onMount(()=>{
     if(!performanceTarget)return;
     let disposed=false, version=0;
     const refresh=()=>{
       const current=++version;
-      void ownedRoster().then(roster=>{
-        if(!disposed && version===current)performanceScope=roster?.network_id?.trim()??"";
+      // Use the same device-specific layout selection as Home, without a full scan.
+      void Promise.all([ownedRoster(), meshIdentity().catch(() => null)]).then(([roster, identity])=>{
+        if (disposed || version !== current) return;
+        performanceScope = roster?.network_id?.trim() ?? "";
+        if (identity?.device_id) performanceDevice = identity.device_id;
       });
     };
     const stop=onOwned(refresh);
@@ -176,8 +184,8 @@
   });
   $effect(() => {
     if(performanceTarget) {
-      const scope=performanceScope;
-      if(scope!==undefined)return untrack(()=>library.connect(scope,false));
+      const scope=performanceScope, device=performanceDevice;
+      if(scope!==undefined)return untrack(()=>library.connect(scope,false,undefined,device));
       return;
     }
     const scope = app.fleetNetworkId ?? "";
@@ -282,6 +290,33 @@
     try { localStorage.setItem(FIRST_RUN_KEY, "seen"); }
     catch { /* setup can still be dismissed for this session */ }
   }
+
+  let changesConsidered = $state(false);
+  $effect(() => {
+    if (!mainWindow || changesConsidered) return;
+    const browser = app.browserWorkspace;
+    if (!browser?.setup && (!isTauri() || !setupConsidered)) return;
+    if (setupOpen || (browser && browser.setup.step !== "done")) {
+      changesConsidered = true;
+      shouldShowChanges(true);
+      return;
+    }
+    if (!library.ready || deviceLock.locked || library.policy !== deviceLock.policy ||
+        app.updateRepair || app.claimSheet || app.claimReview || app.publicReview) return;
+    function present() {
+      if (changesConsidered || document.hidden || document.querySelector("dialog[open]")) return;
+      changesConsidered = true;
+      if (shouldShowChanges(false)) app.whatsChangedOpen = true;
+    }
+    present();
+    if (changesConsidered) return;
+    document.addEventListener("visibilitychange", present);
+    document.addEventListener("close", present, true);
+    return () => {
+      document.removeEventListener("visibilitychange", present);
+      document.removeEventListener("close", present, true);
+    };
+  });
 
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
@@ -401,6 +436,9 @@
 }} />
 
 <PinGuard {library} {mainWindow} />
+{#if app.whatsChangedOpen}
+  <WhatsChanged />
+{/if}
 {#if library.customBackground}
   <div class="workspace-wallpaper" class:subdued={!isHome(taskPage) || app.settingsOpen} aria-hidden="true">
     <AppWallpaper value={library.background} />
@@ -408,7 +446,7 @@
 {/if}
 
 {#if standaloneBar}
-  <WindowBar />
+  <WindowBar icon={windowArtwork} />
 {/if}
 
 {#if performanceTarget}
@@ -537,6 +575,9 @@
   {#if app.claimSheet}
     <ClaimSheet />
   {/if}
+  {#if app.claimReview}
+    {#key app.claimReview}<ProxyClaimReview id={app.claimReview}/>{/key}
+  {/if}
   {#if app.fleetCodePrompt}
     <FleetCodePrompt />
   {/if}
@@ -632,7 +673,6 @@
   .mobile-support-chat { position: fixed; inset: 0; z-index: 55; }
 
   .shell {
-    --performance-font-unit: var(--tasks-font-unit, 1rem);
     display: flex;
     flex-direction: column;
     height: 100vh;

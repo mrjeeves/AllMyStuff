@@ -98,13 +98,30 @@ struct Line {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Wire {
-    Fetch { id: String, key: [u8; 32] },
+    Fetch {
+        id: String,
+        key: [u8; 32],
+        // A forwarded fetch can only move towards the signed author.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
+    },
     Push(push::Pairing),
-    Changes { changes: Vec<sync::Change> },
-    Applied { ids: Vec<String> },
-    Lines { lines: Vec<Line> },
-    Saved { ids: Vec<String> },
-    Identity { reveal: bool, updated: u64 },
+    Changes {
+        changes: Vec<sync::Change>,
+    },
+    Applied {
+        ids: Vec<String>,
+    },
+    Lines {
+        lines: Vec<Line>,
+    },
+    Saved {
+        ids: Vec<String>,
+    },
+    Identity {
+        reveal: bool,
+        updated: u64,
+    },
 }
 
 #[derive(Clone)]
@@ -306,6 +323,8 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
         space TEXT, peer TEXT, id TEXT, done INTEGER DEFAULT 0, PRIMARY KEY(space,peer,id));
         CREATE INDEX IF NOT EXISTS pending ON delivery(space,peer,done);
         CREATE INDEX IF NOT EXISTS receipts ON delivery(space,id,done);
+        CREATE TABLE IF NOT EXISTS attachment_via(
+        space TEXT, id TEXT, peer TEXT, PRIMARY KEY(space,id));
         CREATE TABLE IF NOT EXISTS catchup(space TEXT,peer TEXT,through INTEGER,PRIMARY KEY(space,peer));
         CREATE TABLE IF NOT EXISTS web_push(space TEXT, peer TEXT, secret BLOB NOT NULL,
             endpoint TEXT, PRIMARY KEY(space,peer));
@@ -402,6 +421,14 @@ fn insert_line(
     if added == 0 {
         return Ok(false);
     }
+    // Transport provenance is local. Never trust a hop supplied in a message
+    // or forward it as part of the signed archive.
+    if line.attachment.is_some() && line.group.is_none() && line.thread != OWN && from != book.me {
+        tx.execute(
+            "INSERT OR REPLACE INTO attachment_via VALUES(?,?,?)",
+            params![book.space, line.id, from],
+        )?;
+    }
     // Remove the small inline preview from history and pending deliveries
     // in the same transaction, even when withdrawal arrived first.
     let revoked = if let Some(id) = &line.withdrawn {
@@ -412,6 +439,9 @@ fn insert_line(
         None
     };
     if let Some(id) = revoked {
+        tx.execute("DELETE FROM attachment_via WHERE space=?1 AND id=?2 AND EXISTS(
+            SELECT 1 FROM lines WHERE space=?1 AND id=?2 AND thread=?3 AND json_extract(body,'$.author')=?4)",
+            params![book.space, id, line.thread, line.author])?;
         tx.execute(
             "UPDATE lines SET body=json_remove(body,'$.attachment.preview')
              WHERE space=?1 AND id=?2 AND thread=?3 AND json_extract(body,'$.author')=?4",
@@ -1062,6 +1092,7 @@ impl Mesh {
                 return Ok(json!(true));
             }
             "photo_cache" => return self.photo_cache(args).await,
+            "attachment_sources" => return self.attachment_sources(&book, args),
             "attachment_space" => return self.attachment_space(args),
             "trash_path" | "removed" => return self.remove_attachment(&book, args).await,
             "compare_keys" => {

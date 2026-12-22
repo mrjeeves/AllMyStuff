@@ -25,8 +25,8 @@
   const host = $derived.by(()=>{
     const author=app.machineByAnyId(line.author);
     if (author?.online) return author.id;
-    // Only a known sibling of the sender can serve a replica. Never send
-    // the token to another member of a multi-fleet group as a fallback.
+    // Legacy host hint. Current backends also know which fleet device
+    // delivered the message and resolve the source after checking the cache.
     if(conversation.kind==="fleet" && conversation.key!=="own") {
       const sibling=conversation.peers.find(p=>p.online && p.id!==line.author);
       if(sibling)return app.machineByAnyId(sibling.id)?.id ?? sibling.id;

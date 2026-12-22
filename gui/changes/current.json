@@ -1,0 +1,20 @@
+{
+  "version": "0.6.3",
+  "items": [
+    {
+      "icon": "remote",
+      "title": "Type and scroll in Remote control",
+      "detail": "Enter special characters and scroll with two fingers while zoomed in. Use the left and right click buttons in place of the joystick."
+    },
+    {
+      "icon": "home",
+      "title": "More apps on Home",
+      "detail": "New layouts put more apps within reach. Services and Terminal stay together in Tools."
+    },
+    {
+      "icon": "bell",
+      "title": "Tell alerts apart",
+      "detail": "Red marks unread notifications. A yellow dot means something needs your attention."
+    }
+  ]
+}

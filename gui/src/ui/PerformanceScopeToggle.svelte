@@ -16,7 +16,6 @@
 
 <style>
   .scope-toggle {
-    --scope-font-unit: var(--performance-control-font-unit, var(--performance-font-unit, 1rem));
     display: inline-flex;
     width: max-content;
     max-width: 100%;
@@ -34,7 +33,7 @@
     background: transparent;
     color: var(--ink-soft);
     font: inherit;
-    font-size: calc(0.78 * var(--scope-font-unit));
+    font-size: calc(0.78 * var(--ui-font-unit));
     font-weight: 680;
     line-height: 1.2;
     white-space: nowrap;
@@ -60,11 +59,10 @@
   .compact button {
     min-height: max(26px, 1.65em);
     padding-inline: min(0.48rem, 8px);
-    font-size: calc(0.72 * var(--scope-font-unit));
+    font-size: min(.9em, 4vw);
   }
   @media (width < 460px) {
     :global(header.framed) .compact button {
-      font-size: min(12px, calc(.72 * var(--scope-font-unit)));
       padding-inline: 5px;
     }
   }

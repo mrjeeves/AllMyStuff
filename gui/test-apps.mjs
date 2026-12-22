@@ -50,7 +50,15 @@ async function saveChoices(p) {
 }
 async function launcherAction(page, name) {
   await click(page, "Launcher menu");
+  if (["Install app", "Create app", "Share app"].includes(name))
+    await click(page.getByRole("group", { name: "Launcher controls" }), "Apps");
   await click(page, name);
+}
+async function backToApps(settings) {
+  const header = settings.locator(":scope > header");
+  await click(header, "Back");
+  await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
+  assert.equal(await header.locator("strong").innerText(), "Apps");
 }
 const open = (page, name) => click(page, name);
 async function view(mobile, emptyGrid = false) {
@@ -234,6 +242,7 @@ async function checkArtwork() {
   await screenshot(p, "Home");
   await click(p, "Launcher menu");
   await screenshot(p, "Home-menu");
+  await button(p, "Apps").tap();
   await click(p, "Create app");
   const create = p.getByRole("dialog", { name: "Create app", exact: true });
   await create.getByLabel("App name").fill("Studio");
@@ -346,7 +355,24 @@ async function checkFrame(p) {
   await tap("Save current layout");
   await p.getByPlaceholder("Studio", { exact: true }).fill("Travel");
   await tap("Save");
+  await tap("Change background for Home", layouts);
+  const background = p.getByRole("dialog", { name: "AllMyStuff background" });
+  await background.getByRole("heading", { name: "Background for Home" }).waitFor();
+  await tap("Lagoon", background);
+  await tap("Apply to layout", background);
+  await background.waitFor({ state: "hidden" });
+  const wallpaper = p.locator(".workspace-wallpaper > [data-preset]");
+  assert.equal(await wallpaper.getAttribute("data-preset"), "Sunset");
+  await menu("Background");
+  await background.getByRole("heading", { name: "Background for Travel" }).waitFor();
+  await tap("Iris", background);
+  await tap("Apply to layout", background);
+  await background.waitFor({ state: "hidden" });
+  await menu("Layouts");
+  await btn("Change background for Home", layouts).locator('[data-preset="Lagoon"]').waitFor();
+  await btn("Change background for Travel", layouts).locator('[data-preset="Iris"]').waitFor();
   await tap("Home", layouts);
+  assert.equal(await wallpaper.getAttribute("data-preset"), "Lagoon");
   await open();
   await option("Travel").check();
   await tap("Cancel");
@@ -360,6 +386,7 @@ async function checkFrame(p) {
   await pick("Travel");
   await p.reload();
   await frame.waitFor();
+  assert.equal(await wallpaper.getAttribute("data-preset"), "Iris");
   assert.deepEqual(await titles(), initial);
   await menu("Arrange");
   await tap("Security", frame);
@@ -692,15 +719,23 @@ async function checkLayout(mobile) {
   await button(content.getByRole("region", { name: "Tools" }), "Terminal").waitFor();
   for (const name of ["Performance", "Sharing"])
     await button(content.getByRole("region", { name: "Home" }), name).waitFor();
-  for (const name of ["Chat", "Agents", "Performance", "Remote control"]) {
+  const header = settings.locator(":scope > header");
+  for (const name of ["Settings", "Chat", "Agents", "Performance", "Remote control"]) {
     await click(content, name);
     await content.getByRole("switch", { name: "Show in Recent" }).waitFor();
+    assert.deepEqual(await header.locator("h1, .parent, strong").allInnerTexts(),
+      ["Settings", "Apps", name === "Settings" ? "Settings App" : name]);
+    assert.ok(await header.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await button(content, "Apps").count(), 0);
     if (name === "Agents") await content.getByRole("heading", { name: "Setup guides" }).waitFor();
     if (name === "Remote control" && !mobile)
       await content.getByRole("switch", { name: "Auto-Hide Mouse" }).waitFor();
     if (name === "Chat") await content.getByText(/Show my device name alongside/).waitFor();
     if (name === "Performance" && !mobile) await content.getByText("Appearance", { exact: true }).waitFor();
-    await click(content, "Apps");
+    if (name === "Chat") await click(header, "Apps");
+    else if (mobile && name === "Agents") await p.goBack();
+    else await backToApps(settings);
+    await content.getByRole("button", { name: /^App permissions/ }).waitFor();
   }
   if (mobile) await p.goBack();
   else await click(settings, "Back");
@@ -710,6 +745,7 @@ async function checkLayout(mobile) {
   await click(p, "Agents");
   await click(p, "App settings");
   await content.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+  await backToApps(settings);
   await click(settings, "Back");
   await p.getByRole("button", { name: "Copy setup prompt" }).waitFor();
   await click(p.locator(".app-title"), "Back");
@@ -795,9 +831,16 @@ async function checkLayout(mobile) {
     await p.setViewportSize(desktop);
   }
   await click(p, "Launcher menu");
+  const apps = button(p.getByRole("group", {name:"Launcher controls"}), "Apps");
+  await apps.focus();
+  await p.keyboard.press("ArrowRight");
   await button(p, "Install app").waitFor();
+  assert.ok(await button(p, "Install app").evaluate(b => b === document.activeElement));
   await p.keyboard.press("Escape");
   await button(p, "Install app").waitFor({ state: "hidden" });
+  assert.ok(await apps.evaluate(b => b === document.activeElement));
+  await p.keyboard.press("Escape");
+  await apps.waitFor({ state: "hidden" });
   async function replaceSlot(from, to) {
     await launcherAction(p, "Arrange");
     await click(p, "Change shortcut 2, " + from);
@@ -880,7 +923,7 @@ async function checkLayout(mobile) {
   await launcherAction(p, "Background");
   await click(p, "Sunset");
   await screenshot(p, "background-" + label);
-  await click(p, "Use for fleet");
+  await click(p, "Apply to layout");
   await bg.waitFor({ state: "hidden" });
   await p.reload();
   await group.waitFor();
@@ -930,7 +973,7 @@ async function checkLayout(mobile) {
     .locator("input[type=file]")
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
   await bg.locator(".preview img").waitFor();
-  await click(p, "Use for fleet");
+  await click(p, "Apply to layout");
   await p.reload();
   await p.locator(".workspace-wallpaper > img").waitFor();
   assert.ok(
@@ -942,7 +985,7 @@ async function checkLayout(mobile) {
   assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("private-name"))));
   await launcherAction(p, "Background");
   await click(p, "Default");
-  await click(p, "Use for fleet");
+  await click(p, "Apply to layout");
   await bg.waitFor({ state: "hidden" });
   assert.equal(await p.locator(".workspace-wallpaper > img").count(), 0);
   assert.ok(
@@ -1230,6 +1273,8 @@ async function checkAppDelivery() {
   assert.ok(await settings.getByRole("switch", { name: /Map service when opening/ }).isChecked());
   await external.check();
   await r.keyboard.press("Escape");
+  await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
+  await r.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
   assert.equal(r.context().pages().length, 1);
   await click(r, "Back");
@@ -1321,6 +1366,7 @@ async function checkAppDelivery() {
   await click(rd, "Open app settings");
   await settings.getByRole("heading", { name: "Studio clock", exact: true }).waitFor();
   assert.equal(await button(settings, "Edit connections").count(), 0);
+  await backToApps(settings);
   await click(settings, "Back");
   await click(r, "Share app in Chat");
   await rd.locator(".choice").filter({ hasText: "Studio clock" }).click();
@@ -1770,9 +1816,29 @@ async function checkSeparateFlows(mobile) {
   await click(p, "Launcher menu");
   const menu = p.getByRole("group", { name: "Launcher controls" });
   assert.equal(await button(menu, "Manage apps").count(), 0);
+  assert.deepEqual(await menu.getByRole("button").evaluateAll(els => els.map(el => el.innerText.trim())),
+    ["Apps", "Arrange", "New group", "Add widget", "Background", "Layouts", "Sync Page…"]);
+  const apps = button(menu, "Apps");
+  if (mobile) {
+    await apps.tap();
+    await button(menu, "Install app").waitFor();
+    await apps.tap();
+    await button(menu, "Install app").waitFor({state:"hidden"});
+    await apps.tap();
+  } else {
+    await apps.hover();
+    await button(menu, "Share app").hover();
+    await button(menu, "Arrange").hover();
+    await button(menu, "Install app").waitFor({state:"hidden"});
+    await apps.hover();
+  }
   for (const name of ["Install app", "Create app", "Share app"]) await button(menu, name).waitFor();
+  assert.ok(await menu.getByRole("button").evaluateAll(els => els.every(el => el.title.length > 15)));
   assert.ok(await button(menu, "Share app").isEnabled());
   await p.keyboard.press("Escape");
+  await apps.waitFor();
+  await p.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
   const install = p.getByRole("dialog", { name: "Install app", exact: true });
   const create = p.getByRole("dialog", { name: "Create app", exact: true });
   await launcherAction(p, "Install app");
@@ -1976,6 +2042,9 @@ async function checkPermissionSync() {
   const initial = a.getByRole("region", { name: "Settings", exact: true });
   await initial.getByRole("heading", { name: "Sound check" }).waitFor();
   assert.equal(await initial.getByText("Ask when requested", { exact: true }).count(), 3);
+  assert.equal(await initial.locator(":scope > header strong").innerText(), "Sound check");
+  await a.keyboard.press("Escape");
+  await initial.getByRole("button", { name: /^App permissions/ }).waitFor();
   await a.keyboard.press("Escape");
   await initial.waitFor({ state: "hidden" });
   // A failed write must not activate the session-only part of the same review.
@@ -2002,8 +2071,9 @@ async function checkPermissionSync() {
   await settings.getByRole("button", { name: "Forget", exact: true }).first().click();
   await a.getByText(/^Device name ·/).waitFor({ state: "hidden" });
   assert.equal(await access(a).count(), 0);
-  await settings.locator("button.back").click();
+  await backToApps(settings);
   await settings.getByRole("button", { name: /^App permissions/ }).click();
+  assert.equal(await settings.locator(":scope > header strong").innerText(), "App permissions");
   await settings.getByLabel("Default duration").selectOption("36");
   await click(a, "Review permissions");
   assert.equal(await term(a, "Device name").inputValue(), "36");
@@ -2029,6 +2099,16 @@ async function checkPermissionSync() {
 }
 try {
   const securityPage = await view(false);
+  await click(securityPage, "Settings");
+  const settingsNav = securityPage.getByRole("navigation", { name: "Settings sections" });
+  await click(settingsNav, "Updates");
+  const changes = securityPage.getByRole("dialog", { name: "What’s changed" });
+  for (const action of ["Got it", "Close"]) {
+    await click(securityPage, "What’s changed");
+    await click(changes, action);
+    await changes.waitFor({ state: "hidden" });
+  }
+  await click(securityPage, "Back");
   await checkSecurity(securityPage);
   await securityPage.context().close();
   const framePage = await view(true);
@@ -2140,11 +2220,11 @@ try {
   await a.getByText(/^Device name ·/).waitFor();
   await click(a, "App settings");
   const settings = a.getByRole("region", { name: "Settings", exact: true });
-  await settings.locator("button.back").click();
+  await backToApps(settings);
   await screenshot(a, "settings");
   await settings.getByRole("button", { name: /^App permissions/ }).click();
   await a.getByLabel("Default duration").selectOption("12");
-  await settings.locator("button.back").click();
+  await backToApps(settings);
   await settings.getByRole("button", { name: /^Studio labels/ }).click();
   const duration = a.getByLabel("Device name duration");
   assert.equal(await duration.inputValue(), "6");
@@ -2159,6 +2239,7 @@ try {
   await settings.getByText(/^Allowed until/).waitFor();
   await settings.getByRole("switch", { name: "Show in Recent" }).uncheck();
   await a.getByRole("button", { name: "Forget", exact: true }).last().click();
+  await backToApps(settings);
   await click(settings.locator("header").first(), "Back");
   await click(a, "Review permissions");
   assert.equal(await term(a, "Device name").inputValue(), "12");
@@ -2175,6 +2256,7 @@ try {
   if (!(await duration.count())) await settings.getByRole("button", { name: /^Studio labels/ }).click();
   assert.equal(await duration.inputValue(), "12");
   assert.equal(await a.getByLabel("One private fleet mesh duration").inputValue(), "3");
+  await backToApps(settings);
   await click(settings.locator("header").first(), "Back");
   await click(a, "Back");
   await checkService(a);
@@ -2475,6 +2557,23 @@ try {
       const apps = [{ key: "support" }, { key: "security" }];
       const page = { index: 0, frame: "", apps, natural: apps, widgets: library.widgets, pins: library.widgets };
       await library.syncPage(page, [savedId]);
+      // Linked pages do not link wallpaper. A picker remains bound to the
+      // intended layout across a switch, including every chunk of a photo.
+      const editor = library.editBackground(savedId);
+      await library.saveBackground({ preset: "Lagoon" });
+      await editor.save(photo);
+      const split = (rs) => bg(projectHome(rs, "")).preset === "Lagoon" &&
+        bg(projectHome(rs, savedId)).photo === photo.photo;
+      await wait("two", split);
+      if (library.background.preset !== "Lagoon") throw Error("Inactive layout changed Home");
+      library.selectLayout(savedId);
+      if (library.background.photo !== photo.photo) throw Error("Missing saved wallpaper");
+      const travel = library.editBackground();
+      library.selectLayout("");
+      await travel.save({ preset: "Iris" });
+      await wait("two", rs => bg(projectHome(rs, savedId)).preset === "Iris" &&
+        !projectHome(rs, savedId).some(r => !r.deleted && r.id.startsWith(":launcher/photo/")));
+      if (library.background.preset !== "Lagoon") throw Error("Picker followed a layout switch");
       const frameId = [...frames(layout(await read("one"))).keys()][0];
       if (!frameId) throw Error("Missing frame");
       await wait("two", (rs) => syncChoices(rs, savedId, frameId).some((c) => c.id === "" && c.checked));
@@ -2494,6 +2593,8 @@ try {
       library.selectLayout(savedId);
       await edit("two", change(":layouts/" + savedId, null));
       await wait("one", () => !library.activeLayout && library.automatic === before);
+      if (!await Promise.resolve().then(() => travel.save(photo)).then(() => false, () => true))
+        throw Error("Stale wallpaper editor recreated a deleted layout");
 
       // Only a verified manager can change the PIN. A regular member
       // can report its own failed unlock and cannot impersonate a peer.

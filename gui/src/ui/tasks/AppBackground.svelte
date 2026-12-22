@@ -10,8 +10,10 @@
     busy = $state(false),
     error = $state("");
   let revision = 0;
-  export function open() {
-    draft = library.background;
+  let target = $state.raw<ReturnType<AppLibrary["editBackground"]>>();
+  export function open(id = library.activeLayout) {
+    target = library.editBackground(id);
+    draft = target.value;
     error = "";
     dialog?.showModal();
   }
@@ -33,10 +35,10 @@
     }
   }
   async function apply() {
-    if (busy) return;
+    if (busy || !target) return;
     busy = true;
     try {
-      await library.saveBackground(draft);
+      await target.save(draft);
       dialog?.close();
     } catch (err) {
       error = String(err);
@@ -47,7 +49,7 @@
 </script>
 
 {#if trigger}
-  <button class="btn small" disabled={!library.ready} aria-label="Background" title="Background" onclick={open}
+  <button class="btn small" disabled={!library.ready} aria-label="Background" title="Background" onclick={() => open()}
     ><Icon name="picture" size={17} /><span>Background</span></button
   >
 {/if}
@@ -57,10 +59,11 @@
   onclose={() => {
     revision++;
     busy = false;
+    target = undefined;
     draft = { preset: "Default" };
   }}
 >
-  <h2>AllMyStuff background</h2>
+  <h2>Background for <bdi>{target?.name}</bdi></h2>
   <div class="preview"><AppWallpaper value={draft} /></div>
   <div class="options">
     {#each backgrounds as preset}
@@ -88,8 +91,8 @@
   >
   <p>
     {fleet
-      ? "Use this background throughout AllMyStuff on every device in this fleet."
-      : "Use this background throughout AllMyStuff on this device."}
+      ? "Applies to every device using this layout. Other layouts keep their own backgrounds."
+      : "Applies only to this layout on this device."}
     {#if "photo" in draft}
       {fleet
         ? "Your fleet receives a resized copy without the original file name or photo metadata."
@@ -99,7 +102,7 @@
   <div class="buttons">
     <button class="btn" onclick={() => dialog?.close()} disabled={busy}>Cancel</button>
     <button class="btn primary" disabled={busy} onclick={apply}
-      >{busy ? "Working…" : fleet ? "Use for fleet" : "Apply"}</button
+      >{busy ? "Working…" : "Apply to layout"}</button
     >
   </div>
 </dialog>
@@ -131,6 +134,7 @@
   }
   h2 {
     margin: 0 0 0.8rem;
+    overflow-wrap: anywhere;
     font-size: 1.25rem;
   }
   .options {

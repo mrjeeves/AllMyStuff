@@ -159,6 +159,33 @@ doesn't submit changes to either directory.
 
 ## Release
 
+### Add to What’s changed
+
+For a user-visible change, add a separate `gui/changes/next/<topic>.json` file
+in your PR. Use a descriptive filename and write one short, actionable item.
+An optional numeric filename prefix controls the order. For example,
+`gui/changes/next/20-chat-files.json` could contain
+
+```json
+{
+  "icon": "rooms",
+  "title": "Download attachments across meshes",
+  "detail": "Chat can fetch files through the computer that delivered the message."
+}
+```
+
+Use an [icon from the release script](scripts/release_notes.py). Optional
+`"platform"` values are `desktop`, `web` and `mobile` (native phone app).
+Omit it for all three. Titles allow 70 characters and details allow 240.
+Run `python3 scripts/bump-version.tests.py` to check the entries.
+
+`just release` collects those files into `gui/changes/current.json` and
+clears the queue for the next release. Keep version numbers out of the
+individual notes. The app bundles the notes for offline use and links to
+the full release on GitHub.
+
+### Cut a release
+
 Maintainers cut a release from a clean, current branch on macOS or Linux:
 
 ```sh

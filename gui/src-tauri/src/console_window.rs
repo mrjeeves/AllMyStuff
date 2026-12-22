@@ -425,6 +425,7 @@ mod tests {
         let windows = ConsoleWindows::load_from(Some(path.clone()));
         for (label, x) in [
             ("ams-app-rooms", -1700),
+            ("ams-app-devices", -880),
             ("ams-app-userApp-studio.clock", 300),
             ("ams-app-userApp-studio.notes", 900),
             ("files-workspace-first", 600),
@@ -444,9 +445,10 @@ mod tests {
         let reopened = ConsoleWindows::load_from(Some(path));
         assert!(reopened.open_popouts("desktop").is_empty());
         let state = reopened.state.lock();
-        assert_eq!(state.saved.len(), 4);
+        assert_eq!(state.saved.len(), 5);
         for (key, x) in [
             ("ams-app-rooms", -1700),
+            ("ams-app-devices", -880),
             ("ams-app-userApp-studio.clock", 300),
             ("ams-app-userApp-studio.notes", 900),
             ("files-workspace", 750),

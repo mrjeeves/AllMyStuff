@@ -1334,6 +1334,8 @@ const CLAIM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(75);
 struct PendingClaim {
     until: Instant,
     fleet: Option<String>,
+    // A LAN proxy must wait for a signed grant before key handoff.
+    prepared: Option<oneshot::Sender<Result<(), String>>>,
 }
 
 /// Room windows refresh their membership lease every 10 seconds. Missing
@@ -8780,6 +8782,14 @@ impl Mesh {
         const COMPLETED_ROUTE_HISTORY: usize = 256;
         let mut st = self.state.lock();
         let network = st.network.clone();
+        // A member can request approval for LAN offers only. A peer may also
+        // advertise on a public mesh, so a display label is not sufficient.
+        let local_claim_offers: Vec<_> = st
+            .peer_claimable_networks
+            .iter()
+            .filter(|(_, networks)| networks.contains(LOCAL_CLAIM_NETWORK_ID))
+            .map(|(id, _)| id.clone())
+            .collect();
         let Some(session) = st.session.as_mut() else {
             return json!({ "ready": false });
         };
@@ -8817,6 +8827,7 @@ impl Mesh {
             "ready": true,
             "me": me,
             "network": network,
+            "local_claim_offers": local_claim_offers,
             "peers": peers,
             "routes": routes,
             "shares": shares,
@@ -11638,6 +11649,22 @@ impl Mesh {
                     );
                     return;
                 };
+                if let Some(prepared) = claim.prepared {
+                    if self
+                        .local_node_id()
+                        .is_some_and(|me| pubkey_part(&me) == pubkey_part(owner.as_str()))
+                        && prepared.send(Ok(())).is_ok()
+                    {
+                        return;
+                    }
+                    let _ = self
+                        .send_control(
+                            from.as_str(),
+                            &ControlMessage::Ownership(OwnershipControl::Release),
+                        )
+                        .await;
+                    return;
+                }
                 // The device we claimed (`from`) accepted us as its owner.
                 // Make the claim *do* something durable: mint our fleet key on
                 // the first adoption, record ourselves and the new device in
@@ -11770,10 +11797,15 @@ impl Mesh {
                 }
             }
             other => {
-                if matches!(other, OwnershipControl::Declined { .. }) {
-                    self.pending_claims
+                if let OwnershipControl::Declined { reason } = &other {
+                    let declined = self
+                        .pending_claims
                         .lock()
                         .remove(pubkey_part(from.as_str()));
+                    if let Some(tx) = declined.and_then(|p| p.prepared) {
+                        let _ = tx.send(Err(reason.clone()));
+                        return;
+                    }
                 }
                 // Declined — feedback for the claimer's UI.
                 tracing::info!(
@@ -11909,18 +11941,29 @@ impl Mesh {
     /// device's signed-roster membership converges from the owner's governance
     /// once it's in the network.
     async fn send_fleet_key(&self, peer: &str) {
+        if let Err(e) = self.deliver_fleet_key(peer, None).await {
+            tracing::warn!("couldn't hand the fleet key to {}: {e}", short_id(peer));
+        }
+    }
+
+    async fn deliver_fleet_key(&self, peer: &str, expected: Option<&str>) -> Result<(), String> {
         let Some(key) = self.ownership.fleet_key() else {
-            return;
+            return Err("No fleet credential available".into());
         };
         let name = self.ownership.fleet_name();
         // Hand the fleet's venue (transport servers) down with the key, so the
         // member rides the same calling-out point as the rest of the fleet.
         let venue = self.fleet_venue_json().await;
-        let msg = ControlMessage::Ownership(OwnershipControl::FleetKey { key, name, venue });
-        match self.send_control(peer, &msg).await {
-            Ok(()) => tracing::info!("handed the fleet key to {}", short_id(peer)),
-            Err(e) => tracing::warn!("couldn't hand the fleet key to {}: {e}", short_id(peer)),
+        if expected.is_some_and(|id| {
+            id != allmystuff_peer::fleet_display_id(Some(&key))
+                || self.ownership.fleet_display_id() != id
+        }) {
+            return Err("Fleet changed during handoff".into());
         }
+        let msg = ControlMessage::Ownership(OwnershipControl::FleetKey { key, name, venue });
+        self.send_control(peer, &msg).await?;
+        tracing::info!("handed the fleet key to {}", short_id(peer));
+        Ok(())
     }
 
     /// The owner's fleet-network **venue** — its transport servers (signaling /
@@ -12251,6 +12294,7 @@ impl Mesh {
             // when not in a fleet), so the GUI's "am I in a fleet" check is the
             // same regardless of whether we hold a key yet.
             obj.insert("in_fleet".into(), Value::Bool(in_fleet));
+            obj.insert("claim_requests".into(), self.proxy_claims());
             // A fleet member cannot be claimable, so this is normally null in
             // the fleet shape. Keeping the field in both shapes gives the GUI
             // one stable contract as membership changes.
@@ -12337,6 +12381,34 @@ impl Mesh {
         claim_network: String,
         destination: Option<&str>,
     ) -> Result<Instant, String> {
+        let fleet = self.ownership.fleet_display_id();
+        if self.ownership.in_fleet() {
+            let network = self
+                .fleet_network_id()
+                .ok_or("Wait for fleet setup to finish")?;
+            if !matches!(
+                self.fleet_signed_role(&network).await.as_deref(),
+                Some("owner" | "controller")
+            ) {
+                return Err("Ask a fleet owner or manager to approve this nearby device.".into());
+            }
+        }
+        self.dispatch_claim(
+            node,
+            claim_network,
+            Some(destination.unwrap_or(&fleet)),
+            None,
+        )
+        .await
+    }
+
+    async fn dispatch_claim(
+        self: &Arc<Self>,
+        node: String,
+        claim_network: String,
+        destination: Option<&str>,
+        prepared: Option<oneshot::Sender<Result<(), String>>>,
+    ) -> Result<Instant, String> {
         let current = self.ownership.fleet_display_id();
         if destination.is_some_and(|expected| expected != current) {
             return Err("The selected fleet changed. Refresh and try again.".into());
@@ -12350,11 +12422,15 @@ impl Mesh {
         {
             let mut pending = self.pending_claims.lock();
             pending.retain(|_, claim| claim.until > now);
+            if pending.contains_key(pubkey_part(&node)) {
+                return Err("A claim for this device is already in progress.".into());
+            }
             pending.insert(
                 pubkey_part(&node).to_string(),
                 PendingClaim {
                     until: deadline,
                     fleet: (!current.is_empty()).then_some(current),
+                    prepared,
                 },
             );
         }
@@ -25579,6 +25655,7 @@ mod tests {
         let request = || PendingClaim {
             until: deadline,
             fleet: Some("studio".into()),
+            prepared: None,
         };
         let mut pending = HashMap::from([("desktop".into(), request())]);
         assert!(take_claim_confirmation(&mut pending, "other", now).is_none());

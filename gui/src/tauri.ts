@@ -105,6 +105,7 @@ export function setDeviceStyle(edit: StyleEdit) {
 
 /** Live peer presence, sharing state and routes from the node. */
 export interface SessionSnapshot {
+  local_claim_offers?: string[];
   device_styles?: DeviceStyles | null;
   direct?: ConnectionState;
   managed_devices?: string[];
@@ -2118,6 +2119,10 @@ export async function watchFiles(
     void invoke("file_unwatch", { routeId, token }).catch(() => {});
     return result;
   });
+}
+
+export function chatAttachmentSources(id: string): Promise<string[]> {
+  return requiredInvoke("chat_action", {payload:{action:"attachment_sources", id}});
 }
 
 /** Route the coming `read` request's chunks straight into this machine's

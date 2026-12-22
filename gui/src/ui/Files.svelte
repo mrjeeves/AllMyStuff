@@ -2,6 +2,7 @@
   import { videoMime } from "../chat-video";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import WindowIcon from "./WindowIcon.svelte";
   // The finder-like file manager for one remote machine — its real disk on
   // the far side (the files host walks it with this user's permissions),
   // a simple list-and-preview surface on this side, and the mesh in
@@ -675,7 +676,7 @@
           </button>
         {/if}
         <div class="who" data-tauri-drag-region={windowed ? frame.deepDrag : undefined}>
-          {#if !compact}<span class="ico">🗂</span>{/if}
+          {#if windowed && frame.visible}<WindowIcon id="files" />{:else if !compact}<span class="ico">🗂</span>{/if}
           <div class="meta">
             <div class="name">{browserFolder?.label || mappedLabel || displayName(node)}</div>
             <div class="sub">

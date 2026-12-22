@@ -12,7 +12,7 @@
     ownerOnly?: boolean; warn?: boolean; active?: boolean; open?: boolean; panel?: HTMLDetailsElement; claiming?: boolean;
     ontoggle?: (expanded: boolean) => void; children: Snippet;
   } = $props();
-  const locked = $derived(ownerOnly ? !app.isFleetOwner : claiming ? !app.canAddToFleet : !app.canManageFleet);
+  const locked = $derived(ownerOnly ? !app.isFleetOwner : claiming ? !(app.canAddToFleet || app.canRequestLocalClaim) : !app.canManageFleet);
   const hintId = $props.id();
   let restricted = $state<HTMLButtonElement>();
 

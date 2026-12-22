@@ -1,8 +1,11 @@
 <script lang="ts">
   import type { AppLibrary } from "../../app-library.svelte";
+  import AppWallpaper from "./AppWallpaper.svelte";
   import Icon from "./Icon.svelte";
 
-  let { library, close, dismiss }: { library: AppLibrary; close: () => void; dismiss: () => void } = $props();
+  let { library, close, dismiss, editBackground }: {
+    library: AppLibrary; close: () => void; dismiss: () => void; editBackground: (id: string) => void;
+  } = $props();
   let action = $state<"new" | "rename" | "delete" | "">("");
   let id = $state(""),
     name = $state(""),
@@ -59,9 +62,13 @@
       </div>
     </form>
   {:else}
-    <p>Choose a default for this device. Edits sync to everyone using that layout.</p>
+    <p>Choose a layout for this device. Tap its thumbnail to change the background for everyone using it.</p>
     {#each [{ id: "", name: "Home" }, ...library.layouts] as item (item.id)}
       <div class="row">
+        <button class="swatch" aria-label={"Change background for " + item.name}
+          title={"Change background for " + item.name} onclick={() => editBackground(item.id)}>
+          <AppWallpaper value={library.backgroundFor(item.id)} miniature />
+        </button>
         <button
           class="btn pick"
           aria-pressed={library.activeLayout === item.id}
@@ -120,6 +127,16 @@
     min-width: 0;
     justify-content: space-between;
   }
+  .swatch {
+    position: relative;
+    flex: 0 0 44px;
+    min-height: 44px;
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    border-radius: .75rem;
+    background: var(--bg);
+  }
+  .swatch:is(:hover, :focus-visible) { border-color: var(--accent); }
   span {
     overflow: hidden;
     text-overflow: ellipsis;

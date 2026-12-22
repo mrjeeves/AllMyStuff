@@ -133,6 +133,11 @@ body {
   flex-direction: column;
 }
 
+.task-typography {
+  --ui-font-unit: var(--tasks-font-unit, 1rem);
+  font-size: calc(.8 * var(--ui-font-unit));
+}
+
 /* The edge-to-edge native webview can report zero under the camera.
    Browsers already position the viewport below their own chrome. */
 html.is-native-mobile {

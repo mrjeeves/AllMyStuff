@@ -414,10 +414,9 @@ async fn launch_app_view(
         "remote" => ("Remote control", AUMID_CONSOLE),
         "support" => ("Support", AUMID_CEC),
         "terminal" => ("Terminal", AUMID_TERMINAL),
+        "devices" => ("Devices", "works.allmystuff.devices"),
         "userApp" => ("User app", "works.allmystuff.apps"),
-        "home" | "apps" | "devices" | "sharing" | "networking" | "device" | "agents" | "security" => {
-            ("", "")
-        }
+        "home" | "apps" | "sharing" | "networking" | "device" | "agents" | "security" => ("", ""),
         _ => return Err("Unknown app".into()),
     };
     let mut label = format!("ams-app-{page}");
@@ -530,17 +529,9 @@ fn resize_performance_window(window: tauri::Window, compact: bool) -> Result<(),
     if window.label() != performance_monitor::WINDOW_LABEL {
         return Err("Only the Performance window can use widget sizing.".into());
     }
-    let (width, height) = if compact {
-        performance_monitor::WIDGET_SIZE
-    } else {
-        performance_monitor::DASHBOARD_SIZE
-    };
-    if window.is_maximized().map_err(|error| error.to_string())? {
-        window.unmaximize().map_err(|error| error.to_string())?;
-    }
     window
-        .set_size(tauri::LogicalSize::new(width, height))
-        .map_err(|error| error.to_string())
+        .state::<performance_window::PerformanceWindow>()
+        .switch_mode(&window, compact)
 }
 
 #[tauri::command]

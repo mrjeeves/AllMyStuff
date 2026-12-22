@@ -8,6 +8,12 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { WebSocketServer } from "ws";
+import { checkAttachmentRelays } from "./test-chat-transfer.mjs";
+
+test("Chat fetches an attachment through one or both fleets", { timeout: 45_000 }, async t => {
+  const { browser } = await fixture(t);
+  await checkAttachmentRelays(browser);
+});
 
 async function fixture(t) {
   const server = createServer(async (req, res) => {
@@ -70,6 +76,31 @@ async function homeScreen(t, { skipSetup = true, desktop = false, roomRelay } = 
   if (skipSetup) await button("Skip").click();
   return { page, origin, assets, server, button };
 }
+
+test("What’s changed skips setup, appears once per release and can be reopened", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(8000);
+  const { version } = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
+  const key = "allmystuff.whatsChanged." + version;
+  const dialog = page.getByRole("dialog", { name: "What’s changed" });
+  assert.equal(await page.evaluate(k => localStorage.getItem(k), key), "setup");
+  // Simulate an existing browser profile upgrading from an earlier version.
+  await page.evaluate(k => localStorage.removeItem(k), key);
+  await page.reload();
+  await dialog.getByText("AllMyStuff " + version, {exact:true}).waitFor();
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button("Got it").click();
+  await dialog.waitFor({state:"hidden"});
+  await page.reload();
+  await button("Settings").click();
+  await button("Settings menu").click();
+  await button("Updates").click();
+  await button("What’s changed").click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+  await button("What’s changed").waitFor();
+});
 
 test("Home moves suppress pull-to-refresh through release and restore it after Done", async t => {
   const {page, button} = await homeScreen(t);
@@ -750,6 +781,7 @@ test(
       const { page, button } = await homeScreen(t, { desktop: true, roomRelay });
       page.setDefaultTimeout(12000);
       await button("Launcher menu").click();
+      await button("Apps").click();
       await button("Install app").click();
       const dialog = page.locator("dialog[open]").last();
       await dialog

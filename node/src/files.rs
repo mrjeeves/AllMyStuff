@@ -86,7 +86,13 @@ pub struct FilesPlane {
     roots: Mutex<HashMap<String, PathBuf>>,
     /// Native filesystem bridges consume request replies directly instead
     /// of routing them through a GUI byte queue.
-    waiters: Mutex<HashMap<(String, u64), tokio::sync::mpsc::UnboundedSender<FileEvent>>>,
+    waiters: Mutex<HashMap<(String, u64), FileWaiter>>,
+}
+
+#[derive(Clone)]
+enum FileWaiter {
+    Rpc(tokio::sync::mpsc::UnboundedSender<FileEvent>),
+    Stream(tokio::sync::mpsc::Sender<FileEvent>),
 }
 
 impl Default for FilesPlane {
@@ -382,7 +388,18 @@ impl FilesPlane {
         req: u64,
     ) -> tokio::sync::mpsc::UnboundedReceiver<FileEvent> {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        self.waiters.lock().insert((route_id.to_string(), req), tx);
+        self.waiters
+            .lock()
+            .insert((route_id.to_string(), req), FileWaiter::Rpc(tx));
+        rx
+    }
+
+    /// Relays must not buffer an entire file while the downstream link is slow.
+    pub fn begin_stream(&self, route_id: &str, req: u64) -> tokio::sync::mpsc::Receiver<FileEvent> {
+        let (tx, rx) = tokio::sync::mpsc::channel(128);
+        self.waiters
+            .lock()
+            .insert((route_id.to_string(), req), FileWaiter::Stream(tx));
         rx
     }
 
@@ -418,7 +435,17 @@ impl FilesPlane {
             waiters.remove(&key);
         }
         drop(waiters);
-        let _ = waiter.send(event.clone());
+        match waiter {
+            FileWaiter::Rpc(tx) => {
+                let _ = tx.send(event.clone());
+            }
+            FileWaiter::Stream(tx) => {
+                // Never silently skip a chunk or block the network dispatcher.
+                if tx.try_send(event.clone()).is_err() {
+                    self.cancel_rpc(route_id, req);
+                }
+            }
+        }
         true
     }
 }
@@ -1420,6 +1447,41 @@ mod tests {
             out.push(ev);
         }
         out
+    }
+
+    #[test]
+    fn relay_stream_is_scoped_bounded_and_closes_on_end_or_disconnect() {
+        let plane = FilesPlane::new();
+        let chunk = |n: u8, eof| FileEvent::Chunk {
+            req: 7,
+            data: vec![n],
+            total: 2,
+            eof,
+        };
+        let replies = plane.begin_stream("relay", 7);
+        assert!(!plane.deliver_rpc("other", &chunk(0, false)));
+        assert!(!plane.deliver_rpc("relay", &FileEvent::Ok { req: 8 }));
+        assert!(plane.deliver_rpc("relay", &chunk(1, false)));
+        assert!(plane.deliver_rpc("relay", &chunk(2, true)));
+        assert!(!plane.deliver_rpc("relay", &chunk(3, true)));
+        let bytes: Vec<_> = drain(replies)
+            .into_iter()
+            .map(|event| match event {
+                FileEvent::Chunk { data, .. } => data[0],
+                _ => panic!("expected file chunk"),
+            })
+            .collect();
+        assert_eq!(bytes, [1, 2]);
+
+        let replies = plane.begin_stream("relay", 7);
+        plane.stop("relay");
+        assert!(replies.is_closed());
+
+        let stalled = plane.begin_stream("relay", 7);
+        for _ in 0..=stalled.max_capacity() {
+            assert!(plane.deliver_rpc("relay", &chunk(1, false)));
+        }
+        assert!(stalled.is_closed());
     }
 
     #[test]

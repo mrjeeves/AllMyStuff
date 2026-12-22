@@ -58,7 +58,7 @@
   });
 </script>
 
-{#if !admitted || !node}<WindowBar />{/if}
+{#if !admitted || !node}<WindowBar icon="terminal" />{/if}
 <div class="host">
   {#if admitted}
     <!-- `target` is fixed in this window's URL. Unlike `node.id`, it cannot

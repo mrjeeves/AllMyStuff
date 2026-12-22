@@ -3,6 +3,9 @@
   import { isMobile } from "../tauri";
   import type { Item } from "./tasks/catalog";
   import type { AppLibrary } from "../app-library.svelte";
+  import { builtInKey } from "../app-options.svelte";
+  import { appKey } from "../fleet-apps";
+  import { appIds, pages } from "../task-navigation";
   import AppsSection from "./settings/AppsSection.svelte";
   import { tick, type Snippet } from "svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
@@ -55,6 +58,11 @@
     ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "terminal" }] : []),
   ]);
 
+  const target = $derived(app.settingsTab === "apps" ? app.appSettingsTarget : "");
+  const builtin = $derived(target ? appIds.find(id => builtInKey(id) === target) : undefined);
+  const record = $derived(target && !builtin ? library.installed.find(r => appKey(r.app.id) === target) : undefined);
+  const detail = $derived(target === "permissions" ? "App permissions"
+    : builtin === "settings" ? "Settings App" : builtin ? pages[builtin] : record?.app.name);
   const menuId = $props.id();
   let expanded = $state(false);
   let sidebar = $state(false);
@@ -92,11 +100,19 @@
     expanded = false;
     trigger?.focus({ preventScroll: true });
   }
+  export function backWithinSettings() {
+    if (expanded) closeMenu();
+    else if (detail) select("apps");
+    else return false;
+    return true;
+  }
+  function goBack() {
+    if (!backWithinSettings()) back();
+  }
   function escape(event: KeyboardEvent) {
     if (event.key !== "Escape" || event.defaultPrevented || app.netMenuOpen ||
         document.querySelector("dialog[open],.scrim,.flyout")) return;
-    if (expanded) closeMenu();
-    else back();
+    goBack();
   }
   function select(tab: SettingsTab) {
     if (expanded) closeMenu();
@@ -111,11 +127,22 @@
 
 <section class="panel" use:fitSidebar aria-label="Settings">
   <header bind:this={header}>
-    <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
-    <h1>{#if sidebar}Settings{:else}<button class="crumb" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined}
-      onclick={toggle}>Settings</button>{/if}</h1>
-    <Icon name="next" size={14}/>
-    <strong>{tabs.find(tab => tab.id === app.settingsTab)?.label}</strong>
+    <button class="btn small" onclick={goBack}><Icon name="back" size={16}/> Back</button>
+    <div class="trail">
+      <div class="path">
+        <h1>{#if sidebar}Settings{:else}<button class="crumb" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined}
+          onclick={toggle}>Settings</button>{/if}</h1>
+        <Icon name="next" size={14}/>
+        {#if detail}
+          <button class="crumb parent" onclick={() => select("apps")}>Apps</button>
+        {:else}
+          <strong>{tabs.find(tab => tab.id === app.settingsTab)?.label}</strong>
+        {/if}
+      </div>
+      {#if detail}
+        <div class="path"><Icon name="next" size={14}/><strong aria-current="page" title={detail}>{detail}</strong></div>
+      {/if}
+    </div>
     {#if !sidebar}
     <button class="btn toggle" aria-label="Settings menu" title="Settings menu"
       class:available={browser && !!app.browserUpdate} aria-expanded={expanded}
@@ -136,14 +163,14 @@
       {/each}
     </nav>
     {/if}
-    {#key app.settingsTab === "apps" ? "apps:" + app.appSettingsTarget : app.settingsTab}
+    {#key app.settingsTab === "apps" ? "apps:" + target : app.settingsTab}
     <section class="content" class:device={app.settingsTab === "device"}>
       {#if app.settingsTab === "device"}
         {@render device()}
       {:else if app.settingsTab === "font_size"}
         <FontSizeSection />
       {:else if app.settingsTab === "apps"}
-        <AppsSection {library} {resources}/>
+        <AppsSection {library} {resources} {builtin} {record}/>
       {:else if app.settingsTab === "fleet"}
         <FleetSection {addDevice} />
       {:else if app.settingsTab === "files" && (!isMobile() || app.browserWorkspace)}
@@ -177,10 +204,14 @@
     background:var(--surface); border-bottom:1px solid var(--line);
   }
   header button { min-height:44px; flex:none; }
-  header h1,header strong { margin:0; font-size:1rem; white-space:nowrap; }
+  .trail,.path { display:flex; align-items:center; gap:inherit; min-width:0; }
+  .trail { flex-wrap:wrap; row-gap:0; }
+  header h1,header strong,.crumb.parent { margin:0; font-size:1rem; white-space:nowrap; }
   header strong { color:var(--ink-soft); font-weight:500; overflow:hidden; text-overflow:ellipsis; }
   header :global(svg) { flex:none; }
   .crumb { color:inherit; font:inherit; background:none; border:0; padding:0 .15rem; }
+  .crumb.parent { color:var(--accent-ink); font-weight:500; }
+  .crumb.parent:hover { text-decoration:underline; text-underline-offset:.2em; }
   .crumb:hover,.crumb[aria-expanded=true] { color:var(--accent-ink); }
   .toggle { position:relative; margin-left:auto; width:44px; padding:0; justify-content:center; }
   .toggle[aria-expanded=true] { border-color:var(--accent); }
@@ -208,9 +239,11 @@
   .content > :global(*) { max-width:58rem; margin-inline:auto; }
   .content.device { container:tasks / inline-size; }
   .content.device > :global(.device) { max-width:86em; }
-  @media (max-width:410px) {
+  @media (max-width:480px) {
     header { padding-inline:.4rem; gap:.3rem; }
-    header h1,header strong { font-size:.91rem; }
+    .trail { column-gap:.2rem; }
+    .crumb { padding-inline:0; }
+    header h1,header strong,.crumb.parent { font-size:.91rem; }
     header .small { padding-inline:.55rem; }
   }
   @media (pointer:coarse) { header { padding-top:calc(.5rem + var(--safe-top)); } }

@@ -40,7 +40,7 @@ export function temperaturePlotBounds(range: TemperatureRange) {
   return { lower: range.cool - 10, upper: range.hot + 10 };
 }
 export const fontSizeLimits = { min: 80, max: 150, step: 5 } as const;
-export type FontScaleKey = "overallFontScale" | "featureFontScale" | "graphFontScale" | "popoutFontScale" | "consoleFontScale";
+export type FontScaleKey = "overallFontScale" | "featureFontScale" | "graphFontScale" | "consoleFontScale";
 export type PerformanceSampling = {
   foregroundMs: number;
   backgroundMs: number;
@@ -55,12 +55,11 @@ export type PerformanceSettings = PerformanceAppearance & PerformanceSampling;
 export const defaultPerformanceSettings: PerformanceSettings = {
   foregroundMs: performanceSampleInterval,
   backgroundMs: performancePreviewInterval,
-  opacity: 70,
-  alwaysOnTop: true,
+  opacity: 100,
+  alwaysOnTop: false,
   overallFontScale: 110,
   featureFontScale: 100,
   graphFontScale: 100,
-  popoutFontScale: 100,
   consoleFontScale: 100,
   cpu: { cool: 45, hot: 95 },
   gpu: { cool: 40, hot: 85 },

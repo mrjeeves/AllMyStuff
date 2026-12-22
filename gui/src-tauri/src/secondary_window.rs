@@ -159,10 +159,7 @@ impl Frame {
         if !self.valid() {
             return None;
         }
-        let mut placement = InitialPlacement::from((
-            self.width as f64 / self.scale,
-            self.height as f64 / self.scale,
-        ));
+        let mut placement = InitialPlacement::from(self.logical_size());
         let monitors = app.available_monitors().unwrap_or_default();
         let areas: Vec<_> = monitors.iter().map(WorkArea::from).collect();
         let primary = app
@@ -173,6 +170,13 @@ impl Frame {
             .map(WorkArea::from);
         placement.bounds = self.restore_position(&areas, primary, display);
         Some(placement)
+    }
+
+    pub(crate) fn logical_size(&self) -> (f64, f64) {
+        (
+            self.width as f64 / self.scale,
+            self.height as f64 / self.scale,
+        )
     }
 
     fn valid(&self) -> bool {

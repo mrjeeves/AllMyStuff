@@ -2,8 +2,6 @@
   import Apps from "./Apps.svelte";
   import AppSession from "./AppSession.svelte";
   import Security from "../Security.svelte";
-  import FleetOption from "../settings/FleetOption.svelte";
-  import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import { deviceLock } from "../../device-lock.svelte";
   import {appOptions, builtInKey} from "../../app-options.svelte";
   import {permissions} from "../../app-permissions.svelte";
@@ -150,6 +148,7 @@
   ]);
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
+  let settingsPanel = $state<ReturnType<typeof SettingsPanel>>();
   let chatDialog = $state<{filter: string; selected: string}>();
   function chatApp(filter:string, selected:string) {
     if (standalone && filter!=="share" && !(filter==="install" && privateCard(selected))) app.openTask("apps",filter,selected);
@@ -194,6 +193,11 @@
   function popped() {
     if (!browserDepth || history.state?.amsApp === browserDepth) return;
     if (app.settingsOpen) {
+      // The browser has one history entry for Settings, including its subpages.
+      if (settingsPanel?.backWithinSettings()) {
+        history.pushState({ ...history.state, amsApp: browserDepth }, "");
+        return;
+      }
       browserDepth--;
       exitSettings();
       return;
@@ -246,6 +250,11 @@
     const rows: Attention[] = app.claimables.map(device => ({
       title: displayName(device), message: "Ready to claim", icon: "claim", run: () => app.openClaim(device.id),
     }));
+    for (const ticket of app.incomingClaims) rows.unshift({
+      title: ticket.label || ticket.device.slice(0, 12),
+      message: (app.deviceLabel(ticket.requester) || ticket.requester.slice(0, 12)) + " requests fleet approval",
+      icon: "claim", run: () => { app.claimReview = ticket.id; },
+    });
     if (deviceLock.missing.length) rows.push({
       title:"Security", message:"Review " + deviceLock.missing.join(" and ") + " access on this device",
       icon:"shield", run:()=>app.openTask("security")
@@ -281,8 +290,6 @@
     void localFileLocations().then(list => { if (request === id) locations = list; }).catch(() => {});
   }
   const inGraph = $derived(page === "devices");
-  let claimingOpen = $state(false);
-  $effect(()=>{ if (!inGraph) claimingOpen=false; });
   $effect(() => {
     if (inGraph) {
       query = "";
@@ -388,7 +395,7 @@
   let setupPage = $state<"computer" | "phone" | null>(null);
 
   let picker: HTMLDialogElement;
-  const addBlocked = $derived(app.addDeviceBlockReason);
+  const addBlocked = $derived(app.nearbyClaimBlockReason);
 
   export function addDevice() {
     picker.showModal();
@@ -426,7 +433,7 @@
 <svelte:window onstorage={recentChanged} onpopstate={popped} onkeydown={keyboard} />
 
 {#if app.settingsOpen}
-  <SettingsPanel {resources} {library} {addDevice} back={closeSettings}>
+  <SettingsPanel bind:this={settingsPanel} {resources} {library} {addDevice} back={closeSettings}>
     {#snippet device()}
       <ThisDeviceTask {performanceMonitor} {peerProfiles} attention={liveAlerts} />
     {/snippet}
@@ -451,7 +458,7 @@
     </button>
   {/if}
 {/snippet}
-<div class="tasks" hidden={app.settingsOpen} inert={app.settingsOpen}>
+<div class="tasks task-typography" hidden={app.settingsOpen} inert={app.settingsOpen}>
   {#if inApp && !standalone && !(page==="userApp" && launched?.app.client)}
     <div class="app-title">
       <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
@@ -459,16 +466,6 @@
     </div>
   {/if}
   {#if page === "devices"}
-    <div class="device-claiming">
-      <FleetOption icon="claim" title="Device claiming" claiming bind:open={claimingOpen}
-        description="Find a nearby device or claim one by ID."
-        status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}>
-        {#if claimingOpen}
-          {#if addBlocked}<p>{addBlocked}</p>
-          {:else}<ClaimDiscovery review={id=>app.openClaim(id)} onclaimed={()=>claimingOpen=false} />{/if}
-        {/if}
-      </FleetOption>
-    </div>
     {@render devices()}
   {:else}
   <div class="viewport" class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
@@ -644,9 +641,9 @@
 
 <dialog class="picker" bind:this={picker} aria-labelledby="add-heading" aria-describedby={addBlocked ? "add-blocked" : undefined}>
   <h2 id="add-heading">Add device</h2>
-  <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); showPhone = true; }}>
+  <button class="choice" disabled={!!app.addDeviceBlockReason} onclick={() => { picker.close(); showPhone = true; }}>
     <span><DeviceArt art={{icon:"phone"}} /></span>
-    <strong>Phone or tablet<small>Scan a code or use a private ID</small></strong><Icon name="next" />
+    <strong>Phone or tablet<small>{app.canRequestLocalClaim ? "Requires an owner or manager" : "Scan a code or use a private ID"}</small></strong><Icon name="next" />
   </button>
   {#if addBlocked}
     <div class="add-blocked" id="add-blocked" role="status">
@@ -656,7 +653,7 @@
   {/if}
   <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); setupPage = "computer"; }}>
     <span><DeviceArt art={{icon:"desktop"}} /></span>
-    <strong>Other device<small>Link a computer, KVM or browser</small></strong><Icon name="next" />
+    <strong>Other device<small>{app.canRequestLocalClaim ? "Request approval for a nearby computer or KVM" : "Link a computer, KVM or browser"}</small></strong><Icon name="next" />
   </button>
   <button class="btn" onclick={() => picker.close()}>Cancel</button>
 </dialog>
@@ -668,7 +665,6 @@
 {/if}
 
 <style>
-  .tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }
   .app-title { flex:none; display:flex; flex-wrap:wrap; gap:.65em; align-items:center; padding:.55em .85em;
     background:var(--surface); border-bottom:1px solid var(--line); }
   @media (pointer:coarse) { .app-title { padding-top:calc(.55em + var(--safe-top)); } }
@@ -686,12 +682,6 @@
     .app-title .add-device { width:2.65rem; padding:0; justify-content:center; }
   }
   .tasks { display:flex; flex-direction:column; flex:1; min-width:0; background:var(--workspace-bg,var(--bg)); }
-  .device-claiming {
-    flex:none; max-height:55dvh; overflow:auto; overscroll-behavior:contain;
-    margin:.65rem .85rem 0; border:1px solid var(--line); border-radius:1rem;
-    background:var(--surface);
-  }
-  .device-claiming :global(summary.row) { padding:.58rem .85rem; }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
   .remote-art { width:2em; flex:none; }

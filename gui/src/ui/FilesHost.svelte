@@ -47,7 +47,7 @@
   });
 </script>
 
-{#if !admitted || !node}<WindowBar />{/if}
+{#if !admitted || !node}<WindowBar icon="files" />{/if}
 <div class="host">
   {#if admitted}
     <Files host={target} windowed={true} />

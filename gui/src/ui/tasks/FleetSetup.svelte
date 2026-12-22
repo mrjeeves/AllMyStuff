@@ -22,7 +22,7 @@
   let busy = $state(false);
   let startedHere = $state(false);
   const canSave = $derived(!busy && connected && !!name.trim() && !app.inFleet);
-  const canReview = $derived(!busy && app.canClaimDevice && (!nameRequired || (canSave && !offering)));
+  const canReview = $derived(!busy && !app.nearbyClaimBlockReason && (!nameRequired || (canSave && !offering)));
   const ready = $derived(app.inFleet && !!(app.browserWorkspace ? app.fleetNetworkId : app.ownedFleet?.key));
 
   function modal(dialog: HTMLDialogElement) {
@@ -175,8 +175,8 @@
         {#if offering}
           <p role="status">This computer is waiting to be claimed. Stop offering it before adding another device.</p>
           <button class="btn wide" disabled={busy} onclick={stopOffer}>Stop offering</button>
-        {:else if app.addDeviceBlockReason && !app.browserFleetStatus.progress}
-          <p role="status">{app.addDeviceBlockReason}</p>
+        {:else if app.nearbyClaimBlockReason && !app.browserFleetStatus.progress}
+          <p role="status">{app.nearbyClaimBlockReason}</p>
         {:else}
           <ClaimDiscovery {review} {canReview} stepsOpen={initial !== "computer"} onclaimed={close}>
             {#snippet beforeList()}

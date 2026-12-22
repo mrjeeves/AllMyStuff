@@ -38,8 +38,9 @@ or terminal. Use **Sharing** or **Support** when someone else owns it.
 ## The main view
 
 **Home** is the app launcher. Press **/** to search your apps, devices and files.
-Use the AllMyStuff logo to return Home. **Devices**, **Sharing** and **Settings**
-open in the main window. Use **Back** to return to the previous screen.
+Use the AllMyStuff logo to return Home. On desktop, **Devices** opens the
+graph in its own window by default. **Sharing** and **Settings** open in the
+main window. Use **Back** to return to the previous screen.
 
 In the header, hover over **Networking** for mesh switches or click to manage
 your networks. On a phone, tap once for switches and again to open Networking.
@@ -68,9 +69,10 @@ use the title bar’s **Back** button to return.
 
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
-From the same menu, choose **Background** to preview a preset or photo
-for all of AllMyStuff. New layouts start with Sunset. App order, groups,
-shortcuts, widgets and the background follow your fleet. In Arrange,
+Choose **Background** to set a preset or photo for the current layout.
+Under **Layouts**, select a thumbnail to change another layout’s background.
+App order, groups, shortcuts, widgets and the background sync across
+devices using the same layout. In Arrange,
 use **Add** or **Remove from Quick launch** to keep up to five shortcuts.
 See [changing fleets and reconnecting apps](APPS.md#when-devices-reconnect-or-change-fleets)
 for the device-only group that appears when you leave.
@@ -86,7 +88,7 @@ grants. Revoke access in **Sharing** when needed.
 Under **App permissions**, set how long to remember new decisions. The
 default is six months for names and connections alike.
 
-In the Home menu, choose **Create app** to connect a website, installed program or service,
+In the Home menu, choose **Apps → Create app** to connect a website, installed program or service,
 or start from a checklist, service client or public room template. Hover over an option or tap **?** to learn what it does. Choose **Install app** to open an app file
 or paste an invitation. You can also send an app or an item link in Chat.
 Both Create and Install let you choose access on this device before
@@ -259,6 +261,25 @@ and stay in your fleet.
 If a device is missing, expand **Don’t see the device you’re looking for?**
 at the bottom of the window. Check Local on both computers or join the same
 mesh at the same venue. A browser needs a shared mesh or a remote claim ID.
+
+### Ask an owner or manager to add a nearby device
+
+A fleet Member can use an installed copy of AllMyStuff to request approval
+for a computer or KVM on its local network. The Owner or Manager can be
+elsewhere. Both the requester and approver need an updated desktop app.
+
+1. Make the new device claimable. On the Member computer, choose
+   **Add device → Other device → Review**, pick an online Owner or Manager
+   and select **Request approval**.
+2. On the selected computer, open **Notifications → Needs attention** or
+   **Settings → Fleet → Device claiming**. Verify the requester and compare
+   the full device ID with the one on the Member computer.
+3. Choose **Approve member** or **Decline**. If prompted, enter the approver’s
+   authenticator code. Keep all three devices online until the new device appears.
+
+An unanswered request expires after five minutes. Approval covers one device
+in the current fleet. The requesting computer stays a Member. For phone
+invitations and remote claim IDs, use an Owner or Manager device directly.
 
 ### Claim a remote computer
 
@@ -484,7 +505,9 @@ everything is green.
   menu bar. Choose **Quit** there to exit the app.
 
 You can also stop, restart or uninstall the service here. Manage app updates
-under **Settings → Updates**.
+under **Settings → Updates**. After you upgrade, **What’s changed** opens
+once in the main window. Reopen it from **Settings → Updates** or from
+**Settings → About** in the native phone app. The highlights work offline.
 
 | Host | When the service starts |
 | --- | --- |
@@ -972,8 +995,12 @@ group and have them send a message to upgrade its membership.
 ### Chat attachments
 
 On a phone, tap the paperclip for **Take photo**, **Photos and videos** or
-**Choose files**. In a relayed chat, previews can travel with a queued
-message. Downloading the original requires a reachable source.
+**Choose files**. Previews can travel with a queued message. In a fleet
+conversation, tap **Download** to get the original even if your phone
+doesn't share a mesh with the sender. Chat tries the sender first, then
+looks for the device that delivered the message. That device can stream
+the file without saving another copy. Keep the routing devices and a
+device with the original in the sender's fleet online during the download.
 
 In a fleet or group conversation, choose the paperclip, select the files,
 review the attachments and press **Send**. You can also drop files onto the
@@ -1152,9 +1179,10 @@ your choice.
   local writable storage. The marker shows the allocation and the fill shows
   local file bodies and cache in use. An asterisk indicates a previous reading
   while the mount is unavailable.
-- **Pop out** opens a compact four-graph window the first time. Choose
-  **Expand** for the dashboard or **Compact** to return. The desktop remembers
-  the window's position, size and open state.
+- **Pop out** opens the full dashboard the first time, with 100% opacity
+  and **Always on top** off. Choose **Compact** for a four-graph widget or
+  **Expand** for the dashboard. Each view remembers its own monitor, size
+  and position. AMS also remembers which view was open when you quit.
 
 Both windows and the previews share five minutes of history. By default,
 AMS samples every 30 seconds in the background and every two seconds while

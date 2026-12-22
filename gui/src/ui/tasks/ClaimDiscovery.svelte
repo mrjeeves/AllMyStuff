@@ -8,7 +8,7 @@
   import BrowserLan from "../settings/BrowserLan.svelte";
   import RemoteClaimForm from "../settings/RemoteClaimForm.svelte";
 
-  let { review, canReview = app.canClaimDevice, stepsOpen = false, onclaimed, beforeList, afterList, refreshMeshes = true }: {
+  let { review, canReview = !app.nearbyClaimBlockReason, stepsOpen = false, onclaimed, beforeList, afterList, refreshMeshes = true }: {
     review: (id: string) => void;
     canReview?: boolean;
     stepsOpen?: boolean;
@@ -21,13 +21,25 @@
   let remote = $state(false);
   let help = $state(false);
   const local = $derived(!app.browserWorkspace && app.discoveryMeshes.some(mesh => mesh.local && mesh.on));
-  const shared = $derived(app.discoveryMeshes.filter(mesh => !mesh.local && mesh.on));
+  const shared = $derived(app.canRequestLocalClaim ? [] : app.discoveryMeshes.filter(mesh => !mesh.local && mesh.on));
 
   $effect(() => {
     if (refreshMeshes && app.backendConnected) untrack(() => void app.refreshNetworkLists());
   });
 </script>
 
+{#each app.incomingClaims as ticket (ticket.id)}
+  <button class="choice" onclick={() => app.claimReview = ticket.id}>
+    <span class="symbol"><Icon name="claim" size={20}/></span>
+    <span><strong>{ticket.label || ticket.device.slice(0,12)}</strong><small>Requested by {app.deviceLabel(ticket.requester) || ticket.requester.slice(0,12)}</small></span>
+    <b>Review <Icon name="next" size={14}/></b>
+  </button>
+{/each}
+{#if app.outgoingClaim}
+  <p role="status">Waiting for {app.deviceLabel(app.outgoingClaim.approver) || "the selected approver"} to approve {app.outgoingClaim.label || "this device"}. Requests expire in five minutes.</p>
+{:else if app.canRequestLocalClaim}
+  <p>Ask a fleet owner or manager to approve a device on this local network. Keep both devices online until they join.</p>
+{/if}
 <div class="discovery" class:found={nearby.length > 0} role="status">
   <span class="signal" class:looking={!nearby.length && (local || shared.length > 0)}>
     <Icon name={nearby.length ? "claim" : "search"} size={22}/>
@@ -39,7 +51,7 @@
       {:else if local || shared.length}
         Looking for devices to <span class="ending">claim<span class="dots" aria-hidden="true">...</span></span>
       {:else}
-        Choose a mesh or use an ID
+        {app.canRequestLocalClaim ? "Turn on Local discovery" : "Choose a mesh or use an ID"}
       {/if}
     </strong>
     {#if nearby.length}
@@ -69,6 +81,7 @@
 {#if app.browserWorkspace}
   <RemoteClaimForm {onclaimed} />
 {/if}
+{#if !app.canRequestLocalClaim}
 <details bind:open={remote}>
   <summary>{app.browserWorkspace ? "Where do I find the ID?" : "Use a remote claim ID"}</summary>
   {#if remote}
@@ -82,6 +95,7 @@
     <BrowserLan />
   </details>
 {/if}
+{/if}
 <details bind:open={help}>
   <summary>Don’t see the device you’re looking for?</summary>
   {#if help}
@@ -91,12 +105,14 @@
     {:else}
       <p>Browsers need a shared mesh or a remote claim ID. Being on the same Wi-Fi isn’t enough.</p>
     {/if}
+    {#if !app.canRequestLocalClaim}
     <h3>Connect to the same mesh</h3>
     <FleetMesh />
     <h3>Offer the new computer for five minutes</h3>
     <p>On the <strong>new computer</strong>, open <strong>Settings → Fleet → Offer on joined meshes…</strong>.
       Anyone on those meshes can claim it. If you trust everyone there, choose <strong>Offer for 5 minutes</strong>.
       The offer ends after one claim or five minutes.</p>
+    {/if}
   {/if}
 </details>
 

@@ -323,8 +323,8 @@
           </div>
         {/if}
         {#if !app.publicOffer && (!hasFleet || claimVisited)}
-          {#if app.addDeviceBlockReason}
-            <p class="hint">{app.addDeviceBlockReason}</p>
+          {#if app.nearbyClaimBlockReason}
+            <p class="hint">{app.nearbyClaimBlockReason}</p>
           {:else}
             <ClaimDiscovery review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }} />
           {/if}
@@ -493,9 +493,9 @@
       </div>
     {:else}
       <div class="options">
-        <FleetOption icon="claim" title="Device claiming" description="Discover nearby devices or claim one by ID."
+        <FleetOption icon="claim" title="Device claiming" claiming description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Discover nearby devices or claim one by ID."}
           ontoggle={open => { if (open) claimVisited = true; }}
-          status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}>
+          status={app.claimStatus} active={!!app.claimStatus}>
           {@render claimingBlock()}
         </FleetOption>
         {#if hasKey && app.canManageFleet}

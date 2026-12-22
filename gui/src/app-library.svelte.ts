@@ -437,8 +437,28 @@ export class AppLibrary {
     if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
     await this.apply(edits);
   }
-  saveBackground(value: Background) {
-    return this.apply(setBackground(value, this.layout));
+  private backgroundRecords(id: string) {
+    if (id === this.activeLayout) return this.layout;
+    if (id && !this.layouts.some(item => item.id === id)) throw Error("Layout unavailable.");
+    return new Map(projectHome(this.source, id)
+      .filter(record => record.kind === "preference" && !record.deleted)
+      .map(record => [record.id, record.value]));
+  }
+  backgroundFor(id: string) {
+    return id === this.activeLayout ? this.background : readBackground(this.backgroundRecords(id));
+  }
+  editBackground(id = this.activeLayout) {
+    const epoch = this.generation;
+    const name = this.layouts.find(item => item.id === id)?.name ?? "Home";
+    // Another window can change the active layout while the photo picker is open.
+    return { name, value: this.backgroundFor(id), save: (value: Background) => {
+      if (epoch !== this.generation) throw Error("The workspace changed. Reopen Background.");
+      return this.saveBackground(value, id);
+    }};
+  }
+  saveBackground(value: Background, id = this.activeLayout) {
+    // Backgrounds follow the layout, even when it shares pages with other layouts.
+    return this.commit(routeHome(setBackground(value, this.backgroundRecords(id)), id));
   }
   async install(value: Installation, selected: string[] = []) {
     if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");

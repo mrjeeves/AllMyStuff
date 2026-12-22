@@ -509,6 +509,11 @@ under **Settings → Updates**. After you upgrade, **What’s changed** opens
 once in the main window. Reopen it from **Settings → Updates** or from
 **Settings → About** in the native phone app. The highlights work offline.
 
+Choose **Timeline** to browse previous releases. Search for a feature or
+version, select **Milestones** for the major changes, or pick a series such
+as **0.5.x**. Expand an entry to read its summary and open the corresponding
+GitHub release. **This release** returns to highlights for your device.
+
 | Host | When the service starts |
 | --- | --- |
 | Windows | The system service can start at boot. Installing it requires administrator approval. |

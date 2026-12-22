@@ -1,5 +1,6 @@
 """Collect independent PR notes into the release bundled with every AMS UI."""
 
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
@@ -29,15 +30,33 @@ def pending():
 def collect(version):
     notes = pending()
     current = CHANGES / "current.json"
+    history = CHANGES / "history.json"
+    previous = json.loads(current.read_text(encoding="utf-8"))
     # A retry after a failed pin check must keep the already collected notes.
-    if current.exists() and json.loads(current.read_text(encoding="utf-8"))["version"] == version:
+    if previous["version"] == version:
         if notes:
             raise ValueError(f"Already collected notes for {version}. Bump to a new release.")
         return
-    release = {"version": version, "items": list(notes.values())}
-    current.write_text(json.dumps(release, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    archive = json.loads(history.read_text(encoding="utf-8"))
+    if any(entry["version"] == version for entry in archive):
+        raise ValueError(f"Release {version} is already in the timeline.")
+    # Write the archive first. If interrupted between writes, a retry can
+    # recognize the intact previous entry without adding a second copy.
+    if not archive or archive[0] != previous:
+        write_json(history, [previous, *archive])
+    write_json(current, {
+        "version": version,
+        "date": datetime.now(timezone.utc).date().isoformat(),
+        "items": list(notes.values()),
+    })
     for path in notes:
         path.unlink()
+
+
+def write_json(path, data):
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp.replace(path)
 
 
 if __name__ == "__main__":

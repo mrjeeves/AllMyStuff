@@ -4,6 +4,16 @@ import release from "../changes/current.json";
 export const releaseVersion = version;
 export const releaseKey = "allmystuff.whatsChanged." + version;
 
+// The archive also contains summaries from before PRs contributed icons.
+export type TimelineRelease = {
+  version: string;
+  date: string;
+  milestone?: boolean;
+  items: { title: string; detail: string; platform?: string }[];
+};
+export const currentRelease: TimelineRelease = release;
+export const releasesUrl = "https://github.com/mrjeeves/AllMyStuff/releases";
+
 type Note = { icon: string; title: string; detail: string; platform?: string };
 
 export function releaseItems(platform: "desktop" | "mobile" | "web"): Note[] {

@@ -9,7 +9,7 @@ more. With a tile focused, the left and right arrow keys change pages.
 The order follows your fleet. Each screen fits as many icons per page as
 its layout allows.
 
-**Quick launch** starts with **Settings**, **Files & drives**, **Devices**,
+**Quick launch** starts with **Settings**, **Support**, **Files & drives**,
 **Remote control** and **Chat**. The page indicator stays above the shortcuts even with one page.
 Open the top-right menu beside **Add device** or right-click the Home background.
 Hover over or tap **Apps** to
@@ -131,8 +131,8 @@ Your previous Quick access pins carry over. If you hid a custom layout,
 you can restore it from **Add widget** before placing your first widget.
 
 Quick launch apps stay out of the grid. The starter **Tools** group contains
-**Services** and **Terminal**. **Performance**, **Sharing**, **Support**,
-**Agents** and **Security** launch from the grid. Custom groups and
+**Services** and **Terminal**. **Performance**, **Devices**, **Agents**,
+**Security** and **Sharing** launch from the grid. Custom groups and
 saved dock shortcuts keep their existing assignments.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.

@@ -49,7 +49,7 @@ Use **Home** to launch apps and **Services** for just an endpoint. AMS connects 
 
 ### Desktop controls and older versions
 
-Use the UI for a requested walkthrough, unsupported actions and private Chat review. Home is the launcher. Check **Settings → Apps** for existing installations. The Home menu is to the right of Add device. Use Arrange to edit Quick launch. Check which layouts are linked before editing a frame. Use **Services → Hosted** and **Files & drives** to reuse existing resources.
+Use the UI for a requested walkthrough, unsupported actions and private Chat review. Home is the launcher. Check **Settings → Apps** for existing installations. The Home menu is to the right of Add device. Quick launch starts with Settings, Support, Files & drives, Remote control and Chat. Devices starts on the Home grid. Use Arrange to edit Quick launch. Check which layouts are linked before editing a frame. Use **Services → Hosted** and **Files & drives** to reuse existing resources.
 
 Home edits sync across the fleet. Local folders, display choices and Recent history stay on the device. After leaving, check the device-only **Fleet: Name** group for apps that relied on those machines. Choose an available service or folder and review the fresh installation before granting access. Ask for a new invitation for private apps received from others. Avoid purging Apps tombstones during ordinary troubleshooting. An authorized purge under **Settings → Danger Zone** discards older offline changes.
 

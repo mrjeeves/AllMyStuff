@@ -1,5 +1,78 @@
 [
   {
+    "version": "0.6.5",
+    "date": "2026-12-22",
+    "items": [
+      {
+        "icon": "home",
+        "title": "Arrange Home with a long press",
+        "detail": "Drag apps into folders or move them back out. Remove an icon from Home and bring it back from App Library whenever you want. Your setup stays intact."
+      },
+      {
+        "icon": "remote",
+        "title": "Pick a screen and start a session",
+        "detail": "Use the fleet gear in List or Nodes to open fleet settings. Choose a monitor, then use Control to interact or View to watch. Both views remember your chosen screen."
+      },
+      {
+        "icon": "bell",
+        "title": "Keep ongoing statuses without the yellow dot",
+        "detail": "Choose Mark seen beside a status or Mark all seen in Needs attention. The entries stay available, and you can tap Seen to undo. Unread notifications keep their red dot."
+      },
+      {
+        "icon": "devices",
+        "title": "More room for Devices and Chat",
+        "detail": "Widen Devices to see more cards side by side in Grid and List. Search across folded fleets and find Device claiming just below Search. Chat also fills the window as you resize it.",
+        "platform": "desktop"
+      },
+      {
+        "icon": "apps",
+        "title": "Pull down on the title to refresh",
+        "detail": "On a phone, drag down from an app name or title bar to reload, even when you’re partway down a list.",
+        "platform": "web"
+      },
+      {
+        "icon": "remote",
+        "title": "Keep dragging while you zoom or scroll",
+        "detail": "Press Left or Right while moving the pointer, or hold the button first. You can use both buttons together. Keep a button down as you pinch, scroll or lift and reposition your other finger."
+      },
+      {
+        "icon": "rooms",
+        "title": "Give Chat your own colors",
+        "detail": "Choose one of six themes in Chat settings or pick your own colors for sent messages, received messages and the background. See a live preview as you go."
+      },
+      {
+        "icon": "home",
+        "title": "Open the Home menu where you’re working",
+        "detail": "Right-click empty space on Home. Hover over Layouts to switch or edit saved layouts beside the menu. On a small screen, tap Layouts to expand the list in place."
+      },
+      {
+        "icon": "shield",
+        "title": "Unlock your windows together",
+        "detail": "Enter your PIN in any AMS window to unlock the others on this device. The web app asks again after you close the last tab. Windows without a PIN open without flashing a security prompt."
+      },
+      {
+        "icon": "bell",
+        "title": "Explore the release timeline",
+        "detail": "Open Timeline in What’s changed to follow the major milestones, browse a release series or search for a feature or fix."
+      },
+      {
+        "icon": "claim",
+        "title": "See nearby devices on Home",
+        "detail": "A red dot on Add device means a device is ready to claim. Open it to review the device above the usual phone and computer options."
+      },
+      {
+        "icon": "remote",
+        "title": "Open Remote Control in Nodes view",
+        "detail": "Remote Control now opens with device cards grouped by fleet. Use the List button to switch back to rows."
+      },
+      {
+        "icon": "sharing",
+        "title": "See what each fleet can use",
+        "detail": "Pick a fleet in Sharing to review folders and services by device. Granting Remote Control or Terminal access now takes two confirmations, including when you start in Devices."
+      }
+    ]
+  },
+  {
     "version": "0.6.4",
     "date": "2026-12-22",
     "items": [

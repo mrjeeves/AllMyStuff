@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../../window-refresh";
   import { SvelteSet } from "svelte/reactivity";
   import { app } from "../../store.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
@@ -88,6 +89,9 @@
     });
   }
 
+  let remeasure = () => {};
+  onAmsRefresh(() => remeasure());
+
   // On wide maps each row forms a single sender → resource → recipient path.
   // Each peer gets its own band so lines never cross into another fleet's rows.
   $effect(() => {
@@ -95,7 +99,7 @@
     highlight = undefined;
     const hubs = [...board.querySelectorAll<HTMLElement>("[data-hub]")];
     const ports = [...board.querySelectorAll<HTMLElement>("[data-port]")];
-    const observer = new ResizeObserver(() => {
+    remeasure = () => {
       const base = board.getBoundingClientRect();
       if (!base.width) return;
       const stacked = getComputedStyle(board).getPropertyValue("--stacked").trim() === "1";
@@ -137,7 +141,8 @@
         });
       }
       lines = next;
-    });
+    };
+    const observer = new ResizeObserver(remeasure);
     for (const el of [board,local,...hubs,...ports,...board.querySelectorAll(".share-host,.lane,.routes")]) observer.observe(el);
     return () => observer.disconnect();
   });

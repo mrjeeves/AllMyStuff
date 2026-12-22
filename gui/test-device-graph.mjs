@@ -1752,6 +1752,71 @@ test("Remote control keeps the chosen display and sends one explicit mode from e
   assert.deepEqual(errors,[]);
 });
 
+test("Popout Refresh sits before Minimize and runs AMS checks and hooks only in that window", async t => {
+  const {page, errors} = await desktopDemo(t);
+  const controls = ".window-controls";
+  await page.addInitScript(() => {
+    window.__AMS_FRAME__ = {height:32, custom:true, windows:true, macos:false};
+  });
+  await page.reload();
+  await page.locator(controls + " [aria-label=Minimize]").waitFor();
+  assert.equal(await page.getByRole("button", {name:"Refresh", exact:true}).count(), 1);
+  assert.equal(await page.locator(controls + " [aria-label=Refresh]").count(), 0);
+  await page.evaluate(async () => {
+    const {windowRefresh} = await import("/src/window-refresh.ts");
+    window.mainCalls = 0;
+    windowRefresh.subscribe(() => { window.mainCalls++; });
+  });
+
+  const popout = await page.context().newPage();
+  popout.on("pageerror", error => errors.push(error.message));
+  popout.setDefaultTimeout(12000);
+  await popout.addInitScript(() => {
+    const mode = location.hash;
+    window.__AMS_FRAME__ = {height:32, custom:mode !== "#system", windows:false, macos:mode === "#mac"};
+  });
+  // Mount a real standalone task in the demo without starting native services.
+  await popout.route("**/src/main.ts", route => route.fulfill({contentType:"application/javascript", body:`
+    import {app} from "/src/store.svelte.ts";
+    app.appWindow = "devices";
+    app.openTask("devices");
+    await import("/src/main.ts?popout-demo");
+  `}));
+  await popout.goto(page.url());
+  const refresh = popout.getByRole("button", {name:"Refresh", exact:true});
+  await refresh.waitFor();
+  assert.equal(await popout.locator(controls + " [aria-label=Refresh] + [aria-label=Minimize]").count(), 1);
+  await popout.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {windowRefresh} = await import("/src/window-refresh.ts");
+    window.steps = [];
+    window.__TAURI_INTERNALS__ = { invoke: async cmd => { window.steps.push(cmd); } };
+    for (const method of ["hydrateFromBackend", "refreshNetworkLists", "syncMeshGraph",
+        "refreshSession", "checkUpdates", "loadAlwaysOn"]) {
+      app[method] = async () => { window.steps.push(method); return true; };
+    }
+    windowRefresh.subscribe(() => new Promise(resolve => {
+      window.steps.push("view");
+      window.finishView = resolve;
+    }));
+  });
+  await refresh.click();
+  await popout.waitForFunction(() => !!window.finishView);
+  assert.ok(await refresh.isDisabled());
+  const steps = await popout.evaluate(() => { window.finishView(); return window.steps; });
+  assert.equal(steps.filter(s => s === "refresh_node").length, 1);
+  assert.ok(steps.indexOf("syncMeshGraph") >= 0 && steps.indexOf("refreshSession") > steps.indexOf("syncMeshGraph"));
+  assert.ok(steps.indexOf("view") > steps.indexOf("refreshSession"));
+  await popout.locator(controls + " [aria-label=Refresh]:enabled").waitFor();
+  assert.equal(await page.evaluate(() => window.mainCalls), 0);
+  for (const mode of ["mac", "system"]) {
+    await popout.goto(page.url() + "?frame=" + mode + "#" + mode);
+    await refresh.waitFor();
+    assert.equal(await popout.locator(controls + " button").count(), 1);
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("Framed popouts fill the window above and below their initial size", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);

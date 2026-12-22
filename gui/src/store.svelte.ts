@@ -8,6 +8,7 @@ import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // is about *intent* and *feedback*.
 
 import { newRefreshFlow, runRefresh, summarizeRefresh, type DeviceProgress, type RefreshFlow } from "./refresh-flow";
+import { windowRefresh } from "./window-refresh";
 import { incomingSupport, notify } from "./notifications";
 import { durableGrantCapability, screenShareKey } from "./screen-shares";
 import { mappedDriveLabel } from "./drive-label";
@@ -9387,10 +9388,13 @@ class AppStore {
             progress.connecting=this.networks.some(n=>n.phase==="connecting");
             return;
           }
-          if (!await this.syncMeshGraph(progress)) throw new Error("Some device information is unavailable");
+          const synced = await this.syncMeshGraph(progress);
+          await this.refreshSession();
+          if (!synced) throw new Error("Some device information is unavailable");
         },
         updates: () => this.checkUpdates(),
         alwaysOn: () => this.loadAlwaysOn(),
+        view: () => windowRefresh.run(),
       }, (label, error) => this.toast("warn", label + " · " + errMsg(error)));
     } finally {
       // Only the time the completed result stays visible is cosmetic.

@@ -5,6 +5,7 @@
   import WhatsChanged from "./WhatsChanged.svelte";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import { onAmsRefresh } from "../window-refresh";
   import WindowBar from "./WindowBar.svelte";
   import { onMount, setContext, untrack } from "svelte";
   import { notifications, startNotifications } from "../notifications.svelte";
@@ -121,6 +122,7 @@
   onMount(() => mainWindow ? startNotifications() : undefined);
   const usesInbox = mainWindow || appTarget === "rooms" || appTarget === "userApp";
   onMount(() => usesInbox ? inbox.connect() : undefined);
+  if (usesInbox) onAmsRefresh(async () => { await inbox.refresh(); });
   $effect(() => {
     if (!usesInbox) return;
     void app.backendConnected;
@@ -216,9 +218,9 @@
   });
   const standaloneBar = !mainWindow && !terminalTarget && !filesTarget && !performanceTarget;
   $effect(() => {
-    if (!standaloneBar || !frame.custom) return;
+    if (!standaloneBar || !frame.available) return;
     const style = document.documentElement.style;
-    style.setProperty("--title-inset", (frame.visible ? frame.height : 0) + "px");
+    style.setProperty("--title-inset", (frame.popoutBar ? frame.height : 0) + "px");
     return () => { style.removeProperty("--title-inset"); };
   });
 
@@ -340,6 +342,9 @@
     filesStorageAttention = filesStorageNotices.visible;
   }
 
+  onAmsRefresh(async () => {
+    if (taskPage === "files") await refreshFleetStorageHealth();
+  });
   async function refreshFleetStorageHealth() {
     const scope = filesStorageScope;
     if (!filesStorageReady || !scope) return;
@@ -546,7 +551,7 @@
         </button>
       </div>
       {#if frame.controls}
-        <div class="caption" data-tauri-drag-region><WindowControls /></div>
+        <div class="caption" data-tauri-drag-region><WindowControls refresh={false} /></div>
       {/if}
     </div>
   </header>

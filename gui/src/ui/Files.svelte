@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../window-refresh";
   import { videoMime } from "../chat-video";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
@@ -224,6 +225,7 @@
     list(home || "~");
   }
 
+  onAmsRefresh(() => { if (status === "live") refresh(); });
   function refresh() {
     list(path);
   }
@@ -689,9 +691,11 @@
           <button class="btn small" onclick={goUp} disabled={atRoot || status !== "live"} title="Up one folder">↑ Up</button>
           <button class="btn small" onclick={goHome} disabled={status !== "live"} title={browserFolder ? "Shared folder root" : "The machine's home folder"}>⌂ Home</button>
           <div class="pathbar" title={path}>{path}</div>
-          <button class="btn small" onclick={refresh} disabled={status !== "live"} title="Refresh" aria-label="Refresh folder"><Icon name="refresh" size={16}/></button>
+          {#if !windowed || !frame.popoutBar}
+            <button class="btn small" onclick={refresh} disabled={status !== "live"} title="Refresh" aria-label="Refresh folder"><Icon name="refresh" size={16}/></button>
+          {/if}
         </div>
-        {#if windowed && frame.visible}
+        {#if windowed && frame.popoutBar}
           <WindowControls compact />
         {:else if !compact || windowed}
           <button class="x" onclick={() => void endAll()} aria-label="Close files">✕</button>

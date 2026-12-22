@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../window-refresh";
   import Icon from "./tasks/Icon.svelte";
   import ClaimDiscovery from "./tasks/ClaimDiscovery.svelte";
   import FleetOption from "./settings/FleetOption.svelte";
@@ -53,6 +54,7 @@
   let height = $state(700);
   let canvas = $state<HTMLDivElement | null>(null);
 
+  onAmsRefresh(measureViewport);
   function measureViewport() {
     // In list mode the scroll viewport is display:none, so its client box reads
     // 0 and would collapse the measurement to the floor — measure the canvas

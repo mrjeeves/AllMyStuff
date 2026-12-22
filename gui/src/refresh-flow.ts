@@ -16,7 +16,7 @@ export function newRefreshFlow(desktop: boolean, browser = false) {
     }),
   };
 }
-export type RefreshFlow = ReturnType<typeof newRefreshFlow>;
+export type RefreshFlow = ReturnType<typeof newRefreshFlow> & { view?: Check };
 
 export function summarizeRefresh(flow: RefreshFlow) {
   const checks = Object.values(flow);
@@ -46,6 +46,7 @@ interface RefreshJobs {
   devices: Job;
   updates: Job;
   alwaysOn: Job;
+  view?: Job;
 }
 
 // Start independent checks together. Only the local inventory needs the new
@@ -61,7 +62,7 @@ export async function runRefresh(
   // underlying jobs finish, even when a result is waiting for its turn.
   let reveals = Promise.resolve();
   let lastReveal = performance.now();
-  async function run(item: Check, work: Job) {
+  async function run(item: Check, work: Job, interval = displayInterval) {
     const started = performance.now();
     item.state = "running";
     const progress = { report: (message: string) => { item.detail = message; }, connecting: false };
@@ -74,13 +75,16 @@ export async function runRefresh(
       warn(item.label, error);
     }
     reveals = reveals.then(async () => {
-      const wait = Math.ceil(Math.max(lastReveal, started) + displayInterval - performance.now());
+      const wait = Math.ceil(Math.max(lastReveal, started) + interval - performance.now());
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
       item.state = outcome;
       lastReveal = performance.now();
     });
   }
 
+  // Queue the window before starting any checks so busy stays true until
+  // its hooks settle. Redraw even when one of the network checks failed.
+  if (jobs.view) flow.view = check("This window", "Refreshing this window");
   const scan = run(flow.scan, jobs.scan).then(() => run(flow.inventory, jobs.inventory));
   const meshes = run(flow.meshes, jobs.meshes);
   await Promise.all([
@@ -88,5 +92,6 @@ export async function runRefresh(
     flow.alwaysOn && run(flow.alwaysOn, jobs.alwaysOn),
     Promise.all([scan, meshes]).then(() => run(flow.devices, jobs.devices)),
   ]);
+  if (jobs.view && flow.view) await run(flow.view, jobs.view, 0);
   await reveals;
 }

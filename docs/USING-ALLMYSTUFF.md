@@ -66,6 +66,12 @@ disconnected, the window opens on an available display.
 Services uses the main window when it is open. On a phone or in the web app,
 use the title bar’s **Back** button to return.
 
+Use **Refresh** just left of **Minimize** in a popout to run the usual AMS
+device and connection checks and refresh the contents of that window.
+On systems with native window buttons, look in the app header. For example,
+Files rereads the current folder, Terminal repaints the active shell, and
+Remote Control requests a fresh video frame. Other windows keep their place.
+
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
 Choose **Background** to set a preset or photo for the current layout.

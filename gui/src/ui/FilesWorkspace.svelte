@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../window-refresh";
   import { videoMime } from "../chat-video";
   import { getContext, onMount, untrack } from "svelte";
   import { AppLibrary } from "../app-library.svelte";
@@ -2656,6 +2657,20 @@
     }
   }
 
+  onAmsRefresh(() => {
+    // Reuse live folder updates so a rescan doesn't navigate away from a
+    // selection, pending rename or preview. Don't interrupt navigation.
+    if (loading || loadingPage) return;
+    if (localDirectorySubscription || remoteDirectorySubscriptions.size) {
+      driveList.refresh();
+      task?.refreshPlaces();
+      if (localDirectorySubscription) scheduleLocalDirectoryRefresh(localDirectorySubscription);
+      for (const folder of remoteDirectorySubscriptions.values()) scheduleRemoteDirectoryRefresh(folder);
+      if (logicalDirectory || searchingFleet) refreshLogicalView();
+    } else if (!editingItemId && !editingFrameId) {
+      refreshWorkspace();
+    }
+  });
   function refreshWorkspace() {
     driveList.refresh();
     task?.refreshPlaces();

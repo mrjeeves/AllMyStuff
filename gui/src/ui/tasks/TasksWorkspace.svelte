@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../../window-refresh";
   import Apps from "./Apps.svelte";
   import AppSession from "./AppSession.svelte";
   import Security from "../Security.svelte";
@@ -333,6 +334,10 @@
     const id = ++request;
     void localFileLocations().then(list => { if (request === id) locations = list; }).catch(() => {});
   }
+  onAmsRefresh(async () => {
+    if (page !== "files" && page !== "devices") refreshPlaces();
+    if (page === "sites" && !app.browserWorkspace) await app.loadSites();
+  });
   const inGraph = $derived(page === "devices");
   $effect(() => {
     if (inGraph) {

@@ -1,4 +1,5 @@
 import { policyId, failurePrefix, isPolicy, readIncident, type Policy, type Failure } from "./security";
+import { windowRefresh } from "./window-refresh";
 import {
   savedLayouts,
   projectHome,
@@ -402,6 +403,10 @@ export class AppLibrary {
     };
     window.addEventListener("storage", sync);
     window.addEventListener("focus", refresh);
+    const unsubscribe = windowRefresh.subscribe(() => {
+      refresh();
+      return this.refreshing;
+    });
     return () => {
       this.generation++;
       this.installed = [];
@@ -410,6 +415,7 @@ export class AppLibrary {
       this.ready = false;
       stop?.();
       window.removeEventListener("storage", sync);
+      unsubscribe();
       window.removeEventListener("focus", refresh);
     };
   }

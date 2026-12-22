@@ -505,7 +505,9 @@ everything is green.
   menu bar. Choose **Quit** there to exit the app.
 
 You can also stop, restart or uninstall the service here. Manage app updates
-under **Settings → Updates**.
+under **Settings → Updates**. After you upgrade, **What’s changed** opens
+once in the main window. Reopen it from **Settings → Updates** or from
+**Settings → About** in the native phone app. The highlights work offline.
 
 | Host | When the service starts |
 | --- | --- |

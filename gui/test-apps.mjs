@@ -2099,6 +2099,16 @@ async function checkPermissionSync() {
 }
 try {
   const securityPage = await view(false);
+  await click(securityPage, "Settings");
+  const settingsNav = securityPage.getByRole("navigation", { name: "Settings sections" });
+  await click(settingsNav, "Updates");
+  const changes = securityPage.getByRole("dialog", { name: "What’s changed" });
+  for (const action of ["Got it", "Close"]) {
+    await click(securityPage, "What’s changed");
+    await click(changes, action);
+    await changes.waitFor({ state: "hidden" });
+  }
+  await click(securityPage, "Back");
   await checkSecurity(securityPage);
   await securityPage.context().close();
   const framePage = await view(true);

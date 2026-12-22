@@ -1,5 +1,8 @@
 <script lang="ts">
   import PinGuard from "./PinGuard.svelte";
+  import { deviceLock } from "../device-lock.svelte";
+  import { shouldShowChanges } from "../whats-changed";
+  import WhatsChanged from "./WhatsChanged.svelte";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import WindowBar from "./WindowBar.svelte";
@@ -288,6 +291,33 @@
     catch { /* setup can still be dismissed for this session */ }
   }
 
+  let changesConsidered = $state(false);
+  $effect(() => {
+    if (!mainWindow || changesConsidered) return;
+    const browser = app.browserWorkspace;
+    if (!browser?.setup && (!isTauri() || !setupConsidered)) return;
+    if (setupOpen || (browser && browser.setup.step !== "done")) {
+      changesConsidered = true;
+      shouldShowChanges(true);
+      return;
+    }
+    if (!library.ready || deviceLock.locked || library.policy !== deviceLock.policy ||
+        app.updateRepair || app.claimSheet || app.claimReview || app.publicReview) return;
+    function present() {
+      if (changesConsidered || document.hidden || document.querySelector("dialog[open]")) return;
+      changesConsidered = true;
+      if (shouldShowChanges(false)) app.whatsChangedOpen = true;
+    }
+    present();
+    if (changesConsidered) return;
+    document.addEventListener("visibilitychange", present);
+    document.addEventListener("close", present, true);
+    return () => {
+      document.removeEventListener("visibilitychange", present);
+      document.removeEventListener("close", present, true);
+    };
+  });
+
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
     // Wait for ownership/identity before associating a dismissal with a fleet.
@@ -406,6 +436,9 @@
 }} />
 
 <PinGuard {library} {mainWindow} />
+{#if app.whatsChangedOpen}
+  <WhatsChanged />
+{/if}
 {#if library.customBackground}
   <div class="workspace-wallpaper" class:subdued={!isHome(taskPage) || app.settingsOpen} aria-hidden="true">
     <AppWallpaper value={library.background} />

@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import release_notes
 
 
 BUMP_SCRIPT = Path(__file__).with_name("bump-version.sh")
@@ -32,6 +33,8 @@ class ReleaseBumpTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.write("scripts/bump-version.sh", BUMP_SCRIPT.read_text(encoding="utf-8"))
+        self.write("scripts/release_notes.py", BUMP_SCRIPT.with_name("release_notes.py").read_text(encoding="utf-8"))
+        self.write("gui/changes/current.json", '{"version":"0.2.123","items":[]}\n')
         self.write(
             "Cargo.toml",
             '[workspace]\nmembers = ["crates/graph"]\n'
@@ -110,6 +113,32 @@ class ReleaseBumpTests(unittest.TestCase):
                         self.assertEqual(packages[name], version)
             for relative in JSON_MANIFESTS:
                 self.assertEqual(json.loads((self.root / relative).read_text())["version"], version)
+
+    def test_repo_release_notes(self):
+        release_notes.pending()
+        path = release_notes.CHANGES / "current.json"
+        release = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(release["version"], json.loads((path.parents[1] / "package.json").read_text(encoding="utf-8"))["version"])
+        for note in release["items"]:
+            release_notes.validate(note, path)
+
+    def test_collects_pr_notes_once_and_in_order(self):
+        notes = [{"icon": "apps", "title": name, "detail": "Works offline."} for name in ("First", "Second")]
+        for i in (1, 0):
+            self.write(f"gui/changes/next/{i}-apps.json", json.dumps(notes[i]))
+        current = self.root / "gui/changes/current.json"
+        for version in ("0.2.124", "0.2.124", "0.2.125"):
+            result = self.bump(version)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(current.read_text()), {
+                "version": version, "items": notes if version == "0.2.124" else [],
+            })
+
+    def test_invalid_note_keeps_previous_and_pending_notes(self):
+        self.write("gui/changes/next/invalid.json", '{"icon": "apps"}')
+        self.assertNotEqual(self.bump("0.2.124").returncode, 0)
+        self.assertTrue((self.root / "gui/changes/next/invalid.json").exists())
+        self.assertEqual(json.loads((self.root / "gui/changes/current.json").read_text())["version"], "0.2.123")
 
     def test_root_resolution_failure_stops_release(self):
         (self.root / "crates/graph/Cargo.toml").unlink()

@@ -77,6 +77,31 @@ async function homeScreen(t, { skipSetup = true, desktop = false, roomRelay } = 
   return { page, origin, assets, server, button };
 }
 
+test("What’s changed skips setup, appears once per release and can be reopened", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(8000);
+  const { version } = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
+  const key = "allmystuff.whatsChanged." + version;
+  const dialog = page.getByRole("dialog", { name: "What’s changed" });
+  assert.equal(await page.evaluate(k => localStorage.getItem(k), key), "setup");
+  // Simulate an existing browser profile upgrading from an earlier version.
+  await page.evaluate(k => localStorage.removeItem(k), key);
+  await page.reload();
+  await dialog.getByText("AllMyStuff " + version, {exact:true}).waitFor();
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button("Got it").click();
+  await dialog.waitFor({state:"hidden"});
+  await page.reload();
+  await button("Settings").click();
+  await button("Settings menu").click();
+  await button("Updates").click();
+  await button("What’s changed").click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+  await button("What’s changed").waitFor();
+});
+
 test("Home moves suppress pull-to-refresh through release and restore it after Done", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(7000);

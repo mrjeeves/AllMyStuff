@@ -769,6 +769,7 @@ class AppStore {
   dragFrom = $state<string | null>(null);
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
+  whatsChangedOpen = $state(false);
   settingsTab = $state<SettingsTab>("device");
   deviceSettingsTarget = $state("");
   appSettingsTarget=$state("");

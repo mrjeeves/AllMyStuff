@@ -112,7 +112,7 @@
 
 {#if needed && !permitted(needed)}
   <div class="gate">
-    <div class="intro">
+    <div class="intro" data-pull-refresh>
       <AppIcon id={appIcon(def)} size={42} />
       {#if !back || def.client}<h2>{def.name}</h2>{/if}
       {@render settings()}

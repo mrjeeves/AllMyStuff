@@ -133,6 +133,13 @@ body {
   flex-direction: column;
 }
 
+.graph-tip {
+  position:fixed; z-index:100; pointer-events:none; color:var(--ink); background:var(--surface-2);
+  border:1px solid var(--line-strong); border-radius:7px; padding:.4em .7em; box-shadow:var(--shadow-md);
+  max-width:min(240px,calc(100vw - 16px)); font-size:.82rem;
+}
+.graph-tip.above { transform:translateY(-100%); }
+
 .task-typography {
   --ui-font-unit: var(--tasks-font-unit, 1rem);
   font-size: calc(.8 * var(--ui-font-unit));

@@ -2,15 +2,21 @@
   import { app } from "../store.svelte";
   import { notifications } from "../notifications.svelte";
   import Icon from "./tasks/Icon.svelte";
-  import NotificationHistory, {type Attention} from "./NotificationHistory.svelte";
+  import NotificationHistory from "./NotificationHistory.svelte";
+  import type { AttentionList } from "../attention";
 
-  let { attention }: { attention: Attention[] } = $props();
+  let { attention }: { attention?: AttentionList } = $props();
+  const unseen = $derived.by(() => {
+    if (!attention) return 0;
+    const { rows, marks } = attention;
+    return rows.filter(item => !marks.has(item.token)).length;
+  });
   let open = $state(false);
   let host: HTMLDivElement;
   let button: HTMLButtonElement;
   const count = $derived(notifications.log.unread);
   const label = $derived("Notifications" + (count ? ", " + count.toLocaleString() + " unread" : "")
-    + (attention.length ? ", " + attention.length + " needing attention" : ""));
+    + (unseen ? ", " + unseen + " unseen needing attention" : ""));
 
   function outside(event: Event) {
     if (open && !event.composedPath().includes(host)) open = false;
@@ -29,14 +35,14 @@
   <button class="btn bell" bind:this={button} aria-label={label} title={label}
     aria-expanded={open} onclick={() => open = !open}>
     <Icon name="bell" size={18}/>
-    {#if count || attention.length}
+    {#if count || unseen}
       <span class="dots" aria-hidden="true">
-        {#if attention.length}<span class="attention"></span>{/if}
+        {#if unseen}<span class="attention"></span>{/if}
         {#if count}<span class="unread"></span>{/if}
       </span>
     {/if}
   </button>
-  {#if open}
+  {#if open && attention}
     <div class="flyout">
       <NotificationHistory {attention} compact close={() => open = false} />
     </div>

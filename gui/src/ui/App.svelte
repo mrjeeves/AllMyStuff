@@ -534,7 +534,7 @@
       </div>
       <div class="tools" data-tauri-drag-region={frame.drag}>
         <NetworkingButton />
-        <NotificationBell attention={taskWorkspace?.attention() ?? []} />
+        <NotificationBell attention={taskWorkspace?.attention()} />
         <button class="btn help" onclick={() => (infoOpen = true)} title="Help & tips"
           aria-label="Help & tips" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
@@ -675,7 +675,8 @@
   .shell {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    flex: 1 1 0;
+    min-width: 0;
     min-height: 0;
   }
   :global(#app):has(> .workspace-wallpaper) {
@@ -770,6 +771,9 @@
     position: relative;
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   }
+  /* Popouts render WindowBar outside the shell and omit the main topbar.
+     Always put the workspace in the flexible row, even with no first child. */
+  .with-frame > .stage { grid-area: 2 / 1; }
   .with-frame > :global(.scrim) {
     position: absolute;
     grid-area: 2 / 1;
@@ -915,6 +919,7 @@
   .stage {
     position: relative;
     flex: 1;
+    min-width: 0;
     min-height: 0;
     display: flex;
   }

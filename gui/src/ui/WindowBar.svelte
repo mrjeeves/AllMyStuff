@@ -6,7 +6,7 @@
 </script>
 
 {#if frame.visible}
-  <header class="titlebar" data-tauri-drag-region style:height={frame.height + "px"}>
+  <header class="titlebar" data-pull-refresh data-tauri-drag-region style:height={frame.height + "px"}>
     <div class="caption" data-tauri-drag-region="deep">
       {#if icon}<WindowIcon id={icon} />{/if}
       <span data-tauri-drag-region="deep">{frame.title}</span>

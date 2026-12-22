@@ -1,0 +1,31 @@
+# AllMyStuff 0.6.5
+
+Working list for the next desktop and web release. Checked items are implemented locally. The published version is still 0.6.4.
+
+## Home
+
+- [x] Long-press to arrange apps, drag icons into folders and drag them back out.
+- [x] Move apps between Home and Quick launch. Remove an icon from Home and bring it back from App Library without reinstalling.
+- [x] Keep Home moves separate from pull-to-refresh.
+
+## Notifications and mobile
+
+- [x] Mark one or all ongoing statuses seen. Keep the rows available, clear the yellow dot when all are seen and allow undo. Keep the red unread indicator independent.
+- [x] Pull down from an app name or title bar to reload the mobile web app even when the list is scrolled.
+
+## Devices and Chat
+
+- [x] Put Device claiming below Search in the Devices list.
+- [x] Resize the Devices workspace, Chat sidebar and message composer with the popout window.
+
+## Remote control
+
+- [x] Put the Nodes and List switch to the left of Add device. Start in List.
+- [x] Show miniature monitor diagrams, a display selector and icon shortcuts with instant tooltips on each supported node.
+- [x] Keep the monitor selection when switching views. Start Control or View directly from either card size.
+- [x] Use a violet pointer for Control and a teal eye for View. Make both buttons smaller on node cards.
+
+## Release checks
+
+- [ ] Check native Windows popouts and touch gestures on a physical phone.
+- [ ] Build, verify and publish the matching desktop and web releases together.

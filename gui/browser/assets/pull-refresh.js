@@ -1,6 +1,6 @@
 // The app scrolls inside Tasks and Devices, so the document never overscrolls.
-// A downward scroll can preview the gesture, but only a fresh pull starting
-// at the top of a workspace can reload it. Leave drags and nested lists alone.
+// Reload on a fresh pull from a title bar or the top of a workspace.
+// Leave drags, ordinary scrolling and nested lists alone.
 export function enablePullRefresh(root, reloadBrowserApp) {
   const stage = root.querySelector("main.stage");
   if (!stage || !document.documentElement.classList.contains("is-mobile")) return;
@@ -34,11 +34,14 @@ export function enablePullRefresh(root, reloadBrowserApp) {
         (window.visualViewport?.scale ?? 1) > 1.01) return;
     const target = event.target;
     if (!(target instanceof Element) ||
-        target.closest("input, textarea, select, [contenteditable], [draggable=true], [role=slider], [role=dialog], [role=menu], canvas, video")) return;
+        target.closest("input, textarea, select, [contenteditable], [draggable=true], [role=slider], dialog, [role=dialog], [role=menu], .flyout, canvas, video")) return;
 
-    const panel = stage.querySelector(".tasks > .viewport, .canvas .list-scroll");
+    // Fixed title bars are independent of the scroll position of the list
+    // below them. They also work for a canvas with no scrollable panel.
+    const header = target.closest(".browser-topbar, [data-pull-refresh]");
+    const panel = header ?? stage.querySelector(".tasks > .viewport, .canvas .list-scroll");
     if (!panel) return;
-    if (!target.closest(".browser-topbar")) {
+    if (!header) {
       if (!panel.contains(target)) return;
       for (let el = target; el && el !== panel; el = el.parentElement) {
         const style = getComputedStyle(el);

@@ -632,7 +632,7 @@
       drop,
     }}
   >
-    <div class="head" class:active>
+    <div class="head" class:active data-pull-refresh>
       <h1>Home</h1>
       <div class="actions home-actions" role="group" aria-label="Home actions" inert={active}>
         {@render actions?.(wide)}

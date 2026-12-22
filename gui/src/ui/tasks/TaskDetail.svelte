@@ -12,9 +12,9 @@
   import { consoleChannels } from "../../device-map";
   import { displayChoice, connectDisplay, type Item } from "./catalog";
 
-  let { item, inline = false }: { item: Item; inline?: boolean } = $props();
-  let source = $state<string>();
-  let viewOnly = $state(false);
+  let { item, inline = false, mini = false, source = $bindable() }: {
+    item: Item; inline?: boolean; mini?: boolean; source?: string;
+  } = $props();
   let name = $derived(item.filter === "Hosted" ? item.title : "");
   const node = $derived(item.node);
   const access = $derived(app.consoleAccess(node));
@@ -30,7 +30,7 @@
   });
 </script>
 
-<section class="detail" aria-label="Details">
+<section class="detail" class:mini aria-label={mini ? item.title : "Details"}>
   {#if !inline}
     <header>
       {#if item.page === "remote" && node}
@@ -48,7 +48,7 @@
       {@const displays = displayChoice(node, source).inputs}
       {@const channels = consoleChannels(access)}
       {#if displays.length && node.online}
-        <strong>Choose a display</strong>
+        {#if !mini}<strong>Choose a display</strong>{/if}
         <div class="displays"><Displays {node} {source} choose={key => source = key} /></div>
       {:else if !node.online}
         <small>Reconnect this device to check available screens and controls.</small>
@@ -56,34 +56,41 @@
         <small>{node.summary?.os === "Browser" ? "This browser isn’t sharing its screen." : "No display is available."}
           {channels ? "Available without video · " + channels : "Open the console to check for other sources."}</small>
       {/if}
-      {#if node.online && access.control}
-        <strong>Session mode</strong>
-        <div class="mode">
-          <button aria-pressed={!viewOnly} onclick={() => viewOnly = false}>Control</button>
-          <button aria-pressed={viewOnly} onclick={() => viewOnly = true}>View only</button>
-        </div>
-      {:else if node.online}
+      {#if node.online && !access.control}
         <small>Mouse and keyboard control unavailable.</small>
       {/if}
-      <button class="btn" class:primary={node.online} disabled={!node.online} onclick={() => connectDisplay(node, source, viewOnly)}>
-        {node.online ? "Connect ↗" : "Connect · Offline"}
-      </button>
+      <div class="session-actions">
+        <button class="btn primary control" disabled={!node.online || !access.control}
+          onclick={() => connectDisplay(node, source, false)}>
+          <Icon name="pointer" size={mini ? 15 : 19} />Control
+        </button>
+        <button class="btn primary view" disabled={!node.online}
+          onclick={() => connectDisplay(node, source, true)}>
+          <Icon name="eye" size={mini ? 15 : 19} />View
+        </button>
+      </div>
     {/if}
     {#snippet shortcuts()}
       {#if item.kind === "KVMs" && access.sites}
-        <button class="btn small" disabled={!node.online} onclick={() => app.openConsoleKind(node.id,"sites")}>Web console</button>
+        <button class="btn small" aria-label="Web console" data-tip={mini ? "Web console" : undefined} disabled={!node.online}
+          onclick={() => app.openConsoleKind(node.id,"sites")}>{@render label("Web console", "sites")}</button>
       {/if}
       {#if (app.browserWorkspace || (isTauri() && !isMobile())) && access.control && node.features?.includes("toolbox-v1")}
-        <button class="btn small" disabled={!node.online} onclick={() => app.openToolbox(node.id)}>Open Toolbox</button>
+        <button class="btn small" aria-label="Open Toolbox" data-tip={mini ? "Open Toolbox" : undefined} disabled={!node.online}
+          onclick={() => app.openToolbox(node.id)}>{@render label("Open Toolbox", "toolbox")}</button>
       {/if}
-      {#if access.terminal}<button class="btn small" disabled={!node.online} onclick={() => app.openTerminal(node.id)}>Terminal</button>{/if}
+      {#if access.terminal}
+        <button class="btn small" aria-label="Terminal" data-tip={mini ? "Terminal" : undefined} disabled={!node.online}
+          onclick={() => app.openTerminal(node.id)}>{@render label("Terminal", "terminal")}</button>
+      {/if}
     {/snippet}
     {#if item.kind === "KVMs"}
-      <KvmControls {node} children={shortcuts} />
+      <KvmControls {node} compact={mini} children={shortcuts} />
     {:else}
       <div class="buttons">
         {@render shortcuts()}
-        <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
+        <button class="btn small" aria-label="Show in Devices" data-tip={mini ? "Show in Devices" : undefined}
+          onclick={() => app.focusNode(node.id)}>{@render label("Show in Devices", "devices")}</button>
       </div>
     {/if}
   {:else if item.page === "terminal" && node}
@@ -144,6 +151,10 @@
   {/if}
 </section>
 
+{#snippet label(text: string, icon: string)}
+  <Icon name={icon} size={mini ? 17 : 15} />{#if !mini}{text}{/if}
+{/snippet}
+
 <style>
   .detail { display:grid; grid-template-columns:minmax(0,1fr); gap:1em; background:linear-gradient(145deg,var(--surface-2),var(--surface) 70%);
     border:1px solid var(--line-strong); border-radius:1.1em; padding:1.3em; overflow-wrap:anywhere; }
@@ -158,9 +169,30 @@
   .buttons { flex-wrap:wrap; }
   .displays { display:flex; flex-direction:column; gap:.65em; }
   .displays :global(.landscape) { min-height:11em; padding:1em; border-radius:.75em; border:1px solid var(--line); background-color:var(--bg); }
-  .mode { display:flex; gap:.2em; padding:.28em; border-radius:.6em; background:var(--bg); border:1px solid var(--line); }
-  .mode button { flex:1; padding:.6em; color:var(--ink-soft); border-radius:.45em; border:1px solid transparent; background:none; }
-  .mode button[aria-pressed=true],.mode button:hover:enabled { color:var(--ink); background:var(--surface-2); border-color:var(--line-strong); }
+  .session-actions { display:grid; gap:.65em; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .session-actions .btn { justify-content:center; min-height:2.55rem; }
+  .control { --accent-ink:#7751dd; --accent:#5632bb; }
+  .view { --accent-ink:#087b7a; --accent:#056060; }
+  .session-actions .btn:enabled {
+    border-color:var(--accent);
+    box-shadow:var(--shadow-sm), 0 4px 12px -5px var(--accent), inset 0 1px 0 #fff4;
+  }
+  .session-actions .btn:enabled:active { box-shadow:inset 0 1px 3px #0005; }
+  .mini { gap:.7em; padding:.9em; height:100%; align-content:start; }
+  .mini header { padding-bottom:.65em; gap:.55em; }
+  .mini header h2 { font-size:1.02em; }
+  .mini .remote-art { width:2.3em; }
+  .mini .displays { gap:.45em; }
+  .mini .displays :global(.landscape) { min-height:6.6em; padding:.35em; }
+  .mini .displays :global(.readout) { font-size:.88em; min-height:2rem; }
+  .mini .session-actions { grid-template-columns:repeat(2,minmax(0,6rem)); gap:.45rem; }
+  .mini .session-actions .btn { padding:.3em .5em; gap:.32rem; font-size:.87em; min-height:1.8rem; }
+  .mini .buttons { gap:.35em; }
+  .mini :global(button:is([data-tip], .power-icon)) { padding:0; justify-content:center; width:2.1rem; height:2.1rem; }
+  @media (pointer:coarse) {
+    .mini :global(button:is([data-tip], .power-icon)) { width:2.55rem; height:2.55rem; }
+    .mini .session-actions .btn { min-height:2.4rem; }
+  }
   label { display:grid; gap:.5em; }
   .rename { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:.65em; }
   .rename input { min-width:0; }

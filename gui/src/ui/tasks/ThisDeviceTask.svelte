@@ -13,10 +13,11 @@
   import Icon from "./Icon.svelte";
   import LocalToolboxCard from "../LocalToolboxCard.svelte";
   import BrowserHealth from "../BrowserHealth.svelte";
-  import NotificationHistory, {type Attention} from "../NotificationHistory.svelte";
+  import NotificationHistory from "../NotificationHistory.svelte";
+  import type { AttentionList } from "../../attention";
 
   let { performanceMonitor, peerProfiles, attention }: {
-    attention: Attention[];
+    attention: AttentionList;
     performanceMonitor: PerformanceMonitor;
     peerProfiles: FleetServiceProfile[];
   } = $props();

@@ -22,6 +22,7 @@
   import { displayName, mediaColor, deviceTotals, isAppNode, MEDIA, type MediaKind } from "../types";
   import type { MeshNode } from "../types";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
+  import { instantTips } from "./instant-tips";
 
   // Phone/tablet shell: a finger drag only ever pans/scrolls the view — it
   // never marquees and never starts the drag-to-share gesture. Taps still
@@ -901,41 +902,6 @@
     }
   }
 
-  // Delegate once so the graph never needs a listener or timer per icon.
-  let tip = $state<{ label: string; left: number; top: number; above: boolean } | null>(null);
-  function instantTips(root: HTMLElement) {
-    // Removing a focused button fires focusout synchronously during Svelte's
-    // render. Commit tooltip changes after that render, before the next paint.
-    let active: HTMLElement | null = null;
-    function hide() {
-      if (!active) return;
-      active = null;
-      queueMicrotask(() => { if (!active && root.isConnected) tip = null; });
-    }
-    function show(event: Event) {
-      if (event instanceof PointerEvent && event.pointerType === "touch") return;
-      const button = (event.target as Element).closest<HTMLElement>("[data-tip]");
-      if (!button?.dataset.tip || (event.type === "focusin" && !button.matches(":focus-visible"))) return;
-      active = button;
-      queueMicrotask(() => {
-        if (active !== button || !root.contains(button) || !button.dataset.tip) return;
-        const rect = button.getBoundingClientRect();
-        const above = rect.top > 64;
-        tip = { label: button.dataset.tip, left: Math.max(8, Math.min(window.innerWidth - 248, rect.left)),
-          top: above ? rect.top - 6 : rect.bottom + 6, above };
-      });
-    }
-    root.addEventListener("pointerover", show);
-    root.addEventListener("focusin", show);
-    const dismiss = ["pointerout", "focusout", "pointerdown", "keydown", "scroll"];
-    for (const name of dismiss) window.addEventListener(name, hide, true);
-    return { destroy() {
-      active = null;
-      root.removeEventListener("pointerover", show);
-      root.removeEventListener("focusin", show);
-      for (const name of dismiss) window.removeEventListener(name, hide, true);
-    }};
-  }
 </script>
 
 <!-- The device card, shared by the graph (placed on the canvas) and the list
@@ -1150,9 +1116,6 @@
 {#if appearance.editing}
   <DevicePicker node={appearance.editing}/>
 {/if}
-{#if tip}
-  <div class="graph-tip" role="tooltip" class:above={tip.above} style:left="{tip.left}px" style:top="{tip.top}px">{tip.label}</div>
-{/if}
 <div class="device-map" use:instantTips>
   {#if !mobile}
     <div class="map-head">
@@ -1178,6 +1141,28 @@
           <button class="zbtn" title="Zoom out (Ctrl/⌘ −)" onclick={() => applyZoom(width / 2, height / 2, zoom / 1.2)}>−</button>
           <button class="zbtn wide" title="Reset view (Ctrl/⌘ 0)" onclick={resetView}>{Math.round(zoom * 100)}%</button>
           <button class="zbtn" title="Zoom in (Ctrl/⌘ +)" onclick={() => applyZoom(width / 2, height / 2, zoom * 1.2)}>+</button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+  {#if isList}
+    <div class="list-search">
+      <div class="list-search-inner">
+        <svg class="list-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" /><path d="m20 20-3.2-3.2" />
+        </svg>
+        <input
+          class="list-search-field"
+          type="search"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="Search your stuff…"
+          aria-label="Search your stuff"
+          bind:value={listQuery}
+        />
+        {#if listQuery}
+          <button class="list-search-clear" aria-label="Clear search" onclick={() => (listQuery = "")}>✕</button>
         {/if}
       </div>
     </div>
@@ -1320,30 +1305,8 @@
   </div>
 
   {#if isList}
-    <!-- The list view: a search bar tucked against the top edge of the centre
-         area, then fleet-grouped rows scrolling beneath it. The only view on
-         phones, optional on desktop. -->
+    <!-- Only the fleet groups scroll beneath Search and Device claiming. -->
     <div class="list-view">
-      <div class="list-search">
-        <div class="list-search-inner">
-          <svg class="list-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.2-3.2" />
-          </svg>
-          <input
-            class="list-search-field"
-            type="search"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            placeholder="Search your stuff…"
-            aria-label="Search your stuff"
-            bind:value={listQuery}
-          />
-          {#if listQuery}
-            <button class="list-search-clear" aria-label="Clear search" onclick={() => (listQuery = "")}>✕</button>
-          {/if}
-        </div>
-      </div>
       <div class="list-scroll" bind:this={listScroll}>
         {#if filteredListGroups.length === 0}
           <div class="list-noresults" aria-live="polite">
@@ -1434,10 +1397,6 @@
 <DeviceMenus bind:this={menus} {actionsFor} {menuOnly} {connect} {toggleKvmAttach} />
 
 <style>
-  .graph-tip { position:fixed; z-index:100; pointer-events:none; color:var(--ink); background:var(--surface-2);
-    border:1px solid var(--line-strong); border-radius:7px; padding:.4em .7em; box-shadow:var(--shadow-md);
-    max-width:min(240px,calc(100vw - 16px)); font-size:.82rem; }
-  .graph-tip.above { transform:translateY(-100%); }
   .canvas {
     --ui-font-unit: var(--graph-font-unit, 1rem);
     font-size: var(--ui-font-unit);
@@ -1991,6 +1950,11 @@
     background:var(--surface);
   }
   .device-claiming :global(summary.row) { padding:.58rem .85rem; }
+  .list-search + .device-claiming {
+    width:min(680px, calc(100% - 2rem));
+    align-self:center;
+    margin-inline:0;
+  }
   .device-claiming p { margin:0; font-size:.9em; color:var(--ink-soft); }
   @container (max-width:460px) { .map-head > span {display:none} }
   .zoombar {

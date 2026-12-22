@@ -3,8 +3,9 @@
   import { app } from "../store.svelte";
   import KvmPowerInputs from "./KvmPowerInputs.svelte";
 
-  let { nodeId, suppressed = false, wide = false, children }: {
+  let { nodeId, suppressed = false, wide = false, label, children }: {
     nodeId: string;
+    label?: string;
     suppressed?: boolean;
     wide?: boolean;
     children: Snippet<[string | undefined]>;
@@ -69,12 +70,14 @@
     style:left={`${position.left}px`}
     style:top={`${position.top}px`}
   >
+    {#if label}<strong>{label}</strong>{/if}
     <KvmPowerInputs signals={app.kvmPowerSignals(nodeId)} />
   </div>
 {/if}
 
 <style>
   .trigger { display: inline-flex; }
+  .power-tooltip strong { display:block; margin-bottom:.35em; font-size:.8rem; }
   .trigger.wide { display: flex; width: 100%; }
   .power-tooltip {
     position: fixed;

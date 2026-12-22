@@ -79,7 +79,7 @@
 </script>
 
 <div class="work">
-  <header>
+  <header data-pull-refresh>
     <AppIcon id={appIcon(def)} size={42} />
     <div>
       {#if app.appWindow}<h1>{def.name}</h1>{/if}

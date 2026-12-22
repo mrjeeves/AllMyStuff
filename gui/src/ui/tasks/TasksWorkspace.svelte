@@ -7,11 +7,11 @@
   import {permissions} from "../../app-permissions.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import SettingsPanel from "../SettingsPanel.svelte";
-  import type { Attention } from "../NotificationHistory.svelte";
+  import { AttentionMarks, attentionToken, type Attention } from "../../attention";
   import { memberKey } from "../../app-layout";
   import { privateCard,appKey, appIcon, clientTitle } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
-  import { app } from "../../store.svelte";
+  import { app, canonicalNodeId } from "../../store.svelte";
   import { launchUserApp, mapKey } from "../../user-app-launch";
   import {appReadiness} from "../../app-readiness";
   import {decision,subject} from "../../app-permissions";
@@ -34,6 +34,7 @@
   import HelpTab from "../HelpTab.svelte";
   import SupportWorkspace from "../SupportWorkspace.svelte";
   import RemoteHelp from "./RemoteHelp.svelte";
+  import { instantTips } from "../instant-tips";
   import SharingTask from "./SharingTask.svelte";
   import PerformanceWorkspace from "../PerformanceWorkspace.svelte";
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
@@ -72,6 +73,9 @@
   let field = $state<HTMLInputElement>();
   let viewport = $state<HTMLElement>();
   let taskWidth = $state(0);
+  let remoteView = $state<"nodes" | "list">("list");
+  const remoteNodes = $derived(page === "remote" && remoteView === "nodes");
+  const screens = $state<Record<string, string>>({});
   const inline = $derived(isMobile() || (taskWidth > 0 && taskWidth <= 760));
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
   import { storage } from "../../browser/browser-health.svelte";
@@ -211,6 +215,7 @@
     previousApp();
   }
   function recentChanged(e:StorageEvent) {
+    marks.sync(e);
     if (e.key === recentKey || e.key === null) recent = readRecent();
   }
   const byKey = $derived(new Map(items.map(item => [item.key, item])));
@@ -246,35 +251,57 @@
     if (!first) return "";
     return first.title + (others.length ? " + " + others.length + " more" : "") + " · Open Toolbox to review";
   });
-  const liveAlerts = $derived.by(() => {
+  const marks = $derived(new AttentionMarks(canonicalNodeId(app.localId), app.fleetNetworkId));
+  const conditions = $derived.by(() => {
     const rows: Attention[] = app.claimables.map(device => ({
+      token: attentionToken("claim", canonicalNodeId(device.id)),
       title: displayName(device), message: "Ready to claim", icon: "claim", run: () => app.openClaim(device.id),
     }));
     for (const ticket of app.incomingClaims) rows.unshift({
+      token: attentionToken("approval", ticket.id),
       title: ticket.label || ticket.device.slice(0, 12),
       message: (app.deviceLabel(ticket.requester) || ticket.requester.slice(0, 12)) + " requests fleet approval",
       icon: "claim", run: () => { app.claimReview = ticket.id; },
     });
     if (deviceLock.missing.length) rows.push({
+      token: attentionToken("security", [...deviceLock.missing].sort()),
       title:"Security", message:"Review " + deviceLock.missing.join(" and ") + " access on this device",
       icon:"shield", run:()=>app.openTask("security")
     });
     if (app.publicOffer) rows.push({
+      token: attentionToken("offer", !!app.ownedFleet?.claim_code),
       title: app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on",
       message: "Review or stop this offer", run: reviewPublicClaiming,
     });
     if (inbox.attention.chats) rows.push({
+      token: attentionToken("chat", inbox.attention.messages,
+        inbox.latest.filter(line => inbox.unread[line.thread]).map(line => line.id).sort()),
       title: "Chat", message: inbox.attention.label, run: openUnreadChat, icon: "rooms",
     });
-    for (const item of alerts) rows.push({ title:item.title, message:item.warning!, run:() => go(item,false) });
+    for (const item of alerts) rows.push({
+      token: attentionToken("resource", item.key, item.userApp?.instance, item.warning,
+        item.userApp?.app.view === "checklist"
+          ? library.lists.get(item.userApp.app.id)?.filter(row => !row.done).map(row => row.id).sort()
+          : undefined),
+      title:item.title, message:item.warning!, run:() => go(item,false)
+    });
     if (storageNotice) rows.push({
+      token: attentionToken("storage", storageAttention?.key),
       title:"Fleetfiles", message:storageNotice, run:() => { remember("files"); navigate("files"); },
     });
     if (health.alerts.length) rows.push(app.browserWorkspace
-      ? { title:"Browser checks", message:health.description, run:() => navigate("device") }
-      : { title:"Local Toolbox", message:toolboxAlert, detail:toolbox.description,
+      ? { token:attentionToken("browser", health.description, health.issue),
+          title:"Browser checks", message:health.description, run:() => navigate("device") }
+      : { token:attentionToken("toolbox", toolbox.alerts.map(c => [c.id,c.state]).sort()),
+          title:"Local Toolbox", message:toolboxAlert, detail:toolbox.description,
           run:() => { remember("toolbox"); app.openToolbox(); } });
     return rows;
+  });
+  const liveAlerts = $derived({ rows: conditions, marks });
+  $effect(() => {
+    if (standalone) return;
+    const current = liveAlerts;
+    untrack(() => current.marks.observe(current.rows));
   });
   export function attention() { return liveAlerts; }
 
@@ -446,6 +473,14 @@
   {:else if page === "agents"}
     <button class="btn small" onclick={() => app.openAppSettings(builtInKey("agents"))}><Icon name="settings" size={16}/> App settings</button>
   {:else if page === "remote"}
+    <div class="view-switch" role="group" aria-label="Remote control view">
+      <button aria-label="Nodes" title="Nodes" aria-pressed={remoteNodes} onclick={() => remoteView = "nodes"}>
+        <Icon name="apps" size={18} />
+      </button>
+      <button aria-label="List" title="List" aria-pressed={!remoteNodes} onclick={() => remoteView = "list"}>
+        <Icon name="list" size={18} />
+      </button>
+    </div>
     <button class="btn primary small add-device" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" /><span>Add device</span></button>
   {:else if page === "sites" && !app.browserWorkspace}
     <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
@@ -460,8 +495,8 @@
 {/snippet}
 <div class="tasks task-typography" hidden={app.settingsOpen} inert={app.settingsOpen}>
   {#if inApp && !standalone && !(page==="userApp" && launched?.app.client)}
-    <div class="app-title">
-      <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
+    <div class="app-title" data-pull-refresh>
+      <button class="btn small back" aria-label="Back" onclick={back}><Icon name="back" size={16}/><span>Back</span></button>
       {@render pageHeading()}
     </div>
   {/if}
@@ -503,7 +538,7 @@
         onShare={key => navigate("sharing", "By you", key)} />
     {:else}
     <div class="body" bind:clientWidth={taskWidth}>
-      {#if standalone}<div class="head">{@render pageHeading()}</div>{/if}
+      {#if standalone}<div class="head" data-pull-refresh>{@render pageHeading()}</div>{/if}
 
       {#if page === "security"}
         <Security {library} />
@@ -544,7 +579,7 @@
           <SupportWorkspace directoryOpen />
         {/if}
       {:else}
-        <div class="split" class:inline>
+        <div class="split" class:inline class:nodes={remoteNodes} use:instantTips>
           <section class="index">
             {@render search("Search " + pages[page].toLowerCase())}
             <div class="task-filters">
@@ -555,12 +590,15 @@
               {/each}
             </div>
             <div class="rows">
-              {#each visible as item, i}
+              {#each visible as item, i (item.key)}
                 {@const newGroup = visible[i-1]?.group?.key !== item.group?.key}
                 {#if item.group && newGroup}<h3>{item.group.label}</h3>{/if}
                 {#if page === "remote" && filter === "All" && !query && item.subgroup && (newGroup || visible[i-1]?.subgroup !== item.subgroup)}
                   <h4>{item.subgroup === "Phones" ? "Phones & tablets" : item.subgroup}</h4>
                 {/if}
+                {#if remoteNodes}
+                  {@render detail(item, true)}
+                {:else}
                 <button class="row" class:selected={item === active}
                   aria-pressed={inline ? undefined : item === active} aria-expanded={inline ? item === active : undefined}
                   class:nested={item.parent && visible.some(other => other.key === item.parent)}
@@ -575,6 +613,7 @@
                   {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>{/if}
                 </button>
                 {#if inline && item === active}{@render detail(item)}{/if}
+                {/if}
               {:else}
                 <p>{query ? "Nothing matches this search." : "Nothing here yet."}</p>
                 {#if filter !== "All" || query}
@@ -586,7 +625,7 @@
               {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
             </div>
           </section>
-          {#if !inline && active}{@render detail(active)}{/if}
+          {#if !remoteNodes && !inline && active}{@render detail(active)}{/if}
         </div>
       {/if}
       {#if app.browserWorkspace && page !== "device" && page !== "networking"}
@@ -621,11 +660,11 @@
   </span>
 {/snippet}
 
-{#snippet detail(item: Item)}
-  <div class="details" class:inline onclickcapture={e => {
+{#snippet detail(item: Item, mini = false)}
+  <div class="details" class:inline={inline && !mini} class:mini onclickcapture={e => {
     if ((e.target as Element).closest("button")) remember(item.key);
   }}>
-    {#key item.key}<TaskDetail {item} {inline} />{/key}
+    {#key item.key}<TaskDetail {item} inline={inline && !mini} {mini} bind:source={screens[item.key]} />{/key}
   </div>
 {/snippet}
 
@@ -673,15 +712,34 @@
   .app-title button { min-height:2.55rem; }
   .app-title h1, .head h1 { margin-right:auto; min-width:0; }
   .app-title .search { flex:1 1 12em; max-width:24em; }
+  .view-switch {
+    display:flex; align-items:center; padding:3px; border:1px solid var(--line-strong);
+    background:var(--bg); border-radius:999px; gap:2px;
+  }
+  .view-switch button {
+    min-width:2.45rem; min-height:2rem; display:grid; place-items:center;
+    border:0; border-radius:999px; color:var(--ink-soft); background:transparent;
+  }
+  .view-switch button:hover { background:var(--surface-2); color:var(--ink); }
+  .view-switch button[aria-pressed=true] { color:var(--accent-ink); background:var(--accent-soft); }
+  @media (max-width:500px) {
+    .app-title:has(.view-switch) .add-device span { display:none; }
+    .app-title:has(.view-switch) .add-device { padding:0; width:2.55rem; justify-content:center; }
+    .app-title:has(.view-switch) h1 { display:flex; flex:1; align-items:center; }
+    .app-title .view-switch button { min-width:2.2rem; min-height:2.15rem; }
+  }
   @media (max-width:420px) {
     .app-title { gap:.48em; padding-inline:.65em; }
+    .app-title:has(.view-switch) strong { font-size:1em; }
+    .app-title:has(.view-switch) .back { width:2.55rem; padding:0; justify-content:center; }
+    .app-title:has(.view-switch) .back span { display:none; }
     .app-title .add-device { padding-inline:.8em; }
   }
   @media (max-width:369px) {
     .app-title .add-device span { display:none; }
     .app-title .add-device { width:2.65rem; padding:0; justify-content:center; }
   }
-  .tasks { display:flex; flex-direction:column; flex:1; min-width:0; background:var(--workspace-bg,var(--bg)); }
+  .tasks { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; background:var(--workspace-bg,var(--bg)); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
   .remote-art { width:2em; flex:none; }
@@ -766,6 +824,14 @@
   .terminals .row:enabled:hover { border-color:var(--accent); background:var(--surface-2); }
   .terminals .row:disabled { cursor:default; }
   .split.inline { grid-template-columns:minmax(0,1fr); gap:0; }
+  .split.nodes { grid-template-columns:minmax(0,1fr); }
+  .nodes .rows {
+    display:grid; gap:.9em; grid-template-columns:repeat(auto-fill,minmax(min(100%,19em),1fr));
+    background:radial-gradient(#89719b36 1px,transparent 1px) center / 17px 17px;
+  }
+  .nodes .rows > :is(h3,h4,p,button) { grid-column:1 / -1; }
+  .nodes .rows > h4 { margin-block:.15em; }
+  .nodes .details.mini { position:static; min-width:0; max-height:none; overflow:visible; }
   .details.inline { position:static; max-height:none; overflow:visible; margin:.35em 0 1em; }
   .row[aria-expanded] { min-height:44px; scroll-margin-top:.55em; }
   .row[aria-expanded=true] { border-color:var(--accent); background:var(--accent-soft); }

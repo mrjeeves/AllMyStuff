@@ -84,6 +84,103 @@ fn permitted(book: &Book, line: &Line, peer: &str) -> bool {
     }
 }
 
+pub(super) fn transferable(db: &Connection, book: &Book, id: &str) -> anyhow::Result<Option<Line>> {
+    let Some(line) = lookup(db, &book.space, id)? else {
+        return Ok(None);
+    };
+    if sync::has(db, &book.space, &line.thread, "delete", id)?
+        || sync::setting(db, &book.space, &line.thread, "block")? == "1"
+    {
+        return Ok(None);
+    }
+    Ok(Some(line))
+}
+
+// Prefer the author, then the actual ingress, then sender-fleet replicas.
+// Only our own authenticated ingress may bridge a gap.
+fn sources(db: &Connection, book: &Book, line: &Line) -> anyhow::Result<Vec<String>> {
+    let pair = line.group.is_none() && line.thread != OWN && book.archive_allowed(&line.thread);
+    let mut via: Option<String> = db
+        .query_row(
+            "SELECT peer FROM attachment_via WHERE space=? AND id=?",
+            params![book.space, line.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if pair && via.is_none() {
+        // Older archives already recorded which siblings hold this line.
+        let mut stmt = db.prepare_cached(
+            "SELECT peer FROM delivery WHERE space=? AND id=? AND done=1 ORDER BY rowid",
+        )?;
+        for row in stmt.query_map(params![book.space, line.id], |r| r.get::<_, String>(0))? {
+            let peer = row?;
+            if book.peers.get(&peer).is_some_and(|r| r.thread == OWN) {
+                via = Some(peer);
+                break;
+            }
+        }
+    }
+    let mut candidates = Vec::new();
+    for (peer, route) in &book.peers {
+        let ingress = via.as_ref() == Some(peer);
+        let rank = if peer == &line.author
+            && (line.group.is_some() || route.thread == line.thread || route.thread == OWN)
+        {
+            0
+        } else if pair && ingress && (route.thread == line.thread || route.thread == OWN) {
+            1
+        } else if pair && route.thread == line.thread {
+            2
+        } else {
+            continue;
+        };
+        candidates.push((rank, peer.clone()));
+    }
+    candidates.sort_unstable();
+    Ok(candidates.into_iter().map(|(_, peer)| peer).collect())
+}
+
+// There are only two possible bridges. A recipient's sibling can reach
+// the sender's fleet, and a sender's sibling can reach the actual author
+// (e.g. a browser with no Fleetfiles replica). Never bounce between siblings.
+fn upstream(
+    db: &Connection,
+    book: &Book,
+    line: &Line,
+    peer: &str,
+    origin: Option<&str>,
+) -> anyhow::Result<Vec<String>> {
+    if line.group.is_some()
+        || line.thread == OWN
+        || line.author == book.me
+        || line.signature.is_empty()
+        || !book.allowed(&line.thread)
+        || origin.is_some_and(|id| id != line.author)
+    {
+        return Ok(vec![]);
+    }
+    let Some(requester) = book.peers.get(peer) else {
+        return Ok(vec![]);
+    };
+    if book
+        .peers
+        .get(&line.author)
+        .is_some_and(|r| r.thread == OWN)
+    {
+        return Ok(if requester.thread == line.thread {
+            vec![line.author.clone()]
+        } else {
+            vec![]
+        });
+    }
+    if requester.thread != OWN || origin.is_some() {
+        return Ok(vec![]);
+    }
+    let mut peers = sources(db, book, line)?;
+    peers.retain(|p| book.peers[p].thread == line.thread);
+    Ok(peers)
+}
+
 fn remaining(capacity: u64, used: u64, limit: Option<u64>, attachments: u64) -> u64 {
     capacity
         .saturating_sub(used)
@@ -254,6 +351,18 @@ fn save_photo(name: String, bytes: &[u8], folder: Option<PathBuf>) -> Result<Pat
 }
 
 impl Mesh {
+    pub(super) fn attachment_sources(&self, book: &Book, args: &Value) -> Result<Value, String> {
+        let id = args["id"].as_str().ok_or("Missing attachment")?;
+        self.chat.with(|db| {
+            let line = transferable(db, book, id)?
+                .ok_or_else(|| anyhow::anyhow!("Attachment unavailable"))?;
+            let mut peers = sources(db, book, &line)?;
+            let pinned = secure::peers(db, book)?;
+            peers.retain(|peer| pinned.contains(peer));
+            Ok(json!(peers))
+        })
+    }
+
     fn photo_info(&self, id: &str) -> Result<(PathBuf, Attachment), String> {
         let book = self.chat_book()?;
         let file = self
@@ -515,7 +624,7 @@ impl Mesh {
         let line = self
             .chat
             .with(|db| {
-                let Some(line) = lookup(db, &book.space, id)? else {
+                let Some(line) = transferable(db, &book, id)? else {
                     return Ok(None);
                 };
                 Ok(groups::active(db, &book, pubkey_part(peer), &line)?.then_some(line))
@@ -567,6 +676,167 @@ impl Mesh {
         Some(source)
     }
 
+    fn attachment_route_live(&self, route: &str, peer: &str) -> bool {
+        self.state
+            .lock()
+            .session
+            .as_ref()
+            .and_then(|s| s.route(route))
+            .is_some_and(|r| {
+                r.is_active()
+                    && is_shared_route(&r.route)
+                    && pubkey_part(r.peer.as_str()) == pubkey_part(peer)
+            })
+    }
+
+    // Route a single authenticated fetch, without registering a GUI download,
+    // materializing a path, or storing another copy in the recipient's fleet.
+    async fn relay_attachment(
+        self: &Arc<Self>,
+        route: &str,
+        peer: &str,
+        req: u64,
+        id: &str,
+        origin: Option<&str>,
+        stream: &mut stream::Stream,
+    ) -> bool {
+        let Ok(book) = self.chat_book() else {
+            return false;
+        };
+        let viewer = pubkey_part(peer);
+        let Ok((line, candidates)) = self.chat.with(|db| {
+            let line =
+                transferable(db, &book, id)?.ok_or_else(|| anyhow::anyhow!("Unavailable"))?;
+            let mut candidates = upstream(db, &book, &line, viewer, origin)?;
+            let pinned = secure::peers(db, &book)?;
+            candidates.retain(|p| pinned.contains(p));
+            Ok((line, candidates))
+        }) else {
+            return false;
+        };
+        let Some(source) = ({
+            let st = self.state.lock();
+            candidates
+                .iter()
+                .find(|p| st.peer_networks.contains_key(*p))
+                .or_else(|| candidates.first())
+        }) else {
+            return false;
+        };
+        let Ok(nonce) = new_id() else { return false };
+        let Ok(input) = self
+            .connect(
+                format!("{source}:shared"),
+                format!("{}:shared-view:{nonce}", book.me),
+                "generic".into(),
+                vec![],
+            )
+            .await
+        else {
+            return false;
+        };
+        let request = self.next_file_request_id();
+        let allowed = || {
+            let now = self.chat_book().ok()?;
+            if now.space != book.space || !self.attachment_route_live(route, peer) {
+                return None;
+            }
+            self.chat
+                .with(|db| {
+                    let Some(current) = transferable(db, &now, id)? else {
+                        return Ok(false);
+                    };
+                    Ok(current.author == line.author
+                        && current.thread == line.thread
+                        && current.attachment.as_ref().map(|f| &f.sha256)
+                            == line.attachment.as_ref().map(|f| &f.sha256)
+                        && upstream(db, &now, &current, viewer, origin)?.contains(source))
+                })
+                .ok()?
+                .then_some(())
+        };
+        let send = |target: String, lane: &str, event| {
+            let frame = FileFrame::new(lane, self.next_file_request_id(), event);
+            async move {
+                let data = serde_json::to_value(frame).ok()?;
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    self.send_media_value(&target, data),
+                )
+                .await
+                .ok()?
+                .ok()
+            }
+        };
+        let result = async {
+            if !self.await_route_active(&input).await || !self.attachment_route_live(&input, source)
+            {
+                return None;
+            }
+            allowed()?;
+            let (token, mut upstream) = self
+                .chat
+                .with(|db| stream::fetch_token(db, &book, source, &input, request, &line, true))
+                .ok()?;
+            let mut replies = self.files.begin_stream(&input, request);
+            send(
+                source.clone(),
+                &input,
+                FileEvent::Fetch {
+                    req: request,
+                    token,
+                },
+            )
+            .await?;
+            let mut transferred = 0u64;
+            let mut check = std::time::Instant::now();
+            loop {
+                let FileEvent::Chunk {
+                    data, total, eof, ..
+                } = tokio::time::timeout(Duration::from_secs(30), replies.recv())
+                    .await
+                    .ok()??
+                else {
+                    return None;
+                };
+                if !self.attachment_route_live(route, peer) {
+                    return None;
+                }
+                if eof || check.elapsed() >= Duration::from_secs(2) {
+                    allowed()?;
+                    check = std::time::Instant::now();
+                }
+                let mut data = upstream.decrypt(&data, total, eof).ok()?;
+                transferred = transferred.checked_add(data.len() as u64)?;
+                if transferred > total
+                    || (eof && transferred != total)
+                    || (!eof && data.is_empty())
+                    || !stream.seal(&mut data, total, eof)
+                {
+                    return None;
+                }
+                send(
+                    peer.to_owned(),
+                    route,
+                    FileEvent::Chunk {
+                        req,
+                        data,
+                        total,
+                        eof,
+                    },
+                )
+                .await?;
+                if eof {
+                    return Some(());
+                }
+            }
+        }
+        .await;
+        self.files.cancel_rpc(&input, request);
+        let _ = self.disconnect(input).await;
+        result.is_some()
+    }
+
     pub(in crate::mesh) fn fetch_chat_attachment(
         self: &Arc<Self>,
         route: &str,
@@ -581,7 +851,7 @@ impl Mesh {
             id.to_owned(),
         );
         crate::spawn(async move {
-            let Some((id, stream)) = mesh.read_fetch(&route, &peer, req, &id) else {
+            let Some((id, mut stream, origin)) = mesh.read_fetch(&route, &peer, req, &id) else {
                 mesh.send_file_event(
                     route,
                     peer,
@@ -592,21 +862,16 @@ impl Mesh {
                 );
                 return;
             };
-            let source = mesh.attachment_body(&id, &peer).await;
-            {
-                let st = mesh.state.lock();
-                if !st
-                    .session
-                    .as_ref()
-                    .and_then(|s| s.route(&route))
-                    .is_some_and(|r| {
-                        r.is_active()
-                            && is_shared_route(&r.route)
-                            && pubkey_part(r.peer.as_str()) == pubkey_part(&peer)
-                    })
-                {
-                    return;
-                }
+            let source = if origin.as_ref().is_none_or(|author| {
+                mesh.authorize_attachment(&id, &peer)
+                    .is_some_and(|l| l.author == *author)
+            }) {
+                mesh.attachment_body(&id, &peer).await
+            } else {
+                None
+            };
+            if !mesh.attachment_route_live(&route, &peer) {
+                return;
             }
             if let Some(source) = source {
                 mesh.start_files_request_in_root(
@@ -619,7 +884,10 @@ impl Mesh {
                     None,
                     Some(stream),
                 );
-            } else {
+            } else if !mesh
+                .relay_attachment(&route, &peer, req, &id, origin.as_deref(), &mut stream)
+                .await
+            {
                 mesh.send_file_event(route,peer,FileEvent::Err{req,reason:"Attachment removed or unavailable. Try again when the sender's fleet is online.".into()});
             }
         });
@@ -640,6 +908,107 @@ mod tests {
             preview: None,
         });
         item
+    }
+
+    #[test]
+    fn attachment_follows_signed_message_across_a_missing_mesh_link() -> anyhow::Result<()> {
+        use allmystuff_peer::chat::{pair, proof};
+        let ours = proof("home", "phone").key;
+        let theirs = proof("away", "alice").key;
+        let thread = pair(&ours, &theirs);
+        let mut phone = book("phone", &[("desk", OWN), ("other", OWN)]);
+        phone.mesh_id = Some(ours.clone());
+        let mut desk = book(
+            "desk",
+            &[("phone", OWN), ("alice", &thread), ("unrelated", "fleet:x")],
+        );
+        desk.mesh_id = Some(ours);
+        let mut sender = book("alice", &[("desk", &thread)]);
+        sender.mesh_id = Some(theirs);
+        let (mut s, mut d, mut p) = (database(), database(), database());
+        for (db, b, dst, receiver) in [
+            (&p, &phone, &d, &desk),
+            (&d, &desk, &p, &phone),
+            (&s, &sender, &d, &desk),
+            (&d, &desk, &s, &sender),
+        ] {
+            let secure::Packet::ChatKeyV2 { public, proof, .. } = secure::hello(db, b, false)?
+            else {
+                unreachable!()
+            };
+            secure::accept(dst, receiver, &b.me, public, &proof)?;
+        }
+        let mut message = sample();
+        message.thread = thread.clone();
+        store(&mut s, &sender, &message, "alice")?;
+        let incoming = pending(&s, &sender, "desk")?;
+        assert!(secure::valid_author(&d, &desk, "alice", &incoming[0], "")?);
+        receive_lines(&mut d, &desk, "alice", &desk.peers["alice"], incoming)?;
+        let copy = pending(&d, &desk, "phone")?;
+        assert!(secure::valid_author(&p, &phone, "desk", &copy[0], "")?);
+        receive_lines(&mut p, &phone, "desk", &phone.peers["desk"], copy)?;
+        let received = transferable(&p, &phone, &message.id)?.unwrap();
+        assert_eq!(sources(&p, &phone, &received)?, ["desk"]);
+        assert_eq!(upstream(&d, &desk, &received, "phone", None)?, ["alice"]);
+        assert!(
+            !permitted(&desk, &received, "phone"),
+            "must never read an unrelated local file by hash"
+        );
+        assert!(upstream(&d, &desk, &received, "unrelated", None)?.is_empty());
+        assert!(upstream(&d, &desk, &received, "phone", Some("alice"))?.is_empty());
+        // No upgrades or source metadata are needed on the original sender.
+        for (db, b, peer, dest, to, relayed) in [
+            (&p, &phone, "desk", &d, &desk, false),
+            (&d, &desk, "alice", &s, &sender, true),
+        ] {
+            let (token, _) = stream::fetch_token(db, b, peer, "lane", 1, &received, relayed)?;
+            let secure::Packet::SealedV2 {
+                enc,
+                body,
+                signature,
+            } = serde_json::from_str(&token[5..])?
+            else {
+                unreachable!()
+            };
+            let Wire::Fetch { id, origin, .. } = secure::open(
+                dest,
+                to,
+                &b.me,
+                "attachment/lane/1",
+                &enc,
+                &body,
+                &signature,
+            )?
+            else {
+                unreachable!()
+            };
+            assert_eq!(id, message.id);
+            assert_eq!(origin.as_deref(), relayed.then_some("alice"));
+        }
+        // A browser sender has no Fleetfiles replica on its own desktop.
+        let mut reply = received.clone();
+        reply.author = "phone".into();
+        assert_eq!(
+            upstream(&d, &desk, &reply, "alice", Some("phone"))?,
+            ["phone"]
+        );
+        assert!(upstream(&d, &desk, &reply, "alice", Some("other"))?.is_empty());
+        assert!(upstream(&d, &desk, &reply, "unrelated", None)?.is_empty());
+        reply.group = Some(Group {
+            host: "desk".into(),
+            members: Default::default(),
+            policy: None,
+            title: "Group".into(),
+        });
+        assert!(upstream(&d, &desk, &reply, "alice", None)?.is_empty());
+        desk.peers.remove("phone");
+        assert!(upstream(&d, &desk, &received, "phone", None)?.is_empty());
+        let mut withdrawal = line(2, "alice");
+        withdrawal.thread = thread;
+        withdrawal.withdrawn = Some(message.id.clone());
+        store(&mut d, &desk, &withdrawal, "alice")?;
+        assert!(transferable(&d, &desk, &message.id)?.is_none());
+        Ok(())
     }
 
     #[test]

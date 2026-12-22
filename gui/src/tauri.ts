@@ -2121,6 +2121,10 @@ export async function watchFiles(
   });
 }
 
+export function chatAttachmentSources(id: string): Promise<string[]> {
+  return requiredInvoke("chat_action", {payload:{action:"attachment_sources", id}});
+}
+
 /** Route the coming `read` request's chunks straight into this machine's
  *  Downloads folder. Returns the destination path; completion lands as
  *  `allmystuff://file-saved`. Call *before* `fileSend`-ing the read so

@@ -8,6 +8,12 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { WebSocketServer } from "ws";
+import { checkAttachmentRelays } from "./test-chat-transfer.mjs";
+
+test("Chat fetches an attachment through one or both fleets", { timeout: 45_000 }, async t => {
+  const { browser } = await fixture(t);
+  await checkAttachmentRelays(browser);
+});
 
 async function fixture(t) {
   const server = createServer(async (req, res) => {

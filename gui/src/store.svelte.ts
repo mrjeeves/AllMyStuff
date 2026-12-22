@@ -91,6 +91,7 @@ import {
   emitRoomLocal,
   emitVideoLocal,
   cachedChatPhoto,
+  chatAttachmentSources,
   fileDownload,
   fileDownloadCancel,
   fileSend,
@@ -8508,6 +8509,19 @@ class AppStore {
           if (!preview) this.toast("ok", "Saved “" + file.name + "”" + (folder ? "" : " to Downloads"));
           return;
         }
+      }
+      if (id) {
+        // The node remembers the authenticated ingress, including a sibling
+        // which delivered an attachment from an otherwise unreachable fleet.
+        const sources = await chatAttachmentSources(id).catch(error => {
+          if (errMsg(error).includes("Unknown chat operation")) return [from]; // older Always On
+          throw error;
+        });
+        if (this.sharedDownloads[file.token] !== attempt) return;
+        const online = sources.map(peer => this.machineByAnyId(peer)).find(node => node?.online);
+        const source = online?.id ?? sources[0];
+        if (!source) throw Error("No connected Chat device can supply this attachment.");
+        from = source;
       }
       routeId = await this.sharedConnect(from);
       if (this.sharedDownloads[file.token] !== attempt) { void disconnectRoute(routeId); return; }

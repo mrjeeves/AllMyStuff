@@ -120,6 +120,7 @@ function records(tx: IDBTransaction, space: string) {
   }
   async function removeFile(row:Row) {
     row.removed=true;
+    state.delete([space,"attachment-via",row.id]);
     if(row.attachment) delete row.attachment.preview;
     const file=await read(files.get([space,row.id]));
     if(file) {
@@ -234,6 +235,9 @@ function records(tx: IDBTransaction, space: string) {
     async targets(row:Row):Promise<string[]> {
       const out:Delivery[]=await read(pending.index("message").getAll([space,row.id]));
       return out.map(i=>i.peer);
+    },
+    attachmentVia(id:string):Promise<string|undefined>{
+      return read(state.get([space,"attachment-via",id]));
     },
     async body(id:string):Promise<Blob|undefined>{
       const file=await read(files.get([space,id]));
@@ -396,6 +400,9 @@ function records(tx: IDBTransaction, space: string) {
       }
       const receipts = recipients.filter(p => p===from || p===line.author);
       const seq = Number(await read(lines.add(searchable({...line,space,receipts}))));
+      // Keep the authenticated transport peer out of the signed line.
+      if(line.attachment && !line.group && line.thread!=="own")
+        state.put(from,[space,"attachment-via",line.id]);
       for (const peer of recipients) if (!receipts.includes(peer)) pending.put({space,peer,id:line.id,seq});
       const prior = (await preview(line.thread))?.line;
       const newer = prior && (prior.at > line.at || (prior.at === line.at && prior.id > line.id));

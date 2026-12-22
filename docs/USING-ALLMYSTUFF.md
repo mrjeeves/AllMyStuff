@@ -993,8 +993,12 @@ group and have them send a message to upgrade its membership.
 ### Chat attachments
 
 On a phone, tap the paperclip for **Take photo**, **Photos and videos** or
-**Choose files**. In a relayed chat, previews can travel with a queued
-message. Downloading the original requires a reachable source.
+**Choose files**. Previews can travel with a queued message. In a fleet
+conversation, tap **Download** to get the original even if your phone
+doesn't share a mesh with the sender. Chat tries the sender first, then
+looks for the device that delivered the message. That device can stream
+the file without saving another copy. Keep the routing devices and a
+device with the original in the sender's fleet online during the download.
 
 In a fleet or group conversation, choose the paperclip, select the files,
 review the attachments and press **Send**. You can also drop files onto the

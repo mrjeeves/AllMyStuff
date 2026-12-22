@@ -79,6 +79,41 @@ impl Stream {
     }
 }
 
+pub(super) fn fetch_token(
+    db: &Connection,
+    book: &Book,
+    peer: &str,
+    route: &str,
+    req: u64,
+    line: &Line,
+    forwarded: bool,
+) -> anyhow::Result<(String, Stream)> {
+    let file = line
+        .attachment
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Missing attachment"))?;
+    anyhow::ensure!(
+        book.peers.contains_key(peer) && secure::signing(db, book, peer)?.is_some(),
+        "Update the sending device for encrypted downloads"
+    );
+    let key = rand::random::<[u8; 32]>();
+    let packet = secure::seal(
+        db,
+        book,
+        peer,
+        &format!("attachment/{route}/{req}"),
+        &Wire::Fetch {
+            id: line.id.clone(),
+            key,
+            origin: forwarded.then(|| line.author.clone()),
+        },
+    )?;
+    Ok((
+        format!("chat:{}", serde_json::to_string(&packet)?),
+        Stream::new(&key, Some((file.size, file.sha256.clone()))),
+    ))
+}
+
 impl Mesh {
     pub(in crate::mesh) fn prepare_chat_download(
         &self,
@@ -93,23 +128,11 @@ impl Mesh {
         let id = preview.unwrap_or(id);
         let b = self.chat_book()?;
         let peer = pubkey_part(from);
-        let key = rand::random::<[u8; 32]>();
-        let (file, request) = self.chat.with(|db| {
-            let file = visible_line(db, &b.space, id)?
-                .and_then(|l| l.attachment)
+        let (file, request, stream) = self.chat.with(|db| {
+            let line = attachments::transferable(db, &b, id)?
                 .ok_or_else(|| anyhow::anyhow!("This attachment is no longer available"))?;
-            anyhow::ensure!(
-                b.peers.contains_key(peer) && secure::signing(db, &b, peer)?.is_some(),
-                "Update the sending device for encrypted downloads"
-            );
-            let packet = secure::seal(
-                db,
-                &b,
-                peer,
-                &format!("attachment/{route}/{req}"),
-                &Wire::Fetch { id: id.into(), key },
-            )?;
-            Ok((file, format!("chat:{}", serde_json::to_string(&packet)?)))
+            let (request, stream) = fetch_token(db, &b, peer, route, req, &line, false)?;
+            Ok((line.attachment.unwrap(), request, stream))
         })?;
         let mut downloads = self.downloads.lock();
         if preview.is_some() {
@@ -124,7 +147,7 @@ impl Mesh {
         let sink = downloads
             .get_mut(&(route.into(), req))
             .ok_or("Register the Chat download first")?;
-        sink.chat_stream = Some(Stream::new(&key, Some((file.size, file.sha256))));
+        sink.chat_stream = Some(stream);
         Ok(request)
     }
 
@@ -134,7 +157,7 @@ impl Mesh {
         from: &str,
         req: u64,
         token: &str,
-    ) -> Option<(String, Stream)> {
+    ) -> Option<(String, Stream, Option<String>)> {
         if token.len() > 10000 {
             return None;
         }
@@ -151,7 +174,7 @@ impl Mesh {
         else {
             return None;
         };
-        let Wire::Fetch { id, key } = self
+        let Wire::Fetch { id, key, origin } = self
             .chat
             .with(|db| {
                 secure::open(
@@ -168,7 +191,7 @@ impl Mesh {
         else {
             return None;
         };
-        Some((id, Stream::new(&key, None)))
+        Some((id, Stream::new(&key, None), origin))
     }
 }
 

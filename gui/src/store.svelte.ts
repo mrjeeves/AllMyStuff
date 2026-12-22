@@ -8,6 +8,7 @@ import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // is about *intent* and *feedback*.
 
 import { newRefreshFlow, runRefresh, summarizeRefresh, type DeviceProgress, type RefreshFlow } from "./refresh-flow";
+import { windowRefresh } from "./window-refresh";
 import { incomingSupport, notify } from "./notifications";
 import { durableGrantCapability, screenShareKey } from "./screen-shares";
 import { mappedDriveLabel } from "./drive-label";
@@ -28,6 +29,7 @@ import {
 import { reconcileCecOnlyCanons } from "./cec-provenance";
 import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
 import { sharingRecords, shareChanges } from "./device-shares";
+import { shareKey, type ShareTarget } from "./sharing-target";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
 import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
@@ -233,6 +235,7 @@ import {
   windowBehaviorSet,
   deviceSupport,
   cecDial,
+  cecStatus,
   openToolboxWindow,
   cecDialNode,
   cecPending,
@@ -3199,6 +3202,13 @@ class AppStore {
     this.pendingShare = null;
   }
 
+  reviewShare(target: ShareTarget) {
+    const peer = target.peer && canonicalNodeId(target.peer);
+    const source = target.source && canonicalNodeId(target.source);
+    this.openTask("sharing", target.direction==="inc" ? "With you" : "By you",
+      shareKey({...target,peer,source}));
+  }
+
   // ---- share flow builder ------------------------------------------
   //
   // The Sender → Receiver composer. It doesn't invent any new wiring: each
@@ -3241,7 +3251,8 @@ class AppStore {
       return;
     }
     if (this.browserWorkspace) {
-      this.openTask("sharing");
+      if (receiver) this.reviewShare({peer:receiver,direction:"out"});
+      else this.openTask("sharing");
       return;
     }
     if (sender !== undefined) this.shareFlowSender = this.isMyDevice(sender) ? sender : null;
@@ -3838,9 +3849,8 @@ class AppStore {
     // opens".
     const node = this.machineByAnyId(nodeId);
     if (node) nodeId = node.id;
-    // A support connection goes through approval and opens the Support
-    // workspace. Its chat offers a separate action to open Remote Control.
-    if (node && this.isCecCustomer(node.id)) {
+    // A durable path opens directly, even for a previously dialed customer.
+    if (node && this.supportRequestFor(node)) {
       this.openCecSupportFlowFor(node.id);
       return;
     }
@@ -4014,10 +4024,7 @@ class AppStore {
       this.toast("warn", `${node.label} isn't running AllMyStuff`);
       return false;
     }
-    if (node.relationship.kind === "unclaimed" && !this.isCecCustomer(node.id)) {
-      // A dialed CEC customer is never "claimed" by the technician — the
-      // customer's consent grant is the authorization — so the console opens on
-      // it directly; every other unclaimed node still needs a claim/share first.
+    if (!this.consoleSource(node, "remote")) {
       this.toast("warn", `Claim ${node.label} first, or mark it shared`);
       return false;
     }
@@ -4068,7 +4075,7 @@ class AppStore {
     const node = this.consoleNode;
     // Support approval is scoped to the live connection. Its own lifecycle
     // closes the console, including any delegated KVM, when consent ends.
-    if (this.isCecCustomer(id)) return;
+    if (this.usesSupportConsole(id)) return;
     if (!this.consoleWaiting && (!node?.online || restarted?.has(canonicalNodeId(id)))) {
       if (this.consoleVideoLive && this.routeStates[this.consoleVideoLive]?.state === "rejected") return;
       this.consoleWaiting = true;
@@ -4101,7 +4108,7 @@ class AppStore {
   private reconcilePopout(cap: string, restarted?: Set<string>, view?: WebVideo) {
     if (cap.includes(":application:")) return;
     const id = cap.split(":")[0];
-    if (this.isCecCustomer(id)) return;
+    if (this.usesSupportConsole(id)) return;
     const node = this.machineByAnyId(id);
     if (!this.waitingPopouts[cap] && (!node?.online || restarted?.has(canonicalNodeId(id)))) {
       const route = view?.route ?? this.videoPopoutLive;
@@ -4767,18 +4774,15 @@ class AppStore {
     to: string,
     codec?: "auto" | "h264" | "mjpeg",
   ): { id: string; created: boolean } | null {
-    // A dialed CEC customer never becomes "mine" or "shared" — the customer's
-    // live consent grant is the authorization, and *their* node enforces it
-    // (per offer for the screen, per frame for control). Routing these legs
-    // through `proposeRoute` would refuse them structurally ("isn't yours yet
-    // — claim it first" / a share prompt), because the client-side rules only
-    // know owner/fleet/share. So wire a CEC leg directly, the same way a
-    // popout continues an already-authorized stream: if the customer's grant
-    // doesn't actually cover it, their node rejects the route and the console
-    // surfaces that reason.
-    const cecLeg = [from, to].some((capId) => {
+    // Managed devices and live Support sessions have authority outside the
+    // graph's share catalog. Shares still go through exact endpoint validation.
+    const independentLeg = [from, to].some((capId) => {
       const cap = this.capability(capId);
-      return !!cap && !this.isMe(cap.node) && this.isCecCustomer(cap.node);
+      if (!cap || this.isMe(cap.node)) return false;
+      const kind = cap.media === "input" ? "control" : cap.media === "clipboard" ? "clipboard"
+        : cap.media === "audio" ? "audio" : "remote";
+      const source = this.consoleSource(this.machineByAnyId(cap.node), kind);
+      return source === "management" || source === "support";
     });
     // An attached KVM is a short-lived extension of the approved customer
     // session, not a device claimed/shared into the technician's fleet. Offer
@@ -4788,7 +4792,7 @@ class AppStore {
       const kvm = cap ? this.machineByAnyId(cap.node) : undefined;
       return !!kvm && !!this.consoleNode && this.kvmPassthroughDoors(kvm, this.consoleNode);
     });
-    if (cecLeg || supportKvmLeg) {
+    if (independentLeg || supportKvmLeg) {
       if (!this.capability(from) || !this.capability(to)) return null;
       const id = `route:${from}→${to}`;
       const existedBefore = this.catalog.routes.some((r) => r.id === id);
@@ -4854,7 +4858,7 @@ class AppStore {
     if (!display) { popup?.close(); this.videoPopoutGone(key); return; }
     const drive = input && control ? this.wirePopoutLeg(input.id, control.id) : null;
     this.webVideos.push({ cap: cap.id, title, peer: canonicalNodeId(cap.node), parent, popup, mobileApp,
-      route: display.id, control: drive?.id ?? null, support: this.browserSupportNode === canonicalNodeId(cap.node),
+      route: display.id, control: drive?.id ?? null, support: this.usesSupportConsole(cap.node),
       close: (closeApp = false) => this.closeWebVideo(cap.id, closeApp) });
   }
 
@@ -5116,21 +5120,13 @@ class AppStore {
     return isAppNode(node) && (node.features ?? []).includes(FEATURE_TERMINAL);
   }
 
-  /** The gate for "Open Terminal" — a mirror of the host's own rule
-   *  (`sender_may_control`): only the node's recorded owner or a co-owned
-   *  fleet member gets a shell. Deliberately *not* `relationship.kind`,
-   *  which is a local label the user can set freely; this checks the same
-   *  facts the far side will enforce, so the button never promises what
-   *  the host would refuse. The machine we're sitting at is always allowed:
-   *  it's our own shell, opened over a loopback route (no peer). */
+  /** A local shell requires a live backend. A remote shell needs management,
+   *  verified ownership/fleet membership or a specific Terminal share. */
   terminalAllowed(node: MeshNode | undefined): boolean {
     if (!node) return false;
     if (this.isMe(node.id)) return this.localTerminalAllowed;
     if (!this.terminalSupported(node)) return false;
-    if (this.browserWorkspace) return !!this.browserFleet?.owns(canonicalNodeId(node.id)) || this.hasShareGrant(node, "terminal");
-    const ownerIsMe = !!node.owner && this.isMe(node.owner);
-    const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.managedAccess(node.id) || this.hasShareGrant(node, "terminal");
+    return !!this.consoleSource(node, "terminal");
   }
 
   /** Whether a terminal to *this* machine is offerable. The running binary
@@ -5148,8 +5144,9 @@ class AppStore {
    *  — tabs inside it are separate shells; the web preview keeps an in-page
    *  popover. */
   openTerminal(nodeId: string) {
-    const node = this.node(nodeId);
+    const node = this.machineByAnyId(nodeId);
     if (!node) return;
+    nodeId = node.id;
     if (this.isMe(nodeId)) {
       // The local machine: it's our own shell, no support/ownership gate to
       // mirror — just a live backend to carry it.
@@ -5163,7 +5160,7 @@ class AppStore {
         return;
       }
       if (!this.terminalAllowed(node)) {
-        this.toast("warn", `Terminals are owner/fleet only: ${node.label} isn't yours`);
+        this.toast("warn", `You don’t have Terminal access to ${node.label}.`);
         return;
       }
     }
@@ -5254,10 +5251,7 @@ class AppStore {
    *  against the facts the far side will enforce. */
   filesAllowed(node: MeshNode | undefined): boolean {
     if (!node || this.isMe(node.id) || !this.filesSupported(node)) return false;
-    if (this.browserWorkspace) return !!this.browserFleet?.owns(canonicalNodeId(node.id));
-    const ownerIsMe = !!node.owner && this.isMe(node.owner);
-    const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.managedAccess(node.id);
+    return !!this.consoleSource(node, "files");
   }
 
   /** Open the file manager on a remote machine. On the desktop this opens
@@ -5687,10 +5681,7 @@ class AppStore {
 
   sitesAllowed(node: MeshNode | undefined): boolean {
     if (!node || this.isMe(node.id) || !this.sitesSupported(node)) return false;
-    if (this.browserWorkspace) return this.canManageBrowserSites(node) || this.sharedSitesFrom(node).length > 0;
-    const ownerIsMe = !!node.owner && this.isMe(node.owner);
-    const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.managedAccess(node.id) || this.sharedSitesFrom(node).length > 0;
+    return !!this.deviceAuthority(node) || this.sharedSitesFrom(node).length > 0;
   }
 
   /** Exact services another fleet shared from `node`. A legacy broad Sites
@@ -5717,16 +5708,11 @@ class AppStore {
 
   siteAllowed(node: MeshNode | undefined, site: SiteAdvert): boolean {
     if (!node || this.isMe(node.id) || !this.sitesSupported(node)) return false;
-    const ownerIsMe = !!node.owner && this.isMe(node.owner);
-    const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.managedAccess(node.id) || this.sharedSitesFrom(node).some((shared) => shared.id === site.id);
+    return !!this.deviceAuthority(node) || this.sharedSitesFrom(node).some(shared => shared.id === site.id);
   }
 
   visibleSitesFrom(node: MeshNode): SiteAdvert[] {
-    if (this.browserWorkspace) return this.canManageBrowserSites(node) ? node.sites ?? [] : this.sharedSitesFrom(node);
-    const ownerIsMe = !!node.owner && this.isMe(node.owner);
-    const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.managedAccess(node.id) ? node.sites ?? [] : this.sharedSitesFrom(node);
+    return this.deviceAuthority(node) ? node.sites ?? [] : this.sharedSitesFrom(node);
   }
 
   // ---- cross-fleet console access (the share-enforcement the gates above
@@ -5736,6 +5722,9 @@ class AppStore {
    *  grant authorizes the person wherever it's recorded). */
   private shareGrantsFor(node: MeshNode): Grant[] {
     if (node.relationship.kind !== "shared") return [];
+    // An attached appliance can be listed under the computer that sent
+    // its offer. Keep its access scoped to that appliance's own record.
+    if (this.isKvm(node)) return [...node.relationship.grants];
     const pid = node.relationship.person.id;
     const out: Grant[] = [];
     for (const n of this.catalog.nodes) {
@@ -5844,8 +5833,7 @@ class AppStore {
       case "files":
         return gs.some((g) => g.media === "storage" && forNode(g));
       case "clipboard":
-        // The clipboard rides with the control grant (the share builder mints
-        // both for "Control"), so a control grant is what unlocks it.
+        // The console bundle includes a separate clipboard grant.
         return gs.some((g) => g.media === "clipboard" && forNode(g));
       case "terminal":
         return gs.some((g) => g.media === "generic" && !!g.capability?.endsWith(":terminal") && forNode(g));
@@ -5854,15 +5842,7 @@ class AppStore {
     }
   }
 
-  /** The consoles you may open on a node *right now* — your own fleet gets
-   *  every console it supports; a device a fleet shared with you gets exactly
-   *  the ones their grant covers. One source of truth for the graph-card
-   *  buttons and the drawer's buttons so they can't disagree. */
-  /** Whether `nodeId` is a CEC customer this technician has dialed. Its
-   *  authorization for the remote console is the customer's live consent grant
-   *  (they tapped Approve in the CEC Support app), not owner/fleet or an
-   *  AllMyStuff share — so the console legs and the open/reopen buttons key off
-   *  this, and the customer's node still enforces the grant per frame. */
+  /** Support directory membership is distinct from a current approval. */
   isCecCustomer(nodeId: string | undefined): boolean {
     if (!nodeId) return false;
     if (this.browserWorkspace) return !!this.browserSupportNode && sameMachine(this.browserSupportNode, nodeId);
@@ -5884,6 +5864,41 @@ class AppStore {
     return !!nodeId && this.isCecCustomer(nodeId);
   }
 
+  private deviceAuthority(node: MeshNode) {
+    if (this.managedAccess(node.id)) return "management";
+    const fleet = this.browserWorkspace ? this.browserFleet?.owns(canonicalNodeId(node.id))
+      : this.ownsOrSharesFleet(node);
+    return fleet ? "fleet" : null;
+  }
+
+  /** Select a launch path per capability. The host checks the actual grant on
+   *  every offer. Temporary Chat/call access belongs only to its room routes. */
+  consoleSource(node: MeshNode | undefined, kind: keyof ConsoleAccess) {
+    if (!node || !isAppNode(node) || this.isMe(node.id)) return null;
+    const authority = this.deviceAuthority(node);
+    if (authority) return authority;
+    // Local graph labels never authorize a shell or whole-machine browsing.
+    if (kind === "files") return null;
+    if (kind !== "terminal" && !this.browserWorkspace && node.relationship.kind === "mine") return "fleet";
+    if (this.hasShareGrant(node, kind)) return "share";
+    if (kind === "terminal") return null;
+    if (kind === "sites") return this.isKvm(node) && this.cecStanding(node.id) ? "support" : null;
+    if (kind === "audio" || !this.isCecCustomer(node.id)) return null;
+    if (this.browserWorkspace || this.cecSessions.some(s => s.state === "active" && s.node && sameMachine(s.node, node.id))) {
+      return "support";
+    }
+    return null;
+  }
+
+  /** A saved contact is a way to ask for access, never an authorization. */
+  supportRequestFor(node: MeshNode) {
+    return !this.browserWorkspace && !this.consoleSource(node, "remote") ? this.cecPeerFor(node.id) : null;
+  }
+
+  usesSupportConsole(id: string) {
+    return this.consoleSource(this.machineByAnyId(id), "remote") === "support";
+  }
+
   consoleAccess(node: MeshNode | undefined): ConsoleAccess {
     const none: ConsoleAccess = {
       remote: false,
@@ -5896,16 +5911,7 @@ class AppStore {
     };
     if (!node || !isAppNode(node)) return none;
     const self = this.isMe(node.id);
-    const ownerIsMe = !!node.owner && this.isMe(node.owner);
-    const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    const mineOrFleet = this.browserWorkspace ? !!this.browserFleet?.owns(canonicalNodeId(node.id))
-      : node.relationship.kind === "mine" || ownerIsMe || coFleet || this.managedAccess(node.id);
-    // A dialed CEC customer is authorized for the remote-control legs by its own
-    // consent grant, not by ownership/fleet — so screen view + control + audio +
-    // clipboard become available on it (the customer's node still gates each
-    // frame on the grant). Files/terminal/sites stay owner/fleet-only: the CEC
-    // consent model only covers screen + control, so those would just be denied.
-    const isCec = this.isCecCustomer(node.id);
+    const allowed = (kind: keyof ConsoleAccess) => !!this.consoleSource(node, kind);
     // A KVM appliance advertises a native Display/Source "screen" capability
     // (and an Input/Sink "control" one) as well as its own web UI. So it now
     // gets the generic Remote Control console — rendered over the mesh's native
@@ -5930,15 +5936,13 @@ class AppStore {
       remote:
         !self &&
         (!kvm || this.kvmHasNativeScreen(node)) &&
-        (mineOrFleet || isCec || this.hasShareGrant(node, "remote")),
+        allowed("remote"),
       // Whole-machine browsing stays owner/fleet-only. A scoped folder share
       // appears under Drives as a named native mount instead; treating it as
       // Files would open a root browser the grant does not (and must not)
       // authorize.
-      files: this.browserWorkspace ? this.filesAllowed(node) : this.filesSupported(node) && !self && mineOrFleet,
-      terminal:
-        this.terminalSupported(node) &&
-        (self ? this.localTerminalAllowed : mineOrFleet || this.hasShareGrant(node, "terminal")),
+      files: this.filesAllowed(node),
+      terminal: this.terminalAllowed(node),
       sites:
         // A KVM may advertise only FEATURE_KVM (not FEATURE_SITES), yet its
         // web UI still rides the sites proxy (see `mapSite`'s kvmDoors
@@ -5951,26 +5955,24 @@ class AppStore {
         (this.sitesSupported(node) || kvm) &&
         (node.sites?.length ?? 0) > 0 &&
         !self &&
-        (mineOrFleet ||
-          this.hasShareGrant(node, "sites") ||
-          (kvm && this.cecStanding(node.id))),
+        allowed("sites"),
       // Audio passthrough: only when the machine has audio to send and you may
       // hear it.
       audio:
         !self && (!this.browserWorkspace || typeof AudioContext === "function") &&
         exposes("audio", "provide") &&
-        (mineOrFleet || isCec || this.hasShareGrant(node, "audio")),
+        allowed("audio"),
       // Control (keyboard & mouse): the machine must accept control and you must
       // be its fleet, hold a control grant, or (CEC) have a live consent grant.
       control:
         !self &&
         exposes("input", "consume") &&
-        (mineOrFleet || isCec || this.hasShareGrant(node, "control")),
-      // The clipboard rides with control (same grant), gated on the endpoint.
+        allowed("control"),
+      // Clipboard has its own grant in the console bundle.
       clipboard:
         !self && (!this.browserWorkspace || !!navigator.clipboard) &&
         exposes("clipboard", "consume") &&
-        (mineOrFleet || isCec || this.hasShareGrant(node, "clipboard") || this.hasShareGrant(node, "control")),
+        allowed("clipboard"),
     };
   }
 
@@ -6413,7 +6415,8 @@ class AppStore {
   }
 
   hardwareKvms = $derived(this.catalog.nodes.filter((node) =>
-    isAppNode(node) && !this.isCecOnlyNode(node) && this.kvmDoors(node),
+    isAppNode(node) && !this.isCecOnlyNode(node) && this.isKvm(node) &&
+      (this.kvmDoors(node) || this.consoleAccess(node).remote),
   ));
 
   /** Session doors for a KVM reached *through* the ordinary customer computer
@@ -9385,10 +9388,13 @@ class AppStore {
             progress.connecting=this.networks.some(n=>n.phase==="connecting");
             return;
           }
-          if (!await this.syncMeshGraph(progress)) throw new Error("Some device information is unavailable");
+          const synced = await this.syncMeshGraph(progress);
+          await this.refreshSession();
+          if (!synced) throw new Error("Some device information is unavailable");
         },
         updates: () => this.checkUpdates(),
         alwaysOn: () => this.loadAlwaysOn(),
+        view: () => windowRefresh.run(),
       }, (label, error) => this.toast("warn", label + " · " + errMsg(error)));
     } finally {
       // Only the time the completed result stays visible is cosmetic.
@@ -10039,7 +10045,7 @@ class AppStore {
   webToolboxAccess(peer: string) {
     const node = this.machineByAnyId(peer);
     if (!node?.online || !node.features?.includes("toolbox-v1") || !this.consoleAccess(node).control) return null;
-    return this.browserSupportNode === canonicalNodeId(peer) ? "support" as const : "mesh" as const;
+    return this.consoleSource(node, "control") === "support" ? "support" as const : "mesh" as const;
   }
 
   openToolbox(peer = "local", support = false) {
@@ -10070,8 +10076,21 @@ class AppStore {
     const pending = await cecPending();
     if (pending) this.cecRequests = pending;
     const dialed = await cecDialed();
-    if (dialed) this.cecCustomers = dialed;
-    else clientLog("[cec] dialed-list fetch failed: keeping the last snapshot");
+    if (!dialed) {
+      clientLog("[cec] dialed-list fetch failed: keeping the last snapshot");
+      return;
+    }
+    this.cecCustomers = dialed;
+    // A new native console can miss the approval event in its parent window.
+    // Rehydrate live sessions without replaying prompts or resurrecting ends.
+    if (dialed.length) {
+      const status = await cecStatus();
+      for (const {session_id, peer} of status?.active_sessions ?? []) {
+        if (!this.cecSessions.some(s => s.sessionId === session_id)) {
+          this.cecSessions.push({sessionId: session_id, state: "active", node: peer});
+        }
+      }
+    }
   }
 
   /** How many CEC surfaces (Help sidebar, CEC console) are on screen right now.
@@ -11530,6 +11549,24 @@ class AppStore {
       const share = byPerson.get(`person:${canonicalNodeId(n.id)}`)
         ?? shares.find(s => s.nodes?.some(id => sameMachine(n.id,id)))
         ?? byPerson.get(this.personFor(n).id);
+      // An attached computer can publish separately scoped KVM resources.
+      // Match its identity against the appliance's own attachment. Never
+      // copy host access, or promote a screen grant to appliance authority.
+      if (this.isKvm(n) && !share) {
+        const host = n.kvm?.attachedTo;
+        const offer = host ? byPerson.get("person:" + canonicalNodeId(host)) : undefined;
+        const grants = offer?.in_grants?.filter(g =>
+          g.capability?.includes(":") && sameMachine(g.capability.split(":")[0],n.id));
+        if (offer && grants?.length) {
+          if (n.relationship.kind !== "shared" || !sameMeshSnapshot(n.relationship.person,offer.person)
+            || !sameMeshSnapshot(n.relationship.grants,grants)) {
+            n.relationship = { kind:"shared", person:offer.person, grants };
+          }
+        } else if (n.relationship.kind === "shared" && byPerson.has(n.relationship.person.id)) {
+          n.relationship = { kind:"unclaimed" };
+        }
+        continue;
+      }
       if (share && (n.relationship.kind !== "shared"
         || !sameMeshSnapshot(n.relationship.person, share.person)
         || !sameMeshSnapshot(n.relationship.grants, share.grants))) {

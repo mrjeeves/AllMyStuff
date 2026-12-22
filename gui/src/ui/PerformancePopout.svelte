@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../window-refresh";
   import { frame } from "../window-frame.svelte";
   import WindowBar from "./WindowBar.svelte";
   import WindowControls from "./WindowControls.svelte";
@@ -15,6 +16,7 @@
   let height = $state(window.innerHeight);
   const compact = $derived(width <= 530 || height <= 390);
   const monitor = usePerformanceMonitor(false, () => true, { popout: true });
+  onAmsRefresh(async () => { if (!monitor.paused) await monitor.refreshCpuTemperature(); });
   let error = $state("");
 
   function run(task: Promise<void>) {

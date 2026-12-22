@@ -10,7 +10,7 @@
   import ManagerBridge from "./ManagerBridge.svelte";
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import { fleetLabel, managedRequest, routeKey, type Contact, type Link } from "../../claim-destinations";
-  interface Policy { roster?: {groups:Record<string,string[]>;pending:string[]}; home: Contact; host_version?: string; grants: Link[]; inactive: string[]; destinations: Link[] }
+  interface Policy { share_sync_pending?: string[]; roster?: {groups:Record<string,string[]>;pending:string[]}; home: Contact; host_version?: string; grants: Link[]; inactive: string[]; destinations: Link[] }
   type Device = Page["devices"][number];
   type Action = "claim" | "evict" | "promote" | "demote";
   const verbs = {claim: "Claim", evict: "Remove", promote: "Make manager", demote: "Make member"};
@@ -43,7 +43,7 @@
   onMount(() => {
     const target = takeManagedTarget();
     if (!target) return;
-    mode = "manage";
+    mode = target.access && owner ? "access" : "manage";
     gateway = target.gateway;
     route = target.route;
     open = true;
@@ -317,6 +317,14 @@
         {#if error}<p class="danger" role="alert">{error}</p>{/if}
         {#if owner && mode==="access"}
           {#each policies as policy}
+            {@const waiting = (policy.share_sync_pending ?? []).filter(id=>!app.isKvm(app.machineByAnyId(id)))}
+            {#if waiting.length}
+              <details class="pending">
+                <summary>{waiting.length} {waiting.length===1?"device hasn’t":"devices haven’t"} confirmed share cleanup with {hostName(policy.home.peer)}</summary>
+                <p>{waiting.map(id=>app.deviceLabel(id,"") || id.slice(0,10)).join(", ")}</p>
+                <p>Old shares may still work on these devices. Update AMS and reconnect them to the bridge host, then refresh here.</p>
+              </details>
+            {/if}
             {#each policy.roster?.pending ?? [] as id}
               <div class="line callout">
                 <p class="grow">Roster withdrawal pending on {hostName(policy.home.peer)}. Offline backups may still agree on the previous roster grant. Reconnect them to finish.</p>
@@ -465,6 +473,7 @@
               {/if}
               <small>Confirm this identity with their owner · {fingerprint(candidate)}</small>
               <p>Trust this fleet’s owners with Remote Control, Terminal, files, services and device management. They can add or remove devices and managers. Only your owners can change ownership or external access.</p>
+              <p>Granting access permanently replaces shares from your devices to this fleet as they sync. Removing management won’t bring those shares back. Their shares to you are separate.</p>
               <label class="check"><input type="checkbox" bind:checked={include} />Include their managers</label>
               <p>Includes managers they trust through other fleets, up to five links. Removing access leaves earlier changes in place.</p>
             {/if}
@@ -493,7 +502,7 @@
           <div class="line callout">
             <div class="grow">
               <strong>Manage another fleet</strong>
-              <p>Give its owner a one-time code. This device will host your end of the bridge.</p>
+              <p>Give its owner a one-time code. This device will host your end of the bridge. To manage each other, each fleet’s owner must approve a separate code under Who manages us.</p>
             </div>
             {#if offer}
               <input class="field" aria-label="Your manager code" value={offer} readonly onclick={(e)=>e.currentTarget.select()} />

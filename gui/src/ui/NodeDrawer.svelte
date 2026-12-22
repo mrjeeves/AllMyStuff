@@ -38,12 +38,8 @@
   // A remote machine you can open a console session on.
   const isRemoteApp = $derived(!!st && !st.self && st.app);
 
-  // If this node is a CEC customer, the dialed-customer row behind it — the
-  // graph twin of the Help sidebar's known-customer entry. Present ⇒ this
-  // technician holds a support (consent-grant) relationship with them, so the
-  // Remote Control button dials straight through like the sidebar's "Open"
-  // rather than bouncing to the CEC settings tab; absent ⇒ no button.
-  const cecPeer = $derived(node ? app.cecPeerFor(node.id) : null);
+  // Offer a Support request only when there is no direct console path.
+  const cecPeer = $derived(node && app.supportRequestFor(node));
 
   // Whether this device is part of *your* stuff — your own machine, or one in
   // your fleet (claimed/owned). Its raw capabilities ("Its stuff") are only
@@ -274,10 +270,8 @@
     }
   }
 
-  function manageShare(source = sharedDevices[0]?.source) {
-    if (!node) return;
-    const sender = source && app.machineByAnyId(source)?.id;
-    app.openShareFlow(sender || app.localId, node.id);
+  function manageShare(source?: string, grant?: string) {
+    if (node) app.reviewShare({peer:node.id, source, grant, direction:source ? "out" : undefined});
   }
 
   // Open the Share Flow builder primed with this device: if it's yours it's the
@@ -425,7 +419,7 @@
       {#if (isRemoteApp && app.terminalAllowed(node)) || (node.kind === "this" && app.localTerminalAllowed)}
         <button class="btn" onclick={() => app.openTerminal(node.id)}><Icon name="terminal"/>Terminal</button>
       {/if}
-      {#if !cecPeer && isRemoteApp && node.features?.includes("toolbox-v1") && app.consoleAccess(node).remote}
+      {#if !cecPeer && isRemoteApp && node.features?.includes("toolbox-v1") && app.consoleAccess(node).control}
         <button class="btn" onclick={() => app.openToolbox(node.id)}>
           <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h18v12H3zM8 8V4h8v4M3 13h18M12 11v5"/></svg>
           Toolbox
@@ -660,19 +654,21 @@
         {#if st.claimable && app.canClaimDevice}
           <button class="btn primary small" onclick={claimThis}>Claim device</button>
         {:else if st.shared}
-          <button class="btn small" onclick={() => app.openTask("sharing")}>View shared resources</button>
+          <button class="btn small" onclick={()=>manageShare()}>View shared resources</button>
         {:else if st.self || st.claimable}
           <p class="muted">{st.self ? "Join an existing fleet by making this browser claimable." : "Claim this device from the fleet owner's app."}</p>
           <button class="btn small" onclick={() => app.openTask("networking")}>Private Networking</button>
         {:else}
           <p class="muted">Ask the owner to share a folder or Site with this browser.</p>
         {/if}
+      {:else if st.shared && app.isKvm(node)}
+        {@const peer=node.id}
+        <button class="btn small add-share" onclick={()=>app.reviewShare({peer,source:peer,direction:"inc",
+          choice:app.hasShareGrant(node,"remote") ? "console" : undefined})}><Icon name="sharing" size={15}/> View sharing</button>
       {:else if st.shared}
         <div class="block-head">
           <h4>Shared with {st.shared.name}</h4>
-          {#if !app.isKvm(node)}
-            <button class="btn small add-share" onclick={()=>manageShare()}><Icon name="sharing" size={15}/> Manage access</button>
-          {/if}
+          <button class="btn small add-share" onclick={()=>manageShare()}><Icon name="sharing" size={15}/> Manage access</button>
         </div>
         {#if outGrants.length === 0}
           <p class="muted">Choose a folder or Site to share with their fleet.</p>
@@ -699,7 +695,7 @@
                     <summary>{item.label}</summary>
                     {#each item.rows as {node:holder, grant:g} (g.id)}
                       <div class="grant-part">
-                        <span>{sensitiveAccess(g) || g.label || MEDIA[g.media].label}</span>
+                        <button class="linklike" onclick={()=>manageShare(device.source,g.id)}>{sensitiveAccess(g) || g.label || MEDIA[g.media].label}</button>
                         <button class="revoke" aria-label={"Revoke " + g.label} title="Revoke access"
                           onclick={() => app.revokeGrant(holder.id,g.id)}>✕</button>
                       </div>
@@ -707,7 +703,7 @@
                   </details>
                 {:else}
                   {@const entry = item.rows[0]}
-                  <span class="g-label">{item.label}</span>
+                  <button class="linklike g-label" onclick={()=>manageShare(device.source,entry.grant.id)}>{item.label}</button>
                   <button class="revoke" aria-label={"Revoke " + item.label} title="Revoke access"
                     onclick={() => app.revokeGrant(entry.node.id, entry.grant.id)}>✕</button>
                 {/if}

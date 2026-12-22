@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../window-refresh";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import WindowIcon from "./WindowIcon.svelte";
@@ -190,6 +191,12 @@
     const list = await app.listTerminalSessions(host);
     if (list.length || app.isMe(host)) hostSessions = list;
   }
+
+  onAmsRefresh(async () => {
+    const term = runtimes.get(activeId)?.term;
+    if (term) term.refresh(0, term.rows - 1);
+    if (pickerOpen) await refreshHostSessions();
+  });
 
   /** Toggle the menu; on open, anchor it to the button and (re)query the
    *  host's open shells. */
@@ -808,7 +815,7 @@
             {/if}
           </div>
         </div>
-        {#if windowed && frame.visible}
+        {#if windowed && frame.popoutBar}
           <WindowControls compact />
         {:else}
           <button class="x" onclick={() => void endAll()} aria-label="Close">✕</button>

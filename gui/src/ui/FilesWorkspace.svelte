@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../window-refresh";
   import { videoMime } from "../chat-video";
   import { getContext, onMount, untrack } from "svelte";
   import { AppLibrary } from "../app-library.svelte";
@@ -2656,6 +2657,20 @@
     }
   }
 
+  onAmsRefresh(() => {
+    // Reuse live folder updates so a rescan doesn't navigate away from a
+    // selection, pending rename or preview. Don't interrupt navigation.
+    if (loading || loadingPage) return;
+    if (localDirectorySubscription || remoteDirectorySubscriptions.size) {
+      driveList.refresh();
+      task?.refreshPlaces();
+      if (localDirectorySubscription) scheduleLocalDirectoryRefresh(localDirectorySubscription);
+      for (const folder of remoteDirectorySubscriptions.values()) scheduleRemoteDirectoryRefresh(folder);
+      if (logicalDirectory || searchingFleet) refreshLogicalView();
+    } else if (!editingItemId && !editingFrameId) {
+      refreshWorkspace();
+    }
+  });
   function refreshWorkspace() {
     driveList.refresh();
     task?.refreshPlaces();
@@ -4796,9 +4811,15 @@ function newTransferId(): string {
         {#if shares.length}
           <h3>Shared with you</h3>
           {#each shares as item (item.node.id + ":" + item.folder.id)}
-            <button disabled={!item.node.online} onclick={() => app.openBrowserFolder(item.node.id, item.folder)}>
-              <Icon name="files" size={16}/> {item.folder.label}<small>{item.node.label}{item.node.online ? "" : " · Offline"}</small>
-            </button>
+            <div class="shared-folder">
+              <button disabled={!item.node.online} onclick={() => app.openBrowserFolder(item.node.id, item.folder)}>
+                <Icon name="files" size={16}/> {item.folder.label}<small>{item.node.label}{item.node.online ? "" : " · Offline"}</small>
+              </button>
+              <button title="View sharing" aria-label={"View sharing for "+item.folder.label}
+                onclick={()=>app.reviewShare({peer:item.node.id,source:item.node.id,direction:"inc",choice:"folder:"+item.folder.id})}>
+                <Icon name="sharing" size={16}/>
+              </button>
+            </div>
           {/each}
         {/if}
       </section>
@@ -5768,6 +5789,7 @@ function newTransferId(): string {
   .mapped-drive-copy > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mapped-drive-copy small { color: var(--ink-faint); font-size: calc(.67 * var(--ui-font-unit, 1rem)); }
   .computer-tree { display: flex; flex-direction: column; margin: .1rem 0 .15rem .72rem; padding-left: .42rem; border-left: 1px solid var(--line); }
+  .shared-folder {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
   .computer-tree > button { position: relative; }
   .computer-tree > button::before { content: ""; position: absolute; left: -.43rem; width: .43rem; border-top: 1px solid var(--line); }
   .computer-tree > button span { flex: 0 0 auto; color: var(--ink-faint); }

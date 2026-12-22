@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../window-refresh";
   import Icon from "./tasks/Icon.svelte";
   import ClaimDiscovery from "./tasks/ClaimDiscovery.svelte";
   import FleetOption from "./settings/FleetOption.svelte";
@@ -53,6 +54,7 @@
   let height = $state(700);
   let canvas = $state<HTMLDivElement | null>(null);
 
+  onAmsRefresh(measureViewport);
   function measureViewport() {
     // In list mode the scroll viewport is display:none, so its client box reads
     // 0 and would collapse the measurement to the floor — measure the canvas
@@ -706,7 +708,7 @@
       // Resolve the destination again at release. Unknown or unconnected
       // fleets must never silently pick one of their devices.
       const receiver = app.shareFleetOptions().find(r => r.key === group.key);
-      if (app.browserWorkspace && receiver) app.openTask("sharing", "By you", "share-fleet:" + receiver.key);
+      if (app.browserWorkspace && receiver) app.reviewShare({peer:receiver.nodeId,direction:"out"});
       else app.openShareFlow(n.id, receiver?.nodeId ?? null);
     } else {
       // Didn't move — it's a plain click: select (the old behaviour).

@@ -8,6 +8,7 @@ mod bridge;
 mod handoff;
 mod proxy_claim;
 mod roster;
+mod sharing;
 const NO_LIVE: &str = "No live route";
 use access::Access;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -269,6 +270,9 @@ impl Task {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum RequestBody {
+    SharePolicy {
+        policy: crate::shares::SharePolicy,
+    },
     ProxyClaim {
         step: proxy_claim::Step,
     },
@@ -334,7 +338,7 @@ impl RequestBody {
                 step: proxy_claim::Step::Prepare { .. },
             } => CLAIM_REPLY_TIMEOUT + normal,
             Self::Handoff { .. } => normal * 5,
-            Self::ReadRoster { .. } => Duration::from_secs(6),
+            Self::ReadRoster { .. } | Self::SharePolicy { .. } => Duration::from_secs(6),
             Self::RosterLocal {
                 op: roster::Local::Confirm { .. },
             } => Duration::from_secs(3),
@@ -657,6 +661,7 @@ impl Mesh {
                     RequestBody::Host { .. }
                         | RequestBody::Handoff { .. }
                         | RequestBody::ProxyClaim { .. }
+                        | RequestBody::SharePolicy { .. }
                         | RequestBody::RosterLocal { .. }
                 ) && !self.is_fleet_network(&network)
                 {
@@ -856,6 +861,9 @@ impl Mesh {
     async fn answer_management(self: &Arc<Self>, from: &str, body: RequestBody) -> Answer {
         let home = self.manager_home()?;
         let (via, mut route, task, as_manager, hosting_manager, device_access) = match body {
+            RequestBody::SharePolicy { policy } => {
+                return self.receive_share_policy(&home, from, policy).await;
+            }
             RequestBody::ProxyClaim { step } => {
                 return self.receive_proxy_claim(&home, from, step).await
             }
@@ -948,8 +956,26 @@ impl Mesh {
                     if !matches!(task, Task::Browse) {
                         return Err(DENIED.into());
                     }
+                    let book = load(&home)?;
+                    let managers: Vec<_> = book
+                        .grants
+                        .iter()
+                        .filter(|l| {
+                            l.device_access
+                                && authorize(
+                                    &book,
+                                    &roles,
+                                    &l.contact.peer,
+                                    &l.id,
+                                    std::slice::from_ref(&l.contact.fleet),
+                                    false,
+                                )
+                                .is_ok()
+                        })
+                        .map(|l| json!({"contact":l.contact,"include":l.include}))
+                        .collect();
                     return Ok(
-                        json!({"home":home,"destinations":load(&home)?.routes(hosting_manager),"devices":[]}),
+                        json!({"home":home,"destinations":book.routes(hosting_manager),"managers":managers,"devices":[]}),
                     );
                 }
                 (
@@ -1031,6 +1057,9 @@ impl Mesh {
                     let mut result = self
                         .manage_roster(&home, &roles, &book, task, devices_allowed)
                         .await?;
+                    if roster {
+                        result["include_managers"] = json!(grant.include);
+                    }
                     if roster && grant.bridge == Mode::On {
                         book.roster.advertise(grant, &mut result);
                     }
@@ -1161,9 +1190,19 @@ impl Mesh {
         };
         match edit {
             Admin::Settings => {
+                let policy = self.shares.share_policy(&home.fleet, &home.peer);
+                let pending: Vec<_> = roles
+                    .keys()
+                    .filter(|peer| {
+                        policy.revision > 0
+                            && *peer != &home.peer
+                            && !policy.confirmed.contains(*peer)
+                    })
+                    .collect();
                 // Report the running host, even when a newer desktop is on disk.
                 return Ok(json!({
                     "home": home, "host_version": env!("CARGO_PKG_VERSION"),
+                    "share_sync_pending":pending,
                     "grants": book.grants, "destinations": book.destinations, "roster":book.roster.settings(),
                     "inactive": book.grants.iter().filter(|l| role(&roles, &l.issuer) != Some("owner"))
                         .map(|l| &l.id).collect::<Vec<_>>()
@@ -1219,6 +1258,8 @@ impl Mesh {
             }
             Admin::Roster { .. } => return Err(DENIED.into()),
             Admin::Remove { id } => {
+                // Covers a pre-upgrade grant even if removal is the first edit.
+                self.reconcile_manager_shares(home, &book)?;
                 book.roster.retire(&id);
                 book.grants.retain(|l| l.id != id);
             }
@@ -1229,6 +1270,11 @@ impl Mesh {
         }
         if manager(&self.manager_roles(home).await?, from)? && !local_transport {
             return Err(STALE.into());
+        }
+        // Retire before enabling new access. Removal unblocks fresh shares
+        // only once the grant has actually been withdrawn on disk.
+        if revoked.is_none() {
+            self.reconcile_manager_shares(home, &book)?;
         }
         save(&book)?;
         drop(_guard);
@@ -1509,6 +1555,35 @@ mod tests {
             ("screen".into(), "member".into()),
         ])
     }
+    #[test]
+    fn mutual_management_requires_two_independent_grants() {
+        let mut a = Book::default();
+        let mut b = Book::default();
+        let mut to_a = link(1);
+        let to_b = link(2);
+        to_a.contact.peer = "b".repeat(52);
+        a.insert(to_b.clone(), true).unwrap();
+        b.insert(to_a.clone(), false).unwrap();
+        let permits = |book: &Book, link: &Link| {
+            authorize(
+                book,
+                &roles(),
+                &link.contact.peer,
+                &link.id,
+                std::slice::from_ref(&link.contact.fleet),
+                false,
+            )
+            .is_ok()
+        };
+        assert!(permits(&a, &to_b));
+        assert!(!permits(&b, &to_a));
+        b.insert(to_a.clone(), true).unwrap();
+        a.insert(to_b.clone(), false).unwrap();
+        assert!(permits(&a, &to_b) && permits(&b, &to_a));
+        a.grants.clear();
+        assert!(!permits(&a, &to_b) && permits(&b, &to_a));
+    }
+
     #[test]
     fn only_hosts_of_incoming_management_block_authenticator_enrollment() {
         let mut book = Book::default();

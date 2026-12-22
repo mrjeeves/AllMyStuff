@@ -77,6 +77,7 @@ test("the popout caption places launcher artwork before its title for built-in a
   frame.title = "Example title";
   const icons = ["devices", "music:ocean"].map(icon => {
     const { body } = render(Bar, { props: { icon } });
+    assert.match(body, /aria-label="Refresh"[^]*aria-label="Minimize"/);
     const title = body.indexOf(frame.title);
     assert.ok(title > 0);
     const artwork = body.slice(0, title);
@@ -97,6 +98,8 @@ test("Performance uses the app caption above its scrolling dashboard and only on
     Object.assign(window, { innerWidth, innerHeight });
     const { body } = render(Popout);
     assert.equal(body.match(/aria-label="Window controls"/g)?.length, 1);
+    assert.equal(body.match(/aria-label="Refresh"/g)?.length, 1);
+    assert.match(body, /aria-label="Refresh"[^]*aria-label="Minimize"/);
     assert.equal(body.match(/class="window-icon\b/g)?.length, 1);
     assert.match(body, /<main class="[^"]*task-typography/);
     assert.equal(body.includes(frame.title), !compact);

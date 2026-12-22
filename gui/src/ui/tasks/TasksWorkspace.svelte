@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../../window-refresh";
   import Apps from "./Apps.svelte";
   import AppSession from "./AppSession.svelte";
   import Security from "../Security.svelte";
@@ -46,7 +47,7 @@
   import FilesTask from "./FilesTask.svelte";
   import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
-  import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type AppTile, type Action } from "./catalog";
+  import { pages, catalog, connectDisplay, runRemote, folderShortcut, matches, type Page, type Item, type AppTile, type Action } from "./catalog";
 
   import { fleetGroupForDevice, graphFleetDevices, groupFleetRows } from "../../fleet-groups";
   import { fleetColor } from "../../fleet-grid";
@@ -96,7 +97,6 @@
     ];
     return {alerts,issue:notifications.storageError || (full && storage.used>=storage.quota*.98),description:alerts.join(", ")};
   });
-  const resources = $derived(catalog(locations));
 
   const userApps = $derived(library.installed.map((record): Item => {
     const {app:def} = record;
@@ -112,7 +112,6 @@
     return { key:appKey(def.id), title:def.name, icon:"apps", kind:"Apps", filter:"", page:"userApp",
       status, warning, userApp:record, detail:status + (def.description ? " · " + def.description : "") };
   }));
-  const items = $derived([...resources,...userApps]);
   // Use Devices' full groups for color and identity. Filtering or switching
   // views must not shift the palette, narrow an ambiguous match or re-probe.
   const fleetGroups = $derived.by(() => {
@@ -120,14 +119,13 @@
     return groupFleetRows(devices, node => fleetGroupForDevice(node, devices));
   });
   const palette = $derived(new Map(fleetGroups.map((group, i) => [group.key, i])));
-  const remoteFleets = $derived.by(() => {
-    const keys = new Set(resources.filter(item => item.page === "remote").map(item => item.group?.key));
-    return fleetGroups.filter(g => keys.has(g.key)).map(g => ({
-      key:g.key, ids:g.rows.map(node => canonicalNodeId(node.id)),
-    }));
-  });
+  const remoteFleets = $derived(fleetGroups.map(g=>({
+    key:g.key, ids:g.rows.map(node=>canonicalNodeId(node.id)),
+  })));
   const remoteControls = createControls("remote", () => remoteFleets);
   const managed = $derived(remoteControls());
+  const resources = $derived(catalog(locations, managed));
+  const items = $derived([...resources,...userApps]);
   const launched = $derived(userApps.find(item=>item.userApp?.app.id===selected)?.userApp);
   const standalone = !!app.appWindow;
   $effect(()=>{
@@ -336,6 +334,10 @@
     const id = ++request;
     void localFileLocations().then(list => { if (request === id) locations = list; }).catch(() => {});
   }
+  onAmsRefresh(async () => {
+    if (page !== "files" && page !== "devices") refreshPlaces();
+    if (page === "sites" && !app.browserWorkspace) await app.loadSites();
+  });
   const inGraph = $derived(page === "devices");
   $effect(() => {
     if (inGraph) {
@@ -420,8 +422,11 @@
     if ((direct || item.page === "home" || item.page === "support" || item.page === "terminal") && item.open) return item.open();
     if (direct && item.page === "remote" && item.node && item.node.online) {
       const access = app.consoleAccess(item.node);
-      if (access.remote) return connectDisplay(item.node, source);
-      if (access.sites) return app.openConsoleKind(item.node.id,"sites");
+      if (item.manager || access.remote || access.sites) return runRemote(item.node,item.manager,live=>{
+        const current=app.consoleAccess(live);
+        if (current.remote) connectDisplay(live,source);
+        else if (current.sites) app.openConsoleKind(live.id,"sites");
+      });
     }
     navigate(item.page,"All",item.key);
   }

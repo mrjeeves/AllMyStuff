@@ -66,6 +66,12 @@ disconnected, the window opens on an available display.
 Services uses the main window when it is open. On a phone or in the web app,
 use the title bar’s **Back** button to return.
 
+Use **Refresh** just left of **Minimize** in a popout to run the usual AMS
+device and connection checks and refresh the contents of that window.
+On systems with native window buttons, look in the app header. For example,
+Files rereads the current folder, Terminal repaints the active shell, and
+Remote Control requests a fresh video frame. Other windows keep their place.
+
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
 Choose **Background** to set a preset or photo for the current layout.
@@ -405,6 +411,17 @@ In **List** or **Nodes**, the gear beside your fleet opens **Fleet settings**.
 On desktop, the gear beside a fleet you manage opens its roster once AMS
 verifies the management link. A shared screen alone doesn't grant management.
 
+When you manage another fleet, **Remote control** lists its verified computers
+and KVMs even if nobody shared them separately. Devices that haven’t appeared
+on the mesh yet have a **Connect via fleet** button. Choosing a device action
+requests a management session for that device. If the request fails, check
+the management link and the device’s status. AMS won't retry the action
+under a different permission.
+
+A KVM can also have its own screen share. A share of the attached computer’s
+screen covers only that computer. Viewing a shared KVM screen doesn't give
+you keyboard, mouse, power or appliance administration access.
+
 Pick a monitor in the diagram or the display menu. Your selection follows
 that computer when you switch views. Choose **Control** to use the mouse and
 keyboard, or **View** to watch without sending input. Each button starts
@@ -488,7 +505,13 @@ computer available as a terminal host, install the desktop app or the
 
 ### Run a command with amst
 
-The desktop and headless installs include `amst`. List devices first.
+The desktop and headless installs include `amst`. Its `--list` command
+shows the local computer and visible peers. A peer can advertise terminal
+support even if you lack permission to open a shell. Use **Sharing** to
+review or change persistent grants and **Fleet settings → External managers**
+to review management. Neither `amst` nor `allmystuff` has a sharing editor.
+
+List devices first.
 Replace `Studio-PC` with the device name from the list. Use quotes around
 a name containing spaces.
 
@@ -809,20 +832,80 @@ If someone needs to manage a fleet, see [External managers](external-managers.md
 for how to grant, move, and revoke that authority. For access to a file,
 service, or device, choose the resource below.
 
+### Review your shares
+
+**Sharing** opens in **List**. Each row shows what you share with a fleet
+and what that fleet shares with you. The warning strip calls out ongoing
+device access and broad permissions, even if a device is offline.
+Check the contents of shared folders separately. The saved folder name
+alone doesn’t tell you how much of a drive it covers.
+
+Expand a row to see that fleet’s map without leaving the list. You can open
+several rows to compare them. Your fleet stays on the left and the other
+fleet on the right. Pink arrows point right for access you give. Teal
+arrows point left for access you receive. The arrows show who grants
+access even when the devices are idle. If your device uses reduced motion,
+the arrows stay still. Hover over a device heading to highlight all the
+connections from that device, including its shares with other fleets in **Map**.
+
+Use **Manage access** on a device to see the relevant fleet. Choosing a
+saved permission opens its source and highlights the matching item.
+**View sharing** on an incoming resource shows the corresponding share.
+When you review a service or folder in an app invitation, the same view
+shows whether you’ve shared it with that recipient.
+
+The share dialog also shows the selected fleet’s map. Use **Open in Sharing**
+for the full view. Reviewing a link doesn’t start a session, send an
+invitation or change a permission.
+
+[See the share dialog and its fleet map](design/sharing-review.png)
+
+On a phone, the arrows run directly between the two fleet cards. You
+see one arrow for each direction in use, with the shared items grouped
+below. Select the fleet on the right to see its devices. On wider
+screens, choose **Map** to see your fleet alongside all matching fleets.
+
+![Sharing with one fleet expanded in the demo](design/sharing-inline.png)
+
+[See the same fleet on a phone](design/sharing-inline-phone.png)
+
+### When fleets manage each other
+
+A violet shield and an arrow toward you mean **We manage them**. An
+amber shield and an arrow toward them mean **They manage us**. Each
+arrow points to the fleet receiving access. A fleet can have both.
+Select a shield in the map to open External managers.
+
+If you manage Alex’s fleet, your shares to Alex still get individual
+warnings. If Alex’s fleet also manages yours, you’ll see one warning
+about that broader access. Management permanently replaces existing
+shares in its direction as devices sync. Removing management leaves
+those shares off. Check [External managers](external-managers.md#what-happens-to-shares)
+for devices that still need to confirm the change.
+
+![One-way and mutual management in the demo fleet](design/sharing-management-map.png)
+
 ### Choose what to share
 
 On desktop, find the fleet by name, device or item. If two fleets use the
 same name, look for the device name or short ID underneath. Select the
 device count to see who belongs to the fleet.
 
-1. Under **Shared by you**, select an existing share or pick a computer
-   under **Share from**. To edit another computer in your own fleet,
-   it must be online and you must be an owner or manager.
+1. Expand the fleet. Select an item under **Shared by you** to find its
+   permission, or select **+ Share** and pick a computer under
+   **Share from**. Scroll past the first six cards or type a name in
+   **Find device**. Online devices appear first, followed by offline ones.
+   Within each group, devices with more active connections come first,
+   then those with more shared items. Select a card to change the source.
+   To edit another computer in your own fleet, it must be online and
+   you must be an owner or manager.
 2. Use **Choose folder or drive** to share only what they need.
    Under **Services**, pick the individual services they can reach.
 3. Check the additions and removals, then select **Apply changes**.
    You can edit multiple computers before applying. In **Devices**, open
    **Manage Sharing** to use the same controls for a single computer.
+
+![Share from showing six device cards in a fleet of 17](design/sharing-source-picker.png)
 
 For a one-time presentation, start a call in [Chat](#chat). For help with
 a problem, use [Support](#support). If someone administers your fleet,
@@ -843,7 +926,7 @@ New, different items still appear. Dismissing an item leaves the sender’s
 grant, your outgoing shares and the connection intact.
 
 To revoke an item you shared, deselect it and apply the change. To remove the direct route,
-expand the connection details next to the fleet name and select
+open **•••** next to the fleet name and select
 **Disconnect** on the computer that manages it. Your permissions stay
 saved. If you share a mesh you can still use them. Otherwise they become
 usable again when the fleets can reach each other.

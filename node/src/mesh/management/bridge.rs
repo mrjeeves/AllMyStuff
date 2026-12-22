@@ -153,10 +153,19 @@ impl Mesh {
     // Clear admission first even if the daemon is temporarily unreachable.
     pub(in crate::mesh) async fn restore_manager_bridges(self: &Arc<Self>) -> Result<(), String> {
         let _lock = self.management.networks.lock().await;
-        let book = self
-            .manager_home()
-            .and_then(|home| load(&home))
-            .unwrap_or_default();
+        let book = match self.manager_home() {
+            Ok(home) => {
+                let Ok(book) = load(&home) else {
+                    self.management.bridges.lock().clear();
+                    return Err("Couldn't read manager settings".into());
+                };
+                if let Err(err) = self.reconcile_manager_shares(&home, &book) {
+                    tracing::warn!("Cannot update external share retirements: {err}");
+                }
+                book
+            }
+            Err(_) => Book::default(),
+        };
         *self.management.withdrawals.lock() = book.roster.pending_peers();
         let active = book.bridges();
         *self.management.bridges.lock() = active.clone();
@@ -227,6 +236,7 @@ impl Mesh {
             RequestBody::Host { .. }
                 | RequestBody::Handoff { .. }
                 | RequestBody::ProxyClaim { .. }
+                | RequestBody::SharePolicy { .. }
                 | RequestBody::RosterLocal { .. }
         ) {
             vec![self.fleet_network_id().ok_or(STALE)?]
@@ -303,6 +313,7 @@ impl Mesh {
         if matches!(
             body,
             RequestBody::ReadRoster { .. }
+                | RequestBody::SharePolicy { .. }
                 | RequestBody::RosterLocal {
                     op: roster::Local::Confirm { .. }
                 }

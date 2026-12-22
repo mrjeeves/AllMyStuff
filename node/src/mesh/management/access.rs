@@ -489,6 +489,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn removing_management_cannot_fall_back_to_an_old_terminal_share() {
+        use allmystuff_graph::GrantRole;
+        // Revocations publish asynchronously, even when all test peers are offline.
+        static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> =
+            std::sync::LazyLock::new(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .unwrap()
+            });
+        crate::set_runtime(RUNTIME.handle().clone());
+        let mut mesh = Mesh::new(Arc::new(ControlClient::new().unwrap()), Arc::new(NoopSink));
+        let m = Arc::get_mut(&mut mesh).unwrap();
+        m.ownership = Arc::new(Ownership::memory());
+        m.shares = Arc::new(crate::shares::Shares::load_at(None));
+        let a = access();
+        let peer = &a.actor;
+        let home = Contact {
+            peer: a.device.clone(),
+            fleet: a.destination.clone(),
+            name: "Studio".into(),
+        };
+        let person = Person {
+            id: format!("person:{peer}").into(),
+            name: "Alex".into(),
+        };
+        let grant = Grant {
+            id: "terminal".into(),
+            media: MediaKind::Generic,
+            role: GrantRole::Provide,
+            capability: Some("me:terminal".into()),
+            label: "Terminal".into(),
+        };
+        let node = NodeId::from(peer.as_str());
+        mesh.shares
+            .try_grant(&person, &node, grant.clone())
+            .unwrap();
+        let mut book = Book {
+            peer: home.peer.clone(),
+            fleet: home.fleet.clone(),
+            ..Default::default()
+        };
+        let link = Link {
+            id: random_id().unwrap(),
+            contact: Contact {
+                peer: peer.clone(),
+                fleet: "d".repeat(64),
+                name: "Alex".into(),
+            },
+            issuer: home.peer.clone(),
+            include: false,
+            bridge: Mode::On,
+            device_access: false,
+            pin: Pin::default(),
+            moving: None,
+        };
+        book.insert(link.clone(), false).unwrap();
+        book.insert(link.clone(), true).unwrap();
+        mesh.reconcile_manager_shares(&home, &book).unwrap();
+        assert!(mesh.sender_may_drive(peer, DrivePlane::Terminal));
+        book.grants[0].device_access = true;
+        mesh.reconcile_manager_shares(&home, &book).unwrap();
+        assert!(!mesh.sender_may_drive(peer, DrivePlane::Terminal));
+        mesh.management
+            .access
+            .track(
+                &a,
+                &link.id,
+                &[],
+                Some(Endpoint {
+                    peer: peer.clone(),
+                    hosting: true,
+                }),
+            )
+            .unwrap();
+        assert!(mesh.sender_may_drive(peer, DrivePlane::Terminal));
+        book.grants.clear();
+        mesh.close_link_sessions(&link.id).await;
+        mesh.reconcile_manager_shares(&home, &book).unwrap();
+        assert!(!mesh.sender_may_drive(peer, DrivePlane::Terminal));
+        assert!(mesh.shares.try_grant(&person, &node, grant).unwrap());
+        assert!(mesh.sender_may_drive(peer, DrivePlane::Terminal));
+    }
+
+    #[tokio::test]
     async fn managed_access_opens_control_planes_without_fleet_identity_and_expires() {
         let mut mesh = Mesh::new(Arc::new(ControlClient::new().unwrap()), Arc::new(NoopSink));
         Arc::get_mut(&mut mesh).unwrap().ownership = Arc::new(Ownership::memory());
@@ -507,6 +593,15 @@ mod tests {
             )
             .unwrap();
         assert!(!mesh.sender_may_control(peer));
+        assert_eq!(
+            mesh.access_source(
+                peer,
+                |_| panic!("management must precede shares"),
+                None,
+                || panic!("management must precede calls"),
+            ),
+            Some(crate::mesh::AccessSource::Management)
+        );
         assert!(mesh.sender_may_drive(peer, DrivePlane::Terminal));
         assert!(mesh.sender_may_drive(peer, DrivePlane::Files));
         assert!(mesh.sender_may_drive(peer, DrivePlane::Sites(None)));

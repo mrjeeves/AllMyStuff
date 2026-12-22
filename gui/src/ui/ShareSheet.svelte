@@ -45,6 +45,15 @@
       </p>
 
       <div class="actions">
+        {#if requests.length && requests.every(r=>r.node===requests[0].node)}
+          <button class="btn ghost" onclick={()=>{
+            const {node:peer,capability}=requests[0];
+            const choice=capability?.split(":").slice(1).join(":");
+            app.dismissPendingShare();
+            app.reviewShare({peer,source:peer,direction:"inc",
+              choice:choice==="screen" || choice==="control" ? "console" : choice});
+          }}>Review sharing</button>
+        {/if}
         <button class="btn ghost" onclick={() => app.dismissPendingShare()}> Not now </button>
         <button class="btn primary" onclick={() => risks.length ? reviewing = true : app.approvePendingShare()}>
           {risks.length ? "Review access" : "Allow & connect"}

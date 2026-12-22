@@ -2,9 +2,55 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { newRefreshFlow, runRefresh, summarizeRefresh } from "./refresh-flow.ts";
+import { WindowRefresh } from "./window-refresh.ts";
 
 const ok = async () => true;
 const jobs = { scan: ok, inventory: ok, meshes: ok, devices: ok, updates: ok, alwaysOn: ok };
+
+test("window hooks follow the device read even on partial failure and stay busy until settled", async () => {
+  const view = new WindowRefresh();
+  const otherWindow = new WindowRefresh();
+  const devices = Promise.withResolvers();
+  const cache = Promise.withResolvers();
+  const calls = [];
+  otherWindow.subscribe(() => calls.push("other"));
+  view.subscribe(() => { calls.push("broken"); throw new Error("failed to redraw"); });
+  view.subscribe(() => { calls.push("cache"); return cache.promise; });
+  const flow = newRefreshFlow(true);
+  const warnings = [];
+  const run = runRefresh(flow, {
+    ...jobs, scan: async () => { throw new Error("offline"); },
+    devices: () => devices.promise, view: () => view.run(),
+  }, label => warnings.push(label), 0);
+  await settle();
+  assert.deepEqual(calls, []);
+  devices.resolve();
+  await settle();
+  assert.deepEqual(calls, ["broken", "cache"]);
+  assert.equal(summarizeRefresh(flow).busy, true);
+  cache.resolve();
+  await run;
+  assert.equal(summarizeRefresh(flow).busy, false);
+  assert.equal(summarizeRefresh(flow).failed, true);
+  assert.deepEqual(warnings, ["Device scan", "This window"]);
+});
+
+test("closing a view cancels its pending hook and prevents future calls", async () => {
+  const view = new WindowRefresh();
+  const cache = Promise.withResolvers();
+  let signal;
+  let calls = 0;
+  const close = view.subscribe(s => { calls++; signal = s; return cache.promise; });
+  const run = view.run();
+  await settle();
+  assert.equal(signal.aborted, false);
+  close();
+  await run;
+  assert.equal(signal.aborted, true);
+  cache.reject(new Error("late result"));
+  await view.run();
+  assert.equal(calls, 1);
+});
 
 test("parallel jobs report independently, then wait for both desktop checks", async () => {
   const flow = newRefreshFlow(true);

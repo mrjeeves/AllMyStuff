@@ -99,6 +99,10 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   let localCapabilities: Capability[] = [];
   let remote: ReturnType<typeof createBrowserRoutes> | undefined;
   let supportDevice: BrowserDevice | undefined;
+  // Support and an ordinary console can coexist for the same peer. Resolve
+  // only on permission changes, outside the video/input packet hot path.
+  const supportConsolePeer = $derived(app.browserSupportNode && app.usesSupportConsole(app.browserSupportNode)
+    ? app.browserSupportNode : undefined);
   let fleetAddress: BrowserMeshAddress | undefined;
   let direct: ReturnType<typeof connectChat> | undefined;
   let directPeers: BrowserDevice[] = [];
@@ -171,7 +175,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     app.webSites?.receive(peer, channel, payload);
     app.webPublisher?.receive(peer, channel, payload);
     app.browserFiles?.receive(peer, channel, payload);
-    if (peer === app.browserSupportNode && isSupportRoute(channel, payload)) return;
+    if (peer === supportConsolePeer && isSupportRoute(channel, payload)) return;
     remote?.receive(peer, channel, payload, link);
   }
 
@@ -294,7 +298,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     // Release owned console routes before transport cleanup marks unrelated
     // routes rejected. This also handles a loss and return in the same turn.
     app.reconcileOpenViewers();
-    remote?.keepOnlinePeers(fileAndRoutePeers, supportDevice?.id);
+    remote?.keepOnlinePeers(fileAndRoutePeers, supportConsolePeer);
     app.browserFiles?.reconcile(fileAndRoutePeers);
     controls?.reconcile(fileAndRoutePeers);
     for (const peer of Object.keys(app.remoteSites)) {
@@ -349,9 +353,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     toolbox?.reconcile();
     for (const view of app.webVideos) {
       const device = app.machineByAnyId(view.peer);
-      if (app.waitingPopouts[view.cap] && !view.control && !view.support && view.peer !== app.browserSupportNode) continue;
+      if (app.waitingPopouts[view.cap] && !view.control && !view.support && view.peer !== supportConsolePeer) continue;
       if (!device?.online || !app.consoleAccess(device).remote || (view.control && !app.webToolboxAccess(view.peer)) ||
-          view.support !== (view.peer === app.browserSupportNode)) view.close();
+          view.support !== (view.peer === supportConsolePeer)) view.close();
     }
     if (app.webToolbox && !app.webToolboxAccess(app.webToolbox.peer)) app.webToolbox = null;
     const terminal = app.terminalNodeId;
@@ -424,10 +428,10 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       chat_attachment: args=>chat.files.download(args as Parameters<typeof chat.files.download>[0]),
       chat_action: ({payload}) => chat.action(payload as Parameters<typeof chat.action>[0]) });
     remote = createBrowserRoutes(device.displayId, bindings,
-      peer => peer === app.browserSupportNode ? app.browserSupport?.mediaSession(peer)
+      peer => peer === supportConsolePeer ? app.browserSupport?.mediaSession(peer)
         : app.browserFleet?.mediaSession(peer) ?? direct?.session(peer) ?? networks.mediaSession(peer),
       (peer, channel, payload) => {
-        if (peer === app.browserSupportNode && isSupportRoute(channel, payload)) {
+        if (peer === supportConsolePeer && isSupportRoute(channel, payload)) {
           return app.browserSupport?.sendRoute(peer, channel, payload) ?? false;
         }
         return sendPeer(peer, channel, payload);
@@ -516,9 +520,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         app.applyCecSession(event);
       },
       device(profile) {
-        const changingSupportPeer = profile?.id !== supportDevice?.id;
-        const affected = profile?.id ?? supportDevice?.id;
-        if (changingSupportPeer && affected && app.consoleNodeId && app.isSameMachine(app.consoleNodeId, affected)) {
+        // Joining or ending Support must leave an independent viewer alone.
+        if (supportConsolePeer && profile?.id !== supportConsolePeer && app.consoleNodeId &&
+            app.isSameMachine(app.consoleNodeId, supportConsolePeer)) {
           void app.closeConsole();
         }
         supportDevice = profile;
@@ -533,7 +537,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       route(peer, channel, payload) {
         app.webApplet(peer, channel, payload, true);
         toolbox?.receive(peer, channel, payload, true);
-        remote?.receive(peer, channel, payload);
+        if (peer === supportConsolePeer) remote?.receive(peer, channel, payload);
       },
       notice: report,
     });

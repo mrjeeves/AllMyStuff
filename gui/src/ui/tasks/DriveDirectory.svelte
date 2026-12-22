@@ -5,7 +5,7 @@
   import { mappedDrivePath } from "../../files-mapped-drives";
   import { fleetGroupForDevice, fleetGroupForDeviceId } from "../../fleet-groups";
   import { inFleetOrder } from "../../fleet-order";
-  import { matches, type Item } from "./catalog";
+  import { matches, runRemote, type Item } from "./catalog";
   import DrivePanel from "../DrivePanel.svelte";
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import Icon from "./Icon.svelte";
@@ -103,6 +103,14 @@
   }
 
   function toggle(item: Item, row: HTMLElement) {
+    if (item.manager && item.node && expanded!==item.key && !app.managedAccess(item.node.id)) {
+      void runRemote(item.node,item.manager,()=>{ if (row.isConnected) expand(item,row); });
+      return;
+    }
+    expand(item,row);
+  }
+
+  function expand(item: Item, row: HTMLElement) {
     confirm = "";
     expanded = expanded === item.key ? "" : item.key;
     if (expanded) {
@@ -181,6 +189,11 @@
                         <span class="link">{item.directory ? "Open" : item.partner ? "View share" : isOpen ? "Close" : app.browserWorkspace ? "Browse" : item.node ? "Map" : "Manage"}</span>
                       {/if}
                     </button>
+                    {#if item.folderId && item.node && !app.isMyDevice(item.node.id)}
+                      {@const peer=item.node.id}
+                      <button class="icon" title="View sharing" aria-label={"View sharing for " + item.title}
+                        onclick={()=>app.reviewShare({peer,source:peer,direction:"inc",choice:"folder:"+item.folderId})}><Icon name="sharing" size={16}/></button>
+                    {/if}
                     {#if folderKey}
                       <button class="icon" title="Create app with folder" aria-label={"Create app with " + item.title} onclick={() => app.openTask("apps","create-folder",folderKey)}><Icon name="apps" size={16}/></button>
                     {/if}

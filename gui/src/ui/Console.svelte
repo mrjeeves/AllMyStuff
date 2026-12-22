@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onAmsRefresh } from "../window-refresh";
   import { consoleChannels } from "../device-map";
   // The remote console — a pikvm-style session for another machine,
   // shaped like a KVM's web console: the picture takes the whole pane and
@@ -756,6 +757,7 @@
   // Decode errors ask the sender for a clean entry (rate-limited again
   // backend-side) instead of sitting out the periodic IDR interval.
   let lastRefreshAsk = 0;
+  onAmsRefresh(askRefresh);
   function askRefresh() {
     const route = app.consoleVideoLive;
     if (!route) return;

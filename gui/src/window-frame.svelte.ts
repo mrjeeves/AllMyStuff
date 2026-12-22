@@ -14,6 +14,7 @@ class WindowFrame {
   maximized = $state(false);
   resizable = $state(true);
   fullscreen = $state(false);
+  popoutBar = $derived(this.available && !this.fullscreen);
   visible = $derived(this.custom && !this.fullscreen);
   trafficLights = $derived(this.visible && !!config?.macos);
   controls = $derived(this.visible && !config?.macos);

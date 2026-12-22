@@ -1159,6 +1159,8 @@ impl Mesh {
         let own = self.share_members();
         let mut changed = false;
         for result in [
+            self.shares
+                .scope_share_policies(&self.ownership.fleet_display_id()),
             self.shares.remove_self_shares(&own),
             self.direct.prune_members(&own),
         ] {
@@ -1252,11 +1254,39 @@ impl Mesh {
         }
     }
 
+    // Only the remote roster already bound to this connection may extend
+    // a bridge identity. A display name or an advertised owner cannot do it.
+    pub(super) fn manager_recipients(&self, peer: &str) -> Vec<String> {
+        self.direct
+            .by_peer(peer)
+            .map(|l| l.remote.devices.into_iter().map(|d| d.key).collect())
+            .unwrap_or_else(|| vec![peer.into()])
+    }
+
+    pub(super) async fn publish_retired_shares(&self, retired: Vec<crate::shares::ShareSnapshot>) {
+        self.mesh_inventory_changed().await;
+        for row in retired {
+            if let Some(link) = row
+                .nodes
+                .iter()
+                .find_map(|n| self.direct.by_peer(n.as_str()))
+            {
+                self.direct_changed(&link).await;
+            }
+            for node in row.nodes {
+                if !self.direct.connected_peer(node.as_str()) {
+                    let _ = self.send_share_invite(&row.person, &node).await;
+                }
+            }
+        }
+    }
+
     pub(super) fn fleet_services_ready(self: &Arc<Self>, network: &str, peer: &str) {
         let peer = pubkey_part(peer);
         self.chat_peer_ready(network, peer);
         if self.direct_me().is_ok_and(|me| me != peer) {
             self.sync_incoming(network, peer);
+            self.sync_manager_retirements(network, peer);
         }
     }
 

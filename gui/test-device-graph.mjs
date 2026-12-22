@@ -219,7 +219,7 @@ test("This Device includes active drive and Site routes without picker capabilit
   assert.deepEqual(errors,[]);
 });
 
-test("mobile task lists expand one detail immediately after the selected row", async t => {
+test("mobile task lists expand details in place and allow comparing Sharing maps", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(4200);
   await page.setViewportSize({width:390,height:750});
@@ -232,12 +232,12 @@ test("mobile task lists expand one detail immediately after the selected row", a
     if (task === "remote") await page.getByRole("button", {name:"List", exact:true}).click();
     const share = task === "sharing";
     const rows = page.locator(share ? "#ams-inline-sharing button.person" : ".tasks .row");
-    const panel = share ? ".panel" : ".details";
+    const panel = share ? ".share-map" : ".details";
     await rows.first().waitFor();
     const count = await rows.count();
     const chosen = rows.nth(count > 2 ? 1 : 0);
     await chosen.click();
-    const below = chosen.locator("xpath=following-sibling::*[1]");
+    const below = chosen.locator(share ? "xpath=../following-sibling::*[1]" : "xpath=following-sibling::*[1]");
     assert.ok(await below.evaluate((el,selector) => el.matches(selector), panel), task);
     if (!share) assert.equal(await below.locator(".detail > header").count(), 0, task);
     assert.equal(await chosen.getAttribute("aria-expanded"), "true", task);
@@ -247,7 +247,8 @@ test("mobile task lists expand one detail immediately after the selected row", a
     assert.ok(await page.locator(".tasks .viewport").evaluate(v => v.scrollWidth <= v.clientWidth + 1),task);
     if (count > 1) {
       await rows.last().click();
-      assert.equal(await chosen.getAttribute("aria-expanded"), "false", task);
+      assert.equal(await chosen.getAttribute("aria-expanded"), share ? "true" : "false", task);
+      if (share) await chosen.click();
     }
     await rows.last().click();
     assert.equal(await page.locator(".tasks " + panel).count(),0,task);
@@ -947,6 +948,329 @@ test("Mobile console buttons work during steering, simultaneous holds and scroll
   assert.deepEqual(errors,[]);
 });
 
+test("Sharing distinguishes one-way and mutual external management from ordinary shares", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.setViewportSize({width:1330,height:950});
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    const contacts = ["Alex","Studio","Operations","Old link"].map((name,i)=>({
+      name,peer:i===0?"alex":"bridge"+i,fleet:"fleet-"+i,
+    }));
+    const alex = app.node("alex");
+    const id = contacts[1].peer;
+    app.catalog.nodes.push({...alex,id,label:"Studio desktop",owner:id,
+      relationship:{kind:"shared",person:{id:"person:"+id,name:"Studio"},
+        grants:app.shareCapGrants("person:"+id,"console","this",app.node("this").label)}});
+    registerBrowserBackend({
+      fleet_management: ({input}) => {
+        if (input.route?.length) {
+          const home = contacts[Number(input.route[0])];
+          if (home.name==="Old link") throw new Error("Removed");
+          return {home,device_access:true,devices:[{id:home.peer,label:home.name+" laptop",role:"owner"}],destinations:[]};
+        }
+        const home = {peer:input.gateway,fleet:"home",name:"My fleet"};
+        if(input.gateway!=="this") return {home,managers:[],grants:[],inactive:[],destinations:[],devices:[]};
+        const managers=contacts.slice(1,3).map((contact,i)=>({contact,include:!i}));
+        const destinations=contacts.map((contact,i)=>({contact,id:String(i),include:false,device_access:i!==2}));
+        return {home,managers,share_sync_pending:["laptop"],grants:managers.map((g,i)=>({...g,id:"grant"+i,device_access:true})),inactive:[],destinations,devices:[]};
+      },
+    });
+    app.backendConnected = true;
+    app.showTask({page:"sharing"});
+  });
+  const panel=page.locator("#ams-inline-sharing");
+  const studio=panel.locator(".fleet-row").filter({hasText:"Studio"});
+  const alex=panel.locator(".fleet-row").filter({hasText:"Alex"});
+  await studio.getByText("We manage them",{exact:true}).waitFor();
+  await studio.getByText("They manage us",{exact:true}).waitFor();
+  await alex.getByText("We manage them",{exact:true}).waitFor();
+  await panel.getByText("Can view screens on My MacBook").waitFor();
+  assert.equal(await studio.locator(".danger").count(),0);
+  assert.equal(await alex.locator(".manager-summary.out").count(),0);
+  assert.equal(await panel.getByText("Old link").count(),0);
+  await panel.locator(".share-alerts").getByText(/Studio.*Mutual management/).waitFor();
+  await panel.getByText("Operations · External management").waitFor();
+  await studio.locator("button.person").click();
+  await studio.locator(".wires g.management.inc").waitFor();
+  assert.equal(await studio.locator(".wires g.management.out").count(),1);
+  assert.equal(await studio.locator(".add-share,.port,.no-shares").count(),0);
+  const shot=async name=>{
+    if(process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png"});
+  };
+  await shot("sharing-management");
+  await panel.getByRole("button",{name:"Map",exact:true}).click();
+  await panel.locator(".overview .wires g.management.out").first().waitFor();
+  assert.equal(await panel.locator(".overview .wires g.management").count(),4);
+  await shot("sharing-management-map");
+  await panel.getByRole("button",{name:"List",exact:true}).click();
+  await page.setViewportSize({width:390,height:890});
+  await studio.locator(".wires g.management.inc").waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll("#ams-inline-sharing .wires g.management .wire").length===2);
+  await studio.scrollIntoViewIfNeeded();
+  assert.ok(await alex.locator(".manager-summary").evaluate(el=>el.offsetHeight<86));
+  await shot("sharing-management-phone");
+  assert.equal(await studio.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  await studio.locator("div.management.out button").click();
+  await page.getByRole("button",{name:/Who manages us/}).waitFor();
+  await page.getByText(/1 device hasn’t confirmed share cleanup/).click();
+  await page.getByText(/Old shares may still work/).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test("Sharing opens scoped fleet maps and preserves counts across views and narrow layouts", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(5000);
+  await page.setViewportSize({width:1320,height:1040});
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  const panel = page.locator("#ams-inline-sharing");
+  const snapshot = async name => {
+    if (!process.env.AMS_SHOTS) return;
+    // Capture a consistent frame with the moving chevrons between the endpoints.
+    await panel.evaluate(root => {
+      for (const a of root.getAnimations({subtree:true})) {
+        if (a.animationName !== "share-flow") continue;
+        a.pause();
+        a.currentTime = 2000;
+      }
+    });
+    await page.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png"});
+  };
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const me = app.node("this");
+    const alex = app.node("alex");
+    const folders = (id,labels) => app.shareCapGrants("person:"+id,"files","this",me.label,
+      labels.map((label,i)=>({id:"folder-"+i,label,path:""})));
+    alex.relationship.grants.push(...folders("alex",["Project media"]));
+    for (const [id,name,labels] of [
+      ["cutroom","Studio",["Voice tracks","Sync notes","Cuts","Mixes","Client review","Artwork"]],
+      ["family","Family",["Photos"]],
+    ]) {
+      const grants = folders(id,labels);
+      if (id==="cutroom") grants.push(...app.shareCapGrants("person:cutroom","console","this",me.label));
+      app.catalog.nodes.push({...alex,id,owner:id,label:name+" laptop",online:id!=="family",
+        relationship:{kind:"shared",person:{id:"person:"+id,name},grants}});
+    }
+    app.showTask({page:"sharing"});
+  });
+  const alex = panel.locator(".fleet-row").filter({has:page.locator("button.person").filter({hasText:"Alex"})}).first();
+  const studio = panel.locator(".fleet-row").filter({hasText:"Studio"}).first();
+  await alex.waitFor();
+  assert.equal(await panel.locator(".share-map").count(),0);
+  await panel.getByText("Can view screens on My MacBook").waitFor();
+  await snapshot("sharing-list");
+  await alex.locator("button.person").click();
+  await alex.locator(".wires g").first().waitFor({state:"attached"});
+  assert.equal(await alex.locator(".out .port").count(),3);
+  assert.equal(await alex.locator(".inc .port").count(),4);
+  assert.equal(await alex.locator(".wires g").count(),7);
+  const checkMap = async (map, peers, narrow = false) => {
+    await map.locator(".wires g").first().waitFor({state:"attached"});
+    await map.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.equal(await map.locator(".local-fleet").count(),1);
+    assert.equal(await map.locator(".share-hub").count(),peers);
+    const result = await map.evaluate((board, direct) => {
+      const local = board.querySelector(".local-fleet").getBoundingClientRect();
+      const others = [...board.querySelectorAll("[data-hub]")].map(b => b.getBoundingClientRect());
+      const lines = [...board.querySelectorAll(".wires g")];
+      return {
+        ordered: others.every(peer => local.right < peer.left),
+        counts: ["out","inc"].every(side => board.querySelectorAll(".wires g."+side).length ===
+          board.querySelectorAll(".lane."+side+(direct ? "" : " .port")).length),
+        directions: lines.every(line => {
+          const sign = line.classList.contains("out") ? 1 : -1;
+          const legs = [...line.querySelectorAll(".wire")];
+          if (direct) {
+            const start = line.querySelector("circle").getBoundingClientRect();
+            const tip = line.querySelector(".arrowhead").getBoundingClientRect();
+            const from = sign > 0 ? local : others[0], to = sign > 0 ? others[0] : local;
+            if (Math.abs(start.x+start.width/2 - (sign > 0 ? from.right : from.left)) > 2 ||
+                Math.abs(sign > 0 ? tip.right-to.left : tip.left-to.right) > 2 ||
+                start.top < from.top || start.bottom > from.bottom || tip.top < to.top || tip.bottom > to.bottom) return false;
+          }
+          return legs.length === (direct ? 1 : 2) && line.querySelectorAll(".arrowhead").length === legs.length &&
+            legs.every(p => (p.getPointAtLength(p.getTotalLength()).x - p.getPointAtLength(0).x)*sign > 10);
+        }),
+        fits: board.scrollWidth <= board.clientWidth + 1,
+      };
+    },narrow);
+    assert.ok(result.ordered && result.counts && result.directions && result.fits, JSON.stringify(result));
+  };
+  const checkHost=async map=>{
+    const host=map.locator(".lane.out .share-host").first();
+    await host.locator(".host-heading").hover();
+    await map.locator(".wires g.lit").first().waitFor({state:"attached"});
+    const id=await host.getAttribute("data-host");
+    const expected=await map.locator(".port").evaluateAll((ports,key)=>ports.filter(p=>p.dataset.source===key).length,id);
+    assert.equal(await map.locator(".wires g.lit").count(),expected);
+    assert.equal(await map.locator(".wires g.inc.lit").count(),0);
+    await page.mouse.move(0,0);
+  };
+  await checkMap(alex.locator(".share-map"),1);
+  await checkHost(alex);
+  const moving = alex.locator(".traveler").first();
+  const checkMotion = async () => {
+    for (const [side,sign] of [["out",1],["inc",-1]]) {
+      const distance = await alex.locator(".wires g."+side+" .traveler").first().evaluate(el => {
+        const flow = el.getAnimations().find(a => a.animationName === "share-flow");
+        flow.pause();
+        flow.currentTime = 1000;
+        const x = el.getBoundingClientRect().x;
+        flow.currentTime = 3500;
+        return el.getBoundingClientRect().x - x;
+      });
+      assert.ok(distance*sign > 10, side+" arrow should travel toward the recipient");
+    }
+  };
+  await checkMotion();
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await moving.evaluate(el=>getComputedStyle(el).display),"none");
+  assert.equal(await alex.locator(".arrowhead").count(),14);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.mouse.move(0,0);
+  await snapshot("sharing-map");
+  await studio.locator("button.person").click();
+  assert.equal(await panel.locator(".share-map").count(),2);
+  assert.equal(await studio.locator(".inc .port").count(),0);
+  assert.equal(await studio.locator(".risky").count(),1);
+  await studio.getByRole("button",{name:/Show 4 more/}).click();
+  await studio.locator(".wires g").nth(6).waitFor({state:"attached"});
+  assert.equal(await studio.locator(".out .port").count(),7);
+  await panel.getByRole("button",{name:"Map",exact:true}).click();
+  await panel.locator(".overview .share-hub").first().waitFor();
+  await checkMap(panel.locator(".overview"),3);
+  await checkHost(panel.locator(".overview"));
+  assert.equal(await panel.locator(".overview .local-fleet .host-art[title='My MacBook']").count(),1);
+  await snapshot("sharing-overview");
+  const overview = panel.locator(".overview");
+  await overview.getByRole("button",{name:/Show 4 more/}).click();
+  await overview.locator(".wires g").nth(14).waitFor({state:"attached"});
+  await checkMap(overview,3);
+  assert.equal(await overview.locator(".port").count(),15);
+  await page.setViewportSize({width:390,height:844});
+  // Narrow windows switch to the inline maps, preserving both open fleets.
+  await checkMap(studio.locator(".share-map"),1,true);
+  assert.equal(await panel.locator(".overview").count(),0);
+  await studio.locator("button.person").click();
+  await page.mouse.move(0,0);
+  await alex.locator("button.person").evaluate(b=>b.scrollIntoView({block:"start"}));
+  await checkMap(alex.locator(".share-map"),1,true);
+  await snapshot("sharing-inline-phone");
+  await checkMotion();
+  await page.setViewportSize({width:320,height:740});
+  await checkMap(alex.locator(".share-map"),1,true);
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.setViewportSize({width:390,height:844});
+  await panel.getByRole("searchbox").fill("Family");
+  assert.equal(await panel.locator(".share-map").count(),0);
+  await panel.getByRole("searchbox").clear();
+  assert.equal(await alex.locator(".share-map").count(),1);
+  await panel.getByRole("searchbox").fill("Project media");
+  await alex.getByRole("button",{name:/Manage Terminal/}).click();
+  await alex.locator('[data-choice="terminal"]:focus[aria-pressed="true"]').waitFor();
+  await alex.getByRole("button",{name:/Manage Project media/}).click();
+  await alex.locator('[data-choice="folder:folder-0"]:focus[aria-pressed="true"]').waitFor();
+  assert.equal(await alex.getByRole("radio",{checked:true}).inputValue(),"this");
+  await alex.locator(".share-editor").getByRole("button",{name:/Project media/}).click();
+  assert.ok(await alex.locator("button.person").isDisabled());
+  assert.ok(await panel.getByRole("searchbox",{name:"Find a fleet, device or item"}).isDisabled());
+  // A refresh can make this fleet stop matching the query during an edit.
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const grants = app.node("alex").relationship.grants;
+    grants.find(g=>g.capability==="this:folder:folder-0").label = "My MacBook: share New label";
+  });
+  await alex.getByText("Discard",{exact:true}).click();
+  await panel.getByText("No matching fleets").waitFor();
+  await panel.getByRole("searchbox").clear();
+
+  // Dismissed shares have their own direction and never become outgoing access.
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {person,grants} = app.node("alex").relationship;
+    app.durableShares = [{person,nodes:["alex"],out_grants:[],in_grants:[],
+      dismissed_grants:grants.filter(g=>g.capability==="alex:terminal")}];
+  });
+  await panel.getByRole("button",{name:/Dismissed \(1\)/}).click();
+  await panel.getByRole("button",{name:/Restore Terminal from Alex/}).waitFor();
+  assert.equal(await panel.locator(".out .port").count(),0);
+  await panel.getByRole("button",{name:"Back to Sharing"}).click();
+  assert.deepEqual(errors,[]);
+});
+
+test("Share from ranks 17 devices, filters without switching and keeps edits per source", async t => {
+  const {page,errors} = await desktopDemo(t);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const desk = app.node("desk");
+    app.catalog.nodes = [app.node("this"),desk,app.node("alex")];
+    const names = ["Studio Mac","Audio booth","Capture","Color suite","Edit bay","File server",
+      "Graphics","Library","Mix room","Office","Studio laptop","Studio display",
+      "Archive","Remote office","Travel laptop"];
+    for (const [i,label] of names.entries()) {
+      app.ownedFleet.members.push({device:"station"+i,label,role:i===0?"controller":"member"});
+      app.catalog.nodes.push({...desk,id:"station"+i+"-ABCDE",label,online:i<12,hostname:i===11?"MONITOR-12":"",
+        summary:{...desk.summary,os:i%3===0?"macOS 15":"Windows 11"}});
+    }
+    // Studio Mac has two active connections, Desk PC one, and My MacBook
+    // has the most saved shares among the devices without a connection.
+    app.catalog.routes = ["station0","station0-ABCDE","desk"].map((node,i)=>({
+      id:"live"+i,from:node+":terminal",to:"alex:term-view:"+i,media:"generic",
+    }));
+    app.showTask({page:"sharing"});
+  });
+  const panel = page.locator("#ams-inline-sharing");
+  await panel.locator("button.person").filter({hasText:"Alex"}).first().click();
+  await panel.locator(".add-share").click();
+  const picker = panel.locator(".share-sources");
+  const list = picker.getByRole("radiogroup",{name:"Share from"});
+  const search = picker.getByRole("searchbox");
+  const radio = list.getByRole("radio");
+  const names = () => radio.evaluateAll(items=>items.map(n=>n.getAttribute("aria-label")));
+  const visible = () => list.evaluate(el=>{
+    const {top,bottom}=el.getBoundingClientRect();
+    return [...el.querySelectorAll(".source-card")].filter(card=>{
+      const box=card.getBoundingClientRect();
+      return box.top>=top-1 && box.bottom<=bottom+1;
+    }).length;
+  });
+  const shot = async name => {
+    if (process.env.AMS_SHOTS) await picker.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png",animations:"disabled"});
+  };
+  await list.waitFor();
+  assert.equal(await radio.count(),17);
+  assert.deepEqual((await names()).slice(0,4),["Studio Mac","Desk PC","My MacBook","Audio booth"]);
+  assert.deepEqual((await names()).slice(-3),["Archive","Remote office","Travel laptop"]);
+  assert.equal(await visible(),6);
+  assert.equal(await list.locator("button").count(),0);
+  await shot("source-picker");
+  await panel.locator(".share-editor").getByRole("button",{name:/Device access/}).click();
+  await panel.locator('[data-choice="terminal"]').click();
+  await search.fill("MONITOR-12");
+  assert.deepEqual(await names(),["Studio display (MONITOR-12)"]);
+  await radio.click();
+  await search.clear();
+  assert.equal(await list.getByRole("radio",{checked:true}).inputValue(),"station11-ABCDE");
+  assert.ok(await list.evaluate(el=>el.scrollTop>0));
+  await search.fill("missing");
+  await picker.getByText("No matching devices").waitFor();
+  await search.fill("macbook");
+  await radio.click();
+  await search.clear();
+  await panel.locator(".share-editor").getByRole("button",{name:/Device access/}).click();
+  assert.equal(await panel.locator('[data-choice="terminal"]').getAttribute("aria-pressed"),"false");
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await visible(),6);
+  await shot("source-phone");
+  await search.fill("STUDIO");
+  assert.equal(await radio.count(),3);
+  await shot("source-filter");
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.deepEqual(errors,[]);
+});
+
 test("Sharing and Devices review persistent access twice and leave routine edits alone", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(5500);
@@ -977,6 +1301,7 @@ test("Sharing and Devices review persistent access twice and leave routine edits
   const panel = page.locator("#ams-inline-sharing");
   const fleet = panel.locator("button.person").filter({hasText:"Alex"}).first();
   await fleet.click();
+  await panel.locator(".add-share").click();
   const edit = panel.locator(".share-editor");
   await button(edit,/Project photos/).waitFor();
   await edit.getByText("Services", {exact:true}).waitFor();
@@ -1014,7 +1339,7 @@ test("Sharing and Devices review persistent access twice and leave routine edits
   await button(panel,"Discard").click();
   assert.equal((await writes()).length,3);
   await page.setViewportSize({width:390,height:780});
-  if (!(await edit.isVisible())) await fleet.click();
+  assert.equal(await fleet.getAttribute("aria-expanded"), "true");
   await edit.waitFor();
   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await snapshot("sharing-phone");
@@ -1062,6 +1387,216 @@ test("Sharing and Devices review persistent access twice and leave routine edits
   await snapshot("sharing-first-use");
   await button(panel,"Find a fleet").click();
   await page.getByText("Connect by number", {exact:true}).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test("Console launches prefer management and exact shares over Support history", async t => {
+  const {page, errors} = await desktopDemo(t);
+  const result = await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const node = app.node("alex");
+    const grants = node.relationship.grants;
+    const attempts = [];
+    app.cecCustomers = [{node:"alex-A1234", online:true, label:"Alex"}];
+    app.openCecSupportFlowFor = id => attempts.push(["request", id]);
+    // Stop at the OS window boundary. Keep the actual launch and permission checks.
+    app.openConsoleHere = (id, source, view) => attempts.push(["console", id, source ?? null, view]);
+    app.openConsole("alex-A1234", "screen:2");
+    app.openTerminal("alex-A1234");
+    attempts.push(["terminal", app.terminalNodeId]);
+    app.closeTerminal();
+    const initial = app.consoleAccess(node);
+    const control = app.ownedConnect(app.localId + ":keyboard-mouse", "alex:control");
+    const wired = !!control && !app.pendingShare;
+    if (control) await app.disconnect(control.id);
+    const session = {session_id:"test", peer:node.id};
+    app.applyCecSession({...session, state:"active"});
+    const shared = ["remote", "control", "terminal"].map(kind => app.consoleSource(node, kind));
+    app.openConsole(node.id);
+    app.backendConnected = true;
+    app.managedDevices = [node.id];
+    const managed = ["remote", "control", "terminal"].map(kind => app.consoleSource(node, kind));
+    app.openConsole(node.id);
+    app.managedDevices = [];
+    app.backendConnected = false;
+    app.applyCecSession({...session, state:"ended"});
+
+    node.relationship.grants = grants.filter(g => g.id === "g-alex-screen");
+    app.openConsole(node.id, "screen:2", true);
+    const view = app.consoleAccess(node);
+    node.relationship.grants = grants.filter(g => g.id === "g-alex-term");
+    const terminalOnly = app.consoleAccess(node);
+    app.openTerminal(node.id);
+    attempts.push(["terminal", app.terminalNodeId]);
+    app.closeTerminal();
+    app.openConsole(node.id);
+    app.applyCecSession({session_id:"approved", peer:node.id, state:"active"});
+    app.openConsole(node.id);
+    const approved = app.consoleSource(node, "remote");
+    node.relationship.grants = grants.filter(g => g.id.startsWith("g-out-"));
+    const noTerminal = !app.terminalAllowed(node);
+    app.applyCecSession({session_id:"approved", peer:node.id, state:"ended"});
+    app.cecCustomers = [];
+    const denied = app.consoleSource(node, "remote");
+    // The browser can be in a live Support chat with the same shared peer.
+    app.browserWorkspace = {};
+    app.browserSupportNode = node.id;
+    node.features.push("toolbox-v1");
+    const browser = () => [app.usesSupportConsole(node.id), app.webToolboxAccess(node.id), app.terminalAllowed(node)];
+    const supportOnly = browser();
+    node.relationship.grants = grants;
+    const overlap = browser();
+    app.browserSupportNode = null;
+    const after = browser();
+    app.browserWorkspace = undefined;
+    return {attempts, initial, wired, shared, managed, view, terminalOnly, approved, noTerminal, denied,
+      supportOnly, overlap, after};
+  });
+  assert.deepEqual(result.attempts, [
+    ["console","alex","screen:2",false], ["terminal","alex"],
+    ["console","alex",null,false], ["console","alex",null,false],
+    ["console","alex","screen:2",true], ["terminal","alex"], ["request","alex"], ["console","alex",null,false],
+  ]);
+  assert.ok(result.initial.remote && result.initial.control && result.initial.terminal);
+  assert.ok(result.wired, "shared keyboard and mouse connect without a grant prompt");
+  assert.deepEqual(result.shared, ["share", "share", "share"]);
+  assert.deepEqual(result.managed, ["management", "management", "management"]);
+  assert.ok(result.view.remote && !result.view.control && !result.view.clipboard && !result.view.terminal);
+  assert.ok(result.terminalOnly.terminal && !result.terminalOnly.remote && !result.terminalOnly.control);
+  assert.deepEqual(result.supportOnly, [true, "support", false]);
+  assert.deepEqual(result.overlap, [false, "mesh", true]);
+  assert.deepEqual(result.after, result.overlap);
+  assert.equal(result.approved, "support");
+  assert.equal(result.noTerminal, true);
+  assert.equal(result.denied, null);
+  assert.deepEqual(errors, []);
+});
+
+test("Sharing review links focus exact resources without changing access", async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.setViewportSize({width:1320,height:940});
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    window.writes=0;
+    app.replaceDeviceShare=async()=>{window.writes++;return false};
+    app.showTask({page:"sharing",selected:JSON.stringify(["share","person:alex","By you","g-out-term"])});
+  });
+  const panel=page.locator("#ams-inline-sharing");
+  const choice=panel.locator('[data-choice="terminal"].linked');
+  await choice.waitFor();
+  assert.equal(await choice.getAttribute("aria-pressed"),"true");
+  assert.equal(await panel.locator(".port.linked").count(),1);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.reviewShare({peer:"alex",source:"alex",direction:"inc",grant:"g-alex-term"});
+  });
+  await panel.locator(".inc .port.linked").filter({hasText:"Terminal"}).waitFor();
+  assert.equal(await panel.locator(".share-editor").count(),0);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.reviewShare({peer:"alex",source:"this",direction:"out",grant:"revoked"});
+  });
+  await panel.getByText(/no longer listed/).waitFor();
+  assert.equal(await panel.locator(".share-editor").count(),0);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.showTask({page:"devices"});
+    app.openShareFlow("this","alex");
+  });
+  const preview=page.locator(".sharing-preview");
+  await preview.locator(".wires .wire").first().waitFor({state:"attached"});
+  if(process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/sharing-review.png"});
+  await page.setViewportSize({width:390,height:810});
+  assert.ok(await preview.evaluate(p=>p.scrollWidth<=p.clientWidth+1));
+  await preview.locator(".out .open-share").filter({hasText:"Terminal"}).click();
+  await choice.waitFor();
+  assert.equal(await page.evaluate(()=>window.writes),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("Managed Remote Control discovers a fleet with no shares and connects a KVM on demand",async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(7000);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    const contact={peer:"alex",fleet:"studio-test",name:"Studio"};
+    Object.assign(app.node("alex"),{relationship:{kind:"unclaimed"}});
+    const kvm={...app.node("kvm"),id:"switch",label:"Managed switch",owner:"alex",fleetId:"studio-test",kvm:{attachedTo:"alex",web:"tcp:80"},relationship:{kind:"unclaimed"}};
+    app.catalog.nodes.push(kvm);
+    for(const [id,media,flow] of [["screen","display","source"],["control","input","sink"]])
+      app.catalog.capabilities.push({node:"switch",id:"switch:"+id,media,flow,label:id});
+    window.connections=[];window.launches=[];
+    registerBrowserBackend({fleet_management:({input})=>{
+      if(input.kind==="connect"){
+        window.connections.push(input.device);
+        if(!window.allow) throw Error("Access removed");
+        app.managedDevices=[input.device];
+        return {};
+      }
+      if(input.route?.length) return {home:contact,device_access:true,destinations:[],devices:[
+        {id:"alex",label:"Laptop",role:"owner",device_access:true},
+        {id:"switch",label:"Managed switch",role:"member",fixed:true,kvm_host:"alex",device_access:true},
+        {id:"archived",label:"Roster only",role:"member",device_access:true},
+        {id:"excluded",label:"Excluded member",role:"member",device_access:false},
+        {id:"unclaimed",label:"Unclaimed offer",role:"available",device_access:true}
+      ]};
+      return {home:{name:"Home",peer:input.gateway,fleet:"home"},devices:[],
+        destinations:input.gateway==="this"?[{id:"link",contact,device_access:true}]:[]};
+    }});
+    app.openConsole=(id,screen,view)=>window.launches.push([id,view,app.consoleSource(app.node(id),"remote")]);
+    app.backendConnected=true;
+    app.showTask({page:"remote"});
+  });
+  await page.getByRole("button",{name:"List",exact:true}).click();
+  await page.locator(".row").filter({hasText:"Managed switch"}).waitFor();
+  await page.locator(".row").filter({hasText:"Roster only"}).waitFor();
+  assert.equal(await page.locator(".row").filter({hasText:/Excluded member|Unclaimed offer/}).count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.connections),[]);
+  await page.getByRole("button",{name:"Nodes",exact:true}).click();
+  const card=page.locator(".detail.mini").filter({hasText:"Managed switch"});
+  await card.getByRole("button",{name:"View",exact:true}).click();
+  await page.waitForFunction(()=>window.connections.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.launches),[]);
+  await page.evaluate(()=>{window.allow=true;});
+  await card.getByRole("button",{name:"Control",exact:true}).click();
+  await page.waitForFunction(()=>window.launches.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.launches),[["switch",false,"management"]]);
+  assert.equal(await card.getByRole("button",{name:"Wi-Fi"}).count(),0);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.showTask({page:"terminal"});
+  });
+  await page.locator(".row").filter({hasText:"Alex's laptop"}).waitFor();
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.showTask({page:"sites"});
+  });
+  await page.locator(".row").filter({hasText:"Alex's laptop"}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.connections),["switch","switch"]);
+  assert.deepEqual(errors,[]);
+});
+
+test("A scoped screen from the attached host lists only that KVM and cannot administer it",async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const kvm={...app.node("kvm"),id:"switch",label:"Shared switch",owner:"other",kvm:{attachedTo:"alex"},relationship:{kind:"unclaimed"}};
+    app.catalog.nodes.push(kvm);
+    app.catalog.capabilities.push({node:"switch",id:"switch:screen",media:"display",flow:"source",label:"screen"});
+    window.offer=grants=>app.applyDurableShares([{person:{id:"person:alex",name:"Alex"},nodes:["alex"],in_grants:grants,out_grants:[],grants}]);
+    window.offer([{id:"screen",media:"display",role:"provide",capability:"switch:screen"}]);
+    app.showTask({page:"remote"});
+  });
+  await page.getByRole("button",{name:"Nodes",exact:true}).click();
+  const card=page.locator(".detail.mini").filter({hasText:"Shared switch"});
+  await card.getByRole("button",{name:"View",exact:true}).waitFor();
+  assert.ok(await card.getByRole("button",{name:"Control",exact:true}).isDisabled());
+  assert.equal(await card.getByRole("button",{name:/Power|Install media|Web console/}).count(),0);
+  await page.evaluate(()=>window.offer([{id:"host",media:"display",role:"provide",capability:"alex:screen"}]));
+  await card.waitFor({state:"detached"});
   assert.deepEqual(errors,[]);
 });
 
@@ -1215,6 +1750,71 @@ test("Remote control keeps the chosen display and sends one explicit mode from e
     }
   }
   assert.deepEqual(errors,[]);
+});
+
+test("Popout Refresh sits before Minimize and runs AMS checks and hooks only in that window", async t => {
+  const {page, errors} = await desktopDemo(t);
+  const controls = ".window-controls";
+  await page.addInitScript(() => {
+    window.__AMS_FRAME__ = {height:32, custom:true, windows:true, macos:false};
+  });
+  await page.reload();
+  await page.locator(controls + " [aria-label=Minimize]").waitFor();
+  assert.equal(await page.getByRole("button", {name:"Refresh", exact:true}).count(), 1);
+  assert.equal(await page.locator(controls + " [aria-label=Refresh]").count(), 0);
+  await page.evaluate(async () => {
+    const {windowRefresh} = await import("/src/window-refresh.ts");
+    window.mainCalls = 0;
+    windowRefresh.subscribe(() => { window.mainCalls++; });
+  });
+
+  const popout = await page.context().newPage();
+  popout.on("pageerror", error => errors.push(error.message));
+  popout.setDefaultTimeout(12000);
+  await popout.addInitScript(() => {
+    const mode = location.hash;
+    window.__AMS_FRAME__ = {height:32, custom:mode !== "#system", windows:false, macos:mode === "#mac"};
+  });
+  // Mount a real standalone task in the demo without starting native services.
+  await popout.route("**/src/main.ts", route => route.fulfill({contentType:"application/javascript", body:`
+    import {app} from "/src/store.svelte.ts";
+    app.appWindow = "devices";
+    app.openTask("devices");
+    await import("/src/main.ts?popout-demo");
+  `}));
+  await popout.goto(page.url());
+  const refresh = popout.getByRole("button", {name:"Refresh", exact:true});
+  await refresh.waitFor();
+  assert.equal(await popout.locator(controls + " [aria-label=Refresh] + [aria-label=Minimize]").count(), 1);
+  await popout.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {windowRefresh} = await import("/src/window-refresh.ts");
+    window.steps = [];
+    window.__TAURI_INTERNALS__ = { invoke: async cmd => { window.steps.push(cmd); } };
+    for (const method of ["hydrateFromBackend", "refreshNetworkLists", "syncMeshGraph",
+        "refreshSession", "checkUpdates", "loadAlwaysOn"]) {
+      app[method] = async () => { window.steps.push(method); return true; };
+    }
+    windowRefresh.subscribe(() => new Promise(resolve => {
+      window.steps.push("view");
+      window.finishView = resolve;
+    }));
+  });
+  await refresh.click();
+  await popout.waitForFunction(() => !!window.finishView);
+  assert.ok(await refresh.isDisabled());
+  const steps = await popout.evaluate(() => { window.finishView(); return window.steps; });
+  assert.equal(steps.filter(s => s === "refresh_node").length, 1);
+  assert.ok(steps.indexOf("syncMeshGraph") >= 0 && steps.indexOf("refreshSession") > steps.indexOf("syncMeshGraph"));
+  assert.ok(steps.indexOf("view") > steps.indexOf("refreshSession"));
+  await popout.locator(controls + " [aria-label=Refresh]:enabled").waitFor();
+  assert.equal(await page.evaluate(() => window.mainCalls), 0);
+  for (const mode of ["mac", "system"]) {
+    await popout.goto(page.url() + "?frame=" + mode + "#" + mode);
+    await refresh.waitFor();
+    assert.equal(await popout.locator(controls + " button").count(), 1);
+  }
+  assert.deepEqual(errors, []);
 });
 
 test("Framed popouts fill the window above and below their initial size", async t => {
@@ -1447,7 +2047,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
   await drag();
   await page.mouse.up();
   const share = page.getByRole("dialog");
-  assert.equal(await share.getByLabel("Share from").inputValue(), "this");
+  assert.equal(await share.getByRole("radio",{checked:true}).inputValue(), "this");
   assert.equal(await share.getByLabel("Share with").inputValue(), "alex");
   // Removing a focused control during the dialog teardown must not cause
   // the graph's delegated tooltip listener to mutate state mid-render.
@@ -1581,7 +2181,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     await dialog.getByText("Work", { exact: true }).click();
     await dialog.getByRole("button", { name: "Show fleet" }).click();
     await dialog.waitFor({ state: "hidden" });
-    assert.match(await view.locator("#ams-inline-sharing .panel .who").innerText(), /Alex/);
+    assert.match(await view.locator("#ams-inline-sharing .share-map .share-hub").innerText(), /Alex/);
     await view.locator('button[title="Home"]').click();
     await view.getByRole("button", {name:"Chat",exact:true}).click();
     await view.getByRole("button", { name: "Chat options" }).click();

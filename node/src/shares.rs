@@ -27,7 +27,7 @@
 //! (an inbound offer must never mint an outbound grant) and the UI's two
 //! sides; it is invisible to the route check.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use allmystuff_graph::{Grant, NodeId, Person, PersonId, Share};
@@ -73,19 +73,103 @@ pub struct ShareSnapshot {
 /// The durable part of the record.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Persisted {
-    /// Bumped on every local edit — the seed for revoke/convergence ordering
-    /// once shares gossip (mirrors the fleet roster's version).
     #[serde(default)]
     version: u64,
     #[serde(default)]
     shares: Vec<PersistedShare>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    management: Vec<SharePolicy>,
 }
 
-/// Live state behind one lock, so an edit's read-modify-write is atomic.
-#[derive(Debug, Default)]
-struct Inner {
-    version: u64,
-    shares: Vec<PersistedShare>,
+type Inner = Persisted;
+
+// Only a withdrawal of ordinary shares. This record can never grant management,
+// authorize a connection, or create an ordinary share.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SharePolicy {
+    pub fleet: String,
+    pub host: String,
+    pub revision: u64,
+    pub recipients: BTreeMap<String, Coverage>,
+    // Local delivery receipts only. Never send these with the policy.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub confirmed: HashSet<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Coverage {
+    pub since: u64,
+    pub active: bool,
+}
+
+impl SharePolicy {
+    pub fn covers(&self, key: &str) -> bool {
+        self.recipients
+            .get(pubkey_part(key))
+            .is_some_and(|r| r.active)
+    }
+
+    // Keep the last start for each recipient after removal. A source that
+    // missed both transitions must still retire once, even on a cold start.
+    pub fn update(&mut self, active: &HashSet<String>) {
+        if active.iter().all(|k| self.covers(k))
+            && self
+                .recipients
+                .iter()
+                .all(|(k, c)| !c.active || active.contains(k))
+        {
+            return;
+        }
+        self.revision += 1;
+        self.confirmed.clear();
+        for (key, c) in &mut self.recipients {
+            c.active &= active.contains(key);
+        }
+        for key in active {
+            if !self.covers(key) {
+                self.recipients.insert(
+                    key.clone(),
+                    Coverage {
+                        since: self.revision,
+                        active: true,
+                    },
+                );
+            }
+        }
+    }
+}
+
+fn retire(rows: &mut [PersistedShare], covered: impl Fn(&str) -> bool) {
+    for row in rows {
+        if !row.out_grants.is_empty() && row.nodes.iter().any(|n| covered(pubkey_part(n.as_str())))
+        {
+            row.out_grants.clear();
+            // The peer may be offline. Republish the empty selection on reconnect.
+            row.published = true;
+        }
+    }
+}
+
+impl Persisted {
+    fn check_recipient(&self, person: &Person, nodes: &[NodeId]) -> Result<(), String> {
+        let covered = |n: &NodeId| self.management.iter().any(|p| p.covers(n.as_str()));
+        if nodes.iter().any(covered)
+            || self.shares.iter().any(|row| {
+                (row.person.id == person.id
+                    || row.nodes.first().is_some_and(|anchor| {
+                        nodes
+                            .iter()
+                            .any(|n| pubkey_part(n.as_str()) == pubkey_part(anchor.as_str()))
+                    }))
+                    && row.nodes.iter().any(covered)
+            })
+        {
+            return Err(
+                "This fleet manages yours. Remove external management before sharing again.".into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// The live shares store. Cheap to share behind an `Arc`.
@@ -112,10 +196,7 @@ impl Shares {
             .unwrap_or_default();
         let store = Shares {
             path,
-            inner: Mutex::new(Inner {
-                version: persisted.version,
-                shares: persisted.shares,
-            }),
+            inner: Mutex::new(persisted),
         };
         if let Err(e) = store.upgrade_mesh_rows() {
             tracing::warn!("Could not upgrade saved shares: {e}");
@@ -361,19 +442,119 @@ impl Shares {
         self.commit(&mut current, rows)
     }
 
-    fn commit(&self, current: &mut Inner, shares: Vec<PersistedShare>) -> Result<(), String> {
-        if current.shares == shares {
-            return Ok(());
+    // A computer can leave one fleet and join another. Old grants stay gone,
+    // but an old fleet must not control which new shares the owner can make.
+    pub(crate) fn scope_share_policies(&self, fleet: &str) -> Result<bool, String> {
+        let mut current = self.inner.lock();
+        if current.management.iter().all(|p| p.fleet == fleet) {
+            return Ok(false);
         }
-        let next = Inner {
-            version: current.version + 1,
-            shares,
-        };
+        let mut next = current.clone();
+        next.management.retain(|p| p.fleet == fleet);
+        self.save_next(&mut current, next)?;
+        Ok(true)
+    }
+
+    pub(crate) fn share_policy(&self, fleet: &str, host: &str) -> SharePolicy {
+        self.inner
+            .lock()
+            .management
+            .iter()
+            .find(|p| p.fleet == fleet && p.host == host)
+            .cloned()
+            .unwrap_or_else(|| SharePolicy {
+                fleet: fleet.into(),
+                host: host.into(),
+                revision: 0,
+                recipients: BTreeMap::new(),
+                confirmed: HashSet::new(),
+            })
+    }
+
+    pub(crate) fn confirm_policy(
+        &self,
+        fleet: &str,
+        host: &str,
+        revision: u64,
+        peer: &str,
+    ) -> Result<(), String> {
+        let mut current = self.inner.lock();
+        let mut next = current.clone();
+        if let Some(policy) = next
+            .management
+            .iter_mut()
+            .find(|p| p.fleet == fleet && p.host == host && p.revision == revision)
+        {
+            if policy.confirmed.insert(peer.into()) {
+                self.save_next(&mut current, next)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Save the receipts and the removal in one atomic write. Empty invitations
+    /// are delivery only. The enforcing node stops allowing access at commit.
+    pub(crate) fn apply_share_policy(
+        &self,
+        policy: SharePolicy,
+    ) -> Result<Vec<ShareSnapshot>, String> {
+        let mut current = self.inner.lock();
+        let previous = current
+            .management
+            .iter()
+            .find(|p| p.fleet == policy.fleet && p.host == policy.host);
+        if previous.is_some_and(|p| p.revision >= policy.revision) {
+            return Ok(Vec::new());
+        }
+        let mut next = current.clone();
+        retire(&mut next.shares, |key| {
+            policy.recipients.get(key).is_some_and(|c| {
+                c.active
+                    || previous
+                        .and_then(|p| p.recipients.get(key))
+                        .is_none_or(|old| old.since < c.since)
+            })
+        });
+        let retired = current
+            .shares
+            .iter()
+            .zip(&next.shares)
+            .filter(|(before, after)| before.out_grants != after.out_grants)
+            .map(|(_, row)| snapshot(row))
+            .collect();
+        next.management
+            .retain(|p| p.fleet != policy.fleet || p.host != policy.host);
+        next.management.push(policy);
+        self.save_next(&mut current, next)?;
+        Ok(retired)
+    }
+
+    fn save_next(&self, current: &mut Inner, mut next: Inner) -> Result<(), String> {
+        next.version = current.version + 1;
         if !persist(&self.path, &next) {
             return Err("Could not save sharing permissions".into());
         }
         *current = next;
         Ok(())
+    }
+
+    fn commit(&self, current: &mut Inner, mut shares: Vec<PersistedShare>) -> Result<(), String> {
+        // A later direct bind or sibling confirmation can identify a previously
+        // unbound recipient. Never merge an old selection into a managed fleet.
+        retire(&mut shares, |key| {
+            current.management.iter().any(|p| p.covers(key))
+        });
+        if current.shares == shares {
+            return Ok(());
+        }
+        self.save_next(
+            current,
+            Inner {
+                shares,
+                management: current.management.clone(),
+                version: 0,
+            },
+        )
     }
 
     /// The same compare-and-swap for a shared mesh and a direct channel.
@@ -386,6 +567,9 @@ impl Shares {
         grants: Vec<Grant>,
     ) -> Result<(), String> {
         let mut current = self.inner.lock();
+        if !grants.is_empty() {
+            current.check_recipient(person, nodes)?;
+        }
         let mut rows = current.shares.clone();
         let row = ensure_share(&mut rows, person);
         let mut previous: Vec<_> = row.out_grants.iter().map(|g| g.id.clone()).collect();
@@ -437,10 +621,20 @@ impl Shares {
     /// structurally identical grants collapse to one. Returns whether the
     /// stored set changed.
     pub fn grant(&self, person: &Person, node: &NodeId, grant: Grant) -> bool {
+        self.try_grant(person, node, grant).unwrap_or(false)
+    }
+
+    pub(crate) fn try_grant(
+        &self,
+        person: &Person,
+        node: &NodeId,
+        grant: Grant,
+    ) -> Result<bool, String> {
         // Preserve wire IDs from older clients for reliable revocation.
         // Grant::permits interprets their screen:<monitor> scope as Screens;
         // current clients and Grant::scoped create one synthetic screen grant.
         let mut i = self.inner.lock();
+        i.check_recipient(person, std::slice::from_ref(node))?;
         let s = ensure_share(&mut i.shares, person);
         add_node(s, node);
         s.published = true;
@@ -449,7 +643,7 @@ impl Shares {
             i.version += 1;
             persist(&self.path, &i);
         }
-        changed
+        Ok(changed)
     }
 
     /// Replace this person's **inbound** grant set with what a peer extended
@@ -707,11 +901,7 @@ fn persist(path: &Option<PathBuf>, inner: &Inner) -> bool {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let persisted = Persisted {
-        version: inner.version,
-        shares: inner.shares.clone(),
-    };
-    match serde_json::to_string_pretty(&persisted) {
+    match serde_json::to_string_pretty(inner) {
         Ok(json) => crate::persist::write_atomic(path, json.as_bytes()).is_ok(),
         Err(_) => false,
     }
@@ -749,6 +939,125 @@ mod tests {
             None,
             "Receive your screen",
         )
+    }
+
+    #[test]
+    fn management_retires_only_outbound_even_after_restart_and_removal() {
+        let path = std::env::temp_dir().join(format!("ams-retire-{}.json", unique()));
+        let shares = Shares::load_at(Some(path.clone()));
+        let node = NodeId::from("alex");
+        let person = alex();
+        let other = Person {
+            id: "person:else".into(),
+            name: person.name.clone(),
+        };
+        let grant = screen_to_alex();
+        shares.grant(&person, &node, grant.clone());
+        shares.record_inbound(&person, &node, vec![grant.clone()]);
+        shares.grant(&other, &"else".into(), grant.clone());
+        shares.vouch_siblings("alex", &["gateway".into()]);
+        let mut policy = shares.share_policy("local", "signer");
+        policy.update(&HashSet::from(["gateway".to_string()]));
+        assert_eq!(shares.apply_share_policy(policy.clone()).unwrap().len(), 1);
+        shares
+            .confirm_policy("local", "signer", policy.revision, "source")
+            .unwrap();
+        assert!(Shares::load_at(Some(path.clone()))
+            .share_policy("local", "signer")
+            .confirmed
+            .contains("source"));
+        assert!(!shares.any_out_grant_for_node("alex", |_| true));
+        assert!(shares.any_out_grant_for_node("else", |_| true));
+        assert!(shares.publisher_for("alex").is_some());
+        assert!(shares.try_grant(&person, &node, grant.clone()).is_err());
+        assert!(shares
+            .set_selection(
+                &person,
+                std::slice::from_ref(&node),
+                vec![],
+                vec![grant.clone()]
+            )
+            .is_err());
+        assert!(shares
+            .set_selection(
+                &person,
+                &[node.clone(), "gateway".into()],
+                vec![],
+                vec![grant.clone()]
+            )
+            .is_err());
+        assert_eq!(
+            shares
+                .snapshots()
+                .iter()
+                .find(|r| r.person.id == person.id)
+                .unwrap()
+                .in_grants,
+            vec![grant.clone()]
+        );
+        policy.update(&HashSet::new());
+        shares.apply_share_policy(policy).unwrap();
+        shares
+            .confirm_policy("local", "signer", 1, "source")
+            .unwrap();
+        let reopened = Shares::load_at(Some(path.clone()));
+        assert!(reopened
+            .share_policy("local", "signer")
+            .confirmed
+            .is_empty());
+        assert!(!reopened.any_out_grant_for_node("alex", |_| true));
+        assert!(!reopened.any_out_grant_for_node("gateway", |_| true));
+        assert!(reopened
+            .set_selection(
+                &person,
+                &[node],
+                vec![grant.id.clone()],
+                vec![grant.clone()]
+            )
+            .is_err());
+        assert!(reopened.try_grant(&person, &"alex".into(), grant).unwrap());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn management_cannot_follow_a_device_to_another_fleet() {
+        let shares = memory();
+        let mut policy = shares.share_policy("original", "host");
+        policy.update(&HashSet::from(["alex".to_owned()]));
+        shares.grant(&alex(), &"alex".into(), screen_to_alex());
+        shares.apply_share_policy(policy).unwrap();
+        assert!(!shares.scope_share_policies("original").unwrap());
+        assert!(!shares.grant(&alex(), &"alex".into(), screen_to_alex()));
+        assert!(shares.scope_share_policies("new").unwrap());
+        assert!(!shares.any_out_grant_for_node("alex", |_| true));
+        assert!(shares.grant(&alex(), &"alex".into(), screen_to_alex()));
+    }
+
+    #[test]
+    fn management_offline_source_retires_once_and_rejects_replays() {
+        let shares = memory();
+        let node = NodeId::from("alex");
+        let grant = screen_to_alex();
+        let mut policy = shares.share_policy("local", "signer");
+        policy.update(&HashSet::from(["alex".to_owned()]));
+        let active = policy.clone();
+        policy.update(&HashSet::new());
+        let direct = Person {
+            id: "direct:alex".into(),
+            name: "Alex".into(),
+        };
+        shares.grant(&direct, &node, grant.clone());
+        shares.apply_share_policy(policy.clone()).unwrap();
+        assert!(!shares.any_out_grant_for_node("alex", |_| true));
+        shares.grant(&direct, &node, grant);
+        shares.apply_share_policy(active).unwrap();
+        shares.apply_share_policy(policy.clone()).unwrap();
+        policy.update(&HashSet::from(["else".to_owned()]));
+        shares.apply_share_policy(policy.clone()).unwrap();
+        assert!(shares.any_out_grant_for_node("alex", |_| true));
+        policy.update(&HashSet::from(["alex".to_owned()]));
+        shares.apply_share_policy(policy).unwrap();
+        assert!(!shares.any_out_grant_for_node("alex", |_| true));
     }
 
     #[test]
@@ -923,6 +1232,7 @@ mod tests {
             std::env::temp_dir().join(format!("ams-screens-share-{}.json", std::process::id()));
         let legacy = Persisted {
             version: 1,
+            management: Vec::new(),
             shares: vec![PersistedShare {
                 person: alex(),
                 nodes: vec!["alex".into()],

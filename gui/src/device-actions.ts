@@ -37,5 +37,5 @@ export function deviceActions(n: MeshNode, preview = true, width = 0, menuOnly =
   }, fallbackScreen);
   const bar = actionBar(targets, width, menuOnly);
   const hasMenu = bar.overflow.length > 0 || allowed || app.canUpdateAllMyStuff(n);
-  return { ...bar, powerId: targets.power, targets, st, hasMenu };
+  return { ...bar, powerId: targets.power, targets, st, hasMenu, canConnect };
 }

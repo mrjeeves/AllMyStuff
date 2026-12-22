@@ -493,7 +493,7 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" ./* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes ""
+            gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes
           fi
 
   # Detached Ed25519 (minisign) signatures over the portable archives, so the

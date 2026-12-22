@@ -11,7 +11,7 @@
   import { watchChatViewport } from "../chat-viewport";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
-  import { isMobile, isTauri, onOwned, ownedRoster } from "../tauri";
+  import { isMobile, isTauri, meshIdentity, onOwned, ownedRoster } from "../tauri";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
@@ -157,13 +157,17 @@
   // Performance deliberately skips app.init(). Follow the roster without
   // starting hardware discovery or opening a second full session there.
   let performanceScope = $state<string>();
+  let performanceDevice = $state<string>();
   onMount(()=>{
     if(!performanceTarget)return;
     let disposed=false, version=0;
     const refresh=()=>{
       const current=++version;
-      void ownedRoster().then(roster=>{
-        if(!disposed && version===current)performanceScope=roster?.network_id?.trim()??"";
+      // Use the same device-specific layout selection as Home, without a full scan.
+      void Promise.all([ownedRoster(), meshIdentity().catch(() => null)]).then(([roster, identity])=>{
+        if (disposed || version !== current) return;
+        performanceScope = roster?.network_id?.trim() ?? "";
+        if (identity?.device_id) performanceDevice = identity.device_id;
       });
     };
     const stop=onOwned(refresh);
@@ -177,8 +181,8 @@
   });
   $effect(() => {
     if(performanceTarget) {
-      const scope=performanceScope;
-      if(scope!==undefined)return untrack(()=>library.connect(scope,false));
+      const scope=performanceScope, device=performanceDevice;
+      if(scope!==undefined)return untrack(()=>library.connect(scope,false,undefined,device));
       return;
     }
     const scope = app.fleetNetworkId ?? "";

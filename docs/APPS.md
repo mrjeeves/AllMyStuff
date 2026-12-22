@@ -425,15 +425,18 @@ Use **Edit** to rename it, add apps or uncheck an app to move it out.
 A group with fewer than two installed members automatically disappears.
 Each app has one place in the launcher. Groups cannot contain other groups.
 
-Choose **Background**, preview a preset or choose a JPEG, PNG or WebP
-photo, then select **Use for fleet**. **Default** restores the original
-background. The same image appears behind Home, Devices, Sharing,
-Networking, This Device and the built-in app views. **Sunset** appears when
-you have never selected a background. Cancelling keeps the
-previous background. AMS resizes photos locally and shares a compressed
-JPEG without the original filename or photo metadata. Choose something
-everyone in the fleet can see. Replacing a photo cannot recall a copy a
-device has already received.
+Each layout has its own background. Choose **Background** to edit the current
+layout, or open **Layouts** and select the thumbnail beside a layout’s name
+to edit it without switching. Preview a preset or choose a JPEG, PNG or WebP
+photo, then select **Apply to layout**. The change appears throughout
+AllMyStuff on devices using that layout. Other layouts keep their backgrounds,
+even when you sync a page between them.
+
+Home starts with **Sunset**. Saving a copy of a layout copies its background
+once. Choose **Default** for a plain background. AMS resizes photos locally
+and shares a compressed JPEG without the original filename or photo metadata.
+Choose something everyone in the fleet can see. Replacing a photo cannot
+recall a copy a device has already received.
 
 ### When devices reconnect or change fleets
 

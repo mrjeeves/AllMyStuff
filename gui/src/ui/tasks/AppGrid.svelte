@@ -556,7 +556,8 @@
           {#if menuOpen}
             <div class="tools" class:flyout={layoutsOpen} role="group" aria-label="Launcher controls">
               {#if layoutsOpen}
-                <SavedLayouts {library} close={() => layoutsOpen=false} dismiss={() => choose()} />
+                <SavedLayouts {library} close={() => layoutsOpen=false} dismiss={() => choose()}
+                  editBackground={id => choose(() => background.open(id))} />
               {:else}
               <button class="btn small" onclick={() => choose(() => show("Install app"))}>
                 <Icon name="download" size={18} />Install app

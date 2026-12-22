@@ -69,9 +69,10 @@ use the title bar’s **Back** button to return.
 
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
-From the same menu, choose **Background** to preview a preset or photo
-for all of AllMyStuff. New layouts start with Sunset. App order, groups,
-shortcuts, widgets and the background follow your fleet. In Arrange,
+Choose **Background** to set a preset or photo for the current layout.
+Under **Layouts**, select a thumbnail to change another layout’s background.
+App order, groups, shortcuts, widgets and the background sync across
+devices using the same layout. In Arrange,
 use **Add** or **Remove from Quick launch** to keep up to five shortcuts.
 See [changing fleets and reconnecting apps](APPS.md#when-devices-reconnect-or-change-fleets)
 for the device-only group that appears when you leave.

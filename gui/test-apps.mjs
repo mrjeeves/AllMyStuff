@@ -346,7 +346,24 @@ async function checkFrame(p) {
   await tap("Save current layout");
   await p.getByPlaceholder("Studio", { exact: true }).fill("Travel");
   await tap("Save");
+  await tap("Change background for Home", layouts);
+  const background = p.getByRole("dialog", { name: "AllMyStuff background" });
+  await background.getByRole("heading", { name: "Background for Home" }).waitFor();
+  await tap("Lagoon", background);
+  await tap("Apply to layout", background);
+  await background.waitFor({ state: "hidden" });
+  const wallpaper = p.locator(".workspace-wallpaper > [data-preset]");
+  assert.equal(await wallpaper.getAttribute("data-preset"), "Sunset");
+  await menu("Background");
+  await background.getByRole("heading", { name: "Background for Travel" }).waitFor();
+  await tap("Iris", background);
+  await tap("Apply to layout", background);
+  await background.waitFor({ state: "hidden" });
+  await menu("Layouts");
+  await btn("Change background for Home", layouts).locator('[data-preset="Lagoon"]').waitFor();
+  await btn("Change background for Travel", layouts).locator('[data-preset="Iris"]').waitFor();
   await tap("Home", layouts);
+  assert.equal(await wallpaper.getAttribute("data-preset"), "Lagoon");
   await open();
   await option("Travel").check();
   await tap("Cancel");
@@ -360,6 +377,7 @@ async function checkFrame(p) {
   await pick("Travel");
   await p.reload();
   await frame.waitFor();
+  assert.equal(await wallpaper.getAttribute("data-preset"), "Iris");
   assert.deepEqual(await titles(), initial);
   await menu("Arrange");
   await tap("Security", frame);
@@ -880,7 +898,7 @@ async function checkLayout(mobile) {
   await launcherAction(p, "Background");
   await click(p, "Sunset");
   await screenshot(p, "background-" + label);
-  await click(p, "Use for fleet");
+  await click(p, "Apply to layout");
   await bg.waitFor({ state: "hidden" });
   await p.reload();
   await group.waitFor();
@@ -930,7 +948,7 @@ async function checkLayout(mobile) {
     .locator("input[type=file]")
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
   await bg.locator(".preview img").waitFor();
-  await click(p, "Use for fleet");
+  await click(p, "Apply to layout");
   await p.reload();
   await p.locator(".workspace-wallpaper > img").waitFor();
   assert.ok(
@@ -942,7 +960,7 @@ async function checkLayout(mobile) {
   assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("private-name"))));
   await launcherAction(p, "Background");
   await click(p, "Default");
-  await click(p, "Use for fleet");
+  await click(p, "Apply to layout");
   await bg.waitFor({ state: "hidden" });
   assert.equal(await p.locator(".workspace-wallpaper > img").count(), 0);
   assert.ok(
@@ -2475,6 +2493,23 @@ try {
       const apps = [{ key: "support" }, { key: "security" }];
       const page = { index: 0, frame: "", apps, natural: apps, widgets: library.widgets, pins: library.widgets };
       await library.syncPage(page, [savedId]);
+      // Linked pages do not link wallpaper. A picker remains bound to the
+      // intended layout across a switch, including every chunk of a photo.
+      const editor = library.editBackground(savedId);
+      await library.saveBackground({ preset: "Lagoon" });
+      await editor.save(photo);
+      const split = (rs) => bg(projectHome(rs, "")).preset === "Lagoon" &&
+        bg(projectHome(rs, savedId)).photo === photo.photo;
+      await wait("two", split);
+      if (library.background.preset !== "Lagoon") throw Error("Inactive layout changed Home");
+      library.selectLayout(savedId);
+      if (library.background.photo !== photo.photo) throw Error("Missing saved wallpaper");
+      const travel = library.editBackground();
+      library.selectLayout("");
+      await travel.save({ preset: "Iris" });
+      await wait("two", rs => bg(projectHome(rs, savedId)).preset === "Iris" &&
+        !projectHome(rs, savedId).some(r => !r.deleted && r.id.startsWith(":launcher/photo/")));
+      if (library.background.preset !== "Lagoon") throw Error("Picker followed a layout switch");
       const frameId = [...frames(layout(await read("one"))).keys()][0];
       if (!frameId) throw Error("Missing frame");
       await wait("two", (rs) => syncChoices(rs, savedId, frameId).some((c) => c.id === "" && c.checked));
@@ -2494,6 +2529,8 @@ try {
       library.selectLayout(savedId);
       await edit("two", change(":layouts/" + savedId, null));
       await wait("one", () => !library.activeLayout && library.automatic === before);
+      if (!await Promise.resolve().then(() => travel.save(photo)).then(() => false, () => true))
+        throw Error("Stale wallpaper editor recreated a deleted layout");
 
       // Only a verified manager can change the PIN. A regular member
       // can report its own failed unlock and cannot impersonate a peer.

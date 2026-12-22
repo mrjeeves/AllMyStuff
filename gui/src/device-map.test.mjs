@@ -212,6 +212,27 @@ test("owners lead the fleet and its hosts keep their KVMs across resizes", () =>
   }
 });
 
+test("small fleets pack across the graph and share targets wrap with the pane", () => {
+  const groups = ["A", "B", "C", "D"].map(key => ({ key, label: key, rows: [{id:key}] }));
+  const layout = (width, collapsed) => fleetGrid(groups, {
+    width, cardWidth:160, minHeight:100, headerHeight:42, top:16, heights:new Map([["B", 237]]), collapsed,
+  });
+  const wide = layout(1160);
+  assert.equal(new Set(wide.sections.map(s => s.y)).size, 1);
+  const medium = layout(910);
+  assert.equal(medium.sections[2].y, 16);
+  assert.ok(medium.sections[3].y > medium.sections[1].y + medium.sections[1].h);
+  for (const width of [350, 600, 910, 1160]) {
+    const folded = layout(width, new Set(groups.map(g => g.key)));
+    assert.equal(folded.placed.length, 0);
+    for (const [i, s] of folded.sections.entries()) {
+      assert.ok(s.x >= 16 && s.x + s.w <= width - 16 + 1e-6);
+      const prev = folded.sections[i-1];
+      assert.ok(!prev || prev.x + prev.w < s.x || prev.y + prev.h < s.y);
+    }
+  }
+});
+
 test("co-owners share a row, managers and this machine stay among members", () => {
   const rows = ["member","manager","owner1","self","owner2"].map(id => ({ id }));
   const group = { key:"mine", label:"My fleet", rows };

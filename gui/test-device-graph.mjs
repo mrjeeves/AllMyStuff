@@ -1110,6 +1110,48 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
   assert.deepEqual(errors,[]);
 });
 
+test("Devices List fills the pane like Remote control and restores folds after search", async t => {
+  const {page, errors} = await desktopDemo(t, {viewport:{width:1840,height:980}});
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    app.showTask({page:"devices"});
+  });
+  const map = page.locator(".device-map");
+  const shot = async name => {
+    if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS + "/" + name + ".png"});
+  };
+  await map.locator(".scroller .node").first().waitFor();
+  await page.locator(".workspace > .drawer").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  const graphCards = map.locator(".scroller .node.mine, .scroller .node.self");
+  assert.ok(await graphCards.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().left)).size >= 3));
+  await shot("ams-devices-wide");
+  await map.getByRole("button", {name:"List view, grouped by fleet"}).click();
+  const list = map.locator(".list-scroll");
+  const home = list.locator(".section.mine");
+  const cards = home.locator(".node.list");
+  const columns = () => cards.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().left)).size);
+  await cards.first().waitFor();
+  await shot("ams-devices-list");
+  assert.ok(await columns() >= 3);
+  await home.locator(".section-head").click();
+  assert.equal(await cards.count(), 0);
+  const search = map.locator(".list-search-field");
+  await search.fill("Desk PC");
+  await home.locator('[data-node-id="desk"]').waitFor();
+  await search.fill("");
+  assert.equal(await cards.count(), 0);
+  await home.locator(".section-head").click();
+  await page.getByRole("button", {name:"Collapse panel", exact:true}).click();
+  for (const width of [1050, 390, 320]) {
+    await page.setViewportSize({width, height:844});
+    await cards.first().waitFor();
+    assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    if (width <= 390) assert.equal(await columns(), 1);
+    if (width === 390) await shot("ams-devices-phone");
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("Device claiming stays below the Devices heading and only resizes the grid or list", async t => {
   const { page, errors } = await desktopDemo(t);
   page.setDefaultTimeout(6000);

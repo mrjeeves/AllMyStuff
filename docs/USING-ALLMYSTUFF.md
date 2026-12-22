@@ -128,6 +128,9 @@ header. **Back** returns to where you opened Settings.
 ### Devices and fleet grouping
 
 Open **Devices** to see the [device graph](design/allmystuff-app.svg).
+Use **Grid** for connections and drag-to-share, or **List** to search by
+device, fleet or mesh. Cards fill the available width in both views.
+Searching opens matching fleets. Clear the search to restore your folds.
 Expand **Device claiming** at the top to find a device or claim one by ID.
 Within each fleet, look for **Online**, **Offline · KVM attached**, and
 **Offline**. An offline computer can still be reachable through its attached

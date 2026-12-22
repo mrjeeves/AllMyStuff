@@ -16,6 +16,7 @@ Working list for the next desktop and web release. Checked items are implemented
 ## Devices and Chat
 
 - [x] Put Device claiming below Search in the Devices list.
+- [x] Let Devices fit more fleets and cards across a wide window. Use the same responsive cards as Remote control in List.
 - [x] Resize the Devices workspace, Chat sidebar and message composer with the popout window.
 
 ## Remote control

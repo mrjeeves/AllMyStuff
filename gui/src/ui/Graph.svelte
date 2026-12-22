@@ -12,7 +12,8 @@
   import DeviceMenus, { cicon } from "./DeviceMenus.svelte";
   import { appearance, deviceArt, importAppearance } from "../device-appearance.svelte";
   import { systemLabel } from "../device-map";
-  import { deviceBands, fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
+  import FleetCards from "./FleetCards.svelte";
+  import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
   import FleetSection from "./FleetSection.svelte";
   import FleetBand from "./FleetBand.svelte";
   import DevicePicker from "./DevicePicker.svelte";
@@ -202,7 +203,7 @@
 
   // ---- list view --------------------------------------------------------
   //
-  // The same fleet groups as the graph, but rendered as scrolling rows with a
+  // The same fleet groups as the graph, rendered as responsive cards with a
   // search bar tucked against the top edge. Two things differ from the graph
   // grouping: every claimable device is lifted into a single "Ready to claim"
   // pseudo-fleet that always sits directly under Your Fleet (claiming is the
@@ -262,9 +263,9 @@
     return out;
   });
 
-  function listGroupIcon(key: string): string {
-    return key === "mine" ? "🔗" : key === CLAIMABLE_KEY ? "＋" : key === "unknown" ? "❓" : "🧑";
-  }
+  const listPalette = $derived(new Map(fleetGroups.map((g, i) => [g.key, i])));
+  // A search opens all matches without changing the user's folded fleets.
+  const listClosed = $derived(listQueryNorm ? new SvelteSet<string>() : folded);
 
   const posOf = $derived.by(() => {
     const m = new Map<string, Placed>();
@@ -451,6 +452,7 @@
       if (listQueryNorm && !filteredListGroups.some((g) => g.rows.some((n) => n.id === req.id))) {
         listQuery = "";
       }
+      if (targetGroup) listClosed.delete(targetGroup.key);
       void tick().then(() => {
         listScroll
           ?.querySelector(`.node[data-node-id="${CSS.escape(req.id)}"]`)
@@ -908,7 +910,7 @@
 
 <!-- The device card, shared by the graph (placed on the canvas) and the list
      (a flowing row). `placed` carries the graph coordinates; a null `placed`
-     renders the same card as a full-width list row instead. Declared at the
+     renders the same card in the responsive list instead. Declared at the
      top level so both the graph's node layer and the list can render it — one
      card body means the two views can never drift apart. -->
 {#snippet fleetGear(key: string, name: string)}
@@ -1293,34 +1295,11 @@
             {/if}
           </div>
         {:else}
-          {#each filteredListGroups as g (g.key)}
-            <section
-              class="list-group"
-              class:mine={g.key === "mine"}
-              class:claimable={g.key === CLAIMABLE_KEY}
-              class:unknown={g.key === "unknown"}
-            >
-              <header class="list-group-head">
-                <span class="lg-icon" aria-hidden="true">{listGroupIcon(g.key)}</span>
-                <span class="lg-label">{g.label}</span>
-                {@render fleetGear(g.key, g.label)}
-                <span class="lg-count">{g.rows.length}</span>
-              </header>
-              <div class="list-rows">
-                {#each deviceBands(g.rows, { online: isOnline, hasKvm, attachedTo,
-                  expanded: expandedOffline.has(g.key), searching: !!listQueryNorm }) as band (band.label)}
-                  {#if g.key !== CLAIMABLE_KEY}
-                    <FleetBand {band} toggle={() => band.collapsed ? expandedOffline.add(g.key) : expandedOffline.delete(g.key)} />
-                  {/if}
-                  {#if !band.collapsed || g.key === CLAIMABLE_KEY}
-                    {#each band.hosts.flat() as n (n.id)}
-                      {@render deviceCard(n, null)}
-                    {/each}
-                  {/if}
-                {/each}
-              </div>
-            </section>
-          {/each}
+          <FleetCards groups={filteredListGroups} palette={listPalette} closed={listClosed}
+            {expandedOffline} searching={!!listQueryNorm} online={isOnline} {hasKvm} {attachedTo}
+            isOwner={n => roleFor(n) === "owner"} gear={fleetGear}>
+            {#snippet card(n)}{@render deviceCard(n, null)}{/snippet}
+          </FleetCards>
         {/if}
       </div>
     </div>
@@ -1576,7 +1555,7 @@
   }
   .fleet-gear :global(svg) { width:1.1em; height:1.1em; }
   .fleet-gear:hover, .fleet-gear:focus-visible { background:var(--accent-soft); color:var(--accent); border-color:currentColor; }
-  .list-group-head .fleet-gear { width:30px; height:30px; }
+  .list-view .fleet-gear { width:30px; height:30px; }
   .node {
     position:absolute; pointer-events:auto; background:#191828; border:1px solid #343248;
     border-radius:12px; padding:9px; display:flex; flex-direction:column; gap:6px;
@@ -1890,11 +1869,6 @@
     background:var(--surface);
   }
   .device-claiming :global(summary.row) { padding:.58rem .85rem; }
-  .list-search + .device-claiming {
-    width:min(680px, calc(100% - 2rem));
-    align-self:center;
-    margin-inline:0;
-  }
   .device-claiming p { margin:0; font-size:.9em; color:var(--ink-soft); }
   @container (max-width:460px) { .map-head > span {display:none} }
   .zoombar {
@@ -1950,9 +1924,7 @@
     display: none;
   }
 
-  /* The list fills the canvas as a flex column: a fixed search bar tucked
-     against the top edge, then the scrolling roster beneath it.
-     Keep sticky fleet headers and drawers below the connect-mode banner. */
+  /* Keep the scrolling roster and drawers below the connect-mode banner. */
   .list-view {
     position: absolute;
     inset: 0;
@@ -1977,8 +1949,6 @@
     position: relative;
     display: flex;
     align-items: center;
-    max-width: 680px;
-    margin: 0 auto;
   }
   .list-search-icon {
     position: absolute;
@@ -2061,81 +2031,9 @@
     background-clip: content-box;
   }
 
-  /* One fleet per group, a centred column so the list reads as a column on a
-     wide desktop as cleanly as it fills a phone. */
-  .list-group {
-    max-width: 680px;
-    margin: 0 auto 1.4rem;
-  }
-  .list-group:last-child {
-    margin-bottom: 0;
-  }
-  /* The fleet header sticks under the search bar as its devices scroll past,
-     so you never lose which fleet you're looking at in a long roster. */
-  .list-group-head {
-    position: sticky;
-    top: 0;
-    z-index: 4;
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.5rem 0.15rem 0.55rem;
-    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
-    font-weight: 750;
-    letter-spacing: 0.01em;
-    color: var(--ink-soft);
-    background: linear-gradient(
-      180deg,
-      var(--bg) 55%,
-      oklch(0.135 0.022 285 / 0)
-    );
-  }
-  .lg-icon {
-    font-size: calc(0.9 * var(--ui-font-unit, 1rem));
-    line-height: 1;
-  }
-  .lg-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .lg-count {
-    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
-    font-weight: 700;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--r-pill);
-    padding: 0.02rem 0.42rem;
-    color: var(--ink-faint);
-  }
-  /* Your fleet wears the fleet green; the claim shelf wears the brand accent —
-     the same concept colours the graph's bands use. */
-  .list-group.mine .lg-label {
-    color: var(--c-fleet-ink);
-  }
-  .list-group.claimable .lg-label {
-    color: var(--accent-ink);
-  }
-  .list-group.claimable .lg-icon {
-    color: var(--accent);
-    font-weight: 800;
-  }
-  .list-group.claimable .lg-count {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent-ink);
-  }
-
-  .list-rows {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-  }
-  /* The device card as a list row: a full-width card in normal flow (the graph
-     absolutely-positions and fixes its width; the list lets it breathe). */
   .node.list {
     position: relative;
+    min-width: 0;
     width: 100%;
   }
   /* No pulsing halo in the claim shelf — a whole group of them would throb;

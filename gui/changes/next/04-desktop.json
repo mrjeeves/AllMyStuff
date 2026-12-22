@@ -1,6 +1,6 @@
 {
   "icon": "devices",
   "title": "More room for Devices and Chat",
-  "detail": "The device list and Chat now fill the window as you resize it. Find Device claiming directly below Search in the Devices list.",
+  "detail": "Widen Devices to see more cards side by side in Grid and List. Search across folded fleets and find Device claiming just below Search. Chat also fills the window as you resize it.",
   "platform": "desktop"
 }

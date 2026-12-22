@@ -3756,9 +3756,8 @@ impl Mesh {
         // therefore loses authority automatically and its scoped routes stop.
         self.spawn_room_scope_sweep();
 
-        // Enforce CEC consent by teardown on a ~2s sweep rather than on every
-        // input frame: a lapsed grant (revoke/expiry) tears the session's
-        // routes down here. Engine-lifetime; a no-op on a technician node.
+        // Retire streams whose Support grant has lapsed, including screens
+        // where no more control events may arrive.
         self.spawn_cec_consent_sweep();
 
         // Keep the clipboard level across every live clipboard route, from the
@@ -4066,23 +4065,8 @@ impl Mesh {
         });
     }
 
-    /// Enforce CEC consent by teardown on a slow sweep instead of on every
-    /// frame. A dialed technician's screen-view and control authority is the
-    /// customer's live consent grant; that grant is checked once when a route
-    /// is *offered* (admission — the offer gate's [`Self::sender_may_drive`] /
-    /// [`Self::cec_screen_offer_denied`]) and then **not re-evaluated per
-    /// frame**. This sweep is the other half: every [`SWEEP`] it re-checks each
-    /// live CEC route against those same gates and tears down any that a lapsed
-    /// grant — revoked, expired, or an "Approve Once" that ended — no longer
-    /// covers. A revoke that lands between sweeps still bites at once through its
-    /// own explicit teardown ([`Self::cec_revoke`]); this backstops **expiry**,
-    /// which nothing else tears down, and closes its screen twin — a lapsed
-    /// grant used to leave the customer *still streaming their screen* until they
-    /// disconnected, because only the input plane was gated per frame. The cost
-    /// is one grant evaluation per live CEC route every couple of seconds, versus
-    /// the tens per second an input stream drove. Customer-side only: a
-    /// technician node hosts nothing consent-gated and `knows_technician` is
-    /// false there, so the body no-ops.
+    /// Recheck active routes after Support expiry or session end using the
+    /// same permissions as admission. Independently authorized routes survive.
     fn spawn_cec_consent_sweep(self: &Arc<Self>) {
         const SWEEP: std::time::Duration = std::time::Duration::from_secs(2);
         let mesh = Arc::downgrade(self);
@@ -4153,19 +4137,12 @@ impl Mesh {
                     if !mesh.cec.knows_technician(&peer) {
                         continue;
                     }
-                    let room_authorized = mesh.live_route_room_authorizes(&route.id, &peer);
+                    let room = || mesh.live_route_room_authorizes(&route.id, &peer);
                     let is_screen = matches!(route.media, MediaKind::Display | MediaKind::Video);
-                    let screen_lapsed = is_screen
-                        && if application_window_host(&route).is_some() {
-                            !mesh.sender_may_source_media(&peer, &route)
-                        } else {
-                            cec_screen_consent_blocks(
-                                room_authorized || mesh.sender_may_source_media(&peer, &route),
-                                mesh.cec_screen_offer_denied(&peer),
-                            )
-                        };
-                    let drive_lapsed = plane
-                        .is_some_and(|pl| !room_authorized && !mesh.sender_may_drive(&peer, pl));
+                    let screen_lapsed =
+                        is_screen && mesh.media_access(&peer, &route, room).is_none();
+                    let drive_lapsed =
+                        plane.is_some_and(|pl| mesh.drive_access(&peer, pl, room).is_none());
                     if screen_lapsed || drive_lapsed {
                         stale_routes.push(route.id.clone());
                         lapsed_techs.insert(crate::cec::pubkey_part(&peer).to_string());
@@ -5406,12 +5383,10 @@ impl Mesh {
                         let hosts_here = self
                             .local_node_id()
                             .is_some_and(|me| route_sources_on(route, &me));
-                        let room_authorized = room
-                            .as_deref()
-                            .is_some_and(|room| self.room_scope_authorizes(room, &from, route));
-                        // Authorized for this exact plane: owner/fleet, or a
-                        // share grant the owner extended for it. Non-privileged
-                        // routes (`None` plane) are never refused here.
+                        let in_room = || {
+                            room.as_deref()
+                                .is_some_and(|room| self.room_scope_authorizes(room, &from, route))
+                        };
                         let accepted_drive_pull = if is_mapped_drive_route(route) {
                             drive
                                 .as_ref()
@@ -5443,7 +5418,7 @@ impl Mesh {
                                 )
                         } else {
                             route_drive_plane(route).is_none_or(|plane| {
-                                room_authorized || self.sender_may_drive(&from, plane)
+                                self.drive_access(&from, plane, in_room).is_some()
                             })
                         };
                         if authorized && is_mapped_drive_route(route) {
@@ -5503,58 +5478,26 @@ impl Mesh {
                                 });
                             }
                         }
-                        // CEC screen gate: a customer only lets a dialed
-                        // technician view its screen while a live consent grant
-                        // covers it — the screen twin of the per-plane
-                        // `sender_may_drive` gate (an ordinary Display route is
-                        // `plane: None`, so it wouldn't otherwise be screened
-                        // here).
-                        if hosts_here
-                            && matches!(route.media, MediaKind::Display | MediaKind::Video)
-                            && cec_screen_consent_blocks(
-                                room_authorized || self.sender_may_source_media(&from, route),
-                                self.cec_screen_offer_denied(&from),
-                            )
-                        {
-                            tracing::warn!(
-                                "CEC screen offer {} from {} refused: no live consent grant",
-                                route.id,
-                                short_id(&from)
-                            );
-                            let _ = self
-                                .send_control(
-                                    &from,
-                                    &ControlMessage::Route(RouteControl::Reject {
-                                        route_id: route.id.clone(),
-                                        reason: "the customer hasn't approved screen sharing \
-                                                 for you (or revoked it)"
-                                            .into(),
-                                    }),
-                                )
-                                .await;
-                            return;
-                        }
-                        // Media-source gate: a Display/Video/Audio offer whose
-                        // source endpoint is a capability on THIS machine makes
-                        // us capture our own screen/camera/microphone and stream
-                        // it to the offerer — every bit as sensitive as letting
-                        // them drive us, but `route_drive_plane` never classified
-                        // it, so the `authorized` computed above is
-                        // unconditionally true for it. Require the same
-                        // owner/fleet-or-explicit-grant authority here. (A known
-                        // CEC technician without live consent was already refused
-                        // just above; `sender_may_source_media` honours a
-                        // technician's live ScreenView grant and person-to-person
-                        // screen/camera/mic shares.)
+                        // Evaluate the source once. Support history only changes
+                        // the explanation after all permission sources have failed.
                         if hosts_here
                             && matches!(
                                 route.media,
                                 MediaKind::Display | MediaKind::Video | MediaKind::Audio
                             )
-                            && !(room_authorized || self.sender_may_source_media(&from, route))
+                            && self.media_access(&from, route, in_room).is_none()
                         {
+                            let reason = if matches!(
+                                route.media,
+                                MediaKind::Display | MediaKind::Video
+                            ) && self.cec.knows_technician(&from)
+                            {
+                                "the customer hasn't approved screen sharing for you (or revoked it)"
+                            } else {
+                                "not authorized: capturing this device's screen, camera, or microphone needs owner/fleet or a share"
+                            };
                             tracing::warn!(
-                                "media source offer {} from {} refused: not owner/fleet/share",
+                                "media source offer {} from {} refused: {reason}",
                                 route.id,
                                 short_id(&from)
                             );
@@ -5563,10 +5506,7 @@ impl Mesh {
                                     &from,
                                     &ControlMessage::Route(RouteControl::Reject {
                                         route_id: route.id.clone(),
-                                        reason:
-                                            "not authorized: capturing this device's screen, \
-                                                 camera, or microphone needs owner/fleet or a share"
-                                                .into(),
+                                        reason: reason.into(),
                                     }),
                                 )
                                 .await;
@@ -6013,29 +5953,18 @@ impl Mesh {
                         );
                     }
                     MediaPayload::Input(ev) => {
-                        // Injecting keystrokes is the most privileged thing
-                        // on the mesh, so it takes two gates: a live input
-                        // route from this exact sender, *and* the sender being
-                        // authorized to drive this machine's control plane —
-                        // its recorded owner, a co-owned fleet member, or a
-                        // person the owner deliberately granted control to (the
-                        // share path; without it a shared "Control" route
-                        // activates but every event is dropped here). A CEC
-                        // technician's authority is their customer's consent
-                        // grant, which is evaluated at route *admission* and by
-                        // the ~2s consent sweep — never per frame (see
-                        // `sender_may_drive_admitted` / `spawn_cec_consent_sweep`):
-                        // a lapsed grant tears the route down within a couple of
-                        // seconds, so here a live CEC route just passes.
+                        // A live route is necessary but cannot prove which grant
+                        // admitted it. Recheck input before injecting each event.
                         let route_ok = self.inbound_media_ok(&ev.route, &from, MediaKind::Input);
-                        let room_ok = self.live_route_room_authorizes(&ev.route, &from);
                         let (application, view_live) = self.application_input(&ev.route, &from);
                         if route_ok
-                            && if application.is_some() {
-                                view_live && self.sender_may_drive(&from, DrivePlane::Input)
-                            } else {
-                                room_ok || self.sender_may_drive_admitted(&from, DrivePlane::Input)
-                            }
+                            && (application.is_none() || view_live)
+                            && self
+                                .drive_access(&from, DrivePlane::Input, || {
+                                    application.is_none()
+                                        && self.live_route_room_authorizes(&ev.route, &from)
+                                })
+                                .is_some()
                         {
                             let weak = Arc::downgrade(self);
                             let peer = from.clone();
@@ -13846,9 +13775,9 @@ impl Mesh {
     /// a moment, and when this flickers keyboard and mouse stop working. Only
     /// the display path had it, which is what produced "the picture is fine but
     /// control is refused, and the far side says I'm not in the fleet roster":
-    /// media is authorized once at the offer ([`Self::sender_may_source_media`])
+    /// media is authorized once at the offer ([`Self::media_access`])
     /// and so survives the gap, while input is authorized *per frame*
-    /// ([`Self::sender_may_drive_admitted`]) and dies inside it.
+    /// ([`Self::drive_access`]) and dies inside it.
     ///
     /// A non-empty read always replaces the cache, so an eviction still bites
     /// the instant the roster is readable again — a removed member is never
@@ -14957,7 +14886,7 @@ impl Mesh {
                 // route to its console window.
                 if from_node == me && to_node != me {
                     if application_window_host(route).is_some()
-                        && !self.sender_may_source_media(&to_node, route)
+                        && self.media_access(&to_node, route, || false).is_none()
                     {
                         tracing::warn!(
                             "refused to launch an application without Remote Control access"
@@ -19412,9 +19341,7 @@ impl Mesh {
         room_members_authorize_route(&scope.members, &me, sender, route)
     }
 
-    /// Per-frame room check for an already negotiated route. This is the room
-    /// twin of `sender_may_drive_admitted`: leaving, a roster removal, or lease
-    /// expiry stops input immediately even before the teardown reaches the peer.
+    /// Only the actual live route can use a room's temporary permission.
     fn live_route_room_authorizes(&self, route_id: &str, sender: &str) -> bool {
         let scoped = {
             let st = self.state.lock();
@@ -20019,70 +19946,48 @@ impl Mesh {
         self.fleet_authorized.lock().contains(canon)
     }
 
-    /// Whether `sender` may drive one privileged `plane` on this machine, at
-    /// **admission grade** — evaluating a CEC technician's *live* consent grant.
-    /// Used where a route is first authorized (the offer gate) and by the consent
-    /// sweep; the per-frame input path uses [`Self::sender_may_drive_admitted`]
-    /// instead. See [`Self::may_drive`] for the full owner/fleet/share/CEC rules.
-    fn sender_may_drive(&self, sender: &str, plane: DrivePlane) -> bool {
-        self.may_drive(sender, plane, true)
-    }
-
-    /// The per-frame twin of [`Self::sender_may_drive`]: identical owner/fleet
-    /// and person-share checks, but it does **not** re-evaluate a CEC consent
-    /// grant. A CEC route is authorized once at admission (the offer gate calls
-    /// [`Self::sender_may_drive`]) and torn down within a couple of seconds of
-    /// its grant lapsing by [`Self::spawn_cec_consent_sweep`] — so a *live* CEC
-    /// route from a known technician is authorized by construction, and the
-    /// input hot path (tens of frames a second) must not pay the grant + expiry
-    /// evaluation on every one. Owner/fleet and share revocations are *not*
-    /// swept, so those stay evaluated here per frame, unchanged.
-    fn sender_may_drive_admitted(&self, sender: &str, plane: DrivePlane) -> bool {
-        self.may_drive(sender, plane, false)
-    }
-
-    /// Whether `sender` may drive one privileged `plane` on this machine: the
-    /// owner/fleet trust of [`Self::sender_may_control`], **or** an explicit
-    /// person-to-person *share grant* this machine extended that names exactly
-    /// that plane. Honouring the grant is what makes a share actually work — the
-    /// route authorization already lets a granted route activate, so without
-    /// this the console's terminal/files/control/clipboard frames would reach an
-    /// active route and then be dropped here ("appears to work but doesn't pass
-    /// through"). A grant authorizes only its own plane — a control grant never
-    /// opens a shell, a files grant never injects — and the owner/fleet check
-    /// runs first, so this only ever *widens* access to exactly who the owner
-    /// chose, never narrows the existing owner/fleet path. A current manager
-    /// lease authorizes device tools without changing fleet membership.
-    /// Site changes and upgrades check that lease at their own entry points.
-    ///
-    /// `eval_cec_grant` selects the CEC arm: `true` evaluates the customer's
-    /// live consent grant (admission / sweep); `false` trusts an already-admitted
-    /// route from a known technician (the per-frame path — see the two wrappers
-    /// above). Every drive plane (input, terminal, files, sites, clipboard) maps
-    /// to the `Control` capability; screen *viewing* is gated separately at the
-    /// Display offer and by the sweep.
-    fn may_drive(&self, sender: &str, plane: DrivePlane, eval_cec_grant: bool) -> bool {
-        if self.sender_may_control(sender) || self.management.access.authorized(sender) {
-            return true;
-        }
-        // CEC Support: a dialed technician holds no fleet membership, so the
-        // owner/fleet check above fails for them. Their authority is the
-        // customer's consent grant — evaluated live at admission and by the
-        // ~2s sweep, or (per frame) trusted via the admitted route: a still-live
-        // route from a `knows_technician` peer was admitted under a valid grant
-        // and has not been swept, so it need not re-hit the store per frame.
-        // It only ever *widens* access (the owner/fleet path already said no).
-        let cec_ok = if eval_cec_grant {
-            self.cec
-                .is_allowed(sender, allmystuff_cec_consent::Capability::Control)
+    /// Resolve one operation against the authenticated peer. Keep each lookup
+    /// lazy. A saved Support contact is never evidence of consent, and a call
+    /// can only supply authority for the particular route in its live scope.
+    fn access_source(
+        &self,
+        sender: &str,
+        matches_share: impl FnMut(&Grant) -> bool,
+        support: Option<allmystuff_cec_consent::Capability>,
+        room: impl FnOnce() -> bool,
+    ) -> Option<AccessSource> {
+        if self.management.access.authorized(sender) {
+            Some(AccessSource::Management)
+        } else if self.sender_may_control(sender) {
+            Some(AccessSource::OwnerOrFleet)
+        } else if self.shares.any_out_grant_for_node(sender, matches_share) {
+            Some(AccessSource::Share)
+        } else if support.is_some_and(|cap| self.cec.is_allowed(sender, cap)) {
+            Some(AccessSource::Support)
+        } else if room() {
+            Some(AccessSource::Room)
         } else {
-            self.cec.knows_technician(sender)
-        };
-        if cec_ok {
-            return true;
+            None
         }
-        self.shares
-            .any_out_grant_for_node(sender, |g| grant_authorizes_plane(g, plane))
+    }
+
+    fn drive_access(
+        &self,
+        sender: &str,
+        plane: DrivePlane,
+        room: impl FnOnce() -> bool,
+    ) -> Option<AccessSource> {
+        self.access_source(
+            sender,
+            |g| grant_authorizes_plane(g, plane),
+            Some(allmystuff_cec_consent::Capability::Control),
+            || plane == DrivePlane::Input && room(),
+        )
+    }
+
+    /// Operations outside a call never inherit a room's temporary access.
+    fn sender_may_drive(&self, sender: &str, plane: DrivePlane) -> bool {
+        self.drive_access(sender, plane, || false).is_some()
     }
 
     /// Whether `sender` may open shared folder `folder_id` on this machine.
@@ -20119,84 +20024,34 @@ impl Mesh {
         })
     }
 
-    /// Whether a **screen-viewing** (`Display`/`Video`) offer from `sender` is
-    /// authorized under CEC. A remembered CEC technician without live screen
-    /// consent is a denial, independent of this node's role history: one device
-    /// can be both technician and customer. The caller combines this denial
-    /// with ordinary AllMyStuff authority, so an owner/fleet member or explicit
-    /// screen share still wins even when the same identity also appears in the
-    /// CEC directory. This is the screen twin of the per-frame `Control` gate
-    /// above: a revoke closes it the next time an offer (or re-offer) is
-    /// screened.
-    fn cec_screen_offer_denied(&self, sender: &str) -> bool {
-        self.cec.knows_technician(sender)
-            && !self
-                .cec
-                .is_allowed(sender, allmystuff_cec_consent::Capability::ScreenView)
-    }
-
-    /// Whether `sender` may make THIS machine *source* (capture and stream) the
-    /// media `route` asks for — its screen, camera, or microphone. This is the
-    /// capture-side twin of [`Self::sender_may_drive`]: [`route_drive_plane`]
-    /// only ever classified the drive planes (input/terminal/files/sites/
-    /// clipboard), so a `Display`/`Video`/`Audio` *source* offer sailed past the
-    /// offer gate and reached `start_media` with no authorization at all — the
-    /// gap that let any authenticated peer pull this device's screen, webcam, or
-    /// mic. Owner and fleet may source anything; a dialed CEC technician's live
-    /// `ScreenView` consent covers the screen kinds (`Display`/`Video`; audio is
-    /// not part of the CEC consent model); otherwise it takes an explicit
-    /// person-to-person share this device extended over this capability.
-    /// Mirrors the owner/fleet → CEC → share layering of [`Self::may_drive`];
-    /// screen viewing stays gated here at the offer (and torn down by
-    /// [`Self::spawn_cec_consent_sweep`]), never per frame.
-    ///
-    /// The grant's role is keyed to **the end of the route being authorized**,
-    /// not to who ends up watching. `Catalog::authorize` is the model:
-    ///
-    /// ```text
-    /// check_endpoint(&route.from, media, GrantRole::Provide)  // the source end
-    /// check_endpoint(&route.to,   media, GrantRole::Consume)  // the sink end
-    /// ```
-    ///
-    /// This gate is the *source* end — the capability being captured is
-    /// `route.from`, here on this machine — so the grant it needs is `Provide`.
-    /// Reading "they *receive* my screen, so the grant is Consume" is the trap:
-    /// that describes the far end, which lives on their machine and is checked
-    /// by their catalog.
-    fn sender_may_source_media(&self, sender: &str, route: &Route) -> bool {
-        if let Some(node) = application_window_host(route) {
+    /// Capture is the Provide end of the grant. Application windows require
+    /// both input and screen access, and are never offered under room consent.
+    fn media_access(
+        &self,
+        sender: &str,
+        route: &Route,
+        room: impl FnOnce() -> bool,
+    ) -> Option<AccessSource> {
+        use allmystuff_cec_consent::Capability::ScreenView;
+        let application = application_window_host(route);
+        let display;
+        let source = if let Some(node) = application {
             if !cfg!(all(windows, feature = "host"))
                 || !self.sender_may_drive(sender, DrivePlane::Input)
             {
-                return false;
+                return None;
             }
-            // A window source is a narrower form of the existing screen share.
-            let mut display = route.clone();
-            display.from = format!("{node}:screen").into();
-            return self.sender_may_source_media(sender, &display);
-        }
-        if self.sender_may_control(sender) || self.management.access.authorized(sender) {
-            return true;
-        }
-        // A dialed CEC technician holds no fleet membership; their authority to
-        // view the screen is the customer's live ScreenView consent grant.
-        if matches!(route.media, MediaKind::Display | MediaKind::Video)
-            && self
-                .cec
-                .is_allowed(sender, allmystuff_cec_consent::Capability::ScreenView)
-        {
-            return true;
-        }
-        // An explicit share this device extended: Screens covers every screen
-        // on this machine. Other media retain exact capability and role scope
-        // through the same `Grant::permits` used by the viewer.
-        self.shares.any_out_grant_for_node(sender, |g| {
-            g.permits(
-                route.media,
-                allmystuff_graph::GrantRole::Provide,
-                &route.from,
-            )
-        })
+            display = format!("{node}:screen").into();
+            &display
+        } else {
+            &route.from
+        };
+        self.access_source(
+            sender,
+            |g| g.permits(route.media, allmystuff_graph::GrantRole::Provide, source),
+            matches!(route.media, MediaKind::Display | MediaKind::Video).then_some(ScreenView),
+            || application.is_none() && room(),
+        )
     }
 
     /// Media keeps arriving for a route this side doesn't hold live — our
@@ -23802,6 +23657,15 @@ fn audio_capture_source(route: &Route) -> CaptureSource {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AccessSource {
+    Management,
+    OwnerOrFleet,
+    Share,
+    Support,
+    Room,
+}
+
 /// A privileged plane a peer can drive on this machine — the unit a share
 /// grant authorizes. Owner/fleet trust covers every plane; a person-to-person
 /// share covers only the exact plane(s) the owner granted.
@@ -23972,16 +23836,6 @@ fn fleet_presence_relationship(
     } else {
         FleetPresenceRelationship::Member
     }
-}
-
-/// Whether CEC consent should block a screen offer after the ordinary
-/// AllMyStuff authority has been evaluated. A peer can be both a known CEC
-/// technician and an owner/fleet member (for example, the same laptop runs
-/// CECSupport and AllMyStuff). CEC is an additional authorization path; it
-/// must never narrow owner/fleet or explicit-share access merely because that
-/// identity also appears in the support directory.
-fn cec_screen_consent_blocks(media_authorized: bool, cec_consent_denied: bool) -> bool {
-    cec_consent_denied && !media_authorized
 }
 
 /// Completed routes remain briefly in session history for the UI. The CEC
@@ -27364,7 +27218,7 @@ mod tests {
     }
 
     /// The grant role is keyed to the *end of the route being authorized*, not
-    /// to who ends up watching. `sender_may_source_media` gates the **source**
+    /// to who ends up watching. `media_access` gates the **source**
     /// end (this machine's screen is `route.from`), so it needs `Provide` —
     /// exactly what `Catalog::authorize` checks that end with, and exactly what
     /// the share builder mints for "see its screen".
@@ -27425,16 +27279,100 @@ mod tests {
     }
 
     #[test]
-    fn cec_identity_never_narrows_ordinary_screen_authority() {
-        // A known technician without live CEC consent is blocked only when
-        // CEC is the sole possible authority.
-        assert!(cec_screen_consent_blocks(false, true));
-        // Owner/fleet or an explicit AllMyStuff share wins even if this same
-        // identity is also remembered as a CEC technician.
-        assert!(!cec_screen_consent_blocks(true, true));
-        // With live CEC consent there is no CEC denial in either case.
-        assert!(!cec_screen_consent_blocks(false, false));
-        assert!(!cec_screen_consent_blocks(true, false));
+    fn shared_console_and_terminal_win_over_support_and_room_consent() {
+        use allmystuff_cec_protocol::ApprovalScope;
+        use allmystuff_graph::GrantRole;
+        let mut mesh = Mesh::new(Arc::new(ControlClient::new().unwrap()), Arc::new(NoopSink));
+        let m = Arc::get_mut(&mut mesh).unwrap();
+        m.ownership = Arc::new(Ownership::memory());
+        m.cec = crate::cec::Cec::new(None);
+        m.shares = Arc::new(Shares::load_at(None));
+        let peer = "technician";
+        let person = Person {
+            id: "person:tech".into(),
+            name: "Tech".into(),
+        };
+        let screen = term_route("me:screen:2", "technician:display", MediaKind::Display);
+        let no_room = || panic!("a higher priority permission already covers this");
+        let grant = |media, role, cap: &str| Grant {
+            id: cap.into(),
+            media,
+            role,
+            capability: Some(cap.into()),
+            label: String::new(),
+        };
+        for g in [
+            grant(MediaKind::Display, GrantRole::Provide, "me:screen"),
+            grant(MediaKind::Input, GrantRole::Consume, "me:control"),
+            grant(MediaKind::Generic, GrantRole::Provide, "me:terminal"),
+        ] {
+            assert!(m.shares.grant(&person, &peer.into(), g));
+        }
+        for control in [false, true] {
+            m.cec
+                .approve(peer, "Tech", ApprovalScope::ThreeHours, control)
+                .unwrap();
+            assert_eq!(
+                m.media_access(peer, &screen, no_room),
+                Some(AccessSource::Share)
+            );
+            for plane in [DrivePlane::Input, DrivePlane::Terminal] {
+                assert_eq!(
+                    m.drive_access(peer, plane, no_room),
+                    Some(AccessSource::Share)
+                );
+            }
+            assert_eq!(
+                m.drive_access(peer, DrivePlane::Files, no_room),
+                control.then_some(AccessSource::Support)
+            );
+        }
+        m.cec.revoke(peer).unwrap();
+        assert!(m.sender_may_drive(peer, DrivePlane::Input));
+        assert!(!m.sender_may_drive(peer, DrivePlane::Files));
+        m.shares.revoke(&person.id, "me:control");
+        assert!(!m.sender_may_drive(peer, DrivePlane::Input));
+        assert!(m.sender_may_drive(peer, DrivePlane::Terminal));
+        assert_eq!(
+            m.media_access(peer, &screen, no_room),
+            Some(AccessSource::Share)
+        );
+    }
+
+    #[test]
+    fn support_requires_live_scope_before_call_fallback() {
+        use allmystuff_cec_protocol::ApprovalScope;
+        let mut mesh = Mesh::new(Arc::new(ControlClient::new().unwrap()), Arc::new(NoopSink));
+        let m = Arc::get_mut(&mut mesh).unwrap();
+        m.ownership = Arc::new(Ownership::memory());
+        m.cec = crate::cec::Cec::new(None);
+        m.shares = Arc::new(Shares::load_at(None));
+        let peer = "technician";
+        let screen = term_route("me:screen", "technician:display", MediaKind::Display);
+        m.cec
+            .approve(peer, "Tech", ApprovalScope::ThreeHours, false)
+            .unwrap();
+        assert_eq!(
+            m.media_access(peer, &screen, || true),
+            Some(AccessSource::Support)
+        );
+        assert_eq!(
+            m.drive_access(peer, DrivePlane::Input, || true),
+            Some(AccessSource::Room)
+        );
+        assert_eq!(m.drive_access(peer, DrivePlane::Terminal, || true), None);
+        assert!(!m.sender_may_drive(peer, DrivePlane::Input));
+        m.cec.revoke(peer).unwrap();
+        assert_eq!(m.media_access(peer, &screen, || false), None);
+        assert_eq!(
+            m.media_access(peer, &screen, || true),
+            Some(AccessSource::Room)
+        );
+        m.fleet_authorized.lock().insert(peer.into());
+        assert_eq!(
+            m.media_access(peer, &screen, || false),
+            Some(AccessSource::OwnerOrFleet)
+        );
     }
     #[test]
     fn cec_sweep_ignores_completed_route_history() {

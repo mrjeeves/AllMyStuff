@@ -38,12 +38,8 @@
   // A remote machine you can open a console session on.
   const isRemoteApp = $derived(!!st && !st.self && st.app);
 
-  // If this node is a CEC customer, the dialed-customer row behind it — the
-  // graph twin of the Help sidebar's known-customer entry. Present ⇒ this
-  // technician holds a support (consent-grant) relationship with them, so the
-  // Remote Control button dials straight through like the sidebar's "Open"
-  // rather than bouncing to the CEC settings tab; absent ⇒ no button.
-  const cecPeer = $derived(node ? app.cecPeerFor(node.id) : null);
+  // Offer a Support request only when there is no direct console path.
+  const cecPeer = $derived(node && app.supportRequestFor(node));
 
   // Whether this device is part of *your* stuff — your own machine, or one in
   // your fleet (claimed/owned). Its raw capabilities ("Its stuff") are only
@@ -423,7 +419,7 @@
       {#if (isRemoteApp && app.terminalAllowed(node)) || (node.kind === "this" && app.localTerminalAllowed)}
         <button class="btn" onclick={() => app.openTerminal(node.id)}><Icon name="terminal"/>Terminal</button>
       {/if}
-      {#if !cecPeer && isRemoteApp && node.features?.includes("toolbox-v1") && app.consoleAccess(node).remote}
+      {#if !cecPeer && isRemoteApp && node.features?.includes("toolbox-v1") && app.consoleAccess(node).control}
         <button class="btn" onclick={() => app.openToolbox(node.id)}>
           <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h18v12H3zM8 8V4h8v4M3 13h18M12 11v5"/></svg>
           Toolbox

@@ -36,7 +36,7 @@ For a headless machine, append `-NoGui` or `--no-gui` respectively. Reopen the s
 
 ## Create, install and share AMS apps
 
-Use **Home** to launch apps and **Services** for just an endpoint. AMS connects existing software. A dashboard that reads a private drive on its host usually needs only the dashboard service shared.
+Start with what the user made and what their friend should be able to open. An AMS app gives it an icon and a direct invitation. Reuse an existing web address, program or service. A dashboard that reads a private drive on its host usually needs only the dashboard service shared. Keep forwarding off unless requested. Sending to a friend requires no public listing.
 
 **Use `allmystuff apps` first for app work.** Run `allmystuff apps --help` to check the installed capabilities. Run as the desktop user, with the matching AMS desktop running and unlocked. A minimized desktop works. Use `--json` for one response and check the exit status and `ok`. Read `result` or `error`. An older binary may have the same version number. If needed, start the desktop normally. A locked desktop requires the user to unlock it. Never edit the fleet store, copy session credentials, invent grants or synthesize invitations.
 
@@ -57,7 +57,7 @@ Home edits sync across the fleet. Local folders, display choices and Recent hist
 
 ### Make an original
 
-Open the top-right Home menu beside **Add device**. Use **Create app** on the owning fleet or **Create app from service** to preselect a service. Choose **Private** unless redistribution is intended. Only the creating fleet can invite others to a private app. Installing a private file creates a copy without invitation rights. **Public** permits forwarding, including connection details. The host still controls access and capacity. Visibility controls redistribution, independently of networking.
+In the UI use **Create app** on Home, **Create app from service** in Services, or **Share app in Chat → Create an app** to keep the conversation selected. On **Basics**, paste a website, select a fleet service or enter the program name. Use **Review now → Create & share** for a simple app. Check the preview before sending. **My fleet only** (Private) lets the creating fleet invite others. Installing a private file creates a copy without invitation rights. **Anyone with the app** (Public) permits forwarding, including connection details. The host still controls access.
 
 1. In **Basics**, name the app, pick a symbol and color or use **Upload icon** (still PNG or JPEG, up to 2 MiB and 2048 × 2048 pixels) and choose **Browser app** (default) or **Desktop program**. Use **Next**, **Back** or any numbered step. Built-in checklists and chat rooms have a shorter **Setup** page.
 2. In **Source**, match the actual app. For a simple app, choose **Review now**.

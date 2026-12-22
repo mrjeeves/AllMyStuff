@@ -227,7 +227,9 @@
         <AppInvitation entry={invitation} type={invitation.type}>
           <span class="btn small" aria-hidden="true">Review app</span>
         </AppInvitation>
-        <small>{invitation.type === "copy" ? "They set up their copy. This won’t grant access to your devices." :
+        <small>{invitation.type === "copy" ? (invitation.app.client?.url
+          ? "They can add this site to Home and sign in with their own account."
+          : "They set up their copy. This won’t grant access to your devices.") :
           grant ? "You can revoke access later in Sharing." :
           forwarding || review?.reason || review?.plan?.changes.length ? "They may need to request access before they can use this app." :
           "They review the app and choose permissions on their device."}</small>
@@ -246,7 +248,7 @@
           ? "Grant & send"
           : review?.plan?.changes.length || review?.reason
             ? "Send invitation only"
-            : invitation?.type === "copy" ? "Send copy" : "Send to Chat"}</button
+            : invitation?.type === "copy" && !invitation.app.client?.url ? "Send copy" : "Send to Chat"}</button
     >
   </footer>
 </div>

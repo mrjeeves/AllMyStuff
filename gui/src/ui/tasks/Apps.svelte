@@ -301,11 +301,12 @@
   const issues = $derived(
     incoming ? appReadiness(incoming, resources, allowed, !!(connect && mappable), library.installed) : []
   );
-  async function show(next: typeof screen) {
+  async function show(next: typeof screen, recipient = "") {
     reconnecting=undefined;
     session++;
     step = "Basics";
-    thread = folderKey = "";
+    thread = recipient;
+    folderKey = "";
     installedInstance = "";
     rows = [];
     openAfter = false;
@@ -319,7 +320,7 @@
     pendingLink = link = route = itemId = "";
     server = "";
     await tick();
-    dialog?.showModal();
+    if (!dialog?.open) dialog?.showModal();
     if (creating || incoming) void showStep();
   }
   function review({ link: destination, audience: _audience, ...entry }: AppReview) {
@@ -941,11 +942,16 @@
     <p>Opens {pages[destination.page]} on their device. This shortcut gives no access to your devices or data.</p>
     <SendApp message={chatShortcut(destination)} {thread} bind:busy sent={() => dialog?.close()} />
   {:else if !record}
+    <button class="make-app" onclick={() => show("Create app", thread)}>
+      <Icon name="add" size={22}/>
+      <span>Create an app<small>Start with a website, a program or a service you run.</small></span>
+      <Icon name="next" size={16}/>
+    </button>
     {#if userApps.length}<h3>Your apps</h3>{/if}
     {#each userApps as item (item.key)}
       <button class="choice" onclick={() => choose(item.userApp!)}>
         <AppIcon id={appIcon(item.userApp!.app)} size={36} /><span
-          >{item.title}<small>{visibilityLabel(item.userApp!.app)} · {item.detail}</small></span
+          >{item.title}<small>{mayShare(item.userApp!) ? item.detail : "Only the creator can send this app"}</small></span
         ><Icon name="next" />
       </button>
     {/each}
@@ -969,7 +975,7 @@
       <SendApp message={output} {record} {invitation} {thread} bind:busy sent={() => dialog?.close()}
         cancel={() => dialog?.close()} back={() => { selected = ""; delivery = undefined; problem = ""; }}>
         {#snippet modes()}
-          <h3 class="prompt">What should they get?</h3>
+          <h3 class="prompt">{options.length > 1 ? "What should they get?" : "What they’ll get"}</h3>
           {#if connected}
             <button class="choice mode" aria-pressed={delivery !== "copy"} onclick={() => changeDelivery(connected)}>
               <Icon name="server" size={21}/><span>{forwarding ? "Forward invitation" : "Use mine"}
@@ -987,7 +993,12 @@
               </label>
             {/if}
           {/if}
-          {#if options.includes("copy")}
+          {#if def.client?.url && !connected && !def.setup}
+            <div class="web-destination">
+              <Icon name="sites" size={21}/>
+              <span>Open the same website<small>{def.client.url}</small></span>
+            </div>
+          {:else if options.includes("copy")}
             <button class="choice mode" aria-pressed={delivery === "copy"} onclick={() => changeDelivery("copy")}>
               <Icon name="copy" size={21}/><span>Run their own
                 <small>{def.client?.url ? "Install a shortcut to the same website. No sign-in is included." :
@@ -1098,6 +1109,20 @@
 {/snippet}
 
 <style>
+  .make-app {
+    display:flex; align-items:center; gap:.85rem; text-align:left; padding:.9rem;
+    background:var(--accent-soft); color:var(--accent-ink); font:inherit; font-weight:650;
+    border:1px solid var(--line-strong); border-radius:.95rem; width:100%; cursor:pointer;
+  }
+  .make-app span { flex:1; }
+  .make-app small { font-weight:400; margin-top:.18rem; }
+  .make-app:hover { border-color:var(--accent-ink); }
+  .web-destination {
+    display:flex; align-items:center; gap:.8rem; padding:.95rem; border-radius:.9rem;
+    background:var(--bg); border:1px solid var(--line); font-weight:650;
+  }
+  .web-destination span { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .web-destination small { margin-top:.25em; font-weight:400; }
   .shortcut-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.5rem; }
   .shortcut-list .choice { margin:0; min-width:0; gap:.65rem; padding:.6rem; }
   .shortcut-list .choice span { overflow-wrap:anywhere; }

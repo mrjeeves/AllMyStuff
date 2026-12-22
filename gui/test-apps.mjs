@@ -1438,6 +1438,23 @@ async function checkAppDelivery() {
   await open(p, "Chat");
   await p.locator("button").filter({ hasText: /Alex/ }).first().click();
   await click(p, "Share app in Chat");
+  // Make a website app directly in this conversation. The editor keeps the
+  // chat, can suggest a name, and never sends just because creation finished.
+  await d.getByRole("button", { name: /^Create an app/ }).click();
+  await d.getByLabel("Website", { exact: true }).fill("https://studio.example.org/scoreboard");
+  await screenshot(p, "chat-create-website");
+  await click(d, "Review now");
+  await d.getByRole("heading", { name: "studio.example.org", exact: true }).waitFor();
+  await click(d, "Create & share");
+  await d.getByText(/^To Alex/).first().waitFor();
+  await d.getByText("Open the same website", {exact:false}).first().waitFor();
+  await d.locator(".app-invite").getByText("https://studio.example.org/scoreboard", {exact:true}).waitFor();
+  assert.equal(await d.locator(".mode").count(), 0);
+  assert.ok(await button(d, "Send to Chat").isEnabled());
+  assert.equal(await p.locator(".msg .app-invite").count(), 0);
+  await screenshot(p, "chat-share-website");
+  await click(d, "Close");
+  await click(p, "Share app in Chat");
   await d.locator(".choice").filter({ hasText: "Studio clock" }).click();
   assert.equal(await d.locator(".mode").filter({hasText:"Use mine"}).getAttribute("aria-pressed"), "true");
   await d.getByLabel("Open at").selectOption("cue");
@@ -1725,6 +1742,10 @@ async function checkBrowserBuilder() {
   const p = await view(true);
   const d = p.locator("dialog[open]").last();
   await launcherAction(p, "Create app");
+  await d.getByLabel("Website", { exact: true }).fill("https://studio.example.org");
+  assert.ok(await d.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await screenshot(p, "create-website-phone");
+  await d.getByLabel("Website", { exact: true }).fill("");
   await d.getByLabel("App name").fill("Mix desk");
   await click(d, "Go to Review");
   const website = d.getByLabel("Website", { exact: true });

@@ -19,13 +19,15 @@
       {#if type !== "copy"}<AppBadge kind={outgoing ? "out" : "inc"} corner size={19}/>{/if}
     </span>
     <div><strong>{def.name}</strong>
-      <small>{type === "copy" ? "Independent copy" : type === "hosted" ? "Hosted app" :
+      <small>{type === "copy" ? (def.client?.url ? "Website" : "Independent copy") : type === "hosted" ? "Hosted app" :
         entry.binding ? "Connected client" : "Shared connections"}{installed ? " · Installed" : ""}</small>
     </div>
   </div>
   <div class="body">
     {#if entry.link}<span><Icon name="next" size={15}/>Open at {readLink(entry.link)?.path}</span>{/if}
-    {#if type === "copy"}
+    {#if type === "copy" && def.client?.url && !drives.length && !def.setup?.services.length}
+      <span><Icon name="sites" size={15}/>{def.client.url}</span>
+    {:else if type === "copy"}
       <span><Icon name="copy" size={15}/>{def.client?.server || def.view === "service" || drives.length || def.setup?.services.length
         ? "Set up with your own resources" : "Install for your fleet"}</span>
     {:else if entry.binding}
@@ -33,7 +35,7 @@
     {/if}
     {#if program}
       <span><Icon name="remote" size={15}/>{def.client?.alternative ? "Browser or " + program : "Requires " + program + " on your computer"}</span>
-    {:else if def.client?.kind === "browser" || def.client?.alternative}
+    {:else if !def.client?.url && (def.client?.kind === "browser" || def.client?.alternative)}
       <span><Icon name="sites" size={15}/>{def.client.desktopOnly ? "Web app for desktop" : "Open as a web app"}</span>
     {/if}
     {#if def.client?.hardware}<span><Icon name="devices" size={15}/>{def.client.hardware}</span>{/if}

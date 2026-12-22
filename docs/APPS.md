@@ -139,8 +139,9 @@ Adding its tile does not start a server or copy its data.
 
 ## Public and Private apps
 
-Choose **Private** or **Public** first, then choose the client and its
-connections. This choice controls who can share the app. A chat room can
+Under **Who can invite others?**, **My fleet only** keeps the app private.
+**Anyone with the app** lets recipients forward it. Neither choice lists
+the app anywhere. A chat room can
 still meet people outside your fleet even when its invitation is private.
 
 | Distribution | Who can pass it on | Typical use |
@@ -251,13 +252,18 @@ If someone sent you an app in Chat, choose **Review app** in their message.
 For a file or copied invitation, choose **Home menu → Apps → Install app**.
 To make an app, choose **Create app** from the same menu.
 
+Already talking to someone? Choose **Share app in Chat → Create an app**.
+Paste a website address, choose a program or select **Use a fleet service**.
+AMS suggests a name. Choose **Review now → Create & share** to preview
+the invitation in the same conversation. You can still cancel before sending.
+
 Use **Next** and **Back** or choose any numbered step. Your draft stays
 in place. If Review needs a missing field, it takes you to that page.
 
-1. **Basics** asks who can share the app. Keep **Private** to control
-   invitations. Choose **Public** only if others should pass it on. Name
-   the app, pick an icon and choose what it opens. Browser app is selected
-   by default. Checklists and chat rooms have a shorter **Setup** page.
+1. **Basics** asks what the icon opens. Pick a name and icon or use the
+   suggested ones. Keep **My fleet only** to control invitations. Choose
+   **Anyone with the app** only if others should pass it on. Checklists and
+   chat rooms have a shorter **Setup** page.
 2. **Source** asks where it runs. Use **Web address** for a reachable
    HTTPS site or **Fleet service** for an existing service. For a desktop
    program, enter its display name and choose whether it uses a server.

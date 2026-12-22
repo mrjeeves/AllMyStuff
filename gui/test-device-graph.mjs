@@ -653,7 +653,13 @@ test("Fleet settings keep the overview light and expose only the current role's 
   assert.ok(await settings.getByRole("button", {name:"Apply Hub"}).isDisabled());
   const devices = settings.locator(".hub-device");
   const first = devices.first();
-  assert.equal(await devices.count(), await page.evaluate(async () => (await import("/src/store.svelte.ts")).app.ownedFleet.members.length));
+  const total = await page.evaluate(async () => (await import("/src/store.svelte.ts")).app.ownedFleet.members.length);
+  const offlineHubs = settings.locator(".connections").getByRole("button", {name:/Offline · 1$/});
+  assert.equal(await offlineHubs.getAttribute("aria-expanded"), "false");
+  assert.equal(await devices.count(), total - 1);
+  await offlineHubs.click();
+  assert.equal(await offlineHubs.getAttribute("aria-expanded"), "true");
+  assert.equal(await devices.count(), total);
   assert.equal(await first.getByRole("radio").count(), 3);
   assert.ok(await first.getByRole("radio", {name:"Auto"}).isChecked());
   await first.getByRole("radio", {name:"Always"}).check();

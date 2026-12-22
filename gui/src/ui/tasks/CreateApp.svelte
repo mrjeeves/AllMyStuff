@@ -166,6 +166,16 @@
     if (custom && needsProgram && !program.trim()) return "Enter the program’s display name.";
     return "";
   });
+  const suggestedName = $derived.by(() => {
+    if (connected || kind === "service") return initialService?.title.slice(0, 48);
+    if (kind === "binary") return program.trim().slice(0, 48);
+    if (browser && url.trim()) {
+      try { return new URL(url).hostname.replace(/^www\./, "").slice(0, 48); }
+      catch { return ""; }
+    }
+    return "";
+  });
+  const canReview = $derived(!!(name.trim() || suggestedName) && !sourceMissing && !info.fixAt);
   function fail(at: BuilderPage, message: string) {
     problem = message;
     changeStep(at);
@@ -189,6 +199,7 @@
     return true;
   }
   function advance() {
+    if (!name.trim() && suggestedName) name = suggestedName;
     if (next === "Review") {
       prepare();
       return;
@@ -206,6 +217,7 @@
     changeStep(next);
   }
   export function prepare() {
+    if (!name.trim() && suggestedName) name = suggestedName;
     if (!name.trim()) {
       fail("Basics", "Give your app a name.");
       return;
@@ -270,44 +282,43 @@
   <form
     onsubmit={(event) => {
       event.preventDefault();
-      advance();
+      if (basics && canReview) prepare();
+      else advance();
     }}
     oninput={() => (problem = "")}
   >
     <fieldset hidden={!basics} disabled={!basics}>
-      <fieldset class="distribution">
-        <legend>Who can share this app?</legend>
-        <div class="modes">
-          {#each ["private", "public"] as v}
-            <label class:selected={visibility === v}>
-              <input
-                type="radio"
-                name="visibility"
-                aria-label={v === "private" ? "Private" : "Public"}
-                value={v}
-                bind:group={visibility}
-              />
-              <Icon name={v === "private" ? "lock" : "sites"} size={17} />{v === "private" ? "Private" : "Public"}
-            </label>
-          {/each}
-        </div>
-        <small
-          >{visibility === "private"
-            ? "Only your fleet can invite people. Recipients can’t pass the app on."
-            : "Anyone can pass the app on. Plan for more traffic. You still control access to your services and files."}</small
-        >
-      </fieldset>
       <div class="identity">
         <AppIconPicker bind:icon fallback={kind} />
         <label
-          >App name<input required maxlength="48" bind:value={name} placeholder={template.placeholder} /></label
+          >App name<input required={!suggestedName} maxlength="48" bind:value={name} placeholder={suggestedName || template.placeholder} /></label
         >
       </div>
       <fieldset>
         <legend>What should it open?</legend>
         <div class="templates">
           {#each templates as option, i}
-            {#if i === 2}<strong class="divider">Or use a built-in tool</strong>{/if}
+            {#if i === 2}
+              {#if basics && (custom || kind === "service")}
+                <div class="quick-source">
+                  {#if custom && servers.length}
+                    <button type="button" class="switch-source" onclick={() => hasServer = !hasServer}>
+                      {hasServer ? (browser ? "Use a web address" : "No server needed") : "Use a fleet service"}
+                    </button>
+                  {/if}
+                  {#if connected || kind === "service"}
+                    {@render chooseServer()}
+                  {:else if browser}
+                    <label>Website<input inputmode="url" maxlength="512" autocapitalize="off"
+                      spellcheck={false} bind:value={url} placeholder="https://example.org" /></label>
+                  {/if}
+                  {#if custom && needsProgram}
+                    <label>Program name<input maxlength="64" bind:value={program} placeholder="Studio Player" /></label>
+                  {/if}
+                </div>
+              {/if}
+              <strong class="divider">Or use a built-in tool</strong>
+            {/if}
             <label class:selected={kind === option.id} class:preset={i >= 2} title={option.description}>
               <input
                 type="radio"
@@ -325,6 +336,22 @@
             </label>
           {/each}
         </div>
+      </fieldset>
+      <fieldset class="distribution forwarding">
+        <legend>Who can invite others?</legend>
+        <div class="modes">
+          {#each ["private", "public"] as v}
+            <label class:selected={visibility === v}>
+              <input type="radio" name="visibility" aria-label={v === "private" ? "Private" : "Public"}
+                value={v} bind:group={visibility} />
+              <Icon name={v === "private" ? "lock" : "sharing"} size={16} />
+              {v === "private" ? "My fleet only" : "Anyone with the app"}
+            </label>
+          {/each}
+        </div>
+        <small>{visibility === "private"
+          ? "You can invite friends directly. They can’t pass it on."
+          : "People can forward this app and its connection details. You still control access."}</small>
       </fieldset>
     </fieldset>
     <fieldset hidden={basics} disabled={basics}>
@@ -588,16 +615,23 @@
       {#key page}<AppCompatibility {info} />{/key}
       {#if problem}<small role="alert">{problem}</small>
       {/if}
+      {#if basics && canReview}
+        <button type="button" class="btn" onclick={advance}>Next</button>
+        <button type="submit" class="btn primary">
+          Review now <Icon name="next" size={14}/>
+        </button>
+      {:else}
       <button
         type="submit"
         class="btn primary"
         disabled={basics
-          ? !name.trim()
+          ? !name.trim() && !suggestedName
           : (source && (connected || kind === "service") && !binding) || info.fixAt === page}
       >
         {next === "Review" ? "Review app" : "Next"}
         <Icon name="next" size={14} />
       </button>
+      {/if}
     </footer>
   </form>
 </div>
@@ -637,6 +671,22 @@
   .distribution {
     margin-bottom: 0.65em;
   }
+  .quick-source { grid-column: 1/-1; min-width: 0; }
+  .quick-source label { display: block; }
+  .quick-source input { margin-top: .4em; box-sizing: border-box; }
+  .switch-source {
+    float: right;
+    background: transparent;
+    color: var(--accent-ink);
+    font: inherit;
+    font-size: .9em;
+    border: 0;
+    padding: .35em 0;
+    cursor: pointer;
+  }
+  .forwarding { margin-top: 1em; font-size: .92em; }
+  .forwarding legend { margin-bottom: .3em; }
+  .forwarding label { text-align: center; }
   .modes {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -713,7 +763,7 @@
     grid-column: 1/-1;
     grid-row: 2;
   }
-  .templates label {
+  .templates > label {
     grid-column: span 3;
     position: relative;
     display: grid;
@@ -727,14 +777,14 @@
     gap: 0.6em;
     cursor: pointer;
   }
-  .templates label::after {
+  .templates > label::after {
     content: "";
     width: 0.9rem;
     height: 0.9rem;
     border-radius: 50%;
     border: 1.5px solid var(--ink-soft);
   }
-  .templates label:hover {
+  .templates > label:hover {
     border-color: var(--accent);
   }
   .templates label.selected::after {
@@ -749,7 +799,7 @@
     color: var(--ink-soft);
     margin-top: 0.2em;
   }
-  .templates input {
+  .templates > label > input {
     position: absolute;
     opacity: 0;
     width: 100%;
@@ -758,7 +808,7 @@
     margin: 0;
     cursor: pointer;
   }
-  .templates label:focus-within {
+  .templates > label:focus-within {
     outline: 2px solid var(--ink);
     outline-offset: 2px;
   }
@@ -821,7 +871,7 @@
     .templates {
       grid-template-columns: 1fr;
     }
-    .templates label,
+    .templates > label,
     .templates label.preset {
       grid-column: 1/-1;
       grid-template-columns: auto minmax(0, 1fr) auto;

@@ -1,5 +1,0 @@
-{
-  "icon": "rooms",
-  "title": "Download attachments across meshes",
-  "detail": "Chat can now fetch the original file through the fleet device that delivered the message. Keep that device and a source for the file online."
-}

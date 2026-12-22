@@ -1,20 +1,33 @@
 {
-  "version": "0.6.3",
+  "version": "0.6.4",
   "items": [
     {
-      "icon": "remote",
-      "title": "Type and scroll in Remote control",
-      "detail": "Enter special characters and scroll with two fingers while zoomed in. Use the left and right click buttons in place of the joystick."
+      "icon": "claim",
+      "title": "Ask to add a nearby device",
+      "detail": "Found a device on your network? Request a claim from Devices. A fleet owner or manager can approve it from their own computer.",
+      "platform": "desktop"
+    },
+    {
+      "icon": "rooms",
+      "title": "Download attachments across meshes",
+      "detail": "Chat can now fetch the original file through the fleet device that delivered the message. Keep that device and a source for the file online."
     },
     {
       "icon": "home",
-      "title": "More apps on Home",
-      "detail": "New layouts put more apps within reach. Services and Terminal stay together in Tools."
+      "title": "A simpler Home menu",
+      "detail": "Open Apps to install, create or share an app. Each saved layout can have its own background across the devices that use it."
     },
     {
-      "icon": "bell",
-      "title": "Tell alerts apart",
-      "detail": "Red marks unread notifications. A yellow dot means something needs your attention."
+      "icon": "performance",
+      "title": "Give Devices its own window",
+      "detail": "Keep Devices open alongside another app. Performance also remembers where you put its compact and expanded views separately.",
+      "platform": "desktop"
+    },
+    {
+      "icon": "mesh",
+      "title": "Stay connected on iPhone",
+      "detail": "Your browser can connect to desktop devices even when it can receive H.264 video but can’t send it.",
+      "platform": "web"
     }
   ]
 }

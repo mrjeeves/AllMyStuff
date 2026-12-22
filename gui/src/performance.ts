@@ -55,8 +55,8 @@ export type PerformanceSettings = PerformanceAppearance & PerformanceSampling;
 export const defaultPerformanceSettings: PerformanceSettings = {
   foregroundMs: performanceSampleInterval,
   backgroundMs: performancePreviewInterval,
-  opacity: 70,
-  alwaysOnTop: true,
+  opacity: 100,
+  alwaysOnTop: false,
   overallFontScale: 110,
   featureFontScale: 100,
   graphFontScale: 100,

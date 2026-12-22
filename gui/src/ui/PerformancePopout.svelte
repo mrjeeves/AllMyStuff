@@ -1,6 +1,7 @@
 <script lang="ts">
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import WindowIcon from "./WindowIcon.svelte";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
   import type { PerformanceMetric } from "../performance";
   import { performancePreferences } from "../performance-settings.svelte";
@@ -39,6 +40,7 @@
   style:--performance-control-font-unit={controlFontUnit}>
   {#if compact}
     <header class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
+      {#if frame.visible}<WindowIcon id="performance" size={18} />{/if}
       <PerformanceScopeToggle scope={monitor.scope} onChange={monitor.setScope} compact />
       <button class="btn small" title="Expand" aria-label="Expand" onclick={() => run(resizePerformanceWindow(false))}>
         <span>Expand</span>
@@ -73,6 +75,7 @@
     font-size: calc(0.78 * var(--performance-control-font-unit));
   }
   header.framed { flex-wrap: nowrap; padding: 0; gap: 0; user-select: none; }
+  .framed :global(.window-icon) { margin-inline: 3px 7px; }
   :global(html.mac-titlebar) header.framed {
     min-height: 32px;
     padding-left: calc(var(--traffic-lights) - .35rem);

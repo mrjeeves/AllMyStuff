@@ -1,6 +1,7 @@
 <script lang="ts">
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import WindowIcon from "./WindowIcon.svelte";
   // The tabbed terminal for one remote machine — a real shell on the far
   // side (a PTY the host spawns), xterm.js on this side, and the mesh in
   // between. Two skins, one component: the desktop renders it `windowed`
@@ -705,7 +706,7 @@
     >
       <header class="head" class:framed={windowed && frame.visible} data-tauri-drag-region={windowed ? frame.drag : undefined}>
         <div class="who" data-tauri-drag-region={windowed ? frame.deepDrag : undefined}>
-          <span class="ico">📟</span>
+          {#if windowed && frame.visible}<WindowIcon id="terminal" />{:else}<span class="ico">📟</span>{/if}
           <div class="meta">
             <div class="name">{displayName(node)}</div>
             <div class="sub">

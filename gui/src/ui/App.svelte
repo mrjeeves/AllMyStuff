@@ -409,7 +409,7 @@
 {/if}
 
 {#if standaloneBar}
-  <WindowBar />
+  <WindowBar icon={windowArtwork} />
 {/if}
 
 {#if performanceTarget}

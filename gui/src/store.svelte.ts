@@ -3038,12 +3038,13 @@ class AppStore {
    *  actually visible. A no-op selection (id resolves to no live node) still
    *  closes settings and selects the id, so the drawer can show what it knows. */
   focusNode(idOrDevice: string) {
-    if (this.appWindow) {
+    // Forward the selection with the launch. The Devices renderer consumes
+    // the same request locally once showTask has selected the graph.
+    if (this.taskLocation.page !== "devices") {
       this.settingsOpen = false;
       this.openTask("devices", undefined, idOrDevice);
       return;
     }
-    if (this.taskLocation.page !== "devices") this.openDevices();
     const n = this.machineByAnyId(idOrDevice);
     const id = n?.id ?? idOrDevice;
     this.selectedNodeId = id;

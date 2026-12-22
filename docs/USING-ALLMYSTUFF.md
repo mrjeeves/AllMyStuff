@@ -38,8 +38,9 @@ or terminal. Use **Sharing** or **Support** when someone else owns it.
 ## The main view
 
 **Home** is the app launcher. Press **/** to search your apps, devices and files.
-Use the AllMyStuff logo to return Home. **Devices**, **Sharing** and **Settings**
-open in the main window. Use **Back** to return to the previous screen.
+Use the AllMyStuff logo to return Home. On desktop, **Devices** opens the
+graph in its own window by default. **Sharing** and **Settings** open in the
+main window. Use **Back** to return to the previous screen.
 
 In the header, hover over **Networking** for mesh switches or click to manage
 your networks. On a phone, tap once for switches and again to open Networking.
@@ -1171,9 +1172,10 @@ your choice.
   local writable storage. The marker shows the allocation and the fill shows
   local file bodies and cache in use. An asterisk indicates a previous reading
   while the mount is unavailable.
-- **Pop out** opens a compact four-graph window the first time. Choose
-  **Expand** for the dashboard or **Compact** to return. The desktop remembers
-  the window's position, size and open state.
+- **Pop out** opens the full dashboard the first time, with 100% opacity
+  and **Always on top** off. Choose **Compact** for a four-graph widget or
+  **Expand** for the dashboard. Each view remembers its own monitor, size
+  and position. AMS also remembers which view was open when you quit.
 
 Both windows and the previews share five minutes of history. By default,
 AMS samples every 30 seconds in the background and every two seconds while

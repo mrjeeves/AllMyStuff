@@ -1,11 +1,16 @@
 <script lang="ts">
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import WindowIcon from "./WindowIcon.svelte";
+  let { icon }: { icon?: string } = $props();
 </script>
 
 {#if frame.visible}
   <header class="titlebar" data-tauri-drag-region style:height={frame.height + "px"}>
-    <span data-tauri-drag-region="deep">{frame.title}</span>
+    <div class="caption" data-tauri-drag-region="deep">
+      {#if icon}<WindowIcon id={icon} />{/if}
+      <span data-tauri-drag-region="deep">{frame.title}</span>
+    </div>
     <WindowControls />
   </header>
 {/if}
@@ -28,22 +33,12 @@
     justify-content: center;
     padding-inline: var(--traffic-lights) clamp(10px, 25vw - 50px, var(--traffic-lights));
   }
-  :global(html.mac-titlebar) span::before { display: none; }
+  .caption { display: flex; align-items: center; min-width: 0; gap: 8px; }
   span {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
     font-size: clamp(12px, .77rem, 16px);
     font-weight: 650;
-  }
-  span::before {
-    display: inline-block;
-    content: "";
-    margin-right: 9px;
-    width: 6px;
-    height: 6px;
-    vertical-align: 2px;
-    border-radius: 50%;
-    background: var(--accent);
   }
 </style>

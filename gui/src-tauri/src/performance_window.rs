@@ -154,13 +154,61 @@ fn set_opacity(_window: &WebviewWindow, _opacity: u8) -> Result<(), String> {
 #[serde(default)]
 struct Preference {
     open: bool,
+    // Retain the original expanded frame and maximized flag on disk.
     frame: Option<Frame>,
     maximized: bool,
+    compact_frame: Option<Frame>,
+    compact: bool,
+}
+
+// Match the CSS-pixel breakpoint in PerformancePopout.svelte, including
+// displays that use a different scale than the main window.
+fn is_compact(frame: Frame) -> bool {
+    let (width, height) = frame.logical_size();
+    width.round() <= 530.0 || height.round() <= 390.0
+}
+
+impl Preference {
+    fn migrate(mut self) -> Self {
+        // Earlier versions stored the most recent frame in either mode.
+        if self.compact_frame.is_none() && self.frame.is_some_and(is_compact) {
+            self.compact_frame = self.frame.take();
+            self.compact = !self.maximized;
+        }
+        self
+    }
+
+    fn placement(&self, compact: bool) -> (Option<Frame>, secondary_window::InitialPlacement) {
+        let (frame, size) = if compact {
+            (self.compact_frame, performance_monitor::WIDGET_SIZE)
+        } else {
+            (self.frame, performance_monitor::DASHBOARD_SIZE)
+        };
+        let mut placement = secondary_window::InitialPlacement::from(size);
+        placement.maximized = !compact && self.maximized;
+        (frame, placement)
+    }
+
+    fn remember(&mut self, frame: Option<Frame>, maximized: bool) {
+        if maximized {
+            self.compact = false;
+            self.maximized = true;
+        } else if let Some(frame) = frame {
+            self.compact = is_compact(frame);
+            if self.compact {
+                self.compact_frame = Some(frame);
+            } else {
+                self.frame = Some(frame);
+                self.maximized = false;
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 struct State {
     preference: Preference,
+    switching: bool,
     dirty: bool,
     exiting: bool,
     close_generation: u64,
@@ -186,8 +234,9 @@ impl PerformanceWindow {
         let preference = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+            .and_then(|bytes| serde_json::from_slice::<Preference>(&bytes).ok())
+            .unwrap_or_default()
+            .migrate();
         Self {
             path,
             state: Mutex::new(State {
@@ -218,11 +267,9 @@ impl PerformanceWindow {
         let preference = state.preference;
         drop(state);
 
-        let mut placement =
-            secondary_window::InitialPlacement::from(performance_monitor::WIDGET_SIZE);
+        let (frame, mut placement) = preference.placement(preference.compact);
         placement.focus = !restore;
-        placement.maximized = preference.maximized;
-        if let Some(frame) = preference.frame {
+        if let Some(frame) = frame {
             frame.apply(app, &mut placement);
         }
         Some((generation, placement))
@@ -233,6 +280,43 @@ impl PerformanceWindow {
             self.capture(window);
             self.flush();
         }
+    }
+
+    pub(crate) fn switch_mode(&self, window: &Window, compact: bool) -> Result<(), String> {
+        // Moving between monitors can deliver intermediate resize events,
+        // including the normal frame underneath a maximized dashboard.
+        // Never record those as the user's preferred size in either mode.
+        self.capture(window);
+        let (saved, mut placement) = {
+            let mut state = self.state.lock();
+            if state.switching || state.exiting {
+                return Ok(());
+            }
+            state.switching = true;
+            state.preference.placement(compact)
+        };
+        if let Some(frame) = saved {
+            frame.apply(window.app_handle(), &mut placement);
+        }
+        let result = (|| -> tauri::Result<()> {
+            if window.is_maximized()? {
+                window.unmaximize()?;
+            }
+            if let Some((position, size)) = placement.bounds {
+                window.set_position(position)?;
+                window.set_size(size)?;
+            } else {
+                let (width, height) = placement.inner_size;
+                window.set_size(tauri::LogicalSize::new(width, height))?;
+            }
+            if placement.maximized {
+                window.maximize()?;
+            }
+            Ok(())
+        })();
+        self.state.lock().switching = false;
+        self.capture(window);
+        result.map_err(|error| error.to_string())
     }
 
     fn mark_open(&self, generation: u64) -> bool {
@@ -290,14 +374,11 @@ impl PerformanceWindow {
 
     fn record(&self, frame: Option<Frame>, maximized: bool) {
         let mut state = self.state.lock();
-        if !state.preference.open || state.exiting {
+        if !state.preference.open || state.exiting || state.switching {
             return;
         }
-        let preference = Preference {
-            frame: frame.or(state.preference.frame),
-            maximized,
-            ..state.preference
-        };
+        let mut preference = state.preference;
+        preference.remember(frame, maximized);
         if preference != state.preference {
             state.preference = preference;
             state.dirty = true;
@@ -341,6 +422,62 @@ mod tests {
 
     use crate::secondary_window::test_frame as frame;
 
+    fn dashboard() -> Frame {
+        // A different monitor, including a negative origin and a 2x scale.
+        let mut saved = serde_json::to_value(frame(-2110, 160)).unwrap();
+        saved["width"] = 1940.into();
+        saved["height"] = 1400.into();
+        saved["scale"] = 2.into();
+        serde_json::from_value(saved).unwrap()
+    }
+
+    #[test]
+    fn first_launch_is_expanded_and_legacy_widget_geometry_stays_compact() {
+        let defaults = Preference::default();
+        assert!(!defaults.compact);
+        let (_, placement) = defaults.placement(defaults.compact);
+        assert_eq!(placement.inner_size, performance_monitor::DASHBOARD_SIZE);
+        let small = frame(170, 90);
+        let old = serde_json::json!({"open":true, "frame":small, "maximized":false});
+        let migrated = serde_json::from_value::<Preference>(old).unwrap().migrate();
+        assert!(migrated.compact);
+        assert_eq!(migrated.placement(true).0, Some(small));
+        assert_eq!(migrated.placement(false).0, None);
+        let mut scaled = serde_json::to_value(dashboard()).unwrap();
+        scaled["width"] = 1060.into();
+        assert!(is_compact(serde_json::from_value(scaled).unwrap()));
+    }
+
+    #[test]
+    fn switching_and_reopening_keep_both_frames_and_the_expanded_maximize_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("performance.json");
+        let store = PerformanceWindow::load_from(Some(path.clone()));
+        assert!(store.mark_open(0));
+        store.record(Some(dashboard()), false);
+        store.record(Some(frame(20, 30)), false);
+        store.record(Some(dashboard()), false);
+        store.record(None, true);
+        store.state.lock().switching = true;
+        store.record(Some(frame(-110, 140)), false);
+        store.state.lock().switching = false;
+        assert_eq!(
+            store.state.lock().preference.compact_frame,
+            Some(frame(20, 30))
+        );
+        store.record(Some(frame(730, 250)), false);
+        store.closed();
+        let reopened = PerformanceWindow::load_from(Some(path));
+        let saved = reopened.state.lock().preference;
+        assert!(saved.compact);
+        let (small, widget) = saved.placement(true);
+        assert_eq!(small, Some(frame(730, 250)));
+        assert!(!widget.maximized);
+        let (normal, expanded) = saved.placement(false);
+        assert_eq!(normal, Some(dashboard()));
+        assert!(expanded.maximized);
+    }
+
     #[test]
     fn shutdown_remembers_the_open_window_and_flushes_its_latest_size_and_position() {
         let dir = tempfile::tempdir().unwrap();
@@ -348,7 +485,7 @@ mod tests {
         let store = PerformanceWindow::load_from(Some(path.clone()));
         assert!(!store.should_restore());
         assert!(store.mark_open(0));
-        store.record(Some(frame(-625, 160)), false);
+        store.record(Some(dashboard()), false);
         store.record(None, true);
         store.begin_exit();
         store.closed(); // A later native window close belongs to shutdown.
@@ -356,7 +493,7 @@ mod tests {
         let reopened = PerformanceWindow::load_from(Some(path));
         assert!(reopened.should_restore());
         let preference = reopened.state.lock().preference;
-        assert_eq!(preference.frame, Some(frame(-625, 160)));
+        assert_eq!(preference.frame, Some(dashboard()));
         assert!(preference.maximized);
     }
 
@@ -372,7 +509,7 @@ mod tests {
         let reopened = PerformanceWindow::load_from(Some(path));
         assert!(!reopened.should_restore());
         assert_eq!(
-            reopened.state.lock().preference.frame,
+            reopened.state.lock().preference.compact_frame,
             Some(frame(225, 125))
         );
     }

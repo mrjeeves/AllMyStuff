@@ -4,6 +4,7 @@
   import BrowserHealth from "./BrowserHealth.svelte";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import WindowIcon from "./WindowIcon.svelte";
   import { onMount } from "svelte";
   import {
     busiestGpuEngine, gpuPercent, hottestPerformanceTemperature, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed, performanceTemperature,
@@ -212,6 +213,7 @@
   <div class="dashboard" class:browser={!!app.browserWorkspace}>
     <header class="toolbar" class:framed={!!onCompact && frame.visible} data-tauri-drag-region={onCompact ? frame.drag : undefined}>
       <div class="device-heading" data-tauri-drag-region={onCompact ? frame.deepDrag : undefined}>
+        {#if onCompact && frame.visible}<WindowIcon id="performance" />{/if}
         <h2>This device</h2>
         <span class="sample-state" class:live={monitor.foreground}>
           <span aria-hidden="true"></span>{paused ? "Paused" : `${monitor.interval / 1000} s refresh`}

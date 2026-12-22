@@ -19,6 +19,7 @@ async function renderer(t, search = "") {
   });
   globalThis.window = {
     location: { search },
+    __AMS_FRAME__: { custom: true, height: 32, windows: true },
     addEventListener() {},
     __TAURI_INTERNALS__: {
       invoke: async (name, args) => {
@@ -66,6 +67,46 @@ test("desktop dispatch keeps the caller on Home and preserves deep-link argument
   app.showTask({ page: "sites" });
   app.backFromApp();
   assert.equal(app.taskLocation.page, "home");
+});
+
+test("the popout caption places launcher artwork before its title for built-in and customized apps", async t => {
+  const { server } = await renderer(t, "?ams-app=devices");
+  const { render } = await server.ssrLoadModule("svelte/server");
+  const { default: Bar } = await server.ssrLoadModule("/src/ui/WindowBar.svelte");
+  const { frame } = await server.ssrLoadModule("/src/window-frame.svelte.ts");
+  frame.title = "Example title";
+  const icons = ["devices", "music:ocean"].map(icon => {
+    const { body } = render(Bar, { props: { icon } });
+    const title = body.indexOf(frame.title);
+    assert.ok(title > 0);
+    const artwork = body.slice(0, title);
+    assert.match(artwork, /window-icon/);
+    assert.match(artwork, /<svg/);
+    return artwork;
+  });
+  assert.notEqual(icons[0], icons[1]);
+});
+
+test("Devices opens separately and forwards a selection from the main window", async (t) => {
+  const { app, calls, flush } = await renderer(t);
+  app.openDevices();
+  app.focusNode("nearby");
+  await flush(2);
+  const launches = calls.filter(c => c.name === "launch_app_view").map(c => c.args);
+  assert.equal(launches.length, 2);
+  assert.ok(launches.every(a => a.page === "devices" && !a.inline));
+  assert.ok(launches.some(a => a.selected === "nearby"));
+  assert.equal(app.taskLocation.page, "home");
+});
+
+test("Devices handles incoming and subsequent focus requests without relaunching itself", async (t) => {
+  const { app, calls } = await renderer(t, "?ams-app=devices");
+  app.showTask({page:"devices", selected:"nearby"});
+  assert.equal(app.selectedNodeId, "nearby");
+  app.focusNode("second");
+  assert.equal(app.focusRequest.id, "second");
+  assert.equal(app.taskHistory.length, 0);
+  assert.ok(!calls.some(c => c.name === "launch_app_view"));
 });
 
 test("sharing uses verified routes and aborts if another host or recipient replaces the review", async (t) => {

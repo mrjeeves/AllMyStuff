@@ -1,8 +1,8 @@
 const windowApps = {
   rooms: "Chat", files: "Files & drives", sites: "Services", support: "Support",
-  terminal: "Terminal", performance: "Performance", remote: "Remote control",
+  terminal: "Terminal", performance: "Performance", remote: "Remote control", devices: "Devices",
 };
-const builtIns = { ...windowApps, agents: "Agents", security: "Security", devices: "Devices", sharing: "Sharing", settings: "Settings" };
+const builtIns = { ...windowApps, agents: "Agents", security: "Security", sharing: "Sharing", settings: "Settings" };
 export type BuiltIn = keyof typeof builtIns;
 export const appIds = Object.keys(builtIns) as BuiltIn[];
 export function isBuiltIn(page: string): page is BuiltIn { return Object.hasOwn(builtIns, page); }

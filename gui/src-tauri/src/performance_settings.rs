@@ -40,8 +40,8 @@ impl Default for Settings {
         Self {
             foreground_ms: 2_000,
             background_ms: 30_000,
-            opacity: 70,
-            always_on_top: true,
+            opacity: 100,
+            always_on_top: false,
             overall_font_scale: 110,
             feature_font_scale: 100,
             graph_font_scale: 100,
@@ -181,7 +181,7 @@ mod tests {
             serde_json::from_str(r#"{"opacity": 74, "fontScale": 125, "popoutFontScale": 90}"#)
                 .unwrap();
         assert_eq!(settings.opacity, 74);
-        assert!(settings.always_on_top);
+        assert!(!settings.always_on_top);
         assert_eq!(settings.feature_font_scale, 125);
         assert_eq!(settings.popout_font_scale, 90);
         assert_eq!(settings.overall_font_scale, 110);
@@ -212,10 +212,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("performance.json");
         let store = Store::load_from(Some(path.clone()));
-        assert_eq!(store.get().opacity, 70);
+        assert_eq!(store.get().opacity, 100);
+        assert!(!store.get().always_on_top);
         let settings = Settings {
             opacity: 42,
-            always_on_top: false,
+            always_on_top: true,
             overall_font_scale: 105,
             feature_font_scale: 125,
             graph_font_scale: 110,

@@ -3,7 +3,7 @@
   import { app } from "../../store.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
   import { displayName } from "../../types";
-  import { shareHosts, type Direction, type Fleet, type Overview, type ShareRow } from "../../sharing-overview";
+  import { shareHosts, type Fleet, type Overview, type ShareRow } from "../../sharing-overview";
   import DeviceArt from "../DeviceArt.svelte";
   import Icon from "./Icon.svelte";
 
@@ -19,18 +19,37 @@
   } = $props();
 
   const expanded = new SvelteSet<string>();
-  const lanes = $derived((["out","inc"] as const).map(side => ({
-    side, hosts: shareHosts(views,side,expanded), count: views.reduce((sum,v) => sum + v[side].length,0),
+  const crowded = $derived(overview && views.reduce((sum, v) => sum + v.out.length + v.inc.length, 0) > 32);
+  const pairs = $derived(views.map(view => ({
+    view,
+    lanes: (["out", "inc"] as const).map(side => ({
+      side, hosts: shareHosts(view, side, expanded, crowded), count: view[side].length,
+    })).filter(lane => lane.count),
   })));
-  const byFleet = $derived(new Map(views.map(v => [v.fleet.id,v])));
+  const mine = $derived(app.catalog.nodes.filter(n => app.isMyDevice(n.id)));
   function toggle(key: string) {
     if (expanded.has(key)) expanded.delete(key);
     else expanded.add(key);
   }
 
   let board: HTMLDivElement;
+  let local: HTMLDivElement;
   let highlight = $state<HTMLElement>();
-  type Line = { path: string; arrow: string; x: number; y: number; port: HTMLElement; hub: HTMLElement; color: string };
+  type Point = { x: number; y: number };
+  function segment(from: Point, to: Point, bow = 0) {
+    const {x,y} = from;
+    const dx = (to.x-x)*.44;
+    const sign = Math.sign(dx);
+    const end = to.x-7*sign;
+    const mid = (x+end)/2;
+    return {
+      path: bow
+        ? `M${x} ${y} C${x+dx/2} ${y} ${mid-dx/2} ${y+bow} ${mid} ${y+bow} S${end-dx/2} ${y} ${end} ${y}`
+        : `M${x} ${y} C${x+dx} ${y} ${to.x-dx} ${to.y} ${end} ${to.y}`,
+      arrow: `M${to.x} ${to.y} l${-10*sign} -5.5 v11 Z`,
+    };
+  }
+  type Line = { port?: HTMLElement; hub: HTMLElement; out: boolean; start: Point; legs: ReturnType<typeof segment>[] };
   let lines = $state.raw<Line[]>([]);
 
   // The row button also serves as the keyboard target for its wider SVG hit area.
@@ -42,141 +61,186 @@
     return { update(next: HTMLElement) { port = next; } };
   }
 
-  // Derive endpoints from the rendered rows. Wrapped labels, device grouping
-  // and the narrow layout all change the geometry without changing a grant.
+  // Small inline maps show one direct arrow for each direction in use.
+  // The matching items remain grouped under the two fleets.
+  function directLinks(base: DOMRect, hub: HTMLElement, lanes: {side: "out" | "inc"}[]): Line[] {
+    const a = local.getBoundingClientRect();
+    const b = hub.getBoundingClientRect();
+    const mid = a.top + a.height/2 - base.top;
+    return lanes.map(({side}) => {
+      const out = side === "out";
+      const offset = lanes.length === 1 ? 0 : out ? -10 : 10;
+      const y = mid+offset;
+      const left = {x:a.right-base.left, y};
+      const right = {x:b.left-base.left, y};
+      const start = out ? left : right;
+      return {hub,out,start,legs:[segment(start,out ? right : left,offset*.6)]};
+    });
+  }
+
+  // On wide maps each row forms a single sender → resource → recipient path.
+  // Each peer gets its own band so lines never cross into another fleet's rows.
   $effect(() => {
-    const colors = byFleet;
-    void lanes; // Re-observe after "Show more" adds or removes ports.
+    const current = pairs;
     highlight = undefined;
     const hubs = [...board.querySelectorAll<HTMLElement>("[data-hub]")];
     const ports = [...board.querySelectorAll<HTMLElement>("[data-port]")];
     const observer = new ResizeObserver(() => {
       const base = board.getBoundingClientRect();
       if (!base.width) return;
-      const next: Line[] = [];
       const stacked = getComputedStyle(board).getPropertyValue("--stacked").trim() === "1";
+      if (stacked && hubs.length === 1) {
+        lines = directLinks(base,hubs[0],current[0].lanes);
+        return;
+      }
+      const next: Line[] = [];
+      const rows = ports.map((port,index) => {
+        const box = port.getBoundingClientRect();
+        const y = box.top + box.height/2 - base.top;
+        return {port, index, left:{x:box.left-base.left,y}, right:{x:box.right-base.left,y}};
+      });
+      function endpoints(el: HTMLElement, left: boolean, items: typeof rows) {
+        const box = el.getBoundingClientRect();
+        const x = (left ? box.right : box.left) - base.left;
+        const step = Math.min(20,(box.height-28)/Math.max(1,items.length-1));
+        const mid = box.top-base.top+box.height/2;
+        return items.map((_, i) => ({x, y:mid+(i-(items.length-1)/2)*step}));
+      }
+      const yours = endpoints(local,true,rows);
+      const groups = new Map<string, typeof rows>();
+      for (const row of rows) {
+        const key = row.port.dataset.port!;
+        const group = groups.get(key) ?? [];
+        group.push(row);
+        groups.set(key,group);
+      }
       for (const hub of hubs) {
-        const box = hub.getBoundingClientRect();
-        for (const side of ["out","inc"] as Direction[]) {
-          const matching = ports.filter(p => p.dataset.port === hub.dataset.hub && p.dataset.side === side);
-          matching.forEach((port,i) => {
-            const row = port.getBoundingClientRect();
-            const left = row.left < box.left;
-            const out = side === "out";
-            const span = stacked ? box.height * .34 : Math.max(0,box.height-26);
-            const offset = stacked ? box.height * (out ? -.22 : .22) : 0;
-            const center = box.top + box.height/2 + offset - base.top;
-            const slot = center + (i - (matching.length-1)/2) * Math.min(18,span/Math.max(1,matching.length-1));
-            const edge = (left ? row.right : row.left) - base.left;
-            const junction = (left ? box.left : box.right) - base.left;
-            const mid = row.top + row.height/2 - base.top;
-            const x = out ? edge : junction, end = out ? junction : edge;
-            const y = out ? mid : slot, z = out ? slot : mid;
-            const dx = (end-x)*.46, sign = end > x ? 1 : -1;
-            const color = overview ? colors.get(hub.dataset.hub!)!.color : out ? "var(--pink)" : "var(--sea)";
-            next.push({port,hub,color,x,y,
-              path: `M${x} ${y} C${x+dx} ${y} ${end-dx} ${z} ${end-6*sign} ${z}`,
-              arrow: `M${end-8*sign} ${z-4} l${8*sign} 4 ${-8*sign} 4Z`,
-            });
-          });
-        }
+        const group = groups.get(hub.dataset.hub!) ?? [];
+        const theirs = endpoints(hub,false,group);
+        group.forEach(({port,left,right,index},i) => {
+          const out = port.dataset.side === "out";
+          const start = out ? yours[index] : theirs[i];
+          const legs = out
+            ? [segment(start,left), segment(right,theirs[i])]
+            : [segment(start,right), segment(left,yours[index])];
+          next.push({port,hub,out,start,legs});
+        });
       }
       lines = next;
     });
-    for (const el of [board,...hubs,...ports,...board.querySelectorAll(".share-host")]) observer.observe(el);
+    for (const el of [board,local,...hubs,...ports,...board.querySelectorAll(".share-host,.lane,.routes")]) observer.observe(el);
     return () => observer.disconnect();
   });
 </script>
 
-<div class="share-map" class:overview bind:this={board} role="group"
+<div class="share-map" class:overview bind:this={board} role="group" style:--rows={pairs.length}
   aria-label={overview ? "All fleet shares" : "Sharing map for " + views[0].fleet.name}>
   <svg class="wires" aria-hidden="true">
     {#each lines as line}
-      {@const lit = highlight === line.port || highlight === line.hub}
-      <g style:color={line.color} class:lit class:faint={highlight && !lit}>
-        <path d={line.path} fill="none" stroke="currentColor" stroke-width={lit ? 3 : 1.8}/>
-        <circle cx={line.x} cy={line.y} r="3" fill="currentColor"/>
-        <path d={line.arrow} fill="currentColor"/>
-        <path class="wire-hit" d={line.path} use:follow={line.port} fill="none" stroke="transparent" stroke-width="11"/>
+      {@const lit = highlight === line.hub || (line.port ? highlight === line.port : highlight?.dataset.side === (line.out ? "out" : "inc"))}
+      <g class={line.out ? "out" : "inc"} class:lit class:faint={highlight && !lit}>
+        <circle cx={line.start.x} cy={line.start.y} r="3.2" fill="currentColor"/>
+        {#each line.legs as leg}
+          <path class="wire" d={leg.path}/>
+          <path class="arrowhead" d={leg.arrow} fill="currentColor"/>
+          <path class="traveler" d="M-3 -4 L2 0 L-3 4" style:offset-path={"path('"+leg.path+"')"}/>
+          {#if line.port}
+            <path class="wire-hit" d={leg.path} use:follow={line.port} fill="none" stroke="transparent"/>
+          {/if}
+        {/each}
       </g>
     {/each}
   </svg>
-  {#each lanes as lane (lane.side)}
-    {@const outgoing = lane.side === "out"}
-    <div class="lane {lane.side}">
-      <div class="lane-heading">
-        {outgoing ? "↗ Shared by you" : dismissed ? "Dismissed" : "↙ Shared with you"}
-        <span class="count">{lane.count}</span>
-      </div>
-      {#each lane.hosts as host (host.source)}
-        {@const node = app.machineByAnyId(host.source)}
-        {@const live = !!node?.online || app.isMe(host.source)}
-        {@const label = node ? displayName(node) : host.ports[0].row.fleet.members.get(host.source)?.label || host.source.slice(0,10)+"…"}
-        <section class="share-host" class:offline-host={!live}>
-          <div class="host-heading">
-            {#if node}<span class="host-art"><DeviceArt art={deviceArt(node)}/></span>{:else}<Icon name="remote"/>{/if}
-            <strong>{label}</strong><i class="dot" class:on={live}></i>
-            {#if !live}<small>Offline</small>{/if}
-            {#if host.canFold && expanded.has(host.key)}
-              <button class="txt" onclick={()=>toggle(host.key)}>Show less</button>
-            {/if}
-          </div>
-          {#each host.ports as port}
-            {@const row = port.row}
-            {@const item = row.item}
-            {@const target = byFleet.get(row.fleet.id)!}
-            {@const bundle = port.count > 1}
-            {@const launch = !outgoing && !dismissed && !bundle ? open(row) : undefined}
-            {@const editable = outgoing && !app.browserWorkspace && !!node && app.isMyDevice(node.id) && !app.isKvm(node)}
-            {@const title = bundle ? "Show " + port.count + " more" : item.label}
-            <div class="port" data-port={row.fleet.id} data-side={lane.side} class:risky={!!row.warning}>
-              <button class="open-share" title={row.warning ? row.warning + " on " + label : title}
-                aria-label={bundle ? title+" on "+label : (outgoing ? "Manage " : "Open ") + title+" on "+label+" · "+row.fleet.audience}
-                disabled={!bundle && (outgoing ? !editable || locked : !launch)}
-                onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}
-                onfocus={e=>highlight=e.currentTarget.parentElement!} onblur={()=>highlight=undefined}
-                onclick={()=>bundle ? toggle(host.key) : outgoing ? manage(row) : launch?.()}>
-                <Icon name={bundle?"list":item.kind}/><span>{title}</span>
-                {#if row.warning}<Icon name="alert"/>{/if}
-                {#if overview}<small style:color={target.color}>{row.fleet.name} {target.hint ?? ""}</small>
-                {:else if !bundle && (item.kind === "sites" || item.kind === "files") && !row.warning}
-                  <small>{item.kind === "sites" ? "Service" : "Storage"}</small>
-                {/if}
-                {#if bundle || editable || launch}<Icon name="next"/>{/if}
-              </button>
-              {#if !outgoing && !bundle}
-                <button class="visibility" disabled={locked}
-                  aria-label={(dismissed ? "Restore " : "Dismiss ")+item.label+" from "+label}
-                  title={dismissed ? "Restore to your fleet" : "Dismiss for your fleet"}
-                  onclick={()=>hide(row)}>{dismissed ? "Restore" : "×"}</button>
-              {/if}
-            </div>
-          {/each}
-        </section>
-      {:else}
-        <div class="no-shares">{outgoing ? "Nothing shared by you" : "Nothing shared with you"}</div>
-      {/each}
-    </div>
-  {/each}
-  <div class="hubs">
-    {#each views as v (v.fleet.id)}
-      {@const fleet = v.fleet}
-      <button class="share-hub" data-hub={fleet.id} style:--tint={v.color} onclick={()=>inspect(fleet)} disabled={locked}
-        onpointerenter={e=>highlight=e.currentTarget} onpointerleave={()=>highlight=undefined}
-        onfocus={e=>highlight=e.currentTarget} onblur={()=>highlight=undefined}
-        aria-label={"Devices in "+fleet.audience+(v.hint ? " · "+v.hint : "")}>
-        <strong>{fleet.name}</strong>
-        {#if v.hint}<small>{v.hint}</small>{/if}
-        <span class="members">
-          {#each fleet.devices.slice(0,5) as d}
-            <span class="host-art" class:dim={!d.node?.online} title={d.label}>
-              {#if d.node}<DeviceArt art={deviceArt(d.node)}/>{:else}<Icon name="remote"/>{/if}
-            </span>
-          {/each}
+  <div class="participant local-fleet" bind:this={local}>
+    <strong>You</strong>
+    {#if app.fleetName}<small>{app.fleetName}</small>{/if}
+    <span class="members">
+      {#each mine.slice(0,5) as node}
+        <span class="host-art" class:dim={!node.online && !app.isMe(node.id)} title={displayName(node)}>
+          <DeviceArt art={deviceArt(node)}/>
         </span>
-        <small>{fleet.devices.length} {fleet.devices.length===1?"device":"devices"} ›</small>
-        {#if overview}<span class="hub-counts"><b class="pink">↗ {v.out.length}</b><b class="cyan">↙ {v.inc.length}</b></span>{/if}
-      </button>
-    {/each}
+      {/each}
+    </span>
+    <small>{mine.length} {mine.length===1?"device":"devices"}</small>
   </div>
+  {#each pairs as {view:v,lanes}, i (v.fleet.id)}
+    {@const fleet = v.fleet}
+    <div class="routes" style:--row={i+1}>
+      {#each lanes as lane (lane.side)}
+        {@const outgoing = lane.side === "out"}
+        <div class="lane {lane.side}">
+          <div class="lane-heading">
+            <svg class="lane-arrow" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12h18m-6-6 6 6-6 6"/>
+            </svg>
+            {outgoing ? "Shared by you" : dismissed ? "Dismissed" : "Shared with you"}
+            <span class="count">{lane.count}</span>
+          </div>
+          {#each lane.hosts as host (host.source)}
+            {@const node = app.machineByAnyId(host.source)}
+            {@const live = !!node?.online || app.isMe(host.source)}
+            {@const label = node ? displayName(node) : host.ports[0].row.fleet.members.get(host.source)?.label || host.source.slice(0,10)+"…"}
+            <section class="share-host" class:offline-host={!live}>
+              <div class="host-heading">
+                {#if node}<span class="host-art"><DeviceArt art={deviceArt(node)}/></span>{:else}<Icon name="remote"/>{/if}
+                <strong>{label}</strong><i class="dot" class:on={live}></i>
+                {#if !live}<small>Offline</small>{/if}
+                {#if host.canFold && expanded.has(host.key)}
+                  <button class="txt" onclick={()=>toggle(host.key)}>Show less</button>
+                {/if}
+              </div>
+              {#each host.ports as port}
+                {@const row = port.row}
+                {@const item = row.item}
+                {@const bundle = port.count > 1}
+                {@const launch = !outgoing && !dismissed && !bundle ? open(row) : undefined}
+                {@const editable = outgoing && !app.browserWorkspace && !!node && app.isMyDevice(node.id) && !app.isKvm(node)}
+                {@const title = bundle ? "Show " + port.count + " more" : item.label}
+                <div class="port" data-port={row.fleet.id} data-side={lane.side} class:risky={!!row.warning}>
+                  <button class="open-share" title={row.warning ? row.warning + " on " + label : title}
+                    aria-label={bundle ? title+" on "+label : (outgoing ? "Manage " : "Open ") + title+" on "+label+" · "+row.fleet.audience}
+                    disabled={!bundle && (outgoing ? !editable || locked : !launch)}
+                    onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}
+                    onfocus={e=>highlight=e.currentTarget.parentElement!} onblur={()=>highlight=undefined}
+                    onclick={()=>bundle ? toggle(host.key) : outgoing ? manage(row) : launch?.()}>
+                    <Icon name={bundle?"list":item.kind}/><span>{title}</span>
+                    {#if row.warning}<Icon name="alert"/>{/if}
+                    {#if !bundle && (item.kind === "sites" || item.kind === "files") && !row.warning}
+                      <small>{item.kind === "sites" ? "Service" : "Storage"}</small>
+                    {/if}
+                    {#if bundle || editable || launch}<Icon name="next"/>{/if}
+                  </button>
+                  {#if !outgoing && !bundle}
+                    <button class="visibility" disabled={locked}
+                      aria-label={(dismissed ? "Restore " : "Dismiss ")+item.label+" from "+label}
+                      title={dismissed ? "Restore to your fleet" : "Dismiss for your fleet"}
+                      onclick={()=>hide(row)}>{dismissed ? "Restore" : "×"}</button>
+                  {/if}
+                </div>
+              {/each}
+            </section>
+          {/each}
+        </div>
+      {/each}
+      {#if !v.out.length && !v.inc.length}
+        <div class="no-shares">Nothing shared yet</div>
+      {/if}
+    </div>
+    <button class="participant share-hub" data-hub={fleet.id} style:--row={i+1} style:--tint={v.color} onclick={()=>inspect(fleet)} disabled={locked}
+      onpointerenter={e=>highlight=e.currentTarget} onpointerleave={()=>highlight=undefined}
+      onfocus={e=>highlight=e.currentTarget} onblur={()=>highlight=undefined}
+      aria-label={"Devices in "+fleet.audience+(v.hint ? " · "+v.hint : "")}>
+      <strong>{fleet.name}</strong>
+      {#if v.hint}<small>{v.hint}</small>{/if}
+      <span class="members">
+        {#each fleet.devices.slice(0,5) as d}
+          <span class="host-art" class:dim={!d.node?.online} title={d.label}>
+            {#if d.node}<DeviceArt art={deviceArt(d.node)}/>{:else}<Icon name="remote"/>{/if}
+          </span>
+        {/each}
+      </span>
+      <small>{fleet.devices.length} {fleet.devices.length===1?"device":"devices"} ›</small>
+      {#if overview}<span class="hub-counts"><b class="pink">→ {v.out.length}</b><b class="cyan">← {v.inc.length}</b></span>{/if}
+    </button>
+  {/each}
 </div>

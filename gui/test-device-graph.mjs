@@ -952,9 +952,19 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(5000);
   await page.setViewportSize({width:1320,height:1040});
+  await page.emulateMedia({reducedMotion:"no-preference"});
   const panel = page.locator("#ams-inline-sharing");
   const snapshot = async name => {
-    if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png",animations:"disabled"});
+    if (!process.env.AMS_SHOTS) return;
+    // Capture a consistent frame with the moving chevrons between the endpoints.
+    await panel.evaluate(root => {
+      for (const a of root.getAnimations({subtree:true})) {
+        if (a.animationName !== "share-flow") continue;
+        a.pause();
+        a.currentTime = 2000;
+      }
+    });
+    await page.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png"});
   };
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
@@ -985,6 +995,58 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
   assert.equal(await alex.locator(".out .port").count(),3);
   assert.equal(await alex.locator(".inc .port").count(),4);
   assert.equal(await alex.locator(".wires g").count(),7);
+  const checkMap = async (map, peers, narrow = false) => {
+    await map.locator(".wires g").first().waitFor({state:"attached"});
+    await map.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.equal(await map.locator(".local-fleet").count(),1);
+    assert.equal(await map.locator(".share-hub").count(),peers);
+    const result = await map.evaluate((board, direct) => {
+      const local = board.querySelector(".local-fleet").getBoundingClientRect();
+      const others = [...board.querySelectorAll("[data-hub]")].map(b => b.getBoundingClientRect());
+      const lines = [...board.querySelectorAll(".wires g")];
+      return {
+        ordered: others.every(peer => local.right < peer.left),
+        counts: ["out","inc"].every(side => board.querySelectorAll(".wires g."+side).length ===
+          board.querySelectorAll(".lane."+side+(direct ? "" : " .port")).length),
+        directions: lines.every(line => {
+          const sign = line.classList.contains("out") ? 1 : -1;
+          const legs = [...line.querySelectorAll(".wire")];
+          if (direct) {
+            const start = line.querySelector("circle").getBoundingClientRect();
+            const tip = line.querySelector(".arrowhead").getBoundingClientRect();
+            const from = sign > 0 ? local : others[0], to = sign > 0 ? others[0] : local;
+            if (Math.abs(start.x+start.width/2 - (sign > 0 ? from.right : from.left)) > 2 ||
+                Math.abs(sign > 0 ? tip.right-to.left : tip.left-to.right) > 2 ||
+                start.top < from.top || start.bottom > from.bottom || tip.top < to.top || tip.bottom > to.bottom) return false;
+          }
+          return legs.length === (direct ? 1 : 2) && line.querySelectorAll(".arrowhead").length === legs.length &&
+            legs.every(p => (p.getPointAtLength(p.getTotalLength()).x - p.getPointAtLength(0).x)*sign > 10);
+        }),
+        fits: board.scrollWidth <= board.clientWidth + 1,
+      };
+    },narrow);
+    assert.ok(result.ordered && result.counts && result.directions && result.fits, JSON.stringify(result));
+  };
+  await checkMap(alex.locator(".share-map"),1);
+  const moving = alex.locator(".traveler").first();
+  const checkMotion = async () => {
+    for (const [side,sign] of [["out",1],["inc",-1]]) {
+      const distance = await alex.locator(".wires g."+side+" .traveler").first().evaluate(el => {
+        const flow = el.getAnimations().find(a => a.animationName === "share-flow");
+        flow.pause();
+        flow.currentTime = 1000;
+        const x = el.getBoundingClientRect().x;
+        flow.currentTime = 3500;
+        return el.getBoundingClientRect().x - x;
+      });
+      assert.ok(distance*sign > 10, side+" arrow should travel toward the recipient");
+    }
+  };
+  await checkMotion();
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await moving.evaluate(el=>getComputedStyle(el).display),"none");
+  assert.equal(await alex.locator(".arrowhead").count(),14);
+  await page.emulateMedia({reducedMotion:"no-preference"});
   await page.mouse.move(0,0);
   await snapshot("sharing-map");
   await studio.locator("button.person").click();
@@ -996,14 +1058,28 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
   assert.equal(await studio.locator(".out .port").count(),7);
   await panel.getByRole("button",{name:"Map",exact:true}).click();
   await panel.locator(".overview .share-hub").first().waitFor();
-  assert.equal(await panel.locator(".overview .share-host").filter({hasText:"My MacBook"}).count(),1);
+  await checkMap(panel.locator(".overview"),3);
+  assert.equal(await panel.locator(".overview .local-fleet .host-art[title='My MacBook']").count(),1);
   await snapshot("sharing-overview");
-  await panel.getByRole("button",{name:"List",exact:true}).click();
-  await studio.locator("button.person").click();
+  const overview = panel.locator(".overview");
+  await overview.getByRole("button",{name:/Show 4 more/}).click();
+  await overview.locator(".wires g").nth(14).waitFor({state:"attached"});
+  await checkMap(overview,3);
+  assert.equal(await overview.locator(".port").count(),15);
   await page.setViewportSize({width:390,height:844});
+  // Narrow windows switch to the inline maps, preserving both open fleets.
+  await checkMap(studio.locator(".share-map"),1,true);
+  assert.equal(await panel.locator(".overview").count(),0);
+  await studio.locator("button.person").click();
+  await page.mouse.move(0,0);
   await alex.locator("button.person").evaluate(b=>b.scrollIntoView({block:"start"}));
+  await checkMap(alex.locator(".share-map"),1,true);
   await snapshot("sharing-inline-phone");
+  await checkMotion();
+  await page.setViewportSize({width:320,height:740});
+  await checkMap(alex.locator(".share-map"),1,true);
   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.setViewportSize({width:390,height:844});
   await panel.getByRole("searchbox").fill("Family");
   assert.equal(await panel.locator(".share-map").count(),0);
   await panel.getByRole("searchbox").clear();

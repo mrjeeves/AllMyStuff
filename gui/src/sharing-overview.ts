@@ -38,34 +38,23 @@ export function fleetOverview(fleet: Fleet, hint: string | undefined, color: str
 export type Overview = ReturnType<typeof fleetOverview>;
 export type ShareRow = Overview["out"][number];
 
-// Group a busy device separately for each recipient. A bundle can never hide
-// sensitive access or point to a different fleet than the resources inside.
-export function shareHosts(fleets: Overview[], direction: Direction, expanded: ReadonlySet<string>) {
-  const hosts = new Map<string, Map<string, ShareRow[]>>();
-  for (const view of fleets) {
-    for (const row of view[direction]) {
-      const groups = hosts.get(row.source) ?? new Map<string, ShareRow[]>();
-      const rows = groups.get(row.fleet.id) ?? [];
-      rows.push(row);
-      groups.set(row.fleet.id, rows);
-      hosts.set(row.source, groups);
-    }
+// Group only within a single fleet and direction. Each "Show more" belongs
+// to one device in one pair, and sensitive shares are always visible.
+export function shareHosts(view: Overview, direction: Direction, expanded: ReadonlySet<string>, crowded: boolean) {
+  const hosts = new Map<string, ShareRow[]>();
+  for (const row of view[direction]) {
+    const rows = hosts.get(row.source) ?? [];
+    rows.push(row);
+    hosts.set(row.source, rows);
   }
-  const crowded = fleets.length > 1 && fleets.reduce((n,v) => n + v.out.length + v.inc.length, 0) > 32;
-  return [...hosts].map(([source, groups]) => {
-    const key = JSON.stringify([direction, source]);
-    const ports: { row: ShareRow; count: number }[] = [];
-    const limit = crowded ? 0 : 2;
-    let canFold = false;
-    for (const matching of groups.values()) {
-      const ordinary = matching.filter(r => !r.warning);
-      const many = ordinary.length > (crowded ? 1 : 4);
-      canFold ||= many;
-      const folded = many && !expanded.has(key);
-      for (const row of matching.filter(r => r.warning)) ports.push({row, count:1});
-      for (const row of folded ? ordinary.slice(0,limit) : ordinary) ports.push({row, count:1});
-      if (folded) ports.push({row:ordinary[limit], count:ordinary.length-limit});
-    }
+  return [...hosts].map(([source, rows]) => {
+    const key = JSON.stringify([view.fleet.id, direction, source]);
+    const ordinary = rows.filter(r => !r.warning);
+    const canFold = ordinary.length > (crowded ? 1 : 4);
+    const limit = canFold && !expanded.has(key) ? (crowded ? 0 : 2) : ordinary.length;
+    const visible = [...rows.filter(r => r.warning), ...ordinary.slice(0, limit)];
+    const ports = visible.map(row => ({row, count:1}));
+    if (limit < ordinary.length) ports.push({row:ordinary[limit], count:ordinary.length-limit});
     return { key, source, ports, canFold };
   });
 }

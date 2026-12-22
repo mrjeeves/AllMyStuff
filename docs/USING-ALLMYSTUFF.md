@@ -818,12 +818,20 @@ Check the contents of shared folders separately. The saved folder name
 alone doesn’t tell you how much of a drive it covers.
 
 Expand a row to see that fleet’s map without leaving the list. You can open
-several rows to compare them. Pink lines show what you share. Blue lines
-show what you receive. Select the center of the map to see the fleet’s
-devices. On a phone the two directions stack beside the fleet. On wider
-screens, **Map** shows the connections across all listed fleets.
+several rows to compare them. Your fleet stays on the left and the other
+fleet on the right. Pink arrows point right for access you give. Teal
+arrows point left for access you receive. The arrows show who grants
+access even when the devices are idle. If your device uses reduced motion,
+the arrows stay still.
+
+On a phone, the arrows run directly between the two fleet cards. You
+see one arrow for each direction in use, with the shared items grouped
+below. Select the fleet on the right to see its devices. On wider
+screens, choose **Map** to see your fleet alongside all matching fleets.
 
 ![Sharing with one fleet expanded in the demo](design/sharing-inline.png)
+
+[See the same fleet on a phone](design/sharing-inline-phone.png)
 
 ### Choose what to share
 

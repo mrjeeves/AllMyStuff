@@ -50,6 +50,8 @@ async function saveChoices(p) {
 }
 async function launcherAction(page, name) {
   await click(page, "Launcher menu");
+  if (["Install app", "Create app", "Share app"].includes(name))
+    await click(page.getByRole("group", { name: "Launcher controls" }), "Apps");
   await click(page, name);
 }
 async function backToApps(settings) {
@@ -240,6 +242,7 @@ async function checkArtwork() {
   await screenshot(p, "Home");
   await click(p, "Launcher menu");
   await screenshot(p, "Home-menu");
+  await button(p, "Apps").tap();
   await click(p, "Create app");
   const create = p.getByRole("dialog", { name: "Create app", exact: true });
   await create.getByLabel("App name").fill("Studio");
@@ -828,9 +831,16 @@ async function checkLayout(mobile) {
     await p.setViewportSize(desktop);
   }
   await click(p, "Launcher menu");
+  const apps = button(p.getByRole("group", {name:"Launcher controls"}), "Apps");
+  await apps.focus();
+  await p.keyboard.press("ArrowRight");
   await button(p, "Install app").waitFor();
+  assert.ok(await button(p, "Install app").evaluate(b => b === document.activeElement));
   await p.keyboard.press("Escape");
   await button(p, "Install app").waitFor({ state: "hidden" });
+  assert.ok(await apps.evaluate(b => b === document.activeElement));
+  await p.keyboard.press("Escape");
+  await apps.waitFor({ state: "hidden" });
   async function replaceSlot(from, to) {
     await launcherAction(p, "Arrange");
     await click(p, "Change shortcut 2, " + from);
@@ -1806,9 +1816,29 @@ async function checkSeparateFlows(mobile) {
   await click(p, "Launcher menu");
   const menu = p.getByRole("group", { name: "Launcher controls" });
   assert.equal(await button(menu, "Manage apps").count(), 0);
+  assert.deepEqual(await menu.getByRole("button").evaluateAll(els => els.map(el => el.innerText.trim())),
+    ["Apps", "Arrange", "New group", "Add widget", "Background", "Layouts", "Sync Page…"]);
+  const apps = button(menu, "Apps");
+  if (mobile) {
+    await apps.tap();
+    await button(menu, "Install app").waitFor();
+    await apps.tap();
+    await button(menu, "Install app").waitFor({state:"hidden"});
+    await apps.tap();
+  } else {
+    await apps.hover();
+    await button(menu, "Share app").hover();
+    await button(menu, "Arrange").hover();
+    await button(menu, "Install app").waitFor({state:"hidden"});
+    await apps.hover();
+  }
   for (const name of ["Install app", "Create app", "Share app"]) await button(menu, name).waitFor();
+  assert.ok(await menu.getByRole("button").evaluateAll(els => els.every(el => el.title.length > 15)));
   assert.ok(await button(menu, "Share app").isEnabled());
   await p.keyboard.press("Escape");
+  await apps.waitFor();
+  await p.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
   const install = p.getByRole("dialog", { name: "Install app", exact: true });
   const create = p.getByRole("dialog", { name: "Create app", exact: true });
   await launcherAction(p, "Install app");

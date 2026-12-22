@@ -11,9 +11,9 @@ its layout allows.
 
 **Quick launch** starts with **Settings**, **Files & drives**, **Devices**,
 **Remote control** and **Chat**. The page indicator stays above the shortcuts even with one page.
-Open the top-right menu beside **Add device** for **Install app**, **Create app** and **Share app**.
-The same menu has **Layouts**, **Sync Page…**, **Arrange**, **Add widget**, **New group**
-and **Background**.
+Open the top-right menu beside **Add device**. Hover over or tap **Apps** to
+install, create or share an app. The main menu has **Arrange**, **New group**,
+**Add widget**, **Background**, **Layouts** and **Sync Page…**.
 
 **Settings** opens to **This Device**. Choose a panel from the labeled sidebar
 on desktop. On phones and in narrow windows, use the top-right menu or tap
@@ -176,7 +176,7 @@ access on the host.
 ## Create your own app
 
 If someone sent you an app in Chat, choose **Review app** in their message.
-For a file or copied invitation, open the Home menu and choose **Install app**.
+For a file or copied invitation, choose **Home menu → Apps → Install app**.
 To make an app, choose **Create app** from the same menu.
 
 Use **Next** and **Back** or choose any numbered step. Your draft stays
@@ -527,7 +527,7 @@ mappings and server grants remain separately managed.
 ## Share in Chat
 
 Open a conversation and choose **Share app in Chat**, or start in
-**Home menu → Share app** and choose a conversation. Choose how the recipient
+**Home menu → Apps → Share app** and choose a conversation. Choose how the recipient
 will use the app. **Open at** defaults to the app home. For apps that
 declare routes, choose one and supply an optional item ID to send the
 app and destination together. The invitation includes the definition,

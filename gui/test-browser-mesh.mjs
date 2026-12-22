@@ -756,6 +756,7 @@ test(
       const { page, button } = await homeScreen(t, { desktop: true, roomRelay });
       page.setDefaultTimeout(12000);
       await button("Launcher menu").click();
+      await button("Apps").click();
       await button("Install app").click();
       const dialog = page.locator("dialog[open]").last();
       await dialog

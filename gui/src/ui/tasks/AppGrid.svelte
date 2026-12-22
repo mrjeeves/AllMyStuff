@@ -264,11 +264,31 @@
   let menuHost = $state<HTMLDivElement>();
   let menuButton = $state<HTMLButtonElement>();
   let menuOpen = $state(false);
-  let layoutsOpen = $state(false);
+  let submenu = $state<"apps" | "layouts" | null>(null);
+  let appsButton = $state<HTMLButtonElement>();
+  let firstAppAction = $state<HTMLButtonElement>();
+  let leaveApps: ReturnType<typeof setTimeout> | undefined;
+  function showApps(focus = false) {
+    clearTimeout(leaveApps);
+    submenu = "apps";
+    if (focus) void tick().then(() => firstAppAction?.focus());
+  }
+  function leaveAppMenu(event: PointerEvent) {
+    if (event.pointerType !== "mouse" || submenu !== "apps") return;
+    // Give the pointer time to cross diagonally to the lower actions.
+    leaveApps = setTimeout(() => {
+      if (submenu === "apps" && !firstAppAction?.parentElement?.matches(":focus-within")) submenu = null;
+    }, 200);
+  }
   function outsideMenu(event: Event) {
-    if (menuOpen && menuHost && !event.composedPath().includes(menuHost)) menuOpen = false;
+    if (!menuOpen || !menuHost) return;
+    if (!event.composedPath().includes(menuHost)) menuOpen = false;
+    if (submenu === "apps" && !(event.target instanceof Element && event.target.closest(".app-actions")))
+      submenu = null;
   }
   function choose(action?: () => void) {
+    clearTimeout(leaveApps);
+    submenu = null;
     menuOpen = false;
     menuButton?.focus({ preventScroll: true });
     action?.();
@@ -332,9 +352,19 @@
       else setArranging(false);
       return;
     }
+    if (menuOpen && e.key === "ArrowRight" && e.target === appsButton) {
+      e.preventDefault();
+      showApps(true);
+      return;
+    }
+    if (menuOpen && submenu === "apps" && (e.key === "Escape" || e.key === "ArrowLeft")) {
+      e.preventDefault();
+      submenu = null;
+      appsButton?.focus({ preventScroll: true });
+      return;
+    }
     if (menuOpen && e.key === "Escape") {
-      menuOpen = false;
-      menuButton?.focus();
+      choose();
       return;
     }
     if (
@@ -525,7 +555,7 @@
 </script>
 
 <svelte:window onkeydown={pageKey} onpointerdown={outsideMenu} onfocusin={outsideMenu} />
-<SyncPage bind:this={sync} {library} layouts={() => {layoutsOpen=true;menuOpen=true}} />
+<SyncPage bind:this={sync} {library} layouts={() => {submenu="layouts";menuOpen=true}} />
 <AppBackground bind:this={background} {library} {fleet} trigger={false} />
 <section class="canvas" class:custom bind:contentRect={area} data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
   <div
@@ -547,50 +577,73 @@
             bind:this={menuButton}
             class="btn menu-toggle"
             aria-label="Launcher menu"
-            title="Launcher menu"
+            title="Manage apps, arrange Home or sync this page across layouts"
             aria-expanded={menuOpen}
-            onclick={() => { layoutsOpen=false; menuOpen = !menuOpen; }}
+            onclick={() => { submenu=null; menuOpen = !menuOpen; }}
           >
             <Icon name={menuOpen ? "close" : "menu"} size={21} />
           </button>
           {#if menuOpen}
-            <div class="tools" class:flyout={layoutsOpen} role="group" aria-label="Launcher controls">
-              {#if layoutsOpen}
-                <SavedLayouts {library} close={() => layoutsOpen=false} dismiss={() => choose()}
+            <div class="tools" class:flyout={submenu === "layouts"} role="group" aria-label="Launcher controls">
+              {#if submenu === "layouts"}
+                <SavedLayouts {library} close={() => submenu=null} dismiss={() => choose()}
                   editBackground={id => choose(() => background.open(id))} />
               {:else}
-              <button class="btn small" onclick={() => choose(() => show("Install app"))}>
-                <Icon name="download" size={18} />Install app
-              </button>
-              <button class="btn small" onclick={() => choose(() => show("Create app"))}>
-                <Icon name="add" size={18} />Create app
-              </button>
-              <button class="btn small" disabled={!canShare} onclick={() => choose(() => show("Share app"))}>
-                <Icon name="sharing" size={18} />Share app
-              </button>
-              <hr />
-              <button class="btn small" disabled={!library.ready || busy} onclick={() => layoutsOpen=true}>
-                <Icon name="apps" size={18} />Layouts <Icon name="next" size={15}/>
-              </button>
-              <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(syncCurrentPage)}>
-                <Icon name="refresh" size={18} />Sync Page…
-              </button>
-              {@render arrangeButton()}
-              {#if board}
-                <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(addWidget)}>
-                  <Icon name="add" size={18} />Add widget
+                <div class="app-actions" role="group" aria-label="App actions"
+                  onpointerenter={e => { if (e.pointerType === "mouse") showApps(); }}
+                  onpointerleave={leaveAppMenu}>
+                  <button class="btn small" bind:this={appsButton} aria-expanded={submenu === "apps"}
+                    title="Install, create or share an app"
+                    onclick={e => {
+                      const mouse = e instanceof PointerEvent ? e.pointerType === "mouse" : matchMedia("(hover: hover)").matches;
+                      if (submenu === "apps" && e.detail && !mouse) submenu = null;
+                      else showApps(!e.detail);
+                    }}>
+                    <Icon name="apps" size={18} />Apps <span class="chevron"><Icon name="next" size={15}/></span>
+                  </button>
+                  {#if submenu === "apps"}
+                    <div class="app-flyout">
+                      <button class="btn small" bind:this={firstAppAction} title="Open an app file or paste an invitation to review and install it"
+                        onclick={() => choose(() => show("Install app"))}>
+                        <Icon name="download" size={18} />Install app
+                      </button>
+                      <button class="btn small" title="Start from a template or turn a website, program or service into an app"
+                        onclick={() => choose(() => show("Create app"))}>
+                        <Icon name="add" size={18} />Create app
+                      </button>
+                      <button class="btn small" disabled={!canShare} title="Choose an app to send in Chat and review what the recipient gets"
+                        onclick={() => choose(() => show("Share app"))}>
+                        <Icon name="sharing" size={18} />Share app
+                      </button>
+                    </div>
+                  {/if}
+                </div>
+                <hr />
+                {@render arrangeButton()}
+                <button class="btn small" disabled={!library.ready || free.length < 2 || busy}
+                  title={free.length < 2 ? "Leave at least two apps outside groups and Quick launch to create a group" : "Collect two or more apps in a folder on Home"}
+                  onclick={() => choose(() => edit())}>
+                  <Icon name="newFolder" size={18} />New group
                 </button>
-              {/if}
-              <button
-                class="btn small"
-                disabled={!library.ready || free.length < 2 || busy}
-                onclick={() => choose(() => edit())}
-              >
-                <Icon name="newFolder" size={18} />New group
-              </button>
-              <button class="btn small" disabled={!library.ready} onclick={() => choose(() => background.open())}>
-                <Icon name="picture" size={18} />Background
-              </button>
+                {#if board}
+                  <button class="btn small" title="Pin a widget to see updates or use shortcuts on Home"
+                    disabled={!library.ready || busy} onclick={() => choose(addWidget)}>
+                    <Icon name="add" size={18} />Add widget
+                  </button>
+                {/if}
+                <button class="btn small" title="Change the background for every device using this layout"
+                  disabled={!library.ready} onclick={() => choose(() => background.open())}>
+                  <Icon name="picture" size={18} />Background
+                </button>
+                <hr />
+                <button class="btn small" title="Switch layouts, save this one or manage saved layouts"
+                  disabled={!library.ready || busy} onclick={() => submenu="layouts"}>
+                  <Icon name="layouts" size={18} />Layouts <span class="chevron"><Icon name="next" size={15}/></span>
+                </button>
+                <button class="btn small" title="Keep this page’s apps and widgets in sync across selected layouts"
+                  disabled={!library.ready || busy} onclick={() => choose(syncCurrentPage)}>
+                  <Icon name="refresh" size={18} />Sync Page…
+                </button>
               {/if}
             </div>
           {/if}
@@ -801,7 +854,7 @@
 {#snippet arrangeButton()}
   <button
     class="btn small"
-    title="Arrange"
+    title={opened ? "Reorder the apps in this group" : "Move apps, groups and widgets or change your Quick launch shortcuts"}
     aria-label="Arrange"
     disabled={!library.ready || busy}
     onclick={() => (opened ? setArranging(true) : choose(() => setArranging(true)))}
@@ -1475,6 +1528,51 @@
   }
   .art b.alert-dot { width:14px; min-width:14px; height:14px; padding:0; background:var(--accent); border:2px solid var(--surface); }
   .tools.flyout { width: min(20rem, 91cqw); }
+  .app-actions {
+    position: relative;
+    display: grid;
+  }
+  .chevron {
+    display: flex;
+    margin-inline-start: auto;
+  }
+  .app-flyout {
+    display: grid;
+    margin: 3px 0 3px 1.25em;
+    padding-left: 4px;
+    border-left: 1px solid var(--line-strong);
+  }
+  .app-actions > button[aria-expanded="true"] .chevron {
+    transform: rotate(90deg);
+  }
+  /* Home's menu is anchored at the right edge. Fly into the open space
+     on the left, or expand in the scrollable menu on small screens. */
+  @container launcher (width >= 31rem) and (height >= 30em) {
+    .tools:not(.flyout) {
+      overflow: visible;
+      max-height: none;
+    }
+    .app-flyout {
+      position: absolute;
+      top: -6px;
+      right: calc(100% + 10px);
+      width: 13rem;
+      margin: 0;
+      padding: 5px;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 1rem;
+      box-shadow: var(--shadow-lg);
+    }
+    .app-flyout::after {
+      content: "";
+      position: absolute;
+      inset: 0 -11px 0 100%;
+    }
+    .app-actions > button[aria-expanded="true"] .chevron {
+      transform: rotate(180deg);
+    }
+  }
   .tools button {
     background: none;
     color: var(--ink);
@@ -1487,7 +1585,8 @@
     padding: 0.65em 0.85em;
     border-radius: 0.75rem;
   }
-  .tools button:hover,
+  .tools button[aria-expanded="true"],
+  .tools button:enabled:hover,
   .tools button:focus-visible {
     background: var(--surface-2);
     color: var(--accent-ink);

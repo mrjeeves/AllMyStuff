@@ -88,7 +88,7 @@ grants. Revoke access in **Sharing** when needed.
 Under **App permissions**, set how long to remember new decisions. The
 default is six months for names and connections alike.
 
-In the Home menu, choose **Create app** to connect a website, installed program or service,
+In the Home menu, choose **Apps → Create app** to connect a website, installed program or service,
 or start from a checklist, service client or public room template. Hover over an option or tap **?** to learn what it does. Choose **Install app** to open an app file
 or paste an invitation. You can also send an app or an item link in Chat.
 Both Create and Install let you choose access on this device before

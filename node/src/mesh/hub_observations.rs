@@ -300,6 +300,7 @@ mod tests {
                 "trusted".into(),
                 n.into(),
                 payload.clone(),
+                Vec::new(),
             ))
         };
         deliver(&network).await;

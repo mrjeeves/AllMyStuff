@@ -758,10 +758,9 @@ impl Mesh {
         let send = |target: String, lane: &str, event| {
             let frame = FileFrame::new(lane, self.next_file_request_id(), event);
             async move {
-                let data = serde_json::to_value(frame).ok()?;
                 tokio::time::timeout(
                     Duration::from_secs(30),
-                    self.send_media_value(&target, data),
+                    self.send_file_frame(&target, frame),
                 )
                 .await
                 .ok()?

@@ -575,7 +575,7 @@ pub struct ClipboardFrame {
 
 /// What crossed on a clipboard route. `Text` is one frame; an image or a
 /// set of files is a *transfer* — an [`Open`](ClipboardEvent::Open)
-/// manifest, then [`Chunk`](ClipboardEvent::Chunk)s of base64 bytes (the
+/// manifest, then [`Chunk`](ClipboardEvent::Chunk)s of bytes (the
 /// daemon channel caps a message near 64 KiB, so anything bigger is split
 /// exactly like a video frame), then a [`Close`](ClipboardEvent::Close)
 /// that commits it to the far clipboard. File bytes stream from disk and
@@ -596,8 +596,8 @@ pub enum ClipboardEvent {
         content: ClipboardContentKind,
         items: Vec<ClipboardItem>,
     },
-    /// One ≤[`CLIPBOARD_CHUNK_BYTES`] piece of `item`'s bytes, base64 on the
-    /// wire. An item's pieces arrive in order, back to back.
+    /// One ≤[`CLIPBOARD_CHUNK_BYTES`] piece of `item`'s bytes (Base64 in JSON).
+    /// An item's pieces arrive in order, back to back.
     Chunk {
         transfer: u64,
         item: u32,
@@ -712,9 +712,8 @@ pub enum SiteEvent {
     /// connection's frames within the route; `port` is the advertised site
     /// port the host must re-validate before dialing loopback.
     Open { conn: u64, port: u16 },
-    /// Either direction: one chunk of `conn`'s byte stream (base64 on the
-    /// wire — the channel is JSON, like every media frame). Capped well
-    /// under the daemon's ~64 KiB message ceiling by the sender.
+    /// Either direction carries one piece of the connection byte stream.
+    /// The node can detach the body for binary transport. JSON uses Base64.
     Data {
         conn: u64,
         #[serde(with = "bytes_b64")]
@@ -1484,7 +1483,7 @@ mod tests {
         // Pull is the bare `{kind: "pull"}` on the wire (no fields to carry).
         let pull = ClipboardFrame::new("r", 0, ClipboardEvent::Pull);
         assert_eq!(serde_json::to_value(&pull).unwrap()["kind"], "pull");
-        // Chunk bytes travel as base64, never raw.
+        // The legacy JSON representation keeps chunk bytes in Base64.
         let f = ClipboardFrame::new(
             "r",
             0,
@@ -1533,7 +1532,7 @@ mod tests {
                 Some(MediaPayload::Site(g)) if g.seq == 2
             ));
         }
-        // Tunneled bytes travel as base64, never raw.
+        // The legacy JSON representation keeps tunneled bytes in Base64.
         let f = SiteFrame::new(
             "r",
             0,

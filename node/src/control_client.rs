@@ -8,7 +8,7 @@
 //!  * [`ControlClient::request`] — short-lived round trip for every
 //!    one-shot command.
 //!  * [`ControlClient::subscribe_events`] — a long-lived stream that
-//!    forwards each `ServerOut` line to a channel until the daemon
+//!    forwards each event and its optional binary body until the daemon
 //!    disconnects.
 //!  * [`MediaPipe`] — a long-lived *request* connection for the media
 //!    plane, where per-send connect + round-trip would sit inside every
@@ -460,13 +460,16 @@ impl ControlClient {
     /// as opaque JSON; returns after the initial ack.
     pub async fn subscribe_events(
         &self,
-        tx: mpsc::Sender<serde_json::Value>,
+        tx: mpsc::Sender<(serde_json::Value, Vec<u8>)>,
     ) -> Result<allmystuff_protocol::ClientId> {
         let stream = self.connect().await?;
         let (reader, mut writer) = stream.split();
         let mut reader = BufReader::new(reader);
 
-        let line = serde_json::to_string(&Request::EventsSubscribe)? + "\n";
+        // Older daemons ignore the extra field and send ordinary JSON.
+        let mut subscription = serde_json::to_value(Request::EventsSubscribe)?;
+        subscription["binary_channels"] = true.into();
+        let line = serde_json::to_string(&subscription)? + "\n";
         writer
             .write_all(line.as_bytes())
             .await
@@ -514,11 +517,18 @@ impl ControlClient {
                 let value: serde_json::Value = match serde_json::from_str(buf.trim()) {
                     Ok(v) => v,
                     Err(e) => {
-                        tracing::warn!("malformed event line: {e} — {buf}");
-                        continue;
+                        tracing::warn!("malformed event line: {e}");
+                        break;
                     }
                 };
-                if tx.send(value).await.is_err() {
+                let data = match read_channel_body(&mut reader, &value).await {
+                    Ok(data) => data,
+                    Err(e) => {
+                        tracing::warn!("invalid event body: {e}");
+                        break;
+                    }
+                };
+                if tx.send((value, data)).await.is_err() {
                     break;
                 }
             }
@@ -729,7 +739,82 @@ impl ControlClient {
 /// failure drops the connection, and the next send reconnects.
 pub struct MediaPipe {
     client: Arc<ControlClient>,
-    writer: tokio::sync::Mutex<Option<interprocess::local_socket::tokio::SendHalf>>,
+    writer: tokio::sync::Mutex<Option<MediaWriter>>,
+}
+
+struct MediaWriter {
+    socket: interprocess::local_socket::tokio::SendHalf,
+    binary_channels: bool,
+}
+
+pub(crate) const MAX_CHANNEL_BYTES: usize = 64 * 1024;
+
+/// Never parse the remainder as events after an invalid length or a short read.
+async fn read_channel_body(
+    reader: &mut (impl tokio::io::AsyncRead + Unpin),
+    header: &serde_json::Value,
+) -> Result<Vec<u8>> {
+    let Some(len) = header.get("byte_len") else {
+        return Ok(Vec::new());
+    };
+    let Some(len) = len
+        .as_u64()
+        .filter(|n| (1..=MAX_CHANNEL_BYTES as u64).contains(n))
+    else {
+        bail!("invalid channel byte count");
+    };
+    if header["kind"] != "channel_inbound" || header["payload"]["data"] != "" {
+        bail!("unexpected binary channel body");
+    }
+    let mut data = vec![0; len as usize];
+    reader.read_exact(&mut data).await?;
+    Ok(data)
+}
+
+/// Probe the exact socket used for the writes. A daemon may have been
+/// replaced since the last connection. Old versions understand Status.
+async fn channel_capability(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+) -> Result<bool> {
+    let mut probe = serde_json::to_vec(&Request::Status)?;
+    probe.push(b'\n');
+    writer.write_all(&probe).await?;
+    writer.flush().await?;
+    let mut ack = String::new();
+    reader.read_line(&mut ack).await?;
+    let status: Response = serde_json::from_str(&ack)?;
+    Ok(status.ok && status.data.is_some_and(|d| d["binary_channels"] == true))
+}
+
+fn encode_media_request(req: &Request, data: &[u8], binary: bool) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len() + 256);
+    if data.is_empty() {
+        serde_json::to_writer(&mut out, req)?;
+    } else {
+        let Request::ChannelSendTo { payload, .. } = req else {
+            bail!("body requires a channel")
+        };
+        if data.len() > MAX_CHANNEL_BYTES || payload["data"] != "" {
+            bail!("invalid channel body");
+        }
+        let mut header = serde_json::to_value(req)?;
+        if binary {
+            header["op"] = "channel_send_bytes".into();
+            header["byte_len"] = data.len().into();
+        } else {
+            use base64::Engine;
+            header["payload"]["data"] = base64::engine::general_purpose::STANDARD
+                .encode(data)
+                .into();
+        }
+        serde_json::to_writer(&mut out, &header)?;
+    }
+    out.push(b'\n');
+    if binary {
+        out.extend_from_slice(data);
+    }
+    Ok(out)
 }
 
 impl MediaPipe {
@@ -744,20 +829,38 @@ impl MediaPipe {
     /// `Ok` means the bytes reached the socket; the daemon's verdict
     /// arrives later via the reader task's (rate-limited) log line.
     pub async fn send(&self, req: &Request) -> Result<()> {
-        let line = serde_json::to_string(req)? + "\n";
+        self.send_parts(req, &[]).await
+    }
+
+    pub async fn send_parts(&self, req: &Request, data: &[u8]) -> Result<()> {
         let write_timeout = match req {
             Request::VideoSend { .. } => VIDEO_TRACK_WRITE_TIMEOUT,
             Request::AudioSend { .. } => AUDIO_TRACK_WRITE_TIMEOUT,
             _ => PIPE_WRITE_TIMEOUT,
         };
         let mut writer = self.writer.lock().await;
-        if writer.is_none() {
+        // Take ownership until the whole frame is written. Cancellation in
+        // the middle of a body must discard the socket as well.
+        let mut connection = if let Some(connection) = writer.take() {
+            connection
+        } else {
             let stream = self.client.connect().await?;
-            let (reader, send_half) = stream.split();
-            spawn_response_drain(reader);
-            *writer = Some(send_half);
-        }
-        let w = writer.as_mut().expect("connected above");
+            let (reader, mut socket) = stream.split();
+            let mut reader = BufReader::new(reader);
+            let binary_channels = tokio::time::timeout(
+                PIPE_WRITE_TIMEOUT,
+                channel_capability(&mut reader, &mut socket),
+            )
+            .await
+            .context("media pipe capability timeout")??;
+            spawn_response_drain(reader.into_inner());
+            MediaWriter {
+                socket,
+                binary_channels,
+            }
+        };
+        let frame = encode_media_request(req, data, connection.binary_channels)?;
+        let w = &mut connection.socket;
         // Bounded: a daemon that stops *reading* (wedged, not dead) never
         // errors the write — it just never completes, silently stalling
         // every media send behind this mutex forever. The timeout converts
@@ -765,23 +868,20 @@ impl MediaPipe {
         // healthy local-socket write completes in microseconds; seconds of
         // blockage is a wedged peer, not backpressure.
         let outcome = tokio::time::timeout(write_timeout, async {
-            w.write_all(line.as_bytes()).await?;
+            w.write_all(&frame).await?;
             w.flush().await
         })
         .await;
         match outcome {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => {
-                *writer = None;
-                Err(anyhow!("media pipe write: {e}"))
+            Ok(Ok(())) => {
+                *writer = Some(connection);
+                Ok(())
             }
-            Err(_) => {
-                *writer = None;
-                Err(anyhow!(
-                    "media pipe write timed out after {}ms — dropping the connection",
-                    write_timeout.as_millis()
-                ))
-            }
+            Ok(Err(e)) => Err(anyhow!("media pipe write: {e}")),
+            Err(_) => Err(anyhow!(
+                "media pipe write timed out after {}ms — dropping the connection",
+                write_timeout.as_millis()
+            )),
         }
     }
 }
@@ -949,6 +1049,81 @@ fn spawn_response_drain(reader: interprocess::local_socket::tokio::RecvHalf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previous_daemon_accepts_subscription_and_legacy_requests() {
+        let subscription = serde_json::json!({"op":"events_subscribe","binary_channels":true});
+        assert!(matches!(
+            serde_json::from_value::<Request>(subscription).unwrap(),
+            Request::EventsSubscribe
+        ));
+        let req = Request::ChannelSendTo {
+            network: "home".into(),
+            channel: "allmystuff/media/v1".into(),
+            peer: "peer".into(),
+            payload: serde_json::json!({"t":"site","kind":"data","route":"smb","data":"","seq":3,"conn":5}),
+        };
+        let bytes = [0, 10, 255, 13];
+        let legacy = encode_media_request(&req, &bytes, false).unwrap();
+        let Request::ChannelSendTo { payload, .. } = serde_json::from_slice(&legacy).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(payload["data"], "AAr/DQ==");
+        let raw = encode_media_request(&req, &bytes, true).unwrap();
+        let end = raw.iter().position(|&b| b == b'\n').unwrap();
+        let line: serde_json::Value = serde_json::from_slice(&raw[..end]).unwrap();
+        assert_eq!(line["op"], "channel_send_bytes");
+        assert_eq!(line["byte_len"], 4);
+        assert_eq!(line["payload"]["data"], "");
+        assert_eq!(&raw[end + 1..], &bytes);
+        assert_eq!(
+            encode_media_request(&req, &[], true).unwrap(),
+            encode_media_request(&req, &[], false).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn binary_channels_require_explicit_support_on_this_socket() {
+        for (reply, expected) in [
+            (serde_json::json!({"media_pipes":true}), false),
+            (serde_json::json!({"binary_channels":true}), true),
+        ] {
+            let response = serde_json::to_vec(&Response::ok(reply)).unwrap();
+            let mut out = Vec::new();
+            let mut input = response.as_slice();
+            assert_eq!(
+                channel_capability(&mut input, &mut out).await.unwrap(),
+                expected
+            );
+            assert!(matches!(
+                serde_json::from_slice::<Request>(&out).unwrap(),
+                Request::Status
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn binary_event_does_not_swallow_following_line_or_accept_a_short_read() {
+        let mut header =
+            serde_json::json!({"kind":"channel_inbound","payload":{"data":""},"byte_len":4});
+        let mut stream = BufReader::new(&b"\0\n\xff\rnext\n"[..]);
+        assert_eq!(
+            read_channel_body(&mut stream, &header).await.unwrap(),
+            [0, 10, 255, 13]
+        );
+        let mut line = String::new();
+        stream.read_line(&mut line).await.unwrap();
+        assert_eq!(line, "next\n");
+        assert!(read_channel_body(&mut &b"abc"[..], &header).await.is_err());
+        for len in [0, MAX_CHANNEL_BYTES + 1] {
+            header["byte_len"] = len.into();
+            assert!(read_channel_body(&mut &b""[..], &header).await.is_err());
+        }
+        header["byte_len"] = 1.into();
+        header["kind"] = "rpc_inbound".into();
+        assert!(read_channel_body(&mut &b"x"[..], &header).await.is_err());
+    }
 
     #[tokio::test]
     async fn buffered_media_burst_preserves_frames_for_a_ready_consumer() {

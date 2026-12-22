@@ -96,6 +96,7 @@ mod direct;
 #[path = "toolbox_mesh.rs"]
 mod toolbox_mesh;
 
+mod bulk;
 mod fleetfiles_sync;
 mod hub_observations;
 mod inventory_cache;
@@ -2791,6 +2792,15 @@ impl Mesh {
     }
 
     async fn send_media_value(&self, peer: &str, payload: Value) -> Result<(), String> {
+        self.send_media_parts(peer, payload, &[]).await
+    }
+
+    async fn send_media_parts(
+        &self,
+        peer: &str,
+        payload: Value,
+        data: &[u8],
+    ) -> Result<(), String> {
         let route_id = payload
             .get("route")
             .and_then(Value::as_str)
@@ -2804,12 +2814,15 @@ impl Mesh {
         };
         let result = self
             .media_pipe
-            .send(&Request::ChannelSendTo {
-                network: network.clone(),
-                channel: CHANNEL_MEDIA.to_string(),
-                peer: pubkey_part(peer).to_string(),
-                payload,
-            })
+            .send_parts(
+                &Request::ChannelSendTo {
+                    network: network.clone(),
+                    channel: CHANNEL_MEDIA.to_string(),
+                    peer: pubkey_part(peer).to_string(),
+                    payload,
+                },
+                data,
+            )
             .await
             .map_err(|e| e.to_string());
         if result.is_err() {
@@ -3776,7 +3789,7 @@ impl Mesh {
         crate::spawn(async move {
             let mut backoff = std::time::Duration::from_secs(1);
             loop {
-                let (tx, mut rx) = mpsc::channel::<Value>(512);
+                let (tx, mut rx) = mpsc::channel(512);
                 let client_id = match mesh.client.subscribe_events(tx).await {
                     Ok(id) => {
                         backoff = std::time::Duration::from_secs(1);
@@ -3793,8 +3806,8 @@ impl Mesh {
                     }
                 };
                 mesh.bring_up(client_id).await;
-                while let Some(value) = rx.recv().await {
-                    mesh.handle_value(value).await;
+                while let Some((value, data)) = rx.recv().await {
+                    mesh.handle_value(value, data).await;
                 }
                 // Stream ended: the daemon died or dropped the socket. Say
                 // so, then go re-subscribe — this loop *is* the retry.
@@ -4639,12 +4652,16 @@ impl Mesh {
         self.claim_network_allowed(network)
     }
 
-    async fn handle_value(self: &Arc<Self>, value: Value) {
+    async fn handle_value(self: &Arc<Self>, mut value: Value, data: Vec<u8>) {
         let Some(kind) = value.get("kind").and_then(|v| v.as_str()) else {
             return;
         };
         match kind {
             "channel_inbound" => {
+                let payload = value
+                    .get_mut("payload")
+                    .map(Value::take)
+                    .unwrap_or(Value::Null);
                 let channel = value.get("channel").and_then(|v| v.as_str()).unwrap_or("");
                 let from = value
                     .get("from")
@@ -4658,8 +4675,8 @@ impl Mesh {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let payload = value.get("payload").cloned().unwrap_or(Value::Null);
-                self.handle_channel(channel, from, network, payload).await;
+                self.handle_channel(channel, from, network, payload, data)
+                    .await;
             }
             "video_inbound" => {
                 let from = value.get("from").and_then(|v| v.as_str()).unwrap_or("");
@@ -4854,7 +4871,11 @@ impl Mesh {
         from: String,
         network: String,
         payload: Value,
+        data: Vec<u8>,
     ) {
+        if !data.is_empty() && channel != CHANNEL_MEDIA {
+            return;
+        }
         if management::reserved(&network) {
             if !self.manager_mesh_peer(&network, &from) {
                 return;
@@ -5872,7 +5893,7 @@ impl Mesh {
                 }
             }
             CHANNEL_MEDIA => {
-                let Some(media) = MediaPayload::decode(payload) else {
+                let Some(media) = bulk::decode(payload, data) else {
                     return;
                 };
                 match media {
@@ -16764,10 +16785,7 @@ impl Mesh {
                 }
                 let seq = mesh.file_seq.fetch_add(1, Ordering::Relaxed);
                 let frame = FileFrame::new(&rid, seq, ev);
-                let Ok(payload) = serde_json::to_value(&frame) else {
-                    continue;
-                };
-                if let Err(e) = mesh.send_media_value(&peer, payload).await {
+                if let Err(e) = mesh.send_file_frame(&peer, frame).await {
                     tracing::warn!("file response to {} failed: {e}", short_id(&peer));
                     return; // dropping rx cancels the op
                 }
@@ -16782,10 +16800,8 @@ impl Mesh {
         crate::spawn(async move {
             let seq = mesh.file_seq.fetch_add(1, Ordering::Relaxed);
             let frame = FileFrame::new(&route_id, seq, event);
-            if let Ok(payload) = serde_json::to_value(&frame) {
-                if let Err(e) = mesh.send_media_value(&peer, payload).await {
-                    tracing::warn!("file reply to {} failed: {e}", short_id(&peer));
-                }
+            if let Err(e) = mesh.send_file_frame(&peer, frame).await {
+                tracing::warn!("file reply to {} failed: {e}", short_id(&peer));
             }
         });
     }
@@ -16836,8 +16852,12 @@ impl Mesh {
         }
         let seq = self.file_seq.fetch_add(1, Ordering::Relaxed);
         let frame = FileFrame::new(&route_id, seq, event);
-        let payload = serde_json::to_value(&frame).map_err(|e| e.to_string())?;
-        self.send_media_value(&peer, payload).await
+        self.send_file_frame(&peer, frame).await
+    }
+
+    async fn send_file_frame(&self, peer: &str, frame: FileFrame) -> Result<(), String> {
+        let (payload, data) = bulk::file(frame)?;
+        self.send_media_parts(peer, payload, &data).await
     }
 
     /// Issue one files-plane request for a native filesystem adapter and
@@ -19099,8 +19119,8 @@ impl Mesh {
     ) -> Result<(), String> {
         let seq = self.site_seq.fetch_add(1, Ordering::Relaxed);
         let frame = SiteFrame::new(route_id, seq, event);
-        let payload = serde_json::to_value(&frame).map_err(|error| error.to_string())?;
-        self.send_media_value(peer, payload).await
+        let (payload, data) = bulk::site(frame)?;
+        self.send_media_parts(peer, payload, &data).await
     }
 
     /// One inbound site frame. Which side we are comes from the route: a
@@ -21006,8 +21026,8 @@ impl Mesh {
     ) -> Result<(), String> {
         let seq = self.clipboard_seq.fetch_add(1, Ordering::Relaxed);
         let frame = ClipboardFrame::new(route_id, seq, event);
-        let payload = serde_json::to_value(&frame).map_err(|e| e.to_string())?;
-        self.send_media_value(peer, payload).await
+        let (payload, data) = bulk::clipboard(frame)?;
+        self.send_media_parts(peer, payload, &data).await
     }
 
     /// A clipboard route carries frames both ways, like the files plane:

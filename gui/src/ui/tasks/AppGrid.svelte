@@ -2132,6 +2132,13 @@
       font-size: 0.92em;
       line-height: 1.2;
     }
+    /* Give labels the cell width before breaking a word. The grid already
+       supplies a gap between columns. Keep wrapping for custom app names. */
+    @container app-cell (width < 96px) {
+      .pages .tile strong {
+        letter-spacing: -0.018em;
+      }
+    }
     .pages .tile {
       justify-content: flex-start;
     }
@@ -2148,7 +2155,7 @@
       width: fit-content;
       min-width: min(100%, 78px);
       max-width: 100%;
-      padding: 6px clamp(4px, 2cqw, 10px);
+      padding: 6px 1px;
       gap: 6px;
     }
     .pages .art {

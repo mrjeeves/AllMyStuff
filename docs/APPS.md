@@ -78,7 +78,10 @@ confirm it before the PIN takes effect. Keep it somewhere private. Anyone
 with it can unlock AMS. A replacement PIN creates a new recovery file.
 
 Enter the PIN in any locked AMS window to unlock all AMS windows in the
-same profile on this device. Other devices stay locked.
+same profile on this device. Other devices stay locked. In a browser, a
+new tab can join an unlocked session while another AMS tab is open. After
+the last tab closes, opening AMS again requires the PIN. This is a screen
+lock for the interface. Protect your browser profile and computer separately.
 
 The default is 30 minutes since your last action in an AMS window on this
 device. Screen sleep and switching apps do not trigger a lock. To change the

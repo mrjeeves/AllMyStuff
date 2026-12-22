@@ -32,13 +32,13 @@
       <section class:sites={index === 1}>
         <header>
           <span class="symbol"><Icon name={index ? "sites" : "files"} size={20}/></span>
-          <strong>{index ? "Sites" : "Folders & drives"}</strong>
+          <strong>{index ? "Services" : "Folders & drives"}</strong>
           <span class="total">{options.filter(i => i.selected).length}</span>
         </header>
         {#each options as option (option.key)}
           {@render item(option)}
         {:else}
-          <p>{index ? "No Sites available. Host a service on this device to share it here."
+          <p>{index ? "No services available. Host a service on this device to share it here."
             : folderReason || "Choose a single folder to keep the rest of the drive private."}</p>
         {/each}
         {#if !index}

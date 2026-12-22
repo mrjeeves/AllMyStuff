@@ -195,7 +195,7 @@
           </div>
         {/if}
         {#if broadSites}
-          <p>All Sites are shared. Editing the list limits access to selected Sites.</p>
+          <p>All services are shared. Editing the list limits access to the services you select.</p>
         {/if}
         {#key [sender,receiver].join(":")}
           <ShareEditor {items} disabled={!ready || saving || app.shareFlowFolderPending || confirmStop}
@@ -204,7 +204,7 @@
       </div>
       {#if changed && !confirmStop}
         <div class="changes" aria-live="polite">
-          {#if changes.edited.has("sites") && broadSites}<div>Replacing all-sites access with your selection.</div>{/if}
+          {#if changes.edited.has("sites") && broadSites}<div>Only the selected services will stay shared.</div>{/if}
           {#if changes.added.length}<div><b>Adding</b> {changes.added.join(", ")}</div>{/if}
           {#if changes.removed.length}<div><b class="remove">Removing</b> {changes.removed.join(", ")}</div>{/if}
         </div>

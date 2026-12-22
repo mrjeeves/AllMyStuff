@@ -11,6 +11,13 @@ const row = (source, scope, media, recipient = "laptop") => ({
 });
 const canon = id => id.split("-")[0];
 
+test("legacy all-sites grants display as Services without changing their scope", () => {
+  const grant = row("desk", "sites", "generic");
+  const [item] = deviceShares([grant], null, canon)[0].items;
+  assert.equal(item.label, "All services");
+  assert.equal(item.rows[0].grant.capability, "desk:sites");
+});
+
 test("review only new device permissions, including partial upgrades and undo", () => {
   const screen = row("desk","screen","display").grant;
   const input = row("desk","control","input").grant;

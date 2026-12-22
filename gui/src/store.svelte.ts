@@ -1734,6 +1734,8 @@ class AppStore {
     ),
   );
 
+  nearbyClaimables = $derived(this.claimables.filter(device => device.kind !== "this" && !this.isMe(device.id)));
+
   /** Canonical pubkeys of every device in your owned fleet (you included), so
    *  the graph/drawer can badge co-owned machines as one group. */
   private fleetMemberLabels = $derived(new Map(
@@ -3519,7 +3521,7 @@ class AppStore {
       case "files":
         return `${who} isn't offering file browsing (older AllMyStuff, or it's turned off)`;
       case "sites":
-        return `${who} isn't exposing any sites: host a service on it first`;
+        return `Host a service on ${who} before sharing it.`;
       default:
         return `${who} can't share that`;
     }

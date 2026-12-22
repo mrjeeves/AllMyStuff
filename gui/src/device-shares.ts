@@ -46,7 +46,7 @@ export function deviceShares<T extends Row>(
     // the signed connection. Keep both records for search and revocation.
     const key = consolePart ? "console" : at > 0 ? JSON.stringify([g.media,g.role,scope]) : g.id;
     const label = kind === "remote" ? "Remote Control" : kind === "terminal" ? "Terminal"
-      : scope === "sites" ? "All sites" : scope === "files" ? "Files"
+      : scope === "sites" ? "All services" : scope === "files" ? "Files"
       : (g.label || scope || g.media).replace(/^.*?: share /, "");
     const item = group.get(key) ?? {kind, label, rows: [] as T[]};
     if (!item.rows.some(r => r.grant.id === g.id)) item.rows.push(row);

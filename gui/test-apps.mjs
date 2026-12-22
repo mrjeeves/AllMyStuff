@@ -61,6 +61,24 @@ async function backToApps(settings) {
   assert.equal(await header.locator("strong").innerText(), "Apps");
 }
 const open = (page, name) => click(page, name);
+async function checkPhoneLabels(page) {
+  const original = page.viewportSize();
+  const label = button(page.locator(".pages"), "Performance").locator("strong");
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  for (const width of [360, 375]) {
+    await page.setViewportSize({ ...original, width });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.ok(await label.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const tile = el.closest(".tile").getBoundingClientRect();
+      const text = range.getBoundingClientRect();
+      return range.getClientRects().length === 1 && text.left >= tile.left && text.right <= tile.right;
+    }), "Performance fits one line at " + width + "px");
+  }
+  await page.setViewportSize(original);
+}
+
 async function view(mobile, emptyGrid = false) {
   const context = await browser.newContext(
     mobile
@@ -2358,6 +2376,7 @@ try {
   await checkSecurity(securityPage);
   await securityPage.context().close();
   const framePage = await view(true);
+  await checkPhoneLabels(framePage);
   await checkFrame(framePage);
   await framePage.context().close();
   await checkArtwork();

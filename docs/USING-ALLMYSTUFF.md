@@ -819,7 +819,7 @@ device count to see who belongs to the fleet.
    under **Share from**. To edit another computer in your own fleet,
    it must be online and you must be an owner or manager.
 2. Use **Choose folder or drive** to share only what they need.
-   Under **Sites**, pick the individual services they can reach.
+   Under **Services**, pick the individual services they can reach.
 3. Check the additions and removals, then select **Apply changes**.
    You can edit multiple computers before applying. In **Devices**, open
    **Manage Sharing** to use the same controls for a single computer.

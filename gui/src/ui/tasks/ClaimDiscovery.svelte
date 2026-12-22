@@ -8,26 +8,28 @@
   import BrowserLan from "../settings/BrowserLan.svelte";
   import RemoteClaimForm from "../settings/RemoteClaimForm.svelte";
 
-  let { review, canReview = !app.nearbyClaimBlockReason, stepsOpen = false, onclaimed, beforeList, afterList, refreshMeshes = true }: {
+  let { review, canReview = !app.nearbyClaimBlockReason, offersOnly = false, stepsOpen = false, onclaimed, beforeList, afterList, refreshMeshes = true }: {
     review: (id: string) => void;
     canReview?: boolean;
+    offersOnly?: boolean;
     stepsOpen?: boolean;
     onclaimed?: () => void;
     beforeList?: Snippet;
     afterList?: Snippet;
     refreshMeshes?: boolean;
   } = $props();
-  const nearby = $derived(app.claimables.filter(device => device.kind !== "this" && !app.isMe(device.id)));
+  const nearby = $derived(app.nearbyClaimables);
   let remote = $state(false);
   let help = $state(false);
   const local = $derived(!app.browserWorkspace && app.discoveryMeshes.some(mesh => mesh.local && mesh.on));
   const shared = $derived(app.canRequestLocalClaim ? [] : app.discoveryMeshes.filter(mesh => !mesh.local && mesh.on));
 
   $effect(() => {
-    if (refreshMeshes && app.backendConnected) untrack(() => void app.refreshNetworkLists());
+    if (!offersOnly && refreshMeshes && app.backendConnected) untrack(() => void app.refreshNetworkLists());
   });
 </script>
 
+{#if !offersOnly}
 {#each app.incomingClaims as ticket (ticket.id)}
   <button class="choice" onclick={() => app.claimReview = ticket.id}>
     <span class="symbol"><Icon name="claim" size={20}/></span>
@@ -64,6 +66,7 @@
   </div>
 </div>
 {@render beforeList?.()}
+{/if}
 {#each nearby as device (device.id)}
   <button class="choice" disabled={!canReview || app.isSendingClaim(device.id)} onclick={() => review(device.id)}>
     <span class="symbol"><Icon name="remote" size={20}/></span>
@@ -71,8 +74,9 @@
     <b>{app.isSendingClaim(device.id) ? "Sending…" : "Review"} <Icon name="next" size={14}/></b>
   </button>
 {:else}
-  <p>On the new computer, choose <strong>Join my fleet</strong>, give it a name and select <strong>Make claimable</strong>. Keep it open.</p>
+  {#if !offersOnly}<p>On the new computer, choose <strong>Join my fleet</strong>, give it a name and select <strong>Make claimable</strong>. Keep it open.</p>{/if}
 {/each}
+{#if !offersOnly}
 {@render afterList?.()}
 <details open={stepsOpen}>
   <summary>Set up the other device</summary>
@@ -115,6 +119,8 @@
     {/if}
   {/if}
 </details>
+
+{/if}
 
 <style>
   .ending { white-space:nowrap; }

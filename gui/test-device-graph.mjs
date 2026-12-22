@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
+import { checkSecurity } from "./test-security.mjs";
 
 async function desktopDemo(t, options = {}) {
   const server = await createServer({
@@ -15,7 +16,8 @@ async function desktopDemo(t, options = {}) {
   await server.listen();
   const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome" });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1320, height: 825 }, ...options });
+  const context = await browser.newContext({ viewport: { width: 1320, height: 825 }, ...options });
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => localStorage.setItem("allmystuff.rooms.v1",
@@ -25,6 +27,13 @@ async function desktopDemo(t, options = {}) {
   await page.getByRole("button", {name:"Settings", exact:true}).first().waitFor();
   return {page, errors, server, browser};
 }
+
+test("PIN lock follows live windows and survives stale or full browser storage", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(10000);
+  await checkSecurity(page);
+  assert.deepEqual(errors, []);
+});
 
 test("Idle device discovery lets its animations finish while it keeps looking", async t => {
   const {page, errors} = await desktopDemo(t);
@@ -726,6 +735,49 @@ test("Fleet settings keep the overview light and expose only the current role's 
   assert.deepEqual(errors, []);
 });
 
+test("Home highlights live claim offers and puts them above the regular Add device choices", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  const add = page.getByRole("button", {name:"Add device", exact:true}).first();
+  const dot = add.locator(".claim-dot");
+  const picker = page.getByRole("dialog", {name:"Add device", exact:true});
+  const offers = picker.getByRole("region", {name:/Ready to claim/});
+  const phone = picker.getByRole("button", {name:/Phone or tablet/});
+  const other = picker.getByRole("button", {name:/Other device/});
+  const setOffers = ids => page.evaluate(async ids => {
+    const { app } = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    for (const node of app.catalog.nodes) node.claimable = ids.includes(node.id);
+  }, ids);
+  await setOffers([]);
+  assert.equal(await dot.count(), 0);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await setOffers(["nuc","kvm-pro"]);
+  await dot.waitFor();
+  assert.equal(await add.evaluate(el => getComputedStyle(el,"::before").animationDuration), "4.5s");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await add.evaluate(el => getComputedStyle(el,"::before").animationName), "none");
+  await add.click();
+  await offers.waitFor();
+  const box = await offers.boundingBox();
+  assert.ok(box.y + box.height <= (await phone.boundingBox()).y);
+  assert.ok((await phone.boundingBox()).y < (await other.boundingBox()).y);
+  await setOffers([]);
+  await offers.waitFor({state:"detached"});
+  assert.equal(await dot.count(), 0);
+  await phone.waitFor();
+  await other.waitFor();
+  await page.setViewportSize({width:375,height:720});
+  await setOffers(["nuc","kvm-pro"]);
+  await offers.waitFor();
+  assert.ok(await picker.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await offers.getByRole("button", {name:/Spare NUC.*Review/}).click();
+  await picker.waitFor({state:"hidden"});
+  await page.getByText("A device is ready to claim", {exact:true}).waitFor();
+  assert.equal(await page.locator(".who-name").innerText(), "Spare NUC");
+  assert.deepEqual(errors, []);
+});
+
 test("Add device waits for an offer on desktop and reviews only the selected device", async t => {
   const { page, errors } = await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -927,6 +979,7 @@ test("Sharing and Devices review persistent access twice and leave routine edits
   await fleet.click();
   const edit = panel.locator(".share-editor");
   await button(edit,/Project photos/).waitFor();
+  await edit.getByText("Services", {exact:true}).waitFor();
   await snapshot("sharing-desktop");
   await button(edit,/Build reports/).click();
   await button(panel,/Apply changes/).click();

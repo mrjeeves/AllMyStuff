@@ -28,6 +28,7 @@
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
   import BrowserSetup from "./BrowserSetup.svelte";
   import AddPhone from "./AddPhone.svelte";
+  import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import FleetSetup from "./FleetSetup.svelte";
   import ChatTask from "./ChatTask.svelte";
   import { inbox } from "../../chat.svelte";
@@ -442,9 +443,20 @@
 
   let picker: HTMLDialogElement;
   const addBlocked = $derived(app.nearbyClaimBlockReason);
+  const offers = $derived(addBlocked ? 0 : app.nearbyClaimables.length);
+  const offerHint = $derived(offers === 1 ? "1 device ready to claim" : offers + " devices ready to claim");
 
   export function addDevice() {
     picker.showModal();
+    picker.scrollTop = 0;
+  }
+
+  function reviewOffer(id: string) {
+    if (addBlocked || !app.nearbyClaimables.some(device => device.id === id)) return;
+    picker.close();
+    // First-time setup also collects this computer's name before claiming.
+    if (!app.inFleet && !app.browserWorkspace) setupPage = "computer";
+    else app.openClaim(id);
   }
 
   function firstComputer() {
@@ -668,7 +680,14 @@
 
 {#snippet actions(wide: boolean)}
   {#if wide}{@render search("Search all your stuff")}{/if}
-  <button class="btn primary small add-device" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" size={16}/> <span>Add device</span></button>
+  <button class="btn primary small add-device" class:ready={offers > 0} aria-label="Add device"
+    aria-describedby={offers ? "claim-ready-hint" : undefined} title={offers ? offerHint : "Add device"} onclick={addDevice}>
+    <Icon name="add" size={16}/> <span>Add device</span>
+    {#if offers}
+      <i class="claim-dot" aria-hidden="true"></i>
+      <span id="claim-ready-hint" hidden>{offerHint}</span>
+    {/if}
+  </button>
 {/snippet}
 
 {#snippet utilities(wide: boolean)}
@@ -712,6 +731,12 @@
 
 <dialog class="picker" bind:this={picker} aria-labelledby="add-heading" aria-describedby={addBlocked ? "add-blocked" : undefined}>
   <h2 id="add-heading">Add device</h2>
+  {#if offers}
+    <section class="ready-claims" aria-labelledby="ready-heading">
+      <h3 id="ready-heading"><Icon name="claim" size={17}/> Ready to claim <span>{offers}</span></h3>
+      <div class="claim-list"><ClaimDiscovery offersOnly review={reviewOffer} /></div>
+    </section>
+  {/if}
   <button class="choice" disabled={!!app.addDeviceBlockReason} onclick={() => { picker.close(); showPhone = true; }}>
     <span><DeviceArt art={{icon:"phone"}} /></span>
     <strong>Phone or tablet<small>{app.canRequestLocalClaim ? "Requires an owner or manager" : "Scan a code or use a private ID"}</small></strong><Icon name="next" />
@@ -786,6 +811,13 @@
     background:var(--surface); color:var(--ink); }
   .picker::backdrop { background:#0009; }
   .picker h2 { margin:0 0 .95rem; font-size:1.3rem; }
+  .ready-claims { padding:.8em; border-radius:1em; border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line));
+    background:linear-gradient(115deg,var(--accent-soft),var(--surface)); }
+  .ready-claims h3 { display:flex; align-items:center; gap:.45em; font-size:1em; margin:0; }
+  .ready-claims h3 :global(svg) { color:var(--accent-ink); }
+  .ready-claims h3 span { margin-left:auto; font-size:.92em; color:var(--ink-soft); }
+  .claim-list { max-height:max(8em,32dvh); overflow:auto; scrollbar-width:thin; }
+  .claim-list :global(button.choice) { margin-top:.55em; padding:.65em; gap:.55em; background:var(--bg); }
   .choice { display:flex; align-items:center; gap:.7rem; width:100%; margin:.8rem 0; padding:.75rem;
     border:1px solid var(--line); border-radius:.75rem; background:var(--bg); color:var(--ink); text-align:left; }
   .choice:disabled { opacity:.58; cursor:not-allowed; }
@@ -810,6 +842,15 @@
   .widgets:has(.search, .first-device) { padding-bottom:.7em; }
   .widgets .search { margin-bottom:.35em; }
   .add-device { min-height:2.35rem; white-space:nowrap; }
+  .add-device.ready { position:relative; }
+  .claim-dot { position:absolute; right:0; top:-.16rem; width:.78rem; height:.78rem; border-radius:50%;
+    background:#ff3949; box-shadow:0 0 0 2px var(--surface); pointer-events:none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .add-device.ready::before { content:""; position:absolute; inset:-1px; border-radius:inherit;
+      box-shadow:0 0 0 2px #ff658380,0 0 15px #ff446f99; pointer-events:none;
+      animation:claim-glow 4.5s ease-in-out infinite; }
+  }
+  @keyframes claim-glow { 0%,100% { opacity:0; } 50% { opacity:1; } }
   :global(.home-actions) .search { flex:1; min-width:0; max-width:38em; margin-inline:auto; }
   .first-device { display:flex; align-items:center; gap:.6em; margin-bottom:.6em; font:inherit; font-weight:600;
     color:var(--accent-ink); background:var(--surface); border:1px solid var(--line); border-radius:.85em; padding:.7em 1em; }

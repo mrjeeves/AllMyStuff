@@ -316,7 +316,7 @@
   {#if welcome}
     <section class="welcome">
       <div class="symbols"><Icon name="files"/><Icon name="sharing"/><Icon name="sites"/></div>
-      <h2>{app.browserWorkspace ? "Share a file with another device" : "Share a folder or a Site"}</h2>
+      <h2>{app.browserWorkspace ? "Share a file with another device" : "Share a folder or a service"}</h2>
       <p>Connect with someone using their Connect Number or a mesh you both use. You choose what to share after you connect.</p>
       <button class="apply" aria-haspopup="dialog" onclick={()=>connecting="find"}><Icon name="add"/> Find a fleet</button>
     </section>
@@ -435,7 +435,7 @@
               {/each}
             </div>
           {:else}
-            <p class="sub">Nothing shared yet. Pick a device, then choose a folder or Site.</p>
+            <p class="sub">Nothing shared yet. Pick a device, then choose a folder or service.</p>
           {/if}
           {#if editing}
             {@const row = editing.row}

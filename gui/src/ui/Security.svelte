@@ -30,6 +30,10 @@
   let status = $state(""),
     error = $state("");
   let pending = $state.raw<{ policy: Policy; file: string }>();
+  let recoveryDownload = $state("");
+  let downloading = $state(false);
+  let currentInput = $state<HTMLInputElement>();
+  let missingCredential = $state(false);
   let recovery = $state("");
   let selected = $state("");
   const incident = $derived(library.incidents.find((r) => r.id === selected));
@@ -43,6 +47,9 @@
   function clearDraft() {
     pin = repeat = current = recovery = "";
     pending = undefined;
+    recoveryDownload = "";
+    downloading = false;
+    missingCredential = false;
     changing = removing = false;
     error = "";
   }
@@ -67,6 +74,24 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
+  $effect(() => {
+    if (!downloading) return;
+    const timer = setTimeout(() => downloading = false, 2000);
+    return () => clearTimeout(timer);
+  });
+  function downloadRecovery() {
+    if (!pending || downloading || busy) return;
+    error = "";
+    const name = "AMS-recovery-" + pending.policy.id.slice(0, 8) + ".json";
+    try {
+      download(new Blob([pending.file], { type: "application/json" }), name);
+      recoveryDownload = name;
+      downloading = true;
+    } catch {
+      recoveryDownload = "";
+      error = "Couldn’t start the recovery file download. Try again.";
+    }
+  }
   async function original(row: Failure) {
     error = "";
     try {
@@ -85,9 +110,15 @@
   }
   async function save() {
     if (busy) return;
-    busy = true;
     error = status = "";
     const previous = policy;
+    // A missing credential is a form error, not a failed unlock attempt.
+    missingCredential = !!previous && !recovery && !current.trim();
+    if (missingCredential) {
+      currentInput?.focus();
+      return;
+    }
+    busy = true;
     try {
       if ((!previous || changing) && !removing && (!validPin(pin) || pin !== repeat))
         throw Error("Enter matching PINs of 4 to 12 digits.");
@@ -168,14 +199,12 @@
           Keep this file safe. Anyone who has it can unlock AMS. Email it to yourself at a private, protected
           address in case you forget your PIN, or use a secure vault.
         </p>
-        <button
-          class="btn primary"
-          onclick={() =>
-            download(
-              new Blob([pending!.file], { type: "application/json" }),
-              "AMS-recovery-" + pending!.policy.id.slice(0, 8) + ".json"
-            )}>Download recovery file</button
-        >
+        <button class="btn primary" disabled={downloading || busy} onclick={downloadRecovery}>
+          {downloading ? "Download started" : recoveryDownload ? "Download again" : "Download recovery file"}
+        </button>
+        {#if recoveryDownload}
+          <p role="status">Download requested. Look for <strong>{recoveryDownload}</strong> in Downloads or the folder you chose.</p>
+        {/if}
         <label
           >Choose the saved file to activate your PIN
           <input
@@ -199,6 +228,9 @@
           {#if policy}
             <label
               >Current PIN<input
+                bind:this={currentInput}
+                aria-invalid={missingCredential}
+                oninput={() => missingCredential = false}
                 type="password"
                 autocomplete="off"
                 inputmode="numeric"
@@ -206,6 +238,9 @@
                 bind:value={current}
               /></label
             >
+            {#if missingCredential}
+              <p role="alert">Enter your current PIN or choose your recovery file.</p>
+            {/if}
             <details>
               <summary>Use recovery file instead</summary>
               <input
@@ -214,6 +249,7 @@
                 onchange={async (e) => {
                   const f = e.currentTarget.files?.[0];
                   recovery = f && f.size <= 1024 ? await f.text() : "";
+                  if (recovery) missingCredential = false;
                 }}
               />
             </details>

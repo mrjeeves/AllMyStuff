@@ -537,11 +537,42 @@ async function checkPages(mobile) {
   const tail = manual.at(-1);
   await button(shown, tail).waitFor();
   await p.setViewportSize({ width: 844, height: 390 });
-  await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 7);
+  await p.waitForFunction(count => document.querySelector(".pages .grid").childElementCount === count,
+    Math.min(14, manual.length));
   await button(shown, tail).waitFor();
   const viewport = p.locator(".viewport");
   assert.ok(await viewport.evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
   assert.deepEqual(await names(), manual);
+  if (mobile) {
+    // A short phone can show six icons across and two rows without pushing
+    // the Search button, pager or Quick launch below the screen.
+    await p.setViewportSize({width:750, height:402});
+    await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 12);
+    await click(p, "Go to page 1");
+    await button(shown, manual[0]).waitFor();
+    const checkRows = () => shown.evaluate(grid => {
+      const tiles = [...grid.querySelectorAll(".tile")];
+      const rect = el => el.getBoundingClientRect();
+      const pager = document.querySelector(".pager");
+      const dock = document.querySelector(".dock");
+      return tiles.length === 12 && new Set(tiles.map(t => rect(t).top)).size === 2 &&
+        tiles.every(t => rect(t.querySelector("strong")).bottom <= rect(t).bottom + 1 &&
+          rect(t.querySelector(".art")).top >= rect(t).top - 1 && rect(t).height >= 44) &&
+        rect(grid).bottom <= rect(pager).top + 1 && rect(pager).bottom <= rect(dock).top + 1 &&
+        rect(dock).bottom <= innerHeight + 1;
+    });
+    assert.ok(await checkRows());
+    if (process.env.AMS_LANDSCAPE_SHOT) await p.screenshot({path:process.env.AMS_LANDSCAPE_SHOT});
+    await launcherAction(p, "Arrange");
+    assert.ok(await checkRows());
+    await click(p, "Done");
+    await p.setViewportSize({width:568, height:320});
+    await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 5);
+    assert.ok(await viewport.evaluate(el => el.scrollHeight <= el.clientHeight + 1));
+    assert.deepEqual(await names(), manual);
+    await p.setViewportSize({width:844, height:390});
+    await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 13);
+  }
   await p.keyboard.press("/");
   await p.waitForFunction(
     () => document.activeElement?.getAttribute("aria-label") === "Search all your stuff"
@@ -781,6 +812,18 @@ async function checkWidgets(mobile) {
   assert.equal(await visible.locator(".widget").count(), 2);
   assert.equal(await visible.locator('.widget[data-size="small"]').count(), 2);
   await visible.locator(".get-help").waitFor();
+  if (mobile) {
+    await p.setViewportSize({width:750, height:402});
+    await p.waitForFunction(() => document.querySelector(".pages .grid")?.style.getPropertyValue("--rows") === "2");
+    const help = visible.locator(".get-help");
+    assert.ok(await help.evaluate(el => {
+      const number = el.querySelector(".number-block").getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return number.top >= box.top && number.bottom <= box.bottom + 1;
+    }), "The Connect Number must fit a single landscape widget");
+    await p.setViewportSize({width:390, height:844});
+    await p.waitForFunction(() => !document.querySelector(".pages.landscape"));
+  }
   const status = visible.getByRole("article", { name: "App Status" });
   await button(status, "Open Agents").waitFor();
   await click(status, "2 ready to claim");

@@ -90,7 +90,7 @@
   function popup(panel: HTMLDivElement) {
     // The top layer escapes the narrow call sidebar and the scrolling chat log.
     panel.showPopover?.();
-    function position(height: number, top: number) {
+    function position(height: number, top: number, layoutHeight: number) {
       const rect = trigger.getBoundingClientRect();
       const anchor = avoid?.getBoundingClientRect() ?? rect;
       const edge = Math.min(top + height - 8, anchor.top - (mobile ? 6 : 18));
@@ -102,7 +102,7 @@
       panel.classList.toggle("compact", mobile && available < 205);
       const left = Math.min(rect.right - panel.offsetWidth / 2, innerWidth - panel.offsetWidth - 10);
       panel.style.left = Math.max(10, left) + "px";
-      panel.style.bottom = (innerHeight - bottom) + "px";
+      panel.style.bottom = (layoutHeight - bottom) + "px";
       panel.style.maxHeight = available + "px";
     }
     function outside(e: Event) {
@@ -130,7 +130,7 @@
         else buttons[next]?.focus();
       }
     }
-    const stop = watchChatViewport(position, avoid);
+    const stop = watchChatViewport(position, { anchor: avoid });
     document.addEventListener("pointerdown", outside,true);
     document.addEventListener("focusin", outside,true);
     document.addEventListener("keydown", keydown,true);

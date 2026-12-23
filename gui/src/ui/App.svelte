@@ -252,13 +252,13 @@
   $effect(() => {
     const host = shell;
     if (!host || !isMobile() || taskPage !== "rooms") return;
-    const stop = watchChatViewport((height, top) => {
+    const stop = watchChatViewport((height, top, layoutHeight) => {
       host.style.setProperty("--chat-height", height + "px");
       host.style.setProperty("--chat-top", top + "px");
-      host.style.setProperty("--chat-bottom", Math.max(0, innerHeight - height - top) + "px");
-      host.classList.toggle("typing-chat", height < 540 && height < innerHeight - 80);
-      host.classList.toggle("short-chat", height < 320 || (height < 365 && height < innerHeight - 40));
-    });
+      host.style.setProperty("--chat-bottom", Math.max(0, layoutHeight - height - top) + "px");
+      host.classList.toggle("typing-chat", height < 540 && height < layoutHeight - 80);
+      host.classList.toggle("short-chat", height < 320 || (height < 365 && height < layoutHeight - 40));
+    }, { pinPage: true });
     return () => {
       stop();
       host.classList.remove("short-chat", "typing-chat");
@@ -715,7 +715,6 @@
     position: fixed;
     inset: var(--chat-top, 0px) 0 auto;
     height: var(--chat-height, 100dvh);
-    max-height: calc(100dvh - var(--chat-top, 0px));
     overflow: clip;
   }
   .shell.mobile-chat:global(.typing-chat) .topbar,

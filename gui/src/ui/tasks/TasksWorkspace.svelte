@@ -127,6 +127,7 @@
   const resources = $derived(catalog(locations, managed));
   const items = $derived([...resources,...userApps]);
   const launched = $derived(userApps.find(item=>item.userApp?.app.id===selected)?.userApp);
+  const embeddedApp = $derived(page === "userApp" && !!(launched?.app.page || launched?.app.client));
   const standalone = !!app.appWindow;
   $effect(()=>{
     if(standalone && launched) void setWindowTitle(launched.app.name+" · AllMyStuff");
@@ -204,9 +205,8 @@
   function back() {
     if (chat?.back()) return;
     if (!browserDepth || history.state?.amsApp !== browserDepth) return previousApp();
-    if (page !== "userApp" || !launched?.app.client) return history.back();
-    // Removing the frame first discards its joint history entries. The app
-    // bar goes back to Chat even after navigating within the embedded site.
+    if (!embeddedApp) return history.back();
+    // Remove the frame first so Back exits the app even after in-frame navigation.
     const depth = browserDepth;
     previousApp();
     void tick().then(() => {
@@ -548,7 +548,7 @@
   </div>
 {/snippet}
 <div class="tasks task-typography" hidden={app.settingsOpen} inert={app.settingsOpen}>
-  {#if inApp && !standalone && !(page==="userApp" && launched?.app.client)}
+  {#if inApp && !standalone && !embeddedApp}
     {@render appTitle()}
   {/if}
   {#if page === "devices"}

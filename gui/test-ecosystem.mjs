@@ -268,6 +268,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await panel.waitFor();
     await click(panel,"Received");
     await click(panel,"Manage Card table");
+    await panel.getByRole("button",{name:"App settings",exact:true}).waitFor();
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     if(process.env.AMS_LIBRARY_SHOT) await p.screenshot({path:process.env.AMS_LIBRARY_SHOT});
     await click(panel,"Remove from Home");
@@ -502,6 +503,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(invite.grants,[]);
     assert.equal(invite.sent,false);
     await assert.rejects(run(a,"share",{...request,grant:true}));
+    await a.getByRole("button",{name:"Game room",exact:true}).click();
     await a.getByRole("button",{name:"Invite",exact:true}).click();
     const picker=a.getByRole("dialog",{name:"Invite a player"});
     await picker.getByText(new RegExp(host.code)).waitFor();
@@ -529,6 +531,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await assert.rejects(run(a,"share",request),/live app room/);
     await room(a,"match");
     await room(b,"match");
+    for (const p of [a,b]) await p.getByRole("button",{name:"Accept",exact:true}).waitFor();
     await approve();
     for(const p of [a,b]) await frame(p).getByText(/Paired!/).waitFor();
     await assert.rejects(room(a,"send",{data:"x".repeat(4097)}));
@@ -616,6 +619,34 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
     await run(phone,"launch",{id});
     await page(phone).locator("#deal").waitFor();
+    const viewer=phone.locator(".page-app");
+    const exit=viewer.getByRole("button",{name:"Back",exact:true});
+    await exit.waitFor();
+    assert.equal(await phone.locator(".tasks .app-title, .page-app header").count(),0);
+    assert.deepEqual(await viewer.getByRole("button").evaluateAll(nodes=>nodes.map(n=>n.ariaLabel)),["Back"]);
+    if(process.env.AMS_SPIDER_SHOT) {
+      await delay(1800); // Let the deal finish before capturing the table.
+      await phone.screenshot({path:process.env.AMS_SPIDER_SHOT});
+    }
+    assert.deepEqual(await viewer.locator("iframe").boundingBox(),await viewer.boundingBox());
+    await viewer.evaluate(el=>el.style.setProperty("--safe-top","50px"));
+    const tab=await exit.boundingBox();
+    assert.equal(tab.width,44);
+    assert.equal(tab.height,44);
+    assert.ok(tab.x===0 && tab.y>=50 && tab.y<100);
+    assert.equal((await viewer.locator("iframe").boundingBox()).y,50);
+    await exit.hover({position:{x:10,y:22}});
+    await phone.mouse.down();
+    await phone.mouse.move(10,440,{steps:18});
+    await phone.mouse.up();
+    const moved=await exit.boundingBox();
+    assert.ok(moved.y>400,`Back tab stayed at ${moved.y}`);
+    await viewer.evaluate(el=>el.style.removeProperty("--safe-top"));
+    await phone.setViewportSize({width:844,height:320});
+    await phone.waitForFunction(()=>innerHeight===320);
+    assert.ok((await exit.boundingBox()).y+44<=320);
+    assert.deepEqual(await viewer.locator("iframe").boundingBox(),await viewer.boundingBox());
+    await phone.setViewportSize({width:390,height:844});
     assert.equal(await page(phone).locator("body").evaluate(()=>localStorage.getItem("test")),null);
     assert.equal((await run(phone,"export",{id})).icon,game.icon);
     const received=(await run(phone,"inspect",{id})).record;
@@ -624,6 +655,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await phone.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
       localStorage[k].includes("spider-table-v1")));
     const dealt=await page(phone).locator("body").evaluate(()=>localStorage.getItem("spider-table-v1"));
+    await exit.tap();
+    await viewer.waitFor({state:"detached"});
+    await run(phone,"launch",{id});
+    await page(phone).locator("#deal").waitFor();
+    assert.equal(await page(phone).locator("body").evaluate(()=>localStorage.getItem("spider-table-v1")),dealt);
     await owner.reload();
     await owner.waitForFunction(()=>window.testLibrary?.ready);
     await owner.evaluate(async()=>{

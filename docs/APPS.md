@@ -754,6 +754,12 @@ use `fetch("data/cards.json")` or `window.amsAsset("images/card.png")`.
 Use a static build with bundled scripts for projects with module imports.
 The isolated page has no direct network access.
 
+The page fills its window. In the main workspace, the floating Back arrow in
+the top left returns to the previous screen. For app settings, use the Home
+icon menu or open **App Library → Manage → App settings**. Multiplayer pages
+also have a **Game room** button in the top right for hosting, joining and
+inviting players. If a tab overlaps an app control, slide it along the edge.
+
 ```sh
 allmystuff apps template page --out game.json
 # Set the ID, name, version and visibility in game.json.

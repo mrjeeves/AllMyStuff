@@ -45,7 +45,7 @@
 {/snippet}
 
 {#if surface.kind === "page"}
-  <PageApp {record} {surface} {settings} {link} />
+  <PageApp {record} {surface} {back} {link} />
 {:else if def.client}
   <ConnectedApp {back} {link} {record} {library} {resources} {surface} {settings} {key} />
 {:else}

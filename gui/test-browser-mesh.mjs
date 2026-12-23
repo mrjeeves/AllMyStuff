@@ -897,6 +897,7 @@ test(
       await dialog.locator("textarea").fill(JSON.stringify(definition));
       await button("Review invitation").click();
       await button("Install & open").click();
+      if (definition.page) await button("Game room").click();
       await button("Find a match").waitFor();
       return { page, button };
     };
@@ -937,6 +938,7 @@ test(
     await hand(guest).locator("#hand button").first().click();
     await hand(host).getByText("Your point!").waitFor();
     await hand(guest).getByText("Their point.").waitFor();
+    await host.button("Game room").click();
     await host.button("Leave").click();
     await hand(guest).getByText(/Practice solo/).waitFor();
   }

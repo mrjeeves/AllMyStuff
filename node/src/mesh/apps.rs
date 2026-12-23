@@ -35,6 +35,9 @@ impl Library {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Message {
+    Bundle {
+        packet: Value,
+    },
     Pull,
     Digest {
         digest: String,
@@ -173,6 +176,34 @@ impl Mesh {
         self.client.request(&request).await.is_ok_and(|r| r.ok)
     }
 
+    /// Only discovery is broadcast. Responses are bounded and unicast to a
+    /// fleet member. Archive contents never enter the app record store.
+    pub async fn app_bundle_send(
+        &self,
+        scope: String,
+        peer: String,
+        packet: Value,
+    ) -> Result<(), String> {
+        if !self.is_fleet_network(&scope)
+            || packet.to_string().len() > 70_000
+            || (peer.is_empty() && (packet["index"] != -1 || packet.get("data").is_some()))
+            || (!peer.is_empty() && !self.sender_may_control(&peer))
+        {
+            return Err("Invalid package destination".into());
+        }
+        if !self
+            .app_message(
+                (!peer.is_empty()).then_some(peer.as_str()),
+                &scope,
+                Message::Bundle { packet },
+            )
+            .await
+        {
+            return Err("Fleet unavailable".into());
+        }
+        Ok(())
+    }
+
     async fn send_apps(
         &self,
         peer: Option<&str>,
@@ -240,6 +271,14 @@ impl Mesh {
         };
         let doc = self.apps.for_scope(network);
         match message {
+            Message::Bundle { packet } => {
+                if packet.to_string().len() <= 70_000 {
+                    self.sink.emit(
+                        "allmystuff://app-bundle",
+                        json!({"scope":network,"peer":from,"packet":packet}),
+                    );
+                }
+            }
             Message::Patch {
                 epoch,
                 mut records,

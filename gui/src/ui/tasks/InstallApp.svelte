@@ -1,14 +1,16 @@
 <script lang="ts">
-  import { maxAppFile, parsePackage, type Installation } from "../../fleet-apps";
+  import { importPackage } from "../../bundle-cache";
+  import { parsePackage, type Installation } from "../../fleet-apps";
   import Icon from "./Icon.svelte";
 
   let { review, reviewing }: { review: (entry: Installation) => void; reviewing: boolean } = $props();
   let text = $state(""),
     problem = $state(""),
     reading = $state(false);
-  function preview(input: string) {
+  function preview(input: string, file = false) {
     try {
       const entry = parsePackage(input);
+      if(entry.app.page?.bundle && !file) throw Error("Choose the complete .amsapp file with its assets.");
       problem = "";
       review(entry);
     } catch (error) {
@@ -20,16 +22,12 @@
     const file = input.files?.[0];
     if (!file) return;
     input.value = "";
-    if (file.size > maxAppFile) {
-      problem = "Choose a package up to 2.25 MiB with at most 1 MiB of HTML.";
-      return;
-    }
     reading = true;
     try {
-      const data = await file.text();
-      if (input.closest("dialog")?.open) preview(data);
-    } catch {
-      problem = "Couldn’t read this file. Choose another app file.";
+      const data = await importPackage(file,parsePackage);
+      if (input.closest("dialog")?.open) preview(data,true);
+    } catch (e) {
+      problem = String(e);
     } finally {
       reading = false;
     }

@@ -48,7 +48,7 @@
   const audience = $derived(privateApp && recipient ? privateAudience(recipient) : undefined);
   const original = $derived(invitation && JSON.stringify({ ...invitation, audience }));
   const shrink = $derived(invitation && original &&
-    new TextEncoder().encode(original).length > maxPackage);
+    (!!invitation.app.page?.bundle || new TextEncoder().encode(original).length > maxPackage));
   let prepared = $state.raw<{ source: string; error?: string } & Partial<AppMessage>>();
   $effect(() => {
     if (!original || !invitation || !shrink || (privateApp && !audience)) return;

@@ -238,6 +238,7 @@
     }
   });
   const invitation = $derived(packagePreview?.invitation);
+  import {bytesLabel} from "../../app-bundle";
   const output = $derived(invitation ? JSON.stringify(invitation) : "");
   const record = $derived(library.installed.find((entry) => entry.app.id === selected));
   const forwarding = $derived(
@@ -585,6 +586,9 @@
         <AppIcon id={appIcon(def)} size={46} />
         <div>
           <h3>{def.name}</h3>
+          {#if def.page?.bundle}
+            <small>{def.page.bundle.files} {def.page.bundle.files===1?"file":"files"} · {bytesLabel(def.page.bundle.bytes)} compressed · {bytesLabel(def.page.bundle.unpacked)} expanded</small>
+          {/if}
           <small class="visibility"
             >{visibilityLabel(def)} · {def.visibility === "public"
               ? "Recipients can share this app."
@@ -1027,13 +1031,31 @@
             <details class="limits">
               <summary>Invitation & privacy</summary>
               <small>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</small>
+              {#if def.page?.bundle}
+                <small>{def.page.bundle.files} files · {bytesLabel(def.page.bundle.bytes)} download · {bytesLabel(def.page.bundle.unpacked)} expanded</small>
+              {/if}
               {@render access({ ...invitation, source: invitation.type, mode: record.mode })}
-              {#if def.visibility === "public"}<label
+              {#if def.visibility === "public" && !def.page?.bundle}<label
                   >Invitation<textarea readonly rows="4" value={output}></textarea></label
                 >{/if}
             </details>
             <div class="actions">
-              {#if def.visibility === "public"}<button
+              {#if def.visibility==="public" && def.page?.bundle}
+                <button class="btn small" onclick={async ()=>{
+                  try {
+                    const {getBundle}=await import("../../bundle-cache");
+                    const {envelope}=await import("../../app-bundle");
+                    const current=invitation!;
+                    const data=await getBundle(current.app.page!.bundle!);
+                    if(current!==invitation)throw Error("Review the app again.");
+                    const a=document.createElement("a");
+                    a.download=current.app.id+".amsapp";
+                    a.href=URL.createObjectURL(envelope(JSON.stringify(current.app),data.archive));
+                    a.click();
+                    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+                  } catch(e){problem=String(e);}
+                }}>Download app</button>
+              {:else if def.visibility === "public"}<button
                   class="btn small"
                   onclick={async () => {
                     try {

@@ -195,6 +195,12 @@ export function createBrowserApps(
     return { records: result.records, purged };
   }
   const commands: Commands = {
+    app_bundle_send: async ({scope,peer,packet})=>{
+      if(!network || scope!==network || typeof peer!=="string" || !packet || bytes(JSON.stringify(packet))>70000 ||
+        (peer && !peers.has(peer)) || (!peer && ((packet as {index:number}).index!==-1 || "data" in Object(packet))))
+        throw Error("Invalid fleet package request.");
+      for(const target of peer?[peer]:peers) send(target,channel,{kind:"bundle",packet});
+    },
     app_library_snapshot: async ({ scope }) => {
       if (scope !== network) throw Error("Fleet changed. Reopen Apps to continue.");
       return (await read(network)).records;
@@ -233,12 +239,18 @@ export function createBrowserApps(
       const scope = network;
       if (!scope || !peers.has(peer)) return true;
       const msg = data as {
+        packet?: unknown;
         kind?: string;
         records?: CanvasRecord[];
         digest?: string;
         epoch?: CanvasStamp;
         live?: boolean;
       };
+      if(msg?.kind==="bundle") {
+        if(msg.packet && bytes(JSON.stringify(msg.packet))<=70000)
+          window.dispatchEvent(new CustomEvent("ams-app-bundle",{detail:{scope,peer,packet:msg.packet}}));
+        return true;
+      }
       const epoch = msg?.epoch === undefined ? zero : msg.epoch;
       if (!validEpoch(epoch)) return true;
       if (msg?.kind === "pull") snapshot(scope, peer);

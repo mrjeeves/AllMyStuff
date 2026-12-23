@@ -31,10 +31,11 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
 
 // Keep the frame opaque. It gets a synchronous, app-only storage facade
 // and a message port, never the browser's Storage object or AMS APIs.
-export function pageDocument(html: string, saved = "[]") {
+export function pageDocument(html: string, saved = "[]", loader = "") {
+  const local = loader ? " blob:" : "";
   const initial = JSON.stringify(saved).replaceAll("<", "\\u003c");
   return `<!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; connect-src 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'${local}; style-src 'unsafe-inline'${local}; img-src data:${local}; media-src data:${local}; font-src data:${local}; connect-src 'none'; frame-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script>
 (() => {
@@ -81,7 +82,7 @@ export function pageDocument(html: string, saved = "[]") {
     };
   });
 })();
-</script>` + html;
+</script>` + (loader ? "<script>" + loader + "</script><body></body>" : html);
 }
 
 export type RoomRequest = {

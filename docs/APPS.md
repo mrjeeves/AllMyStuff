@@ -742,18 +742,54 @@ mappings separately.
 
 ## Write a definition
 
-Paste JSON or choose a UTF-8 JSON or .amsapp file. Allow 6 KiB for metadata,
-32 KiB per custom icon and 1 MiB of UTF-8 HTML for a self-contained page.
-The entire serialized file must fit in 2.25 MiB. Small apps still fit in the
-Chat card. Larger pages travel as encrypted Chat attachments. Choose
-**Download & review** to fetch and check the package before installing.
+Choose **Create app → Self-contained app**. Pick an HTML file or a folder with
+`index.html` at the top. Include only the finished files you intend to share.
+Keep credentials, development files and personal data outside that folder.
+Use relative paths for scripts, CSS, images and media. For dynamic content
+use `fetch("data/cards.json")` or `window.amsAsset("images/card.png")`.
+Use a static build with bundled scripts for projects with module imports.
+The isolated page has no direct network access.
+
+```sh
+allmystuff apps template page --out game.json
+# Set the ID, name, version and visibility in game.json.
+allmystuff apps pack game.json --dir ./game --out game.amsapp
+allmystuff apps validate game.amsapp --json
+allmystuff apps create game.amsapp --dry-run
+```
+
+For a single file use `--html game.html` in place of `--dir ./game`.
+Keep the output outside the source folder. Install the original with
+`apps create game.amsapp` or open a received file in **Install app**.
+Use **Make Widget** on the Home icon to choose a size and placement.
+The CLI equivalent is `apps widget ID --size small`.
+
+Home syncs a small description with a SHA-256 digest. **App Library → App
+storage** shows local usage and unused versions. The default 1024 MiB
+limit applies to stored compressed packages together and to each app
+expanded. Available browser or disk space can be smaller. Keep enough
+room for both versions during an update. Use `apps storage --json`,
+`apps storage --limit-mib 2048 --yes` or `apps storage --clean --yes`.
+Cleaning discards unused versions for this fleet on this device and keeps saves.
+First open or `apps cache ID` fetches the content from another fleet device
+with AMS open. Keep a copy of your .amsapp in case the browser clears site data.
+
+The binary AMSAPP2 format stores a UTF-8 definition or Chat invitation
+on one line after `AMSAPP2\n`. Its archive starts with a big-endian 32-bit
+byte count and a JSON index of relative names, expanded and compressed
+sizes, followed by each file gzipped in order. AMS checks the digest,
+paths and expanded sizes before accepting a package. There is no disk
+extraction. Legacy JSON still supports 1 MiB of inline HTML and 2.25 MiB
+serialized. Metadata is limited to 6 KiB plus 32 KiB per custom icon.
+Small apps can travel inside Chat cards. Larger packages go as encrypted
+attachments. Choose **Download & review** to check the package first.
 Desktop downloads can appear in Downloads. The sender or a replica must
 be available for that first download. Use an updated build on both ends.
 Once installed, the game opens from Home offline. Its localStorage methods
 save up to 256 KiB per installation on this device. Updating an original in
 place keeps that progress. A new copy starts fresh. Publishers and
 versions are informational, unsigned and unverified. Check them independently.
-There is no executable plugin loader, automatic update or download on open.
+New versions require review. Accepting a newer copy keeps its installation and progress.
 
 Use `"view": "connection"` with a `client` object. Set `kind` to `browser`
 or `binary` and `server` to a boolean. Use `url` for a standalone website.

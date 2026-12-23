@@ -302,6 +302,11 @@
   }
   function tileActions(tile: Tile): HomeAction[] {
     const items = launchActions(tile);
+    if (board) items.push({label:"Make Widget", icon:"add", run:() => {
+      dialog?.close();
+      const key = tile.sharing ? appKey(tile.sharing.record.app.id) : builtInKey(tile.key);
+      board?.configure(null, startPlacement, { key, title: tile.title, pinned: true });
+    }});
     const index = library.shortcuts.indexOf(tile.key);
     const slots = library.shortcuts.map((key, i): HomeAction => ({
       label:(i + 1) + " · " + (byKey.get(key)?.title ?? "Empty slot"),

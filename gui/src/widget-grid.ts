@@ -10,7 +10,7 @@ export type WidgetBoard = {
   name: (widget: Widget) => string;
   render: Snippet<[Widget, boolean]>;
   results: Snippet;
-  configure: (widget: Widget | null, place: (widget: Widget) => void) => void;
+  configure: (widget: Widget | null, place: (widget: Widget) => void, pin?: Shortcut) => void;
   save: (pins: Widget[], placement?: { id: string; frame: string }) => Promise<boolean>;
 };
 type Layout = { columns: number; size: number };

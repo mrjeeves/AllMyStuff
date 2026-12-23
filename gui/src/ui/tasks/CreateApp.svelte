@@ -10,7 +10,7 @@
   import type { Snippet } from "svelte";
   import {
     readClient,
-    maxPageBytes,
+    type BundleRef,
     nextVersion,
     compareVersions,
     clientTitle,
@@ -115,6 +115,30 @@
     alternative = $state(!!def?.client?.alternative),
     external = $state(!!def?.client?.external);
   const browser = $derived(kind === "browser");
+  import { prepareFolder, quotaMiB } from "../../bundle-cache";
+  import { bytesLabel, MiB } from "../../app-bundle";
+  let bundle = $state.raw<BundleRef | undefined>(def?.page?.bundle);
+  let packing = $state(false);
+  async function pack(files: {path:string;file:Blob}[]) {
+    if(packing)return;
+    problem="";packing=true;
+    try {
+      bundle=await prepareFolder(files);
+      html="";
+    } catch(e) {problem=String(e);}
+    finally {packing=false;}
+  }
+  async function chooseFiles(input:HTMLInputElement,folder:boolean) {
+    const files=Array.from(input.files??[]);
+    if(!files.length)return;
+    input.value="";
+    if(!folder && files[0].size<=6144) {
+      try {html=new TextDecoder("utf-8",{fatal:true}).decode(await files[0].arrayBuffer());bundle=undefined;problem="";}
+      catch {problem="Choose a UTF-8 HTML file.";}
+      return;
+    }
+    await pack(files.map(file=>({path:folder ? file.webkitRelativePath.split("/").slice(1).join("/") : "index.html",file})));
+  }
   let html = $state(def?.page?.html ?? ""), multiplayer = $state(!!def?.page?.multiplayer);
   let players = $state(def?.page?.players ?? 8);
   const online = $derived(kind === "room" || (kind === "page" && multiplayer));
@@ -176,8 +200,9 @@
     )
   );
   const sourceMissing = $derived.by(() => {
-    if (kind === "page" && !html.trim()) return "Choose an HTML file or paste a page.";
-    if (kind === "page" && new TextEncoder().encode(html).length > maxPageBytes) return "Keep the page within 1 MiB.";
+    if (kind === "page" && packing) return "Preparing app…";
+    if (kind === "page" && !bundle && !html.trim()) return "Choose an HTML file or paste a page.";
+    if (kind === "page" && new TextEncoder().encode(html).length > quotaMiB()*MiB) return "Increase the limit in App Library → App storage.";
     if ((connected || kind === "service") && !binding && !original) return "Choose a service exposed to your fleet first.";
     if (browser && !connected && !url.trim()) return "Enter the website address.";
     if (custom && needsProgram && !program.trim()) return "Enter the program’s display name.";
@@ -233,7 +258,12 @@
     clearProblem();
     changeStep(next);
   }
-  export function prepare() {
+  export async function prepare() {
+    if (packing) return;
+    if (kind==="page" && !bundle && new Blob([html]).size>6144) {
+      await pack([{path:"index.html",file:new Blob([html])}]);
+      if (!bundle) return;
+    }
     if (!/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(version) || (def && compareVersions(version,def.version) <= 0)) {
       fail("Basics", def ? "Choose a version newer than " + def.version + "." : "Use a version such as 1.0.0.");
       return;
@@ -273,7 +303,7 @@
           id: appId,
           name,
           view,
-          page: kind === "page" ? {html,multiplayer,players: multiplayer ? players : undefined} : undefined,
+          page: kind === "page" ? {html,...(bundle?{bundle}:{}),multiplayer,players: multiplayer ? players : undefined} : undefined,
           client,
           description: def?.description ?? (client
             ? clientTitle(client)
@@ -525,15 +555,17 @@
         {:else if kind === "service"}
           {@render chooseServer()}
         {:else if kind === "page"}
-          <label>HTML file<input type="file" accept="text/html,.html,.htm" onchange={async e=>{
-            const file=e.currentTarget.files?.[0];
-            if (!file) return;
-            html = problem = "";
-            if (file.size > maxPageBytes) { problem="Choose an HTML file up to 1 MiB."; return; }
-            try {html=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());} catch {problem="Choose a UTF-8 HTML file.";}
-          }}/></label>
-          <label>Page source<textarea rows="7" spellcheck="false" bind:value={html} placeholder="<h1>Hello!</h1>"></textarea></label>
-          <small>Include styles, scripts and images in one HTML file up to 1 MiB. Progress stays on this device.</small>
+          <label>HTML file<input type="file" disabled={packing} accept="text/html,.html,.htm" onchange={e=>chooseFiles(e.currentTarget,false)}/></label>
+          <label>App folder<input type="file" disabled={packing} {...{webkitdirectory:true}} multiple onchange={e=>chooseFiles(e.currentTarget,true)}/></label>
+          <small>Choose just the app’s files, including index.html. Everyone you send it to receives the entire folder. Leave out secrets and personal files.</small>
+          {#if packing}<p role="status">Preparing app…</p>
+          {:else if bundle}
+            <strong>{bundle.files} {bundle.files===1?"file":"files"} · {bytesLabel(bundle.bytes)} compressed · {bytesLabel(bundle.unpacked)} expanded</strong>
+            <button class="btn small" type="button" onclick={()=>{bundle=undefined;html="";}}>Replace with pasted source</button>
+          {:else}
+            <label>Page source<textarea rows="7" spellcheck="false" bind:value={html} placeholder="<h1>Hello!</h1>"></textarea></label>
+          {/if}
+          <small>Progress stays on this device. Manage package space in App Library.</small>
           <label class="check"><input type="checkbox" bind:checked={multiplayer}/>Enable multiplayer rooms</label>
           {#if multiplayer}
             <small>Players can host, join or find a match. Use window.ams to exchange game messages.</small>

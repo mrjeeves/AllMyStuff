@@ -1003,6 +1003,19 @@ export function appPinStatus() {
   return requiredInvoke<{scope: string; configured: boolean}>("app_pin_status");
 }
 
+export function sendBundle(scope:string,peer:string,packet:unknown) {
+  return requiredInvoke<void>("app_bundle_send",{scope,peer,packet});
+}
+export async function onBundle<T>(receive:(message:T)=>void):Promise<()=>void>{
+  if(!isTauri()) {
+    const listener=(e:Event)=>receive((e as CustomEvent<T>).detail);
+    window.addEventListener("ams-app-bundle",listener);
+    return ()=>window.removeEventListener("ams-app-bundle",listener);
+  }
+  const {listen}=await import("@tauri-apps/api/event");
+  return managedUnlisten(await listen<T>("allmystuff://app-bundle",e=>receive(e.payload)));
+}
+
 export function appRecords(scope:string, mutations?:CanvasMutation[]) {
   return requiredInvoke<CanvasRecord[]>(mutations ? "app_library_apply" : "app_library_snapshot", {scope,mutations});
 }

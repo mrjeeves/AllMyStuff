@@ -3,7 +3,11 @@ import { inbox } from "./chat.svelte";
 import { address, type Conversation, type ChatLine, type PendingAttachment } from "./chat";
 import { isTauri, fleetfilesMaterialize, chatDownloadExists } from "./tauri";
 import { browserCommand } from "./browser/browser-backend";
-import { checkParcel, verifyParcel } from "./app-parcel";
+import { readAttachedApp } from "./fleet-apps";
+import { checkSpace,importPackage } from "./bundle-cache";
+import { hashBlob } from "./app-bundle";
+import { readNativePackage,stageNativePackage,discardPackage } from "./native-package";
+import { checkParcel, verifyParcel, verifyDetails } from "./app-parcel";
 import { waitForPhoto } from "./chat-media.svelte";
 import { sharedFolders } from "./app-folders";
 import { isAppNode, type Grant } from "./types";
@@ -54,7 +58,13 @@ export async function deliverAppMessage(
   if (isTauri() && !inbox.encryptedChat) throw Error("Update the AMS node to send encrypted messages.");
   if (plan) await grantAppShare(plan, () => check() ? current?.() : undefined);
   if (!check()) throw Error("The app or chat changed. Review again.");
-  await inbox.send(params, text, file);
+  if(isTauri() && file?.blob && !file.appPackage) {
+    const staged=await stageNativePackage(file.blob);
+    try{
+      if(!check())throw Error("The app or chat changed. Review again.");
+      await inbox.send(params,text,{name:file.name,path:staged.path});
+    }finally{await discardPackage(staged.token);}
+  }else await inbox.send(params, text, file);
 }
 
 // No automatic downloads on rendering a card. Both Review and CLI receive
@@ -70,13 +80,14 @@ export async function reviewParcel(line: ChatLine) {
   const header = check(line);
   const { name, size, sha256 } = line.attachment!;
   const host = app.machineByAnyId(line.author)?.id ?? line.author;
-  let body: string;
+  await checkSpace(size);
+  let body = "", data:Blob|undefined;
   if (app.browserWorkspace) {
     const file = await browserCommand("chat_attachment")?.({
       id: line.id, peer: host, preview: true, signal: new AbortController().signal, progress: () => {},
     });
     if (!(file instanceof Blob) || file.size !== size) throw Error("Couldn’t download this app.");
-    body = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    data=file;
   } else {
     const token = "chat:" + line.id;
     const saved = app.sharedDownloads[token];
@@ -93,10 +104,15 @@ export async function reviewParcel(line: ChatLine) {
     }
     if (!path) throw Error("The download is unavailable.");
     const { invoke } = await import("@tauri-apps/api/core");
-    body = await invoke<string>("chat_action", { payload: { action: "read_app_package", path, sha256 } });
+    data=await readNativePackage(path,size);
+    if(!data) body = await invoke<string>("chat_action", { payload: { action: "read_app_package", path, sha256 } });
+  }
+  if(data){
+    if(await hashBlob(data)!==sha256)throw Error("The downloaded app does not match its invitation.");
+    body=await importPackage(data,readAttachedApp);
   }
   check(await inbox.originalMessage(line));
-  return { body, entry: verifyParcel(header, body) };
+  return { body, entry: data ? verifyDetails(header,body) : verifyParcel(header, body) };
 }
 function destination(row: Conversation) {
   if (row.kind !== "fleet" || row.unavailable || row.inactive || row.key === "own") return;

@@ -15,18 +15,26 @@ export type AppMessage = { text: string; file?: PendingAttachment };
 export async function prepareAppMessage(invite: Invitation, audience?: Audience): Promise<AppMessage> {
   const body = JSON.stringify({ ...invite, audience });
   const bytes = encode(body);
-  if (!invite.app.page || bytes.length <= maxPackage)
+  const ref=invite.app.page?.bundle;
+  if (!invite.app.page || (!ref && bytes.length <= maxPackage))
     return { text: chatInvitation(await compactInvitation(invite, audience), audience) };
 
   const { app } = readAttachedApp(body);
+  let data:Blob|undefined, sha=digest(bytes);
+  if(ref) {
+    const {getBundle}=await import("./bundle-cache");
+    const {envelope,hashBlob}=await import("./app-bundle");
+    data=envelope(body,(await getBundle(ref)).archive);
+    sha=await hashBlob(data);
+  }
   const card: Parcel = {
     format: "ams.package/v1",
     app: { id: app.id, name: app.name, version:app.version, visibility: app.visibility ?? "private" },
-    size: bytes.length, sha256: digest(bytes), audience,
+    size: data?.size??bytes.length, sha256: sha, audience,
   };
   return {
     text: "AMS app · " + app.name + "\n" + JSON.stringify(card),
-    file: { name: filename, blob: new File([bytes], filename), appPackage: body },
+    file: data ? {name:filename,blob:new File([data],filename)} : { name: filename, blob: new File([bytes], filename), appPackage: body },
   };
 }
 
@@ -44,6 +52,11 @@ export function verifyParcel(header: Parcel, body: string) {
   const bytes = encode(body);
   if (bytes.length !== header.size || digest(bytes) !== header.sha256)
     throw Error("The downloaded app does not match its invitation.");
+  const entry = verifyDetails(header,body);
+  if(entry.app.page?.bundle) throw Error("Missing package content.");
+  return entry;
+}
+export function verifyDetails(header:Parcel,body:string) {
   const entry = readAttachedApp(body);
   if (entry.app.id !== header.app.id || entry.app.name !== header.app.name ||
       (header.app.version !== undefined && entry.app.version !== header.app.version) ||

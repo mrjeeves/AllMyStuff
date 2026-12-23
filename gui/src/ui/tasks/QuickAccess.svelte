@@ -211,9 +211,10 @@
     };
     void tick().then(() => dialog.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus());
   }
-  async function configure(w: Widget | null, choose: (w: Widget) => void) {
+  async function configure(w: Widget | null, choose: (w: Widget) => void, pin?: Shortcut) {
     resetPicker();
-    editing = draft = w;
+    editing = w;
+    draft = pin ? { id: crypto.randomUUID(), size: "small", page: 0, column: 0, row: 0, pin } : w;
     place = choose;
     await tick();
     dialog.showModal();

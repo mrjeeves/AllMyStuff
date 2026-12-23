@@ -17,7 +17,7 @@ function storePage(entry: Installation, parts: Map<string, CanvasMutation>, layo
   const root = pageKey(entry.app.id);
   let count = 0;
   let result: unknown = entry;
-  if (page && new TextEncoder().encode(JSON.stringify(entry)).length > 8192) {
+  if (page && !page.bundle && new TextEncoder().encode(JSON.stringify(entry)).length > 8192) {
     const bytes = new TextEncoder().encode(page.html);
     if (bytes.length > maxPageBytes || new TextDecoder().decode(bytes) !== page.html)
       throw Error("Choose a UTF-8 page up to 1 MiB.");

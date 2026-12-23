@@ -1,5 +1,7 @@
 //! CLI front end for the same unlocked app library used by Home.
-//! Only this process reads a package path. The desktop receives UTF-8 data.
+//! Binary packages travel by local file reference, never in the command frame.
+#[path = "app_bundle.rs"]
+mod bundle;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::process::ExitCode;
@@ -17,7 +19,11 @@ allmystuff apps COMMAND [--json] [--dry-run]
   hide ID                          Remove an icon from this layout and Quick launch
   show ID                          Restore an icon to this Home layout
   template NAME [--out FILE]       davinci-server, davinci-client, high-tide, page
-  pack MANIFEST --html FILE [--icon PNG] [--out FILE]  Bundle a page (up to 1 MiB)
+  pack MANIFEST (--dir FOLDER | --html FILE) [--icon PNG] --out FILE
+                                   Pack index.html and assets or a single page
+  storage [--limit-mib N | --clean] [--yes]  Device usage, quota or clear unused data
+  cache ID                         Download this installed version for offline use
+  widget ID [--size small|large]   Add or resize the Home widget
   export ID [--out FILE]           Export a portable definition without local bindings
   validate FILE                    Check an .amsapp or portable invitation
   create FILE [connections]        Install your own original definition
@@ -82,11 +88,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
             return Err(format!("Duplicate --{flag}"));
         }
         match flag {
+            "clean" if op == "storage" => req[flag] = json!(true),
             "dry-run" => req[flag] = json!(true),
             "yes"
                 if matches!(
                     op,
-                    "remove" | "share" | "program" | "setup" | "receive" | "install"
+                    "remove" | "share" | "program" | "setup" | "receive" | "install" | "storage"
                 ) =>
             {
                 req[flag] = json!(true)
@@ -102,7 +109,9 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 match (op, flag) {
                     ("inbox", "before")
                     | ("template" | "pack" | "export", "out")
-                    | ("pack", "html" | "icon")
+                    | ("pack", "html" | "dir" | "icon")
+                    | ("storage", "limit-mib")
+                    | ("widget", "size")
                     | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
                     ("update" | "edit", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
@@ -126,12 +135,14 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
-        "list" | "library" | "resources" | "fleets" | "inbox" if positional.is_none() => {}
+        "list" | "library" | "storage" | "resources" | "fleets" | "inbox"
+            if positional.is_none() => {}
         "create" | "install" | "validate" | "pack" => {
             file = Some(positional.ok_or("Expected a package file")?)
         }
-        "inspect" | "bind" | "launch" | "share" | "update" | "edit" | "hide" | "show"
-        | "remove" | "program" | "template" | "setup" | "room" | "export" | "receive" => {
+        "inspect" | "widget" | "cache" | "bind" | "launch" | "share" | "update" | "edit"
+        | "hide" | "show" | "remove" | "program" | "template" | "setup" | "room" | "export"
+        | "receive" => {
             req["id"] = json!(positional.ok_or("Expected an installed app ID")?);
         }
         _ => {
@@ -189,6 +200,13 @@ fn parse(args: &[String]) -> Result<Value, String> {
         return Err("Specify --file FILE".into());
     }
     if let Some(name) = file {
+        if name != "-" && op != "pack" {
+            if let Some((body, input)) = bundle::header(name)? {
+                req["package"] = json!(body);
+                req["bundleInput"] = input;
+                return Ok(req);
+            }
+        }
         req["package"] = json!(package(name)?);
     }
     Ok(req)
@@ -295,6 +313,25 @@ fn execute(args: &[String]) -> Result<Value, String> {
     let mut request = parse(args)?;
     let out = request.as_object_mut().unwrap().remove("out");
     let preview = request["dry-run"] == true;
+    if request["op"] == "pack" {
+        let dest = out.as_ref().and_then(Value::as_str);
+        if request["dir"].is_string()
+            || dest.is_some()
+            || request["html"]
+                .as_str()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .is_some_and(|m| m.len() > 6144)
+        {
+            return bundle::pack(&request, dest, preview);
+        }
+    }
+    if request["op"] == "export" {
+        if let Some(path) = out.as_ref().and_then(Value::as_str) {
+            let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+            request["outputPath"] = json!(absolute);
+            request["withFile"] = json!(true);
+        }
+    }
     let mut response = if matches!(request["op"].as_str(), Some("template" | "pack")) {
         json!({"ok":true,"command":request["op"],"dryRun":preview,"result":bundled(&request)?})
     } else {
@@ -305,6 +342,14 @@ fn execute(args: &[String]) -> Result<Value, String> {
         .and_then(Value::as_str)
         .filter(|_| response["ok"] == true)
     {
+        if response["result"]["page"]["bundle"].is_object() {
+            if !preview && !response["exportBytes"].is_u64() {
+                return Err("Incomplete app export.".into());
+            }
+            response["output"] =
+                json!({"path":path,"bytes":response["exportBytes"],"written":!preview});
+            return Ok(response);
+        }
         use std::io::Write;
         let bytes = serde_json::to_vec(&response["result"]).map_err(|e| e.to_string())?;
         if !preview {

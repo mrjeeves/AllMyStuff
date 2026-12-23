@@ -12,6 +12,14 @@
   let { record, surface, settings, link }: {
     record: Installation; surface: Extract<AppSurface,{kind:"page"}>; settings: Snippet; link?:string
   } = $props();
+  import {openBundle} from "../../bundle-cache";
+  import {bytesLabel} from "../../app-bundle";
+  import loader from "../../bundle-loader.js?raw";
+  let received = $state(0), retry = $state(0);
+  const contents = $derived.by(() => {
+    void retry;
+    return page.bundle && canEmbedWebApp() ? openBundle(page.bundle, n => received=n) : undefined;
+  });
   const page = $derived(record.app.page!);
   const storage = $derived(pageStorage(app.fleetNetworkId, app.localId, record));
   const destination = $derived(link && readLink(link,record.app)?.path.split("/")[1]);
@@ -28,7 +36,7 @@
   function sync() {
     post("state",{connected:room?.connected ?? 0, members:room?.ended ? 0 : room?.members ?? 0});
   }
-  function attach(frame: HTMLIFrameElement) {
+  function attach(frame: HTMLIFrameElement, files?: Awaited<ReturnType<typeof openBundle>>) {
     // Bind only to the original srcdoc, never to a later navigation.
     if (loaded) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
     loaded = true;
@@ -48,6 +56,7 @@
       } catch { post("error","Could not send that message."); }
     };
     frame.contentWindow?.postMessage("ams.page/v1","*",[channel.port2]);
+    if(files) frame.contentWindow?.postMessage({kind:"ams.assets/v1",...files},"*");
     sync();
   }
   function control(req: RoomRequest, preview = false) {
@@ -129,9 +138,16 @@
     </div>
   {/if}
   {#if canEmbedWebApp()}
+    {#await contents}
+      <p>Opening package… {received ? bytesLabel(received) : ""}</p>
+    {:then files}
     <iframe title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
       allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-      srcdoc={pageDocument(page.html, storage.read())} onload={e=>attach(e.currentTarget as HTMLIFrameElement)}></iframe>
+      srcdoc={pageDocument(page.html, storage.read(),files ? loader : "")} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
+    {:catch reason}
+      <p role="alert">{String(reason)}</p>
+      <button class="btn" onclick={()=>{received=0;retry++;}}>Retry download</button>
+    {/await}
   {:else}
     <p>Open this app in the AMS web app on this device.</p>
   {/if}

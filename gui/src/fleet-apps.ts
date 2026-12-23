@@ -1,6 +1,5 @@
-// These are data-only packages. Values from a peer and from a file go
-// through exactly the same decoder. A package cannot supply JS, HTML,
-// commands, file paths, grants, credentials or native invocation names.
+// Peer and file manifests use the same decoder. Executable page content
+// runs only in an opaque sandbox and cannot specify native commands or grants.
 export const modes = ["hubs", "ring", "full_mesh"] as const;
 export type Mode = (typeof modes)[number];
 export type Binding = { host: string; site: string };
@@ -169,7 +168,7 @@ export type Definition = {
   description: string;
   desktop: "window" | "main-if-open";
   view: "checklist" | "service" | "room" | "connection" | "page";
-  page?: { html: string; multiplayer: boolean; players?: number };
+  page?: { html: string; multiplayer: boolean; players?: number; bundle?: BundleRef };
   client?: Client;
   overview: { recent: boolean; attention: boolean; small: string; large: string };
   network: { supported: Mode[]; preferred?: Mode };
@@ -202,7 +201,9 @@ export type Invitation = {
 
 export const modeNames = { hubs: "Hub", ring: "Ring", full_mesh: "Full Mesh" };
 export const maxPackage = 6144;
-// Bound source independently of JSON escaping, icons and inline Chat cards.
+// Binary packages carry a digest in place of inline source. The byte limits
+// below apply only to legacy JSON packages and inline Chat invitations.
+export type BundleRef = { sha256: string; bytes: number; unpacked: number; files: number };
 export const maxPageBytes = 1024 * 1024;
 export const maxAppFile = 2 * maxPageBytes + 256 * 1024;
 export function contentSize(app: Definition) {
@@ -494,14 +495,22 @@ export function readApp(raw: unknown): Definition {
     return invalid("view");
   let page: Definition["page"];
   if (view === "page") {
-    const p = fields(a.page, ["html", "multiplayer", "players"]);
-    if (typeof p.html !== "string" || !p.html.trim() || p.html.includes("\0") ||
+    const p = fields(a.page, ["html", "multiplayer", "players", "bundle"]);
+    let bundle: BundleRef | undefined;
+    if (p.bundle !== undefined) {
+      const b = fields(p.bundle, ["sha256","bytes","unpacked","files"]);
+      if (p.html !== "" || typeof b.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(b.sha256) ||
+          ![b.bytes,b.unpacked,b.files].every(v => typeof v === "number" && Number.isSafeInteger(v) && v > 0) ||
+          Number(b.files) > 65535) return invalid("bundle");
+      bundle = {sha256:b.sha256,bytes:Number(b.bytes),unpacked:Number(b.unpacked),files:Number(b.files)};
+    }
+    if (typeof p.html !== "string" || (!bundle && !p.html.trim()) || p.html.includes("\0") ||
         new TextEncoder().encode(p.html).length > maxPageBytes ||
         (p.multiplayer !== undefined && typeof p.multiplayer !== "boolean") ||
         Object.keys(requests).length || a.setup !== undefined) return invalid("page");
     if (p.players !== undefined && (!p.multiplayer || typeof p.players !== "number" ||
       !Number.isInteger(p.players) || p.players < 2 || p.players > 8)) return invalid("room size");
-    page = { html: p.html, multiplayer: p.multiplayer === true,
+    page = { html: p.html, ...(bundle ? {bundle} : {}), multiplayer: p.multiplayer === true,
       ...(typeof p.players === "number" ? { players: p.players } : {}) };
   } else if (a.page !== undefined) return invalid("unexpected page");
   const multiplayer = view === "room" || !!page?.multiplayer;
@@ -781,7 +790,7 @@ export function readParcel(text: string): Parcel | undefined {
     const { app, size, sha256, audience } = header;
     if (app?.version !== undefined && (typeof app.version !== "string" || app.version.length > 40 ||
         !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(app.version))) return;
-    if (!Number.isInteger(size) || size < 1 || size > maxAppFile || typeof sha256 !== "string" ||
+    if (!Number.isSafeInteger(size) || size < 1 || typeof sha256 !== "string" ||
         !/^[a-f0-9]{64}$/.test(sha256) || !appIdPattern.test(label(app.id,80,"id")) ||
         text.split("\n",1)[0] !== "AMS app · " + label(app.name,48,"name")) return;
     if (app.visibility === "private") {
@@ -819,6 +828,7 @@ function parsePackageBody(text: string, chat: boolean | "attachment", card = fal
       : null;
   if (card && !invite) return invalid("invitation");
   const app = readApp(invite ? invite.app : raw);
+  if (chat === true && app.page?.bundle) return invalid("package attachment required");
   if (length - contentSize(app) > maxPackage) throw Error("App metadata exceeds 6 KiB.");
   let audience: Audience | undefined;
   if (invite && (invite.audience !== undefined || app.visibility === "private")) {

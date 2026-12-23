@@ -10,7 +10,12 @@ import type { AppLibrary } from "./app-library.svelte";
 import { preparation } from "./app-preparation";
 import { appReadiness } from "./app-readiness";
 import { launchUserApp, mapKey, programKey } from "./user-app-launch";
-import { appOptions } from "./app-options.svelte";
+import {starterKeys} from "./quick-access";
+import type {Widget} from "./widget-grid";
+import {checkSpace,storageReport,setQuota,importPackage,getBundle} from "./bundle-cache";
+import {readNativePackage,stageNativePackage,discardPackage} from "./native-package";
+import {envelope,MiB} from "./app-bundle";
+import { builtInKey,appOptions } from "./app-options.svelte";
 import { appIds, pages } from "./task-navigation";
 import { memberKey } from "./app-layout";
 import { inbox } from "./chat.svelte";
@@ -27,6 +32,7 @@ import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 
 type Request = RoomRequest & {
+  bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
   service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string; "clear-folder"?: boolean;
   fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean;
@@ -199,7 +205,23 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const fleet = app.fleetNetworkId, device = app.localId;
   const active = () => accessible(library) && fleet === app.fleetNetworkId && device === app.localId;
   const find = (id?: string) => library.installed.find(entry => entry.app.id === id);
-  if (op === "library" || op === "hide" || op === "show") {
+  if(op==="storage") {
+    const limit=Number(req["limit-mib"]);
+    if(req["limit-mib"]!==undefined && (!Number.isSafeInteger(limit*MiB)||!Number.isSafeInteger(limit)||limit<1))
+      throw Error("Enter a positive whole number of MiB.");
+    if((req.clean || limit) && !preview && !req.yes)throw Error("Review storage with --dry-run and confirm with --yes.");
+    if(limit && !preview)setQuota(limit);
+    return {...await storageReport(!!req.clean && !preview),targetMiB:limit||undefined,clean:!!req.clean};
+  }
+  if(req.bundleInput) {
+    const {path,size}=req.bundleInput;
+    await checkSpace(size);
+    const file=await readNativePackage(path,size);
+    if(!file || !active())throw Error("Package unavailable.");
+    const body=await importPackage(file,parsePackage);
+    if(body!==req.package || !active())throw Error("The app changed. Review it again.");
+  }else if(req.package && parsePackage(req.package).app.page?.bundle)throw Error("Supply the complete .amsapp file.");
+  if (op === "widget" || op === "library" || op === "hide" || op === "show") {
     const items = [
       ...appIds.map(key => ({key, id: "builtin:" + key, name: pages[key], source: "builtin"})),
       ...library.installed.map(r=>({key:memberKey(r), id:r.app.id, name:r.app.name, source:r.source, version:r.app.version})),
@@ -210,6 +232,18 @@ export async function appCommand(library: AppLibrary, req: Request) {
     if (op === "library") return items.map(describeTile);
     const item = items.find(t=>t.id===req.id);
     if (!item) throw Error("Unknown app. Use an ID from apps library.");
+    if(op==="widget"){
+      const key=item.source==="builtin"?builtInKey(item.key):appKey(item.id);
+      const starters=starterKeys.map((key,i):Widget=>({id:"slot-"+i,pin:{key,title:key},size:"small",page:0,row:0,column:i*2}));
+      const pins=library.widgets??starters;
+      const prior=pins.find(w=>w.pin.key===key);
+      const size=req.size??prior?.size??"small";
+      if(size!=="small" && size!=="large")throw Error("Use --size small or large.");
+      const widget:Widget={id:prior?.id??crypto.randomUUID(),size,pin:{key,title:item.name,pinned:true},
+        page:prior?.page??0,row:prior?.row??2,column:prior?.column??0};
+      if(!preview)await library.saveWidgets([widget,...pins.filter(w=>w!==prior)],starters);
+      return widget;
+    }
     const before = describeTile(item), hide = op === "hide";
     if (!preview && before.hidden !== hide) {
       await library.showOnHome(item.key,!hide);
@@ -263,10 +297,24 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const record = find(req.id);
   if (!record) throw Error("Unknown app ID. Run apps list.");
   const current = () => active() && find(req.id) === record;
+  if(op==="cache"){
+    const ref=record.app.page?.bundle;
+    if(ref && !preview)await getBundle(ref);
+    if(!current())throw Error("The app changed.");
+    return {bundle:ref,inline:!ref};
+  }
   if (op === "inspect") return inspectDevice(record, library);
   if (op === "export") {
     if (!choices(record).includes("copy")) throw Error("This installation cannot be exported as a copy.");
-    return sharePackage(record,"copy").app;
+    const def=sharePackage(record,"copy").app;
+    if(def.page?.bundle && !preview){
+      if(!req.withFile)throw Error("Use --out FILE to export a complete app.");
+      const {archive}=await getBundle(def.page.bundle);
+      const {token}=await stageNativePackage(envelope(JSON.stringify(def),archive));
+      if(!current()){await discardPackage(token);throw Error("App changed.");}
+      return {...def,__stage:token};
+    }
+    return def;
   }
   if (op === "room") {
     if (!record.app.page?.multiplayer) throw Error("This app has no multiplayer room.");

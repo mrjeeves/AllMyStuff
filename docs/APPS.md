@@ -252,6 +252,10 @@ allmystuff apps share studio.editor --fleet "Studio B" --mode run-their-own --dr
 allmystuff apps remove studio.editor --dry-run --json
 ```
 
+Use `allmystuff apps help COMMAND` for a single command or `allmystuff apps --help --json` for the command index. The `offline` field identifies commands that run without the desktop.
+
+For a title or description change, save `result.record.app` from `allmystuff apps inspect ID --json` as a JSON file. Preserve the ID, app type and complete `page.bundle` descriptor. Increase the version and preview `allmystuff apps edit ID --file revised.json --dry-run`. Only the installed app can reuse those exact assets. Pack a new file when the software changes, and use `allmystuff apps export ID --out FILE` for a portable copy.
+
 - **update** keeps the original ID and compatible connections. **edit** also
   supports independent copies at a newer version. Both take the same connection
   options as **bind**. To turn a Files shortcut into a required drive, preview

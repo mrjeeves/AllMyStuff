@@ -8,7 +8,7 @@
     {
       "name": "allmystuff",
       "source": "./skills",
-      "description": "Create, install and share AMS apps in Chat. Connect desktop programs and web apps to services, map drives, run remote commands, share files in encrypted chat and provide remote support."
+      "description": "Build and update AMS apps from HTML or a folder, connect desktop clients to services, and share apps in Chat. Manage Home widgets, mapped drives, remote shells, files and support."
     }
   ],
   "description": "Shared apps, remote terminal, mapped drives, encrypted chat and remote support."

@@ -37,6 +37,13 @@ async function cached(s: Session, ref: BundleRef): Promise<Blob | undefined> {
     req.onerror = () => reject(req.error);
   });
 }
+// A preview checks local availability without requesting data or saving a draft.
+export async function cachedBundle(ref: BundleRef) {
+  const s = session;
+  const blob = await cached(s, ref);
+  check(s);
+  return blob?.size === ref.bytes;
+}
 const live = (s: Session) =>
   new Set(s.installed().flatMap((r) => (r.app.page?.bundle ? [key(s, r.app.page.bundle)] : [])));
 async function audit(s: Session, add?: Content, clean = false) {

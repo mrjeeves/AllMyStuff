@@ -377,7 +377,7 @@ COMMANDS:
     scan            Pretty inventory of this machine
     scan --json     Inventory as JSON
     capabilities    Capabilities this machine would expose on the mesh graph
-    apps            Manage fleet apps through the local desktop (apps --help)
+    apps            Build, install, share and maintain apps (apps --help)
     update          Update to the latest release (check | apply | status | enable | disable)
     version         Print version
     help            Show this help",

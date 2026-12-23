@@ -122,6 +122,12 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await owner.getByRole("group",{name:"Widget size"}).waitFor();
     await owner.keyboard.press("Escape");
     assert.equal((await run(owner,"widget",{id,...dry})).pin.key,"app:"+id);
+    const widgets = async ()=>(await run(owner,"library")).find(item=>item.id===id).widgets;
+    assert.deepEqual(await widgets(),[]);
+    const widget=await run(owner,"widget",{id,size:"large"});
+    assert.equal((await widgets())[0].size,"large");
+    assert.equal((await run(owner,"widget",{id,size:"small"})).id,widget.id);
+    assert.equal((await widgets()).length,1);
     const delivery=await owner.evaluate(async id=>{
       const {inbox}=await import("/src/chat.svelte.ts");
       const {hashBlob}=await import("/src/app-bundle.ts");
@@ -154,7 +160,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await run(phone,"storage",{"limit-mib":"20",yes:true});
     assert.deepEqual((await run(phone,"receive",{id:card.key,yes:true})).record.app.page.bundle,ref);
     await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
-    await run(phone,"cache",{id});
+    assert.equal((await run(phone,"cache",{id,...dry})).cached,true);
+    assert.equal((await run(phone,"cache",{id})).cached,true);
     await run(phone,"launch",{id});
     const deal=phone.frameLocator('iframe[title="Packaged Cards"]').getByText("Deal",{exact:true});
     await deal.waitFor();
@@ -162,6 +169,22 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.match(await deal.evaluate(el=>getComputedStyle(el).backgroundImage),/blob:/);
     await phone.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:")&&localStorage[k].includes("cards")));
     assert.equal((await run(phone,"storage",{clean:true,yes:true})).used,ref.bytes);
+    const current=(await run(owner,"inspect",{id})).record;
+    const revised={...current.app,name:"Card Table",version:"1.0.1"};
+    const metadata={id,package:JSON.stringify(revised)};
+    await assert.rejects(run(owner,"create",{...metadata,...dry}),/complete .amsapp/);
+    await assert.rejects(run(owner,"install",{...metadata,...dry}),/complete .amsapp/);
+    for(const change of [{bytes:ref.bytes+1},{sha256:"f".repeat(64)},{files:1},{unpacked:7}]){
+      const page={...revised.page,bundle:{...ref,...change}};
+      await assert.rejects(run(owner,"edit",{id,package:JSON.stringify({...revised,page}),...dry}),/complete .amsapp/);
+    }
+    assert.equal((await run(owner,"edit",{...metadata,...dry})).saved,false);
+    assert.equal((await run(owner,"inspect",{id})).record.app.version,current.app.version);
+    const renamed=(await run(owner,"edit",metadata)).record;
+    assert.equal(renamed.app.name,"Card Table");
+    assert.equal(renamed.instance,current.instance);
+    assert.deepEqual(renamed.app.page.bundle,ref);
+    assert.equal((await run(owner,"storage")).used,ref.bytes);
     const update=await owner.evaluate(async id=>{
       const library=window.testLibrary;
       const prior=library.installed.find(r=>r.app.id===id);

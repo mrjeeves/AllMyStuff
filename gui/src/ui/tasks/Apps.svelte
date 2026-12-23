@@ -46,6 +46,8 @@
     appLink,
     readLink,
     sameInvitation,
+    planSharedUpdate,
+    compareVersions,
     type AppReview,
     clientTitle,
     offersBrowser,
@@ -61,6 +63,7 @@
   import type { AppTile, Item } from "./catalog";
   import type { WidgetBoard } from "../../widget-grid";
   import AppGrid from "./AppGrid.svelte";
+  import HomeLibrary from "./HomeLibrary.svelte";
   import AppConnections from "../settings/AppConnections.svelte";
   import type { RecoveryGroup } from "../../fleet-recovery";
   import { readInstallation } from "../../fleet-apps";
@@ -70,6 +73,7 @@
 
   let {
     library,
+    libraryPage = false,
     chatDialog,
     utilities,
     actions,
@@ -85,7 +89,8 @@
     utilities?: Snippet<[boolean]>;
     actions?: Snippet<[boolean]>;
     board?: WidgetBoard;
-    chatDialog?: { filter: string; selected: string };
+    libraryPage?: boolean;
+    chatDialog?: { filter: string; selected: string; author?: string };
     dismiss?: () => void;
     resources: Item[];
     userApps: Item[];
@@ -122,8 +127,22 @@
     reconnecting={scope,id:entry.app.id};
     review(entry);
   }
-  let screen = $state<"Create app" | "Install app" | "Share app">("Install app");
-  const creating = $derived(screen === "Create app");
+  let screen = $state<"Create app" | "Edit app" | "Install app" | "Share app">("Install app");
+  const creating = $derived(screen === "Create app" || screen === "Edit app");
+  let editing = $state.raw<Installation>();
+  let replacing = $state.raw<Installation>();
+  let conflict = $state("");
+  function editApp(id: string) {
+    const item = library.installed.find(r=>r.app.id===id);
+    if (busy || !library.ready || !item || (item.source !== "own" && item.source !== "copy")) return;
+    void show("Edit app");
+    editing = item;
+    if (item.binding) server = servers.find(s=>{
+      const ref = serviceBinding(s);
+      return ref && ref.host === item.binding?.host && ref.site === item.binding.site;
+    })?.key ?? "saved";
+    if (item.folder) folderKey = item.folder.host + ":" + item.folder.id;
+  }
   let session = $state(0);
   let step = $state<BuilderPage>("Basics");
   let creator = $state<CreateApp>();
@@ -165,7 +184,8 @@
   let folderKey = $state(""),
     thread = $state("");
   const folders = $derived(sharedFolders());
-  const folder = $derived(folders.find((f) => f.key === folderKey)?.ref);
+  const folder = $derived(folders.find((f) => f.key === folderKey)?.ref ??
+    (editing?.folder && folderKey===editing.folder.host+":"+editing.folder.id ? editing.folder : undefined));
   let opened = false;
   $effect(() => {
     const { page, filter, selected } = chatDialog ? { page: "apps" as const, ...chatDialog } : app.taskLocation;
@@ -205,7 +225,7 @@
           ? readAttachedApp(selected) : readChatInvitation(selected);
         if (entry && (!entry.audience || chatDialog?.filter === "install")) {
           void show("Install app");
-          review(entry);
+          review({ ...entry, receivedFrom: chatDialog?.author });
         }
       }
     });
@@ -243,13 +263,13 @@
     const hosted = target?.portId && app.myExposedSites.find((s) => s.id === target.portId);
     return hosted && hosted.online ? hosted.scheme : undefined;
   });
-  const binding = $derived(target && serviceBinding(target));
+  const binding = $derived(target ? serviceBinding(target) : server==="saved" ? editing?.binding : undefined);
   const options = $derived(record ? deliveryOptions(record, host => app.isMyDevice(host)) : []);
   const connected = $derived(options.find(type => type !== "copy"));
   let companions = $state<string[]>([]);
   let installedInstance = $state("");
   const duplicate = $derived(
-    !installedInstance && incoming
+    !installedInstance && !replacing && incoming
       ? userApps.find((item) => item.userApp?.app.id === incoming?.app.id)
       : undefined
   );
@@ -315,6 +335,8 @@
     incoming ? appReadiness(incoming, resources, allowed, !!(connect && mappable), library.installed) : []
   );
   async function show(next: typeof screen, recipient = "") {
+    editing = replacing = undefined;
+    conflict = "";
     reconnecting=undefined;
     session++;
     step = "Basics";
@@ -336,7 +358,24 @@
     if (!dialog?.open) dialog?.showModal();
     if (creating || incoming) void showStep();
   }
-  function review({ link: destination, audience: _audience, ...entry }: AppReview) {
+  function review({ link: destination, audience: _audience, ...candidate }: AppReview) {
+    let entry = candidate;
+    const current = library.installed.find(r => r.app.id === candidate.app.id);
+    replacing = undefined;
+    conflict = "";
+    if (editing) {
+      if (current !== editing || editing.source !== entry.source || editing.instance !== entry.instance ||
+          compareVersions(entry.app.version, editing.app.version) <= 0)
+        throw Error("The installed app changed. Reopen the editor.");
+      replacing = editing;
+    } else if (current && !creating && !reconnecting && !sameInvitation(current, candidate)) {
+      try {
+        entry = planSharedUpdate(current, candidate);
+        replacing = current;
+      } catch (e) {
+        conflict = e instanceof Error ? e.message : String(e);
+      }
+    }
     if (pendingLink && (!readLink(pendingLink, entry.app) || (destination && destination !== pendingLink)))
       throw Error("Choose the app and destination from the original Chat link.");
     link = pendingLink || destination || "";
@@ -345,12 +384,12 @@
     incoming = entry;
     customize = false;
     companions = [];
-    mount = connect = !creating;
+    mount = connect = !creating && !replacing;
     rows = startReview(
       appRequests(entry, !!app.fleetNetworkId).filter((p) => p !== "binary.launch" || canChooseProgram),
       permissions.preferences,
-      policy === "ask",
-      !creating && !(canChooseProgram && offersBinary(entry) && !offersBrowser(entry))
+      policy === "ask" || !!replacing,
+      !creating && !replacing && !(canChooseProgram && offersBinary(entry) && !offersBrowser(entry))
     );
     openAfter =
       !creating && (!!entry.app.setup || canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
@@ -368,7 +407,7 @@
     busy = true;
     problem = "";
     try {
-      if (!installedInstance) installedInstance = await library.install(entry, companions);
+      if (!installedInstance) installedInstance = await library.install(entry, companions, replacing);
       await tick();
       if (!dialog?.open || incoming !== entry) return;
       const item = userApps.find(
@@ -392,7 +431,8 @@
       if (mountOnOpen) appOptions.set(mapKey(record), "mount", true);
       if (localSetup && !customize && decisions.some(r => r.permission === "binary.launch" && r.answer === "Allow" && r.duration !== null))
         appOptions.set(mapKey(record), "launch", true);
-      library.reveal = memberKey(record);
+      if (!replacing) library.reveal = memberKey(record);
+      else app.toast("ok", record.app.name + " updated to v" + record.app.version);
       if(reconnecting && reconnecting.id===record.app.id)library.forgetPrevious(reconnecting.scope,reconnecting.id);
       if (shareNext && creating && !open && mayShare(record)) {
         incoming = undefined;
@@ -423,6 +463,8 @@
   }
   function confirmLabel(entry: Installation) {
     if (installedInstance) return "Retry saving choices";
+    if (editing) return launchAfterInstall ? "Save & open" : "Save changes";
+    if (replacing) return launchAfterInstall ? "Update & open" : "Update app";
     if (creating) return launchAfterInstall ? "Create & open" : "Create app";
     if (launchAfterInstall) return "Install & open";
     if (!canChooseProgram && offersBinary(entry) && !offersBrowser(entry) && app.fleetNetworkId)
@@ -479,7 +521,11 @@
 
 {#if !chatDialog}
   <AppShareOverview bind:this={appShares} {tiles} share={shareApp} />
+  {#if libraryPage}
+    <HomeLibrary page {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId} />
+  {:else}
   <AppGrid
+    {editApp}
     {shareApp}
     shareShortcut={id => {
       void show("Share app");
@@ -496,6 +542,7 @@
     {show}
     canShare={library.ready}
   />
+  {/if}
   <dialog bind:this={recoveryDialog} aria-label="Reconnect app" onclose={() => { if (!reconnecting) recovering=undefined; }}>
     {#if recovering}
       {@const {group,entry}=recovering}
@@ -524,7 +571,7 @@
 <dialog
   onclose={dismiss}
   bind:this={dialog}
-  aria-label={screen}
+  aria-label={replacing && incoming && !editing ? "Update app" : screen}
   class:delivering={screen === "Share app" && !!delivery}
   class:creating={creating && !incoming}
   class:building={creating}
@@ -538,7 +585,7 @@
       <AppIcon id={appIcon(record.app)} size={42}/>
     {/if}
     <h2 bind:this={heading} tabindex="-1">
-      {delivery && screen === "Share app" && record ? "Share " + record.app.name : screen}{#if creating}<span
+      {delivery && screen === "Share app" && record ? "Share " + record.app.name : replacing && incoming && !editing ? "Update app" : screen}{#if creating}<span
           class="sr-only"
         >
           · Step {activeStep} of {buildPages.length} · {activePage}</span
@@ -567,6 +614,7 @@
       {#if creating}
         <CreateApp
           bind:this={creator}
+          {editing}
           page={step}
           changeStep={showStep}
           initialService={target}
@@ -672,11 +720,23 @@
       {#if link}<p class="destination">
           <Icon name="rooms" size={16} /> Open at <strong>{readLink(link)?.path}</strong>
         </p>{/if}
+      {#if replacing}
+        <div class="revision">
+          <strong>v{replacing.app.version} → v{def.version}</strong>
+          <span>{app.fleetNetworkId ? "Updates this fleet’s installation." : "Updates this installation."} Home placement and saved data stay in place.</span>
+          {#if !editing && !replacing.receivedFrom}
+            <span role="alert">The original sender can’t be verified. Only update if you trust this source. The new version can read the app’s saved data.</span>
+          {/if}
+          {#if !editing && replacing.customizedFrom}<span role="alert">This replaces your edits to the received copy.</span>{/if}
+          {#if !editing && (replacing.binding || replacing.folder || replacing.attachments)}
+            <span>{replacing.source==="copy" ? "Compatible local connections are kept. Review changed requirements." : "Review the sender’s connections below."}</span>
+          {/if}
+        </div>
+      {/if}
       {#if duplicate}
         {#if matches}<p>This app is already installed. Your settings and permissions will stay the same.</p>
         {:else}<p role="alert">
-            You already have {duplicate.title} with this ID. Its version, definition or connections differ. Nothing
-            was changed.
+            {conflict || "You already have " + duplicate.title + " with this ID."} Nothing was changed.
           </p>{/if}
       {:else if stale}
         <p role="alert">
@@ -837,6 +897,8 @@
                 />
                 {sessionOnly
                   ? "Open here for this session"
+                  : replacing
+                    ? "Open after updating"
                   : creating
                     ? "Open after creating"
                     : "Open after installing"}
@@ -943,11 +1005,11 @@
               }}>Open app settings</button
             >
           {:else if !stale}
-            {#if creating && !launchAfterInstall && !installedInstance}
+            {#if creating && (!editing || mayShare(incoming)) && !launchAfterInstall && !installedInstance}
               <button
                 class="btn share-next"
                 disabled={busy || !library.ready}
-                onclick={() => confirmApp(incoming!, true)}>Create & share</button
+                onclick={() => confirmApp(incoming!, true)}>{editing ? "Save & share" : "Create & share"}</button
               >
             {/if}
             <button class="btn primary" disabled={busy || !library.ready} onclick={() => confirmApp(incoming!)}
@@ -1133,6 +1195,7 @@
     <label
       >Service<select bind:value={server}
         ><option value="">Choose a fleet service</option>
+        {#if server==="saved" && editing?.binding}<option value="saved">Current service · Offline</option>{/if}
         {#each servers as s}<option value={s.key}>{s.title} · {s.detail}</option>{/each}
       </select></label
     >
@@ -1162,6 +1225,9 @@
 {/snippet}
 
 <style>
+  .revision {display:grid;gap:.35rem;padding:.9rem 1rem;border-radius:.9rem;background:var(--surface-2);font-size:.93em;}
+  .revision strong {color:var(--accent-ink);}
+  .revision [role=alert] {color:#ffca7d;}
   .make-app {
     display:flex; align-items:center; gap:.85rem; text-align:left; padding:.9rem;
     background:var(--accent-soft); color:var(--accent-ink); font:inherit; font-weight:650;

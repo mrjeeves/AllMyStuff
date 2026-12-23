@@ -2,7 +2,7 @@ const windowApps = {
   rooms: "Chat", files: "Files & drives", sites: "Services", support: "Support",
   terminal: "Terminal", performance: "Performance", remote: "Remote control", devices: "Devices",
 };
-const builtIns = { ...windowApps, agents: "Agents", security: "Security", sharing: "Sharing", settings: "Settings" };
+const builtIns = { ...windowApps, agents: "Agents", security: "Security", sharing: "Sharing", settings: "Settings", library: "App Library" };
 export type BuiltIn = keyof typeof builtIns;
 export const appIds = Object.keys(builtIns) as BuiltIn[];
 export function isBuiltIn(page: string): page is BuiltIn { return Object.hasOwn(builtIns, page); }
@@ -54,6 +54,7 @@ export function shortcutPreview(text: string) {
 // The picker, Recent and search share the same persisted shortcut IDs.
 export const shortcuts = [
   { id: "apps", title: pages.home, detail: "Launch and manage fleet apps", task: "home" },
+  { id: "library", title: pages.library, detail: "Find, edit and manage installed apps", task: "library" },
   { id: "devices", title: pages.devices, detail: "View your fleet", task: "devices" },
   { id: "settings", title: pages.settings, detail: "Manage AllMyStuff", task: "settings" },
   { id: "remote-control", title: pages.remote, detail: "Connect to a computer or KVM", task: "remote" },

@@ -17,10 +17,10 @@
     }
     app.openSettings(target.panel);
   }
-  import {readChatInvitation,readAppCard,readParcel,sameInvitation,audienceMatches} from "../../fleet-apps";
+  import {readChatInvitation,readAppCard,readParcel,sameInvitation,audienceMatches,compareVersions} from "../../fleet-apps";
   import {reviewParcel} from "../../app-sharing";
   import type {AppLibrary} from "../../app-library.svelte";
-  let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string)=>void}=$props();
+  let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string,author?:string)=>void}=$props();
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app } from "../../store.svelte";
@@ -64,7 +64,7 @@
       if (current?.key !== line.thread) return;
       const installed = library.installed.find(r=>r.app.id===entry.app.id);
       if (library.ready && installed && sameInvitation(installed,entry)) openChatApp(entry.app.id,entry.link);
-      else chatApp("package",body);
+      else chatApp("package",body,line.author);
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
     finally { fetchingApp = ""; }
   }
@@ -661,16 +661,20 @@
                       <Icon name="next" size={18}/>
                     </button>
                   {:else if parcel}
+                    {@const installed=library.installed.find(r=>r.app.id===parcel.app.id)}
+                    {@const newer=installed && parcel.app.version && installed.source==="copy" &&
+                      (!installed.receivedFrom || installed.receivedFrom===m.author) &&
+                      compareVersions(parcel.app.version,installed.customizedFrom ?? installed.app.version)>0}
                     <div class="invitation">
                       <Icon name="apps" size={36}/>
                       <div><strong>{parcel.app.name}</strong>
-                        <small>Self-contained app · {Math.ceil(parcel.size / 1024)} KiB</small>
+                        <small>{newer && installed ? "Update · v"+installed.app.version+" → " : "Self-contained app · "}{parcel.app.version ? "v"+parcel.app.version+" · " : ""}{Math.ceil(parcel.size / 1024)} KiB</small>
                         {#if m.removed || m.withdrawn}<small>Package unavailable</small>
                         {:else if !audienceMatches(parcel,m.author,inbox.ownDevices,current.kind==="group")}
                           <small>Ask the creator to invite your fleet directly.</small>
                         {:else}
                           <button class="btn small" disabled={!!fetchingApp || current.inactive} onclick={()=>downloadApp(m)}>
-                            {fetchingApp===m.id ? "Checking package…" : "Download & review"}
+                            {fetchingApp===m.id ? "Checking package…" : newer ? "Review update" : "Download & review"}
                           </button>
                         {/if}
                       </div>
@@ -679,14 +683,19 @@
                     {@const entry=readChatInvitation(m.text)!}
                     {@const currentApp=library.installed.find(r=>r.app.id===entry.app.id)}
                     {@const matches=library.ready && currentApp && sameInvitation(currentApp,entry)}
+                    {@const newer=currentApp && currentApp.source===entry.source &&
+                      (!currentApp.receivedFrom || currentApp.receivedFrom===m.author) &&
+                      compareVersions(entry.app.version,currentApp.customizedFrom ?? currentApp.app.version)>0}
                     <AppInvitation {entry} type={entry.source === "own" ? "copy" : entry.source} installed={!!matches} outgoing={mine}>
                       {#if !audienceMatches(entry,m.author,inbox.ownDevices,current.kind==="group")}
                         <small>Ask the creator to invite your fleet directly.</small>
-                      {:else}<button class="btn small" onclick={()=>{
+                      {:else}
+                        {#if newer && currentApp}<small>Update · v{currentApp.app.version} → v{entry.app.version}</small>{/if}
+                        <button class="btn small" onclick={()=>{
                         if(matches && currentApp && library.installed.includes(currentApp)) {
                           openChatApp(entry.app.id,entry.link);
-                        } else chatApp("install",m.text);
-                      }}>{matches ? (entry.link?"Open destination":"Open app"):"Review app"}</button>{/if}
+                        } else chatApp("install",m.text,m.author);
+                      }}>{matches ? (entry.link?"Open destination":"Open app"):newer ? "Review update" : "Review app"}</button>{/if}
                     </AppInvitation>
                   {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} {openChatApp} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
                   {#if m.attachment && !parcel}<ChatAttachment line={m} conversation={current}

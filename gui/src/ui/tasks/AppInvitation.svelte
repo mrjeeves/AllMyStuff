@@ -18,7 +18,7 @@
     <span class="art"><AppIcon id={appIcon(def)} size={44}/>
       {#if type !== "copy"}<AppBadge kind={outgoing ? "out" : "inc"} corner size={19}/>{/if}
     </span>
-    <div><strong>{def.name}</strong>
+    <div><strong>{def.name}</strong> <span class="version">v{def.version}</span>
       <small>{type === "copy" ? (def.client?.url ? "Website" : "Independent copy") : type === "hosted" ? "Hosted app" :
         entry.binding ? "Connected client" : "Shared connections"}{installed ? " · Installed" : ""}</small>
     </div>
@@ -52,6 +52,7 @@
 </div>
 
 <style>
+  .version {font-size:.8em;color:var(--ink-soft);}
   .invitation { display:grid; white-space:normal; overflow-wrap:anywhere; text-align:left;
     border-radius:1.1rem; overflow:hidden; color:var(--ink); background:var(--surface);
     border:1px solid var(--line-strong); width:100%; max-width:22rem; min-width:0; }

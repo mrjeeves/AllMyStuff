@@ -21,7 +21,7 @@ export async function prepareAppMessage(invite: Invitation, audience?: Audience)
   const { app } = readAttachedApp(body);
   const card: Parcel = {
     format: "ams.package/v1",
-    app: { id: app.id, name: app.name, visibility: app.visibility ?? "private" },
+    app: { id: app.id, name: app.name, version:app.version, visibility: app.visibility ?? "private" },
     size: bytes.length, sha256: digest(bytes), audience,
   };
   return {
@@ -46,6 +46,7 @@ export function verifyParcel(header: Parcel, body: string) {
     throw Error("The downloaded app does not match its invitation.");
   const entry = readAttachedApp(body);
   if (entry.app.id !== header.app.id || entry.app.name !== header.app.name ||
+      (header.app.version !== undefined && entry.app.version !== header.app.version) ||
       (entry.app.visibility ?? "private") !== header.app.visibility ||
       entry.audience?.from !== header.audience?.from || entry.audience?.to !== header.audience?.to)
     throw Error("The invitation details changed.");

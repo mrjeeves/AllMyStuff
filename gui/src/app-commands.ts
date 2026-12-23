@@ -12,14 +12,16 @@ import { appRequests, decision, subject, type Permission } from "./app-permissio
 import { appReadiness } from "./app-readiness";
 import { launchUserApp, mapKey } from "./user-app-launch";
 import { appOptions } from "./app-options.svelte";
+import { appIds, pages } from "./task-navigation";
+import { memberKey } from "./app-layout";
 import { inbox } from "./chat.svelte";
 import { activeRoom, roomAction, type RoomRequest } from "./page-app";
 import { localClient } from "./tauri";
 import { tick } from "svelte";
 import {
   allRefs, appAccess, contentSize, audienceMatches, canBundle, readParcel, companionState, deliveryOptions, maxPackage,
-  appKey, readChatInvitation, sameInvitation,
-  offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, type Installation, type Definition,
+  appKey, readChatInvitation, sameInvitation, planSharedUpdate, replaceDefinition, compareVersions,
+  offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, type Installation,
 } from "./fleet-apps";
 import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
@@ -66,12 +68,12 @@ async function receivedCard(key: string) {
   const line = item && await inbox.originalMessage(item.hit);
   const thread = line && inbox.threads.find(t => t.key === line.thread);
   if (line && !inbox.ownDevices.has(line.author) && readParcel(line.text))
-    return (await reviewParcel(line)).entry;
+    return { ...(await reviewParcel(line)).entry, receivedFrom: line.author };
   const card = line && !line.attachment && readChatInvitation(line.text);
   if (!line || !thread || !card || thread.inactive || inbox.prefs[thread.key]?.block === "1" ||
       inbox.ownDevices.has(line.author) || !audienceMatches(card, line.author, inbox.ownDevices, thread.kind === "group"))
     throw Error("The original invitation is unavailable or addressed to another fleet.");
-  return card;
+  return { ...card, receivedFrom: line.author };
 }
 
 function select<T extends { key: string; label: string }>(rows: T[], selector: string, kind: string) {
@@ -112,15 +114,7 @@ function original(text: string, previous?: Installation) {
   if (!previous) return readInstallation({ app: def, mode, source: "own" });
   if (previous.app.id !== def.id || previous.source !== "own")
     throw Error("Update requires your own original with the same ID.");
-  // Do not silently assign an existing drive to a different setup slot.
-  const slots = (d: Definition) => JSON.stringify([d.setup?.services, d.setup?.drives]);
-  return readInstallation({
-    ...previous, app: def,
-    mode: def.network.supported.includes(previous.mode) ? previous.mode : mode,
-    binding: usesServer(def) ? previous.binding : undefined,
-    folder: def.client ? previous.folder : undefined,
-    attachments: slots(def) === slots(previous.app) ? previous.attachments : undefined,
-  });
+  return replaceDefinition(previous,def);
 }
 
 function describe(entry: Installation, library: AppLibrary) {
@@ -184,6 +178,24 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const fleet = app.fleetNetworkId, device = app.localId;
   const active = () => accessible(library) && fleet === app.fleetNetworkId && device === app.localId;
   const find = (id?: string) => library.installed.find(entry => entry.app.id === id);
+  if (op === "library" || op === "hide" || op === "show") {
+    const items = [
+      ...appIds.map(key => ({key, id: "builtin:" + key, name: pages[key], source: "builtin"})),
+      ...library.installed.map(r=>({key:memberKey(r), id:r.app.id, name:r.app.name, source:r.source, version:r.app.version})),
+    ];
+    const describeTile = ({key,...item}: typeof items[number]) => ({
+      ...item, hidden:library.hidden.has(key), quickLaunch:library.shortcuts.includes(key),
+    });
+    if (op === "library") return items.map(describeTile);
+    const item = items.find(t=>t.id===req.id);
+    if (!item) throw Error("Unknown app. Use an ID from apps library.");
+    const before = describeTile(item), hide = op === "hide";
+    if (!preview && before.hidden !== hide) {
+      await library.showOnHome(item.key,!hide);
+      if (!active() || describeTile(item).hidden !== hide) throw Error("Home changed. Check apps library.");
+    }
+    return { ...describeTile(item), targetHidden:hide, clearsQuickLaunch:hide && before.quickLaunch };
+  }
   if (op === "list") return library.installed.map(entry => {
     const { id, name, version, view, visibility } = entry.app;
     return { id, name, version, view, visibility: visibility ?? "private", source: entry.source, delivery: choices(entry) };
@@ -202,23 +214,30 @@ export async function appCommand(library: AppLibrary, req: Request) {
     const { audience: _audience, link, ...parsed } = op === "receive" ? await receivedCard(req.id ?? "") :
       op === "create" ? { ...original(req.package!), link: undefined, audience: undefined } : parsePackage(req.package!);
     if (!active()) throw Error("The current fleet changed.");
-    const entry = bind(parsed, req);
+    let entry = bind(parsed, req);
     const id = entry.app.id;
-    if (op === "receive") {
-      const existing = find(id);
+    const existing = op === "receive" || op === "install" ? find(id) : undefined;
+    if (op === "receive" || existing) {
       if (existing && sameInvitation(existing,entry)) return { ...describe(existing, library), installed: true, link };
-      if (!preview && !req.yes) throw Error("Review this Chat invitation, then confirm with --yes.");
+      if (existing) {
+        if (req.service || req.folder || req["extra-service"] || req.drive)
+          throw Error("Update first, then use apps bind to change connections.");
+        entry = planSharedUpdate(existing,entry);
+      }
+      if (!preview && !req.yes) throw Error("Review with --dry-run, then confirm with --yes.");
     }
     if (op === "validate") return { ...describe(entry, library), link, installed: !!find(id) };
     if (new TextEncoder().encode(JSON.stringify(entry)).length - contentSize(entry.app) > maxPackage)
       throw Error("This setup is too large. Include fewer companion apps.");
-    const { changes } = library.planInstall(entry);
-    if (preview) return { ...describe(entry, library), link, installing: changes.map(c => c.id) };
-    const instance = await library.install(entry);
+    const { changes } = library.planInstall(entry, [], existing);
+    const update = existing ? { from: existing.app.version, to: entry.app.version,
+      replacesEdits: !!existing.customizedFrom, senderVerified: !!existing.receivedFrom } : undefined;
+    if (preview) return { ...describe(entry, library), link, installing: changes.map(c => c.id), update };
+    const instance = await library.install(entry, [], existing);
     const saved = find(id);
     if (!active() || !saved || saved.instance !== instance)
       throw Error("Installation changed. Inspect the app before retrying.");
-    return { ...describe(saved, library), installed: true, link };
+    return { ...describe(saved, library), installed: true, link, update };
   }
   const record = find(req.id);
   if (!record) throw Error("Unknown app ID. Run apps list.");
@@ -283,9 +302,20 @@ export async function appCommand(library: AppLibrary, req: Request) {
     }
     return { id: record.app.id, name: record.app.name, removed: !preview, retained: ["data", "grants"] };
   }
-  if (op === "bind" || op === "update") {
-    const next = op === "bind" ? bind(record, req) : original(req.package ?? "", record);
-    if (op === "update") {
+  if (op === "bind" || op === "update" || op === "edit") {
+    let next: Installation;
+    if (op === "bind") next = bind(record, req);
+    else if (op === "edit") {
+      const def = original(req.package ?? "").app;
+      if (def.id !== record.app.id || def.view !== record.app.view || def.client?.kind !== record.app.client?.kind ||
+          compareVersions(def.version, record.app.version) <= 0)
+        throw Error("Use the same app ID and type with a newer version.");
+      if (record.source !== "own" && (record.source !== "copy" || def.visibility !== record.app.visibility))
+        throw Error("Only independent copies can be edited. Keep their original visibility.");
+      next = replaceDefinition(record,def);
+      if (record.source === "copy") next = readInstallation({...next,customizedFrom:record.customizedFrom ?? record.app.version});
+    } else next = original(req.package ?? "", record);
+    if (op !== "bind") {
       for (const { app: companion } of next.app.setup?.apps ?? []) {
         const source = find(companion.id);
         if (!source || !canBundle(source, next.app.visibility ?? "private") ||
@@ -294,7 +324,8 @@ export async function appCommand(library: AppLibrary, req: Request) {
       }
     }
     if (!preview) {
-      await library.save(next);
+      if (op === "edit") await library.install(next, [], record);
+      else await library.save(next);
       if (!active() || JSON.stringify(find(req.id)) !== JSON.stringify(next))
         throw Error("App changed. Inspect it before retrying.");
     }

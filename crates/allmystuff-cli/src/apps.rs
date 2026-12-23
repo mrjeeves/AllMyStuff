@@ -12,13 +12,17 @@ allmystuff apps COMMAND [--json] [--dry-run]
   resources                        Services and folders with stable keys
   fleets                           Available fleet chats with stable keys
   inbox [--before SEQ]             Incoming app cards in Chat
-  receive CARD --yes               Install an original Chat invitation without opening it
+  receive CARD --yes               Install or update from the original Chat invitation
+  library                          List all apps and their Home placement
+  hide ID                          Remove an icon from this layout and Quick launch
+  show ID                          Restore an icon to this Home layout
   template NAME [--out FILE]       davinci-server, davinci-client, high-tide, page
   pack MANIFEST --html FILE [--icon PNG] [--out FILE]  Bundle a page (up to 1 MiB)
   export ID [--out FILE]           Export a portable definition without local bindings
   validate FILE                    Check an .amsapp or portable invitation
   create FILE [connections]        Install your own original definition
-  install FILE [connections]       Install a copy or a public invitation
+  install FILE [connections] [--yes] Install a copy, confirm a newer file with --yes
+  edit ID --file FILE              Edit an original or independent copy at a newer version
   update ID --file FILE            Replace your own definition, keeping its ID
   bind ID [connections]            Configure existing resources (no grants)
   program ID --file PATH --yes     Choose a trusted local executable on this device
@@ -79,7 +83,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         match flag {
             "dry-run" => req[flag] = json!(true),
-            "yes" if matches!(op, "remove" | "share" | "program" | "setup" | "receive") => {
+            "yes"
+                if matches!(
+                    op,
+                    "remove" | "share" | "program" | "setup" | "receive" | "install"
+                ) =>
+            {
                 req[flag] = json!(true)
             }
             "grant" if op == "share" => req[flag] = json!(true),
@@ -94,7 +103,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html" | "icon")
                     | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
-                    ("update", "file") if file.is_none() => file = Some(value),
+                    ("update" | "edit", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
                     ("launch", "link")
                     | ("share", "fleet" | "mode")
@@ -114,12 +123,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
-        "list" | "resources" | "fleets" | "inbox" if positional.is_none() => {}
+        "list" | "library" | "resources" | "fleets" | "inbox" if positional.is_none() => {}
         "create" | "install" | "validate" | "pack" => {
             file = Some(positional.ok_or("Expected a package file")?)
         }
-        "inspect" | "bind" | "launch" | "share" | "update" | "remove" | "program" | "template"
-        | "setup" | "room" | "export" | "receive" => {
+        "inspect" | "bind" | "launch" | "share" | "update" | "edit" | "hide" | "show"
+        | "remove" | "program" | "template" | "setup" | "room" | "export" | "receive" => {
             req["id"] = json!(positional.ok_or("Expected an installed app ID")?);
         }
         _ => {
@@ -170,7 +179,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
     {
         return Err("Review with --dry-run, then confirm with --yes".into());
     }
-    if op == "update" && file.is_none() {
+    if matches!(op, "update" | "edit") && file.is_none() {
         return Err("Specify --file FILE".into());
     }
     if let Some(name) = file {
@@ -403,6 +412,10 @@ mod tests {
             assert!(command(s).is_err(), "{s}");
         }
         assert!(command("remove a --dry-run --json").is_ok());
+        assert!(command("library --json").is_ok());
+        assert!(command("hide builtin:library --dry-run").is_ok());
+        assert!(command("show my.game").is_ok());
+        assert!(command("edit game").is_err());
         assert!(command("share app --fleet t --mode use-mine --grant --dry-run").is_ok());
         assert!(command("inbox --before 42").is_ok());
         assert!(command("receive 44:card --dry-run").is_ok());

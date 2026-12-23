@@ -106,7 +106,7 @@ async function view(mobile, emptyGrid = false) {
   await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
   await page.locator(".tile").first().waitFor();
   await button(page, "Tools group").waitFor();
-  assert.equal(await page.locator(".tile").count(), 6);
+  assert.equal(await page.locator(".tile").count(), 7);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Settings",
     "Support",
@@ -118,7 +118,7 @@ async function view(mobile, emptyGrid = false) {
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
   assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
-  for (const name of ["Devices", "Agents", "Sharing", "Performance"]) await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Devices", "Agents", "Sharing", "Performance", "App Library"]) await button(page.locator(".pages"), name).waitFor();
   for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
   assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
@@ -709,13 +709,14 @@ async function checkIconGestures(mobile) {
   await click(p, "Done");
   await p.reload();
   await launcherAction(p, "App Library");
-  const library = p.getByRole("dialog", { name: "App Library" });
+  const library = p.getByRole("region", { name: "App Library" });
   await library.waitFor();
   await library.getByRole("searchbox").fill("devi");
   await button(library, "Devices").waitFor();
   assert.equal(await library.locator(".entry").count(), 1);
   await screenshot(p, "library-" + (mobile ? "mobile" : "desktop"));
   await click(library, "Add Devices to Home");
+  await click(p, "Back");
   await devices.waitFor();
   const terminal = button(grid, "Terminal");
   const [row, column] = await devices.evaluate(address);
@@ -858,7 +859,7 @@ async function checkWidgets(mobile) {
   await act("Done");
   assert.equal(await p.locator(".pages .grid").count(), 1);
   assert.equal(await performance.count(), 1);
-  assert.equal(await visible.locator(".tile").count(), 6);
+  assert.equal(await visible.locator(".tile").count(), 7);
   await p.context().close();
 }
 
@@ -1199,7 +1200,7 @@ async function checkLayout(mobile) {
   await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
   await button(p, "Services").waitFor();
-  assert.equal(await p.locator(".tile").count(), 9);
+  assert.equal(await p.locator(".tile").count(), 10);
   await launcherAction(p, "New group");
   await title.fill("Studio");
   for (const name of ["Studio notes", "Before recording"]) await p.getByRole("checkbox", { name }).check();
@@ -1793,7 +1794,7 @@ async function checkAppDelivery() {
     { message }
   );
   await click(r, "Review app");
-  await rd.getByText(/Its version, definition or connections differ/).waitFor();
+  await rd.getByText(/This version has different contents/).waitFor();
   assert.equal(await button(rd, "Open destination").count(), 0);
   assert.equal(await button(rd, "Install & open").count(), 0);
   await click(rd, "Open app settings");

@@ -183,6 +183,9 @@ export type Installation = {
   mode: Mode;
   source: Share | "own";
   instance?: string;
+  // Local installation metadata. Neither field is accepted from a package.
+  receivedFrom?: string;
+  customizedFrom?: string;
   binding?: Binding;
   folder?: FolderRef;
   attachments?: Attachments;
@@ -643,12 +646,14 @@ export function companionState(installed: Installation[], def: Definition) {
     : "conflict";
 }
 export function readInstallation(raw: unknown): Installation {
-  const { app, mode, source, binding, instance, folder, attachments } = fields(raw, [
+  const { app, mode, source, binding, instance, folder, attachments, receivedFrom, customizedFrom } = fields(raw, [
     "app",
     "mode",
     "source",
     "binding",
     "instance",
+    "receivedFrom",
+    "customizedFrom",
     "folder",
     "attachments",
   ]);
@@ -658,6 +663,11 @@ export function readInstallation(raw: unknown): Installation {
   if (!entry.network.supported.includes(mode as Mode)) return invalid("mode");
   if (source !== "own" && source !== "hosted" && source !== "client" && source !== "copy")
     return invalid("source");
+  if (receivedFrom !== undefined && (source === "own" || typeof receivedFrom !== "string" ||
+      !/^[A-Za-z0-9_-]{1,256}$/.test(receivedFrom))) return invalid("app sender");
+  if (customizedFrom !== undefined && (source === "own" || typeof customizedFrom !== "string" ||
+      customizedFrom.length > 40 || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(customizedFrom)))
+    return invalid("customized version");
   if (
     (source === "hosted" || (source === "client" && (usesServer(entry) || (!folder && !attachments)))) &&
     !binding
@@ -677,6 +687,8 @@ export function readInstallation(raw: unknown): Installation {
     mode: mode as Mode,
     source,
     instance,
+    ...(receivedFrom ? { receivedFrom: receivedFrom as string } : {}),
+    ...(customizedFrom ? { customizedFrom: customizedFrom as string } : {}),
     binding: primary,
     ...(attachments !== undefined
       ? { attachments: readAttachments(attachments, entry.setup, primary, share) }
@@ -754,7 +766,7 @@ export function privateCard(text: string) {
 }
 export type Parcel = {
   format: "ams.package/v1";
-  app: { id: string; name: string; visibility: "private" | "public" };
+  app: { id: string; name: string; version?: string; visibility: "private" | "public" };
   size: number;
   sha256: string;
   audience?: Audience;
@@ -767,6 +779,8 @@ export function readParcel(text: string): Parcel | undefined {
     const header = JSON.parse(text.slice(text.indexOf("\n") + 1));
     if (header?.format !== "ams.package/v1") return;
     const { app, size, sha256, audience } = header;
+    if (app?.version !== undefined && (typeof app.version !== "string" || app.version.length > 40 ||
+        !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(app.version))) return;
     if (!Number.isInteger(size) || size < 1 || size > maxAppFile || typeof sha256 !== "string" ||
         !/^[a-f0-9]{64}$/.test(sha256) || !appIdPattern.test(label(app.id,80,"id")) ||
         text.split("\n",1)[0] !== "AMS app · " + label(app.name,48,"name")) return;
@@ -853,8 +867,74 @@ export function sameInvitation(current: Installation, incoming: Installation) {
   };
   return (
     (current.source === incoming.source || current.source === "own") &&
-    signature(current) === signature(incoming)
+    signature(current) === signature(incoming.source === "copy"
+      ? { ...incoming, binding: current.binding, folder: current.folder, attachments: current.attachments }
+      : incoming)
   );
+}
+
+// Versions have already passed readApp. Compare numeric components without
+// rounding long numbers. A final release follows all its pre-releases.
+export function compareVersions(a: string, b: string) {
+  const parts = (v: string) => {
+    const dash = v.indexOf("-");
+    return [v.slice(0, dash < 0 ? v.length : dash).split("."), dash < 0 ? [] : v.slice(dash + 1).split(".")];
+  };
+  const [release, pre] = parts(a), [other, prior] = parts(b);
+  const compare = (x: string, y: string) => {
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    if (nx && ny) return BigInt(x) > BigInt(y) ? 1 : BigInt(x) < BigInt(y) ? -1 : 0;
+    if (nx !== ny) return nx ? -1 : 1;
+    return x === y ? 0 : x < y ? -1 : 1;
+  };
+  for (let i = 0; i < 3; i++) {
+    const order = compare(release[i], other[i]);
+    if (order) return order;
+  }
+  if (!pre.length || !prior.length) return Number(!pre.length) - Number(!prior.length);
+  for (let i = 0; i < Math.min(pre.length,prior.length); i++) {
+    const order = compare(pre[i], prior[i]);
+    if (order) return order;
+  }
+  return pre.length - prior.length;
+}
+
+export function nextVersion(version: string) {
+  const [release, suffix] = version.split("-");
+  if (suffix) return release;
+  const [major, minor, patch] = release.split(".");
+  return major + "." + minor + "." + (BigInt(patch) + BigInt(1));
+}
+
+// Slot names and order matter. Never silently point a new requirement at
+// an old folder or service simply because it occupies the same position.
+export function replaceDefinition(previous: Installation, def: Definition) {
+  const slots = (d: Definition) => JSON.stringify([d.setup?.services, d.setup?.drives]);
+  return readInstallation({
+    ...previous, app: def,
+    mode: def.network.supported.includes(previous.mode) ? previous.mode : def.network.preferred ?? def.network.supported[0],
+    binding: usesServer(def) ? previous.binding : undefined,
+    folder: def.client ? previous.folder : undefined,
+    attachments: slots(def) === slots(previous.app) ? previous.attachments : undefined,
+  });
+}
+
+export function planSharedUpdate(current: Installation, incoming: Installation): Installation {
+  if (current.source === "own") throw Error("You own this app. A shared copy can’t replace your original.");
+  if (incoming.app.id !== current.app.id || incoming.source !== current.source ||
+      incoming.app.view !== current.app.view || current.app.client?.kind !== incoming.app.client?.kind)
+    throw Error("This ID belongs to a different app or installation type.");
+  if (current.receivedFrom && current.receivedFrom !== incoming.receivedFrom)
+    throw Error("Open an update from the original sender in Chat.");
+  const order = compareVersions(incoming.app.version, current.customizedFrom ?? current.app.version);
+  if (order < 0) throw Error("You already have a newer version of this app.");
+  if (!order) throw Error("This version has different contents. Ask the sender for a newer version.");
+  const updated = current.source === "copy" ? replaceDefinition(current, incoming.app) : incoming;
+  return readInstallation({
+    ...updated, instance: current.instance, receivedFrom: incoming.receivedFrom,
+    customizedFrom: undefined,
+    mode: updated.app.network.supported.includes(current.mode) ? current.mode : updated.mode,
+  });
 }
 
 // Undirected logical edges for already admitted room participants. Input

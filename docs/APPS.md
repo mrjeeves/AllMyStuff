@@ -26,6 +26,28 @@ and **Performance**. On computers, find **Auto-Hide Mouse** in **Remote control*
 and **This Device**. Open the bell to review a claim, an app that needs
 attention or an unread alert. Clearing history leaves active issues visible.
 
+Open **App Library** from its Home icon or the Home menu. Search by name,
+publisher or app ID. Filter by **Yours**, **Received**, **Built-in** or
+**Hidden**. Select the app to open it or use **•••** for management.
+
+- **Remove from Home** hides the icon in this layout and clears its Quick
+  launch slot if pinned. **Hidden → Add to Home** restores it.
+- **Remove from fleet** uninstalls a user app for everyone in your fleet
+  after confirmation. Built-ins can be hidden. Existing grants remain in Sharing.
+- **Edit app** opens the current definition of an original or independent
+  copy. The editor suggests the next version. Choose **Save changes** or
+  **Save & share**. You can also right-click the Home icon to edit.
+
+To send an update, keep the same ID, raise the version and share it again
+from the same device. The recipient selects **Review update**, checks
+the version, source, access and connections, then chooses **Update & open**
+or **Update app**. The existing icon, position and installation stay in
+place. A new version may read existing saves and can replace edits made
+to a received copy. Review older installations without a recorded sender
+carefully. A different known sender, a downgrade or a collision with your
+own original cannot overwrite the installation. Opening Chat alone never
+installs an update.
+
 Open **Settings → Apps** and select an installed app to review its permissions,
 launch behavior and connections. **Edit connections** is available for your
 own apps and independent copies. Pick services and folders, then choose

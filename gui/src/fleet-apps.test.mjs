@@ -20,6 +20,9 @@ import {
   chatInvitation,
   readChatInvitation,
   readAttachedApp,
+  compareVersions,
+  nextVersion,
+  planSharedUpdate,
   readParcel,
   maxPageBytes,
   sameInvitation,
@@ -33,6 +36,30 @@ import {
   neighbors,
   modes,
 } from "./fleet-apps.ts";
+
+test("shared updates keep a copy and its sender, without trusting publisher labels or exporting provenance", () => {
+  const raw={format:"ams.app/v1",id:"table",name:"Table",visibility:"public",view:"page",page:{html:"Deal"}};
+  const copy=parsePackage(JSON.stringify(raw));
+  const previous=readInstallation({...copy,receivedFrom:"author",instance:"ab1f254d-986c-4d71-a513-c91407a68d4f"});
+  const incoming=readInstallation({...copy,app:{...copy.app,name:"Table 2",version:"1.1.0"},receivedFrom:"author"});
+  const updated=planSharedUpdate(previous,incoming);
+  assert.equal(updated.instance,previous.instance);
+  assert.equal(updated.app.name,"Table 2");
+  assert.equal(updated.source,"copy");
+  assert.equal(updated.receivedFrom,"author");
+  assert.ok(!JSON.stringify(sharePackage(updated,"copy")).includes("receivedFrom"));
+  assert.throws(()=>planSharedUpdate(previous,{...incoming,receivedFrom:"stranger"}),/original sender/);
+  assert.throws(()=>planSharedUpdate(previous,{...incoming,receivedFrom:undefined}),/original sender/);
+  assert.throws(()=>planSharedUpdate({...previous,source:"own"},incoming),/own/);
+  assert.throws(()=>planSharedUpdate(updated,previous),/newer/);
+  assert.throws(()=>planSharedUpdate(updated,incoming),/different contents/);
+  assert.throws(()=>parsePackage(JSON.stringify({...raw,receivedFrom:"author"})));
+  assert.equal(compareVersions("1.10.0","1.9.99"),1);
+  assert.equal(compareVersions("1.10.0-rc.10","1.10.0-rc.9"),1);
+  assert.equal(compareVersions("1.10.0-rc.10","1.10.0"),-1);
+  assert.equal(nextVersion("1.10.0-rc.10"),"1.10.0");
+  assert.equal(nextVersion("1.10.0"),"1.10.1");
+});
 
 test("HTML, metadata and inline cards have independent byte budgets", () => {
   const html="🂡".repeat(maxPageBytes/4);

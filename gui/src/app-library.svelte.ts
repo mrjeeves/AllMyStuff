@@ -128,9 +128,11 @@ export class AppLibrary {
     return this.apply(edits);
   }
   async showOnHome(key: string, visible: boolean) {
-    if (!this.keys.includes(key) || this.shortcuts.includes(key))
-      throw Error("This app moved. Reopen App Library.");
-    await this.write(layoutPrefix + "hidden/" + key, visible ? null : { hidden: true });
+    if (!this.keys.includes(key)) throw Error("This app moved. Reopen App Library.");
+    const slot = this.shortcuts.indexOf(key);
+    const edits = !visible && slot >= 0 ? pinShortcut(this.shortcuts, slot, "", this.layout) : [];
+    edits.push(change(layoutPrefix + "hidden/" + key, visible ? null : { hidden: true }));
+    await this.apply(edits);
     if (visible) this.reveal = this.groups.find(g => g.members.includes(key))?.id ?? key;
   }
   automatic = $derived(autoArrange(this.layout));
@@ -532,9 +534,13 @@ export class AppLibrary {
   }
   // Build the same validated batch for previews and commits. No state changes
   // until install() applies it.
-  planInstall(value: Installation, selected: string[] = []) {
-    if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
-    const instance = crypto.randomUUID();
+  planInstall(value: Installation, selected: string[] = [], previous?: Installation) {
+    const current = this.installed.find(item => item.app.id === value.app.id);
+    if (current !== previous)
+      throw Error(previous ? "This app changed. Review it again." : "App already installed.");
+    if (previous && (previous.source !== value.source || previous.instance !== value.instance))
+      throw Error("The installation changed. Review it again.");
+    const instance = previous?.instance ?? crypto.randomUUID();
     const changes = [change(value.app.id, readInstallation({ ...value, instance }))];
     for (const { app, optional } of value.app.setup?.apps ?? []) {
       if (value.source === "own") {
@@ -565,9 +571,9 @@ export class AppLibrary {
     }
     return { instance, changes };
   }
-  async install(value: Installation, selected: string[] = []) {
+  async install(value: Installation, selected: string[] = [], previous?: Installation) {
     const epoch = this.generation;
-    const { instance, changes } = this.planInstall(value, selected);
+    const { instance, changes } = this.planInstall(value, selected, previous);
     await this.apply(changes);
     // A notification can supersede the write's snapshot, and a peer
     // update can supersede that read. Follow only newly started reads.
@@ -575,11 +581,13 @@ export class AppLibrary {
     while (
       epoch === this.generation &&
       this.refreshing !== pending &&
-      !this.installed.some((r) => r.instance === instance)
+      !this.installed.some((r) => r.instance === instance && r !== previous)
     ) {
       pending = this.refreshing;
       await pending;
     }
+    if (epoch !== this.generation || !this.installed.some(r => r.instance === instance && r.app.id === value.app.id &&
+        r.app.version === value.app.version)) throw Error("The installation changed. Review it again.");
     return instance;
   }
   save(value: Installation) {

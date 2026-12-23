@@ -149,6 +149,7 @@
     devices: totals.online + " of " + totals.total + " online",
     sharing: "Folders, Sites & access",
     settings: "Fleet, apps & preferences",
+    library: "Find, edit & manage apps",
   });
   function launchBuiltIn(id: BuiltIn) {
     remember(builtInKey(id));
@@ -181,10 +182,10 @@
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
   let settingsPanel = $state<ReturnType<typeof SettingsPanel>>();
-  let chatDialog = $state<{filter: string; selected: string}>();
-  function chatApp(filter:string, selected:string) {
+  let chatDialog = $state<{filter: string; selected: string; author?:string}>();
+  function chatApp(filter:string, selected:string, author?:string) {
     // Keep verified attachments in the Chat dialog, never in navigation history.
-    if (filter === "package") { chatDialog = { filter:"install", selected }; return; }
+    if (filter === "package" || (filter === "install" && author)) { chatDialog = { filter:"install", selected, author }; return; }
     if (standalone && filter!=="share" && !(filter==="install" && privateCard(selected))) app.openTask("apps",filter,selected);
     else chatDialog = {filter,selected};
   }
@@ -568,6 +569,10 @@
             <Apps bind:this={homeApps} {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} {actions} />
           {/snippet}
         </QuickAccess>
+      {/key}
+    {:else if page === "library"}
+      {#key app.fleetNetworkId}
+        <Apps libraryPage {library} {resources} {userApps} {tiles} {remember} {go} />
       {/key}
     {:else if page === "userApp"}
       {#if launched}

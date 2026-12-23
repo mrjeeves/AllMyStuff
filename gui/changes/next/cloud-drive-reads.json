@@ -1,6 +1,0 @@
-{
-  "icon": "files",
-  "platform": "desktop",
-  "title": "Open online-only files through a mapped drive",
-  "detail": "When an app reads a file, the Windows host can fetch its contents from a compatible Cloud Files provider. The other computer only needs the existing AMS drive mapping."
-}

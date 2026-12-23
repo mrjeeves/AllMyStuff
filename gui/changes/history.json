@@ -1,5 +1,33 @@
 [
   {
+    "version": "0.6.7",
+    "date": "2026-12-23",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Manage your apps from the terminal",
+        "detail": "Use allmystuff apps to create and update apps, connect drives and services, launch a trusted client or share an invitation. Preview changes with --dry-run. The AllMyStuff skill includes examples for AI assistants.",
+        "platform": "desktop"
+      },
+      {
+        "icon": "files",
+        "title": "Use less bandwidth for mapped drives and file transfers",
+        "detail": "When both devices have a compatible MyOwnMesh version, direct transfers send file data as raw bytes. Older devices keep working automatically.",
+        "platform": "desktop"
+      },
+      {
+        "icon": "sharing",
+        "title": "Make an app for a friend",
+        "detail": "Turn a website, program or service into an app from Chat or Home. Preview the invitation before sending. Use mine connects friends to your setup. Run their own sends a copy. Tap an arrow badge to review shared connections."
+      },
+      {
+        "icon": "apps",
+        "title": "Right-click to customize Home",
+        "detail": "Open an app, share it or change its settings. Move, replace or remove pinned shortcuts and edit widgets in place. Each saved layout keeps its own Quick launch bar."
+      }
+    ]
+  },
+  {
     "version": "0.6.6",
     "date": "2026-12-22",
     "items": [

@@ -1259,6 +1259,46 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   await click(button("Send message"));
   const thumb = page.locator(".msg .thumbnail").filter({has:page.getByAltText("Last.png")});
   await thumb.waitFor();
+  const item = name => page.getByRole("menuitem", {name, exact:true});
+  if (desktop) {
+    // Exercise the real download, but keep the clipboard and Save As inside this page.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {value:{write:async ([item]) => {
+        const image = await createImageBitmap(await item.getType("image/png"));
+        window.copiedSize = [image.width, image.height];
+        image.close();
+      }}});
+      window.showSaveFilePicker = async ({suggestedName}) => ({
+        createWritable: async () => ({
+          write: async blob => { window.savedPhoto = [suggestedName, blob.size]; },
+          close: async () => { window.savedPhoto.push("closed"); },
+        }),
+      });
+    });
+    await thumb.click({button:"right"});
+    await item("View image").waitFor();
+    assert.equal(await page.getByRole("menuitem", {name:/Show in/}).count(), 0);
+    assert.equal(await page.getByRole("dialog", {name:"Message options"}).count(), 0);
+    const landing = page.waitForEvent("download");
+    await item("Download").click();
+    const saved = await landing;
+    assert.equal(saved.suggestedFilename(), "Last.png");
+    assert.deepEqual(await readFile(await saved.path()), photo("Last.png").buffer);
+    await thumb.click({button:"right"});
+    await item("Save as…").click();
+    await page.waitForFunction(() => window.savedPhoto?.length === 3);
+    assert.deepEqual(await page.evaluate(() => window.savedPhoto), ["Last.png", photo("Last.png").buffer.length, "closed"]);
+    await thumb.click({button:"right"});
+    await item("Copy image").click();
+    await page.waitForFunction(() => !!window.copiedSize);
+    assert.deepEqual(await page.evaluate(() => window.copiedSize), [8,4]);
+    await thumb.click({button:"right"});
+    await item("Message options…").click();
+    await button("Reply").waitFor();
+    await page.keyboard.press("Escape");
+    await button("Reply").waitFor({state:"hidden"});
+    assert.equal(await thumb.getAttribute("aria-expanded"), "false");
+  }
   const dialog = page.locator("dialog[open]").filter({has:page.getByRole("navigation",{name:"Gallery"})});
   const at = name => dialog.locator("header strong").filter({hasText:name}).waitFor();
   const previous = button("Previous media"), next = button("Next media");
@@ -1299,6 +1339,14 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   await at("Last.png");
   assert.equal(await dialog.locator(".stage img").getAttribute("src"), full);
   assert.equal(await page.evaluate(()=>window.decodes),1);
+  if (desktop) {
+    await dialog.locator(".stage").click({button:"right"});
+    await item("Download").waitFor();
+    assert.equal(await item("View image").count(), 0);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Escape");
+    await at("Last.png");
+  }
   await click(previous);
   await at("Movie.webm");
   await dialog.locator("video").waitFor();
@@ -1335,7 +1383,12 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   await click(button("Details"));
   await click(button("Media"));
   const tile = page.locator("article .thumbnail").filter({has:page.getByAltText("First.png")});
-  await click(tile); await click(tile);
+  if (desktop) {
+    await tile.click({button:"right"});
+    await item("View image").click();
+  } else {
+    await click(tile); await click(tile);
+  }
   await at("First.png");
   await click(next);
   await at("Movie.webm");

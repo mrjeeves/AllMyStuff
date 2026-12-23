@@ -6552,6 +6552,8 @@ fn main() {
             local_file_icon,
             local_file_preview,
             chat_image,
+            chat_files::chat_download_exists,
+            chat_files::save_chat_image,
             chat_video::open_chat_video,
             chat_video::read_chat_video,
             chat_video::close_chat_video,

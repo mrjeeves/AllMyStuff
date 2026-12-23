@@ -53,7 +53,7 @@ allmystuff-node = { path = "../../node" }
 
 # Async runtime — Tauri commands run on it; `setup` spawns the daemon
 # bring-up + session start on it.
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "io-util", "net", "process"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "io-util", "net", "process", "fs"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

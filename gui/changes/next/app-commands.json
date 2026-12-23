@@ -1,6 +1,0 @@
-{
-  "icon": "apps",
-  "title": "Manage your apps from the terminal",
-  "detail": "Use allmystuff apps to create and update apps, connect drives and services, launch a trusted client or share an invitation. Preview changes with --dry-run. The AllMyStuff skill includes examples for AI assistants.",
-  "platform": "desktop"
-}

@@ -1,6 +1,0 @@
-{
-  "icon": "files",
-  "title": "Use less bandwidth for mapped drives and file transfers",
-  "detail": "When both devices have a compatible MyOwnMesh version, direct transfers send file data as raw bytes. Older devices keep working automatically.",
-  "platform": "desktop"
-}

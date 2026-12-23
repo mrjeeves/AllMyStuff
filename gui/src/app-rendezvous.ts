@@ -128,7 +128,7 @@ export function publicRoom(record: Installation, action: Action, number: string)
     if (
       msg.type === "knock" &&
       !pending &&
-      members.length < 8 &&
+      members.length < (record.app.page?.players ?? 8) &&
       !members.includes(peer) &&
       (action === "host" || (matching && !members.length && me < peer))
     ) {
@@ -158,7 +158,7 @@ export function publicRoom(record: Installation, action: Action, number: string)
         !Array.isArray(list) ||
         list[0] !== owner ||
         !list.includes(me) ||
-        list.length > (matching ? 2 : 8) ||
+        list.length > (matching ? 2 : record.app.page?.players ?? 8) ||
         !list.every(valid) ||
         new Set(list).size !== list.length
       )
@@ -240,7 +240,8 @@ export function publicRoom(record: Installation, action: Action, number: string)
     },
   };
   async function open() {
-    const name = JSON.stringify([record.app.id, record.mode, matching ? "match" : code]);
+    const name = JSON.stringify([record.app.id, record.mode, matching ? "match" : code,
+      ...(record.app.page ? ["page-v1",record.app.version,record.app.page.players ?? 8] : [])]);
     const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)));
     const mesh = "amsapp-" + Array.from(bytes.slice(0, 24), (b) => b.toString(16).padStart(2, "0")).join("");
     if (closed) return;

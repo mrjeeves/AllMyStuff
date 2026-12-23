@@ -3,7 +3,7 @@ import { readChatColors, type ChatColors } from "./chat-colors";
 // Presentation preferences are local. They cannot grant permissions or
 // change the fleet definition. Keys match the existing Recent shortcuts.
 export const builtInKey = (id: string) => "feature:" + (id === "remote" ? "remote-control" : id);
-type Option = "recent" | "attention" | "inline" | "completed" | "native" | "external" | "map" | "mount";
+type Option = "recent" | "attention" | "inline" | "completed" | "native" | "external" | "map" | "mount" | "launch";
 const key = "ams.app-options.v1";
 type Preferences = Partial<Record<Option, boolean>> & { chatColors?: ChatColors };
 type Choices = Record<string, Preferences>;
@@ -27,6 +27,10 @@ class Options {
   }
   set(id: string, option: Option, value: boolean) {
     this.patch(id, { [option]: value });
+  }
+  setup(key:string, map:boolean, mount:boolean) {
+    this.patch(key,{map,mount,launch:true});
+    if (this.error) throw Error(this.error);
   }
   get chatColors() {
     return readChatColors(this.values[builtInKey("rooms")]?.chatColors);

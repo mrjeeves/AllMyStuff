@@ -3,6 +3,8 @@
 use allmystuff_graph::{Grant, MediaKind};
 use sha2::{Digest, Sha256};
 pub mod chat;
+pub mod management;
+pub mod sharing;
 
 /// Stable across renames and claimant changes. Never use this as authority.
 pub fn fleet_display_id(key: Option<&str>) -> String {

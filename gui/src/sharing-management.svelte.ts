@@ -6,18 +6,25 @@ import type { Management } from "./sharing-overview";
 
 // Read only direct agreements. A saved destination is a return address,
 // so require a live answer from its pinned signer before showing access.
-export function sharingManagement(enabled:()=>boolean = ()=>true) {
+export function sharingManagement(enabled:()=>boolean = ()=>true, inSettings = false) {
   let links = $state.raw<Management[]>([]);
+  let checking = $state(false);
+  let incomplete = $state(false);
   const hosts = $derived(bridgeHosts());
-  const session = $derived(enabled() && app.backendConnected && !app.browserWorkspace && !app.settingsOpen && !app.refreshing &&
-    app.ownedFleet?.key && (app.myFleetRole === "owner" || app.myFleetRole === "manager")
-    ? JSON.stringify([app.localId,app.ownedFleet.key,app.myFleetRole,hosts]) : "");
+  const fleet = $derived(app.browserWorkspace ? app.ownedFleet?.network_id : app.ownedFleet?.key);
+  const session = $derived(enabled() && app.backendConnected && (inSettings || !app.settingsOpen) && !app.refreshing &&
+    fleet && (app.myFleetRole === "owner" || app.myFleetRole === "manager")
+    ? JSON.stringify([app.localId,fleet,app.myFleetRole,hosts.map(id => [id,app.fleetRoleOf(id)])]) : "");
   $effect(() => {
     links = [];
+    checking = false;
+    incomplete = false;
     if (!session) return;
     let active = true;
     const found: Management[] = [];
     const queue: Destination[] = untrack(() => hosts.map(gateway => ({gateway,route:[]})));
+    if (!queue.length) { incomplete = true; return; }
+    checking = true;
     async function worker() {
       while (active && queue.length) {
         const target = queue.shift()!;
@@ -37,11 +44,12 @@ export function sharingManagement(enabled:()=>boolean = ()=>true) {
           links = [...found];
         } catch {
           // An unavailable or revoked destination is never proof of access.
+          if (active) incomplete = true;
         }
       }
     }
-    for (let i=0;i<3;i++) void worker();
+    void Promise.all([worker(),worker(),worker()]).then(()=>{ if (active) checking = false; });
     return () => { active = false; };
   });
-  return () => links;
+  return Object.assign(() => links, { checking:()=>checking, incomplete:()=>incomplete });
 }

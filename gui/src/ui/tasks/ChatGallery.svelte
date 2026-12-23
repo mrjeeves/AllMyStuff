@@ -89,7 +89,8 @@
      the document. Keep keyboard navigation available while the dialog is open. -->
 <svelte:window onkeydown={event => {
     if (!dialog?.open || draft || event.defaultPrevented || event.metaKey || event.altKey ||
-      event.ctrlKey || event.target instanceof HTMLVideoElement) return;
+      event.ctrlKey || event.target instanceof HTMLVideoElement ||
+      (event.target instanceof Element && event.target.closest('[role="menu"]'))) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     moveBy(event.key === "ArrowLeft" ? -1 : 1);

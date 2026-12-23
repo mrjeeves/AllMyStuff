@@ -14,14 +14,18 @@ export type RoomState = {
 };
 type Link = { pc: RTCPeerConnection; channel?: RTCDataChannel };
 
-// One foreground session per view. The coordinator exchanges SDP after
-// approval. Only this text protocol runs on the resulting data channels.
+// A built-in chat forwards text. A packaged page exchanges JSON only with
+// direct app peers. Derive the sender from the channel, never its payload.
 export function connectRoom(
   record: Installation,
   action: Action,
   code: string,
-  changed: (state: RoomState) => void
+  changed: (state: RoomState) => void,
+  received?: (from:string, data:unknown) => void
 ) {
+  const page = !!record.app.page?.multiplayer;
+  const limit = action === "match" ? 2 : record.app.page?.players ?? 8;
+  const label = page ? "ams-page-v1" : "text";
   const endpoint = record.app.signal ? new URL(record.app.signal) : undefined;
   if (
     endpoint &&
@@ -77,13 +81,18 @@ export function connectRoom(
     }
     update();
   }
-  function attach(link: Link, channel: RTCDataChannel) {
-    if (link.channel || channel.label !== "text") return channel.close();
+  function attach(peer: string, link: Link, channel: RTCDataChannel) {
+    if (link.channel || channel.label !== label) return channel.close();
     link.channel = channel;
     channel.onopen = channel.onclose = update;
     channel.onmessage = (event) => {
       if (typeof event.data !== "string" || event.data.length > 4096) return;
+      if (state.ended || links.get(peer) !== link) return;
       try {
+        if (page) {
+          if (new TextEncoder().encode(event.data).length <= 4096) received?.(peer, JSON.parse(event.data));
+          return;
+        }
         const { id, text } = JSON.parse(event.data);
         forward(id, text, link);
       } catch {
@@ -135,17 +144,18 @@ export function connectRoom(
         if (links.get(peer) === link && pc.connectionState === "failed") failed();
       };
       if (me < peer) {
-        attach(link, pc.createDataChannel("text"));
+        attach(peer, link, pc.createDataChannel(label));
         void describe(peer, link, "offer").catch(() => {
           if (links.get(peer) === link) failed();
         });
-      } else pc.ondatachannel = (event) => attach(link, event.channel);
+      } else pc.ondatachannel = (event) => attach(peer, link, event.channel);
     }
     state.status = members.length > 1 ? "Room open" : "Waiting for a peer…";
     update();
   }
   ws.onopen = () =>
-    signal({ type: action, app: record.app.id, mode: record.mode, code: action === "join" ? code : undefined });
+    signal({ type: action, app: record.app.id, mode: record.mode, code: action === "join" ? code : undefined,
+      ...(page ? { page: record.app.version, players: record.app.page?.players ?? 8 } : {}) });
   ws.onclose = () => close("Session ended or unavailable. Check the app, mode and number.");
   ws.onerror = () => close("Could not reach the signaling server.");
   ws.onmessage = async (event: { data: unknown }) => {
@@ -154,6 +164,7 @@ export function connectRoom(
       if (typeof event.data !== "string" || event.data.length > 32768) return failed();
       const msg = JSON.parse(event.data);
       if (msg.type === "review" && typeof msg.id === "string") {
+        if (members.length >= limit) return signal({ type: "decline", id: msg.id });
         state.review = msg.id;
         state.status = msg.match ? "Match found" : "Join request";
         accepted = false;
@@ -166,7 +177,7 @@ export function connectRoom(
         const list = msg.members;
         if (
           !Array.isArray(list) ||
-          list.length > 8 ||
+          list.length > limit ||
           !list.includes(msg.me) ||
           new Set(list).size !== list.length ||
           list.some((id) => typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) ||
@@ -210,7 +221,20 @@ export function connectRoom(
       update();
     },
     send(text: string) {
-      if (state.connected) forward(crypto.randomUUID(), text);
+      if (!page && state.connected) forward(crypto.randomUUID(), text);
+    },
+    broadcast(data: unknown) {
+      if (!page || state.ended || !state.connected) return false;
+      const wire = JSON.stringify(data);
+      if (!wire || new TextEncoder().encode(wire).length > 4096) return false;
+      let sent = false;
+      for (const {channel} of links.values()) {
+        if (channel?.readyState === "open" && channel.bufferedAmount < 65536) {
+          channel.send(wire);
+          sent = true;
+        }
+      }
+      return sent;
     },
     leave() {
       close("Left room");

@@ -3,6 +3,7 @@
   import { videoMime } from "../chat-video";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import RefreshButton from "./RefreshButton.svelte";
   import WindowIcon from "./WindowIcon.svelte";
   // The finder-like file manager for one remote machine — its real disk on
   // the far side (the files host walks it with this user's permissions),
@@ -692,7 +693,7 @@
           <button class="btn small" onclick={goHome} disabled={status !== "live"} title={browserFolder ? "Shared folder root" : "The machine's home folder"}>⌂ Home</button>
           <div class="pathbar" title={path}>{path}</div>
           {#if !windowed || !frame.popoutBar}
-            <button class="btn small" onclick={refresh} disabled={status !== "live"} title="Refresh" aria-label="Refresh folder"><Icon name="refresh" size={16}/></button>
+            <button class="btn small" onclick={refresh} disabled={status !== "live"} title="Refresh folder" aria-label="Refresh folder"><Icon name="refresh" size={16}/></button>
           {/if}
         </div>
         {#if windowed && frame.popoutBar}
@@ -700,6 +701,7 @@
         {:else if !compact || windowed}
           <button class="x" onclick={() => void endAll()} aria-label="Close files">✕</button>
         {/if}
+        {#if !windowed}<RefreshButton mobileOnly />{/if}
       </header>
 
       <div class="toolbar" class:previewing={compact && !!preview}>
@@ -1326,6 +1328,7 @@
     padding: .38rem .68rem;
   }
   .compact.windowed .head { grid-template-columns: minmax(0,1fr) auto; }
+  .compact .head:has(> :global(.mobile-header)) { grid-template-columns: auto minmax(0,1fr) auto; }
   .compact .btn { flex: none; gap: .22rem; min-height: 40px; padding: .25rem .62rem; white-space: nowrap; }
   .exit { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
   .compact .meta .name { max-width: none; }

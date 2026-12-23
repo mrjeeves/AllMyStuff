@@ -69,6 +69,12 @@
       placeholder: "Photo editor",
     },
     {
+      id: "page",
+      title: "Self-contained app",
+      description: "Bring one HTML file. Add a multiplayer room if you like.",
+      placeholder: "High Tide",
+    },
+    {
       id: "checklist",
       title: fleet ? "Shared checklist" : "Checklist",
       description: fleet ? "Check off tasks together." : "Track tasks on this device.",
@@ -101,6 +107,9 @@
     alternative = $state(false),
     external = $state(false);
   const browser = $derived(kind === "browser");
+  let html = $state(""), multiplayer = $state(false);
+  let players = $state(8);
+  const online = $derived(kind === "room" || (kind === "page" && multiplayer));
   const custom = $derived(browser || kind === "binary");
   let hasServer = $state(!!initial);
   const connected = $derived(custom && hasServer);
@@ -135,7 +144,7 @@
   export function clearProblem() {
     problem = "";
   }
-  const view = $derived(kind === "room" || kind === "checklist" || kind === "service" ? kind : "connection");
+  const view = $derived(kind === "room" || kind === "checklist" || kind === "service" || kind === "page" ? kind : "connection");
   const client = $derived<Client | undefined>(
     custom
       ? {
@@ -161,6 +170,7 @@
     )
   );
   const sourceMissing = $derived.by(() => {
+    if (kind === "page" && !html.trim()) return "Choose an HTML file or paste a page.";
     if ((connected || kind === "service") && !binding) return "Choose a service exposed to your fleet first.";
     if (browser && !connected && !url.trim()) return "Enter the website address.";
     if (custom && needsProgram && !program.trim()) return "Enter the program’s display name.";
@@ -182,7 +192,7 @@
     return false;
   }
   function validateSource() {
-    if (sourceMissing) return fail("Source", sourceMissing);
+    if (sourceMissing) return fail(configurable ? "Source" : "Setup", sourceMissing);
     if (client) {
       try {
         readClient({ ...client, routes: undefined });
@@ -234,7 +244,7 @@
       const entry = readInstallation({
         attachments,
         source: "own",
-        mode: "hubs",
+        mode: kind === "page" && multiplayer ? "full_mesh" : "hubs",
         binding: connected || kind === "service" ? binding : undefined,
         folder: custom ? folder : undefined,
         app: {
@@ -245,6 +255,7 @@
           id: appId,
           name,
           view,
+          page: kind === "page" ? {html,multiplayer,players: multiplayer ? players : undefined} : undefined,
           client,
           description: client
             ? clientTitle(client)
@@ -252,13 +263,13 @@
               ? "Shared checklist"
               : kind === "room"
                 ? "Chat room"
-                : "Fleet service",
-          requests: {
+                : kind === "page" ? "Self-contained app" : "Fleet service",
+          requests: kind === "page" ? {} : {
             ...(askFleet ? { "fleet.name": "Show which fleet this app belongs to." } : {}),
             ...(askDevice ? { "device.name": "Show which device you are using." } : {}),
           },
-          desktop: primary ? "main-if-open" : "window",
-          signal: kind === "room" && signal.trim() ? signal.trim() : undefined,
+          desktop: primary || kind === "page" ? "main-if-open" : "window",
+          signal: online && signal.trim() ? signal.trim() : undefined,
           stun: kind === "room" && stun.trim() ? stun.trim() : undefined,
         },
       });
@@ -289,13 +300,13 @@
   >
     <fieldset hidden={!basics} disabled={!basics}>
       <div class="identity">
-        <AppIconPicker bind:icon fallback={kind} />
+        <AppIconPicker bind:icon fallback={kind === "page" ? "code:lagoon" : kind} />
         <label
           >App name<input required={!suggestedName} maxlength="48" bind:value={name} placeholder={suggestedName || template.placeholder} /></label
         >
       </div>
       <fieldset>
-        <legend>What should it open?</legend>
+        <legend>What are you making?</legend>
         <div class="templates">
           {#each templates as option, i}
             {#if i === 2}
@@ -317,9 +328,11 @@
                   {/if}
                 </div>
               {/if}
+              <strong class="divider">Or bring your own page</strong>
+            {:else if i === 3}
               <strong class="divider">Or use a built-in tool</strong>
             {/if}
-            <label class:selected={kind === option.id} class:preset={i >= 2} title={option.description}>
+            <label class:selected={kind === option.id} class:preset={i >= 3} class:standalone={option.id === "page"} title={option.description}>
               <input
                 type="radio"
                 name="template"
@@ -328,7 +341,7 @@
                 value={option.id}
                 bind:group={kind}
               />
-              <AppIcon id={option.id} size={32} />
+              <AppIcon id={option.id==="page" ? "code:lagoon" : option.id} size={32} />
               <span
                 ><strong>{option.title}</strong><small id={"template-" + option.id}>{option.description}</small
                 ></span
@@ -491,6 +504,25 @@
           </details>
         {:else if kind === "service"}
           {@render chooseServer()}
+        {:else if kind === "page"}
+          <label>HTML file<input type="file" accept="text/html,.html,.htm" onchange={async e=>{
+            const file=e.currentTarget.files?.[0];
+            if (!file) return;
+            if (file.size>6144) { problem="Choose a smaller file. The entire Chat invitation must fit in 6 KiB."; return; }
+            try {html=await file.text();} catch {problem="Couldn’t read the file.";}
+          }}/></label>
+          <label>Page source<textarea rows="7" spellcheck="false" bind:value={html} placeholder="<h1>Hello!</h1>"></textarea></label>
+          <small>Include the styles and scripts in this page. It runs separately from your fleet.</small>
+          <label class="check"><input type="checkbox" bind:checked={multiplayer}/>Enable multiplayer rooms</label>
+          {#if multiplayer}
+            <small>Players can host, join or find a match. Use window.ams to exchange game messages.</small>
+            <label>Room size<select bind:value={players}>
+              {#each [2,3,4,5,6,7,8] as size}<option value={size}>{size} players</option>{/each}
+            </select></label>
+            <details><summary>Custom coordinator</summary>
+              <label>Signaling server<input type="url" bind:value={signal} placeholder="wss://…" /></label>
+            </details>
+          {/if}
         {:else if kind === "room"}
           <p>
             Share a room number or match with a guest. The temporary room uses MyOwnMesh and keeps guests outside
@@ -571,6 +603,7 @@
             {/if}
           </details>
         {/if}
+        {#if kind !== "page"}
         <AppHelp
           label="optional requests"
           tip="Choose which names the app may ask to display. Each device decides whether to allow them. Both are off by default."
@@ -598,6 +631,7 @@
               >
             </AppHelp>
           </div>
+        {/if}
         {/if}
       {/if}
     </fieldset>
@@ -637,6 +671,7 @@
 </div>
 
 <style>
+  textarea { width:100%;box-sizing:border-box;background:var(--bg);color:inherit;font: .85rem/1.5 monospace;border:1px solid var(--line);border-radius:.7rem;padding:.8rem;resize:vertical; }
   select {
     width: 100%;
     background: var(--surface);
@@ -672,6 +707,7 @@
     margin-bottom: 0.65em;
   }
   .quick-source { grid-column: 1/-1; min-width: 0; }
+  .templates label.standalone { grid-column: 1/-1; }
   .quick-source label { display: block; }
   .quick-source input { margin-top: .4em; box-sizing: border-box; }
   .switch-source {

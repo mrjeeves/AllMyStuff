@@ -86,6 +86,8 @@ against both Tauri and the node dispatcher.
 | Connected | User apps and Home | Fleet-scoped records over the authenticated fleet link, cached in IndexedDB. Owners and managers can purge Apps tombstones. | `app_library_snapshot`, `app_library_apply`, `app_library_purge_tombstones` |
 | Adapted | Apps | Open the shared app view in the current tab with a Back button. | `launch_app_view` |
 | Native | Window PIN status | Native windows ask the local node at startup. Browser tabs read the PIN policy from their own fleet records. | `app_pin_status` |
+| Adapted | Chat picture menu | Download saves the original. Save as and Copy image appear when the browser provides a file picker or image clipboard. | `save_chat_image` |
+| Native | Reveal a downloaded picture | Browsers cannot check a download path or select the file in Finder or File Explorer. | `chat_download_exists` |
 | Native | App window icon | The browser owns its taskbar identity. | `set_app_window_icon` |
 | Adapted | Call views | Open the shared call panel and chat in the tab. | `open_room_window`, `open_chat_window` |
 | Connected | Remote Toolbox | Authorized peer requests with matching request, identity and active session checks. The remote peer executes tools. | `toolbox` |

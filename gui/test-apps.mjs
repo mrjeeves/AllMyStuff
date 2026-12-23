@@ -981,6 +981,10 @@ async function checkLayout(mobile) {
     await click(p.locator(".pages,.dock,dialog[open]"), name);
     await p.locator(".app-title strong").filter({ hasText: name }).waitFor();
     assert.equal(await p.locator("h1").filter({ hasText: name }).count(), 1);
+    // Device actions such as a KVM's own Refresh are independent of the window.
+    const refresh = p.locator(".topbar, .app-title").getByRole("button", { name: "Refresh", exact: true });
+    assert.equal(await refresh.count(), 1, name + " has one header Refresh");
+    assert.ok(await button(p.locator(mobile ? ".app-title" : ".topbar"), "Refresh").isVisible());
     if (name === "Remote control") {
       assert.equal(await p.getByText("Auto-Hide Mouse", { exact: true }).count(), 0);
       await button(p.locator(".app-title"), "Add device").waitFor();
@@ -1301,6 +1305,66 @@ async function deliveryFixture() {
     };
   });
   return p;
+}
+
+async function checkChatPictureMenu() {
+  const p = await deliveryFixture();
+  await p.evaluate(async () => {
+    const { inbox } = window.preview;
+    const preview = document.createElement("canvas").toDataURL("image/jpeg").split(",")[1];
+    inbox.demo.push({
+      thread:"fleet:studio-test", id:"picture", seq:1, at:Date.now(), text:"", author:"alex", name:"Alex",
+      attachment:{ name:"Sunset.jpg", size:4321, sha256:"a".repeat(64), preview },
+    });
+    await inbox.refresh();
+  });
+  await open(p, "Chat");
+  const thumb = p.locator(".msg .thumbnail").filter({has:p.getByAltText("Sunset.jpg")});
+  if (!(await thumb.isVisible())) await p.locator(".person").filter({hasText:"Alex"}).first().click();
+  await thumb.waitFor();
+  // Simulate the desktop boundary only. Neither the private preview nor
+  // an interrupted, canceled or subsequently deleted save can be revealed.
+  await p.evaluate(() => {
+    const { app } = window.preview;
+    window.__TAURI_INTERNALS__ = { invoke: async (cmd,args) => {
+      if (cmd === "save_chat_image") {
+        window.saveRequest = args;
+        return window.testPath || null;
+      }
+      if (cmd === "chat_download_exists") return args.path === window.testPath && args.size === 4321;
+      if (cmd === "local_file_open") window.reveal = args;
+      if (cmd === "chat_action" && args.payload.action === "photo_cache") return {cached:true};
+    }};
+    app.downloadSharedFile = async (_host, file, mode) => {
+      if (mode !== "preview") throw Error("Unexpected download");
+      const token = "chat:preview:picture";
+      app.sharedDownloads[token] = { ...file, token, state:"fetching", preview:true };
+      setTimeout(() => { app.sharedDownloads[token].state = "done"; }, 30);
+    };
+  });
+  const action = name => p.getByRole("menuitem", { name, exact:true });
+  const reveal = action(/^Show in (File Explorer|Finder|folder)$/);
+  await thumb.click({button:"right"});
+  await action("Download").waitFor();
+  assert.equal(await reveal.count(), 0);
+  await action("Save as…").click();
+  await p.waitForFunction(() => window.saveRequest?.saveAs);
+  assert.equal(await p.evaluate(() => window.saveRequest.file.name), "Sunset.jpg");
+  await thumb.click({button:"right"});
+  await action("Download").waitFor();
+  assert.equal(await reveal.count(), 0);
+  await p.evaluate(() => window.testPath = "/exports/New name.jpg");
+  await action("Save as…").click();
+  await p.waitForFunction(() => window.preview.app.sharedDownloads["chat:picture"]?.state === "done");
+  await thumb.click({button:"right"});
+  await reveal.click();
+  await p.waitForFunction(() => window.reveal?.reveal);
+  assert.equal(await p.evaluate(() => window.reveal.path), "/exports/New name.jpg");
+  await p.evaluate(() => window.testPath = null);
+  await thumb.click({button:"right"});
+  await action("Download").waitFor();
+  assert.equal(await reveal.count(), 0);
+  await p.context().close();
 }
 
 async function checkAppCommands() {
@@ -1900,6 +1964,9 @@ async function checkClientKinds() {
   await phone.locator(".app-link").last().click();
   await checkBreak(phone);
   await button(phone, "Open in browser ↗").waitFor();
+  const webBar = phone.locator(".web-bar");
+  assert.ok(await button(webBar, "Refresh").isVisible());
+  assert.ok(await webBar.evaluate(el => el.scrollWidth <= el.clientWidth));
   assert.equal(phone.context().pages().length, 1);
   await click(phone, "App controls");
   assert.equal(await phone.getByLabel("Item ID").inputValue(), "break");
@@ -2242,7 +2309,8 @@ async function checkSeparateFlows(mobile) {
   await launcherAction(p, "Create app");
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
-  assert.equal(await create.getByRole("radio").count(), 7);
+  assert.equal(await create.getByRole("radio").count(), 8);
+  assert.ok(await create.getByRole("radio", {name:"Self-contained app",exact:true}).isVisible());
   await click(create, "Choose app icon");
   await click(create, "Music icon");
   await click(create, "Color lagoon");
@@ -2535,6 +2603,7 @@ try {
   await checkPreparation();
   await checkPages(true);
   await checkClientKinds();
+  await checkChatPictureMenu();
   await checkAppCommands();
   await checkAppDelivery();
   await checkPages(false);

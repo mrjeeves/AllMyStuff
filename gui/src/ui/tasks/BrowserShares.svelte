@@ -10,12 +10,12 @@
     if (group.key === "unknown" || group.key.startsWith("device:")) return label;
     return group.label + " · " + label;
   }
-  let { peer }: { peer?: string } = $props();
+  let { peer, recipients, picking = $bindable(false), onpublish }: {
+    peer?: string; recipients: string[]; picking?: boolean; onpublish: (id:string)=>void;
+  } = $props();
   let selected = $state.raw<File[]>([]);
   let recipient = $state("");
-  const recipients = $derived(app.webPeers.filter(peer => !app.isMe(peer) && !app.isFleetMember(peer)));
   let error = $state("");
-  let picking = $state(false);
   let applied = $state("");
   $effect(() => {
     if (!peer || applied===peer || selected.length) return;
@@ -35,18 +35,19 @@
   function share() {
     if (!app.webPublisher) return;
     try {
-      app.webPublisher.publish(recipient, label, selected);
+      const id = app.webPublisher.publish(recipient, label, selected);
       selected = [];
       picking = false;
       error = "";
+      onpublish(id);
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
   }
 </script>
 
-<section class="publisher" aria-label="Shared by this browser">
-  <div><strong>Shared by you</strong><button class="btn" aria-expanded={picking} onclick={() => picking = !picking}>{picking ? "Cancel" : "+ New share"}</button></div>
-  {#if picking}
-    <p>Only this device can read the selected files while this tab stays open. Stopping a share won’t remove downloaded copies.</p>
+{#if picking}
+  <section class="publisher" aria-label="Share from this browser">
+    <strong>Share from this browser</strong>
+    <p>Only the device you choose can read these files while this tab stays open. Stopping a share won’t remove downloaded copies.</p>
     <div>
       <select aria-label="Share with device" bind:value={recipient}>
         <option value="">Choose a connected device</option>
@@ -60,16 +61,12 @@
       <button class="btn" disabled={!selected.length || !recipients.includes(recipient)} onclick={share}>Share read-only</button>
     </div>
     {#if error}<p role="alert">{error}</p>{/if}
-  {/if}
-  {#each app.webShares as row (row.key)}
-    <div><span>{row.label} → {recipientName(row.peer)} · {row.count} files · {app.webPeers.includes(row.peer) ? "Read-only" : "Offline"}</span>
-      <button class="btn small" onclick={()=>app.webPublisher?.revoke(row.key)}>Stop sharing</button></div>
-  {/each}
-</section>
+  </section>
+{/if}
 <style>
   .publisher { padding:.75em 1em; border:1px solid var(--line,#323143); border-radius:12px; background:var(--panel,#121220); margin-bottom:.8em; }
   div { display:flex; align-items:center; gap:.7em; flex-wrap:wrap; }
-  div+div { margin-top:.55em; }
+  p+div { margin-top:.55em; }
   strong,span { margin-right:auto; overflow-wrap:anywhere; }
   select { color:inherit; background:var(--panel,#121220); padding:.45em; border-radius:7px; max-width:100%; }
   label { position:relative; overflow:hidden; }

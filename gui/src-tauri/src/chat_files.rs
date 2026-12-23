@@ -8,6 +8,165 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[tauri::command]
+pub(crate) async fn chat_download_exists(path: PathBuf, size: u64) -> bool {
+    tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|m| m.is_file() && m.len() == size)
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct ImageFile {
+    name: String,
+    size: u64,
+    sha256: String,
+}
+
+// Only the interactive shell can choose a replacement target. A plain
+// download uses a single filename and never replaces an existing file.
+#[tauri::command]
+pub(crate) async fn save_chat_image(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, super::AppState>,
+    id: String,
+    path: Option<PathBuf>,
+    file: ImageFile,
+    folder: Option<PathBuf>,
+    save_as: bool,
+) -> Result<Option<PathBuf>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let ImageFile { name, size, sha256 } = file;
+    let ext = image_extension(&name)?;
+    let dir = folder
+        .or_else(dirs::download_dir)
+        .or_else(dirs::home_dir)
+        .filter(|dir| dir.is_absolute())
+        .ok_or("Choose a download folder.")?;
+    let destination = if save_as {
+        let dialog = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Save image as")
+            .set_directory(&dir)
+            .set_file_name(&name)
+            .add_filter("Image", &[ext]);
+        let Some(file) = tokio::task::spawn_blocking(move || dialog.blocking_save_file())
+            .await
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(None);
+        };
+        let mut path = file.into_path().map_err(|e| e.to_string())?;
+        if path.extension().is_none() {
+            path.set_extension(ext);
+            if path.exists() {
+                return Err("That filename is already taken. Choose another name.".into());
+            }
+        }
+        if !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+        {
+            return Err(format!("Keep the .{ext} extension to save this image."));
+        }
+        path
+    } else {
+        dir.join(&name)
+    };
+    // A remote original may live in an Always On user's private cache.
+    // Ask the node for its verified bytes, never a path into that cache.
+    let input: Box<dyn Read + Send> = match path {
+        Some(path) => {
+            let file = tokio::fs::File::open(path)
+                .await
+                .map_err(|e| e.to_string())?;
+            let meta = file.metadata().await.map_err(|e| e.to_string())?;
+            if !meta.is_file() || meta.len() != size {
+                return Err("The downloaded photo has changed.".into());
+            }
+            Box::new(file.into_std().await)
+        }
+        None => Box::new(io::Cursor::new(
+            state
+                .node
+                .request_bytes("chat_preview", json!({"id":id}))
+                .await
+                .map_err(|e| e.to_string())?,
+        )),
+    };
+    tokio::task::spawn_blocking(move || {
+        write_image(input, size, &sha256, &destination, save_as).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn image_extension(name: &str) -> Result<&str, String> {
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+    if name.contains(['/', '\\', ':', '\0'])
+        || !matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "avif" | "heic" | "heif"
+        )
+    {
+        return Err("Invalid image filename.".into());
+    }
+    Ok(ext)
+}
+
+fn write_image(
+    input: impl Read,
+    size: u64,
+    sha256: &str,
+    destination: &Path,
+    replace: bool,
+) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    let folder = destination.parent().ok_or("Missing download folder.")?;
+    let mut temp = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    let mut input = input.take(size.saturating_add(1));
+    let mut buf = [0u8; 32768];
+    let mut count = 0u64;
+    loop {
+        let n = input.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        temp.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        hash.update(&buf[..n]);
+        count += n as u64;
+    }
+    if count != size || format!("{:x}", hash.finalize()) != sha256 {
+        return Err("This photo changed. Download it again.".into());
+    }
+    if replace {
+        temp.persist(destination).map_err(|e| e.to_string())?;
+        return Ok(destination.to_owned());
+    }
+    let stem = destination
+        .file_stem()
+        .ok_or("Missing image name.")?
+        .to_string_lossy();
+    let ext = destination
+        .extension()
+        .ok_or("Missing image type.")?
+        .to_string_lossy();
+    let mut target = destination.to_owned();
+    for n in 2.. {
+        match temp.persist_noclobber(&target) {
+            Ok(_) => return Ok(target),
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+                temp = e.file;
+                target = folder.join(format!("{stem} ({n}).{ext}"));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    unreachable!()
+}
+
 pub(crate) fn guard(path: &Path) -> Result<(), String> {
     let Some(parent) = path.parent() else {
         return Ok(());
@@ -124,6 +283,28 @@ fn source(file: Value) -> Result<Source, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_exports_preserve_existing_files_and_verify_originals() {
+        use sha2::{Digest, Sha256};
+        assert!(image_extension("../photo.png").is_err());
+        assert!(image_extension("C:\\outside.jpg").is_err());
+        assert!(image_extension("photo.png.exe").is_err());
+        assert_eq!(image_extension("Photo.PNG").unwrap(), "PNG");
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("photo.png");
+        fs::write(&dest, b"existing").unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"image"));
+        let copy = write_image(&b"image"[..], 5, &hash, &dest, false).unwrap();
+        assert_eq!(copy, dir.path().join("photo (2).png"));
+        assert_eq!(fs::read(copy).unwrap(), b"image");
+        assert!(write_image(&b"other"[..], 5, &hash, &dest, true).is_err());
+        assert!(write_image(&b"image!"[..], 5, &hash, &dest, true).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"existing");
+        write_image(&b"image"[..], 5, &hash, &dest, true).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"image");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
 
     #[test]
     fn protect_only_the_fleetfiles_folder() {

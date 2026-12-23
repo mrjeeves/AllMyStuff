@@ -2,6 +2,8 @@ import { createContext } from "svelte";
 import type { ChatLine } from "./chat";
 import { browserCommand } from "./browser/browser-backend";
 import { chatImage, fleetfilesMaterialize } from "./tauri";
+import type HomeActions from "./ui/tasks/HomeActions.svelte";
+import { app } from "./store.svelte";
 
 export const maxPhoto = 64 * 1024 * 1024;
 export function imageType(name: string) {
@@ -66,6 +68,7 @@ export class Photo {
 // Scoped to this Chat view. The message, Details and the dialog borrow the
 // same transfer. Keep only the last viewed photo when everything is collapsed.
 export class ChatMedia {
+  menu = $state.raw<HomeActions>();
   current = $state.raw<ChatLine>();
   last = $state("");
   video?: Blob;
@@ -102,3 +105,38 @@ export class ChatMedia {
 }
 
 export const [getChatMedia, setChatMedia] = createContext<ChatMedia>();
+
+// The desktop transfer is event-driven. Join the viewer's existing fetch
+// instead of downloading another copy or reading a partial file.
+export function waitForPhoto(token: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = $effect.root(() => {
+      $effect(() => {
+        const row = app.sharedDownloads[token];
+        if (row?.state === "fetching") return;
+        stop();
+        if (row?.state === "done") resolve();
+        else reject(row ? Error(row.note) : new DOMException("Download canceled", "AbortError"));
+      });
+    });
+  });
+}
+
+export async function copyPhoto(original: () => Promise<Blob>) {
+  async function png() {
+    const image = await createImageBitmap(await original());
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw Error("Can’t copy this image.");
+      ctx.drawImage(image, 0, 0);
+      return await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(Error("Can’t copy this image.")), "image/png"));
+    } finally { image.close(); }
+  }
+  // Start the clipboard request during the user gesture, even when the
+  // original is still on the sender's device.
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png() })]);
+}

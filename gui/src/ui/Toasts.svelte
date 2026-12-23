@@ -44,6 +44,8 @@
     pointer-events: none;
   }
   .toasts.refreshing { bottom: max(1.25rem, env(safe-area-inset-bottom)); }
+  /* The mobile viewer has its own Refresh button and sits above ordinary toasts. */
+  :global(html.is-mobile) .toasts.refreshing { z-index: 161; }
   .toasts.refreshing.graph { bottom: 4.4rem; }
   .toast {
     background: var(--surface-2);

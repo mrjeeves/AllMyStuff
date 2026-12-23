@@ -549,11 +549,7 @@ pub fn browser_chat_channel() -> String {
 // Same stable fleet key and mutual confirmation code as node/src/direct.rs.
 #[wasm_bindgen]
 pub fn browser_connection_key(network_or_anchor: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(b"AMS sharing fleet v1\0");
-    h.update(network_or_anchor.as_bytes());
-    format!("{:x}", h.finalize())
+    allmystuff_peer::sharing::connection_key(network_or_anchor)
 }
 
 #[wasm_bindgen]

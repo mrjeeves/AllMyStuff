@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RefreshButton from "./RefreshButton.svelte";
   import EmojiPicker from "./EmojiPicker.svelte";
   import ChatText from "./ChatText.svelte";
   // Chat lives beside the Toolbox and can also render in its own window.
@@ -193,6 +194,7 @@
         {/if}
       {/if}
     </div>
+    {#if onClose}<RefreshButton mobileOnly />{/if}
   </header>
 
   <div class="thread" bind:this={threadEl}>
@@ -267,6 +269,8 @@
     gap: 0.5rem;
     min-width: 0;
   }
+  .bar:has(> :global(.mobile-header)) .who { flex: 1; }
+  .bar:has(> :global(.mobile-header)) .actions { order: 1; width: 100%; }
   .dot {
     width: 9px;
     height: 9px;

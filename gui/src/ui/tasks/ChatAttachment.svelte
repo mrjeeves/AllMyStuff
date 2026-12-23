@@ -1,18 +1,21 @@
 <script lang="ts">
   import { browserCommand } from "../../browser/browser-backend";
+  import { browserSavePicker } from "../../browser/browser-file-save";
   import { app } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import type { ChatLine, Conversation } from "../../chat";
-  import { chatDestination } from "../../chat-previews";
+  import { chatDestination, downloadFolder } from "../../chat-previews";
   import { humanBytes } from "../../types";
   import ChatVideo from "./ChatVideo.svelte";
   import { videoMime } from "../../chat-video";
   import ChatImageStage from "./ChatImageStage.svelte";
-  import { getChatMedia, imageType, maxPhoto, type Photo } from "../../chat-media.svelte";
+  import { copyPhoto, getChatMedia, imageType, maxPhoto, waitForPhoto, type Photo } from "../../chat-media.svelte";
+  import type { HomeAction } from "./HomeActions.svelte";
   import { onMount, untrack } from "svelte";
-  import { fleetfilesMaterialize, localFileOpen } from "../../tauri";
-  let { line, conversation, tile = false, gallery }: {
+  import { cachedChatPhoto, chatDownloadExists, chatImage, fleetfilesMaterialize, isMobile, isTauri, localFileOpen, saveChatImage } from "../../tauri";
+  let { line, conversation, tile = false, gallery, messageOptions }: {
     line:ChatLine; conversation:Conversation; tile?:boolean; gallery?:(step:number)=>void;
+    messageOptions?:(el:HTMLElement)=>void;
   } = $props();
   const media = getChatMedia();
   const token = $derived("chat:" + line.id);
@@ -87,6 +90,120 @@
     if (video) closeVideo();
   }
 
+  const cacheable = $derived(!!line.attachment?.preview && !!imageType(line.attachment.name) && size <= maxPhoto);
+
+  async function localOriginal() {
+    if (saved?.state === "done" && saved.note) return saved.note;
+    if (home) {
+      const name = line.attachment!.name;
+      if (/[\\/]/.test(line.id + name)) throw Error("Invalid photo name.");
+      const result = await fleetfilesMaterialize("Desktop/Attachments/" + line.id + "--" + name);
+      if (!result.path) throw Error("This attachment isn’t available in Fleetfiles yet.");
+      return result.path;
+    }
+    if (saved?.state === "fetching") {
+      await waitForPhoto(token);
+      return app.sharedDownloads[token].note;
+    }
+    if (preview?.state === "done" && (await cachedChatPhoto(line.id, false))?.cached) return undefined;
+    await app.downloadSharedFile(host, {token, name:line.attachment!.name, size}, "preview");
+    await waitForPhoto("chat:preview:" + line.id);
+    return undefined; // The desktop node holds the verified original.
+  }
+
+  async function originalBlob() {
+    const file = line.attachment!;
+    if (app.browserWorkspace) {
+      controller = new AbortController();
+      done = 0;
+      const body = await browserCommand("chat_attachment")?.({id:line.id, peer:host, preview:true,
+        signal:controller.signal, progress:(n:number) => done = n});
+      if (body instanceof Blob && !removed) return body;
+      throw Error("This image isn’t available.");
+    }
+    const path = await localOriginal();
+    return chatImage(path ?? "", size, file.sha256, path ? undefined : line.id);
+  }
+
+  async function savePicture(saveAs: boolean) {
+    const file = line.attachment!;
+    if (app.browserWorkspace) {
+      const picker = browserSavePicker();
+      if (!picker) return;
+      const handle = await picker({ suggestedName: file.name });
+      const blob = await originalBlob();
+      const writer = await handle.createWritable();
+      try {
+        await writer.write(blob);
+        await writer.close();
+      } catch (e) {
+        await writer.abort().catch(() => {});
+        throw e;
+      }
+    } else {
+      const folder = saveAs ? downloadFolder() || undefined : await chatDestination();
+      if (folder === null || removed) return;
+      const path = await localOriginal();
+      if (removed) return;
+      const result = await saveChatImage(line.id, file, path, saveAs, folder);
+      if (!result) return;
+      app.sharedDownloads[token] = { token, name:file.name, state:"done", done:size, total:size,
+        note:result, customFolder:saveAs || !!folder };
+    }
+    app.toast("ok", "Image saved");
+  }
+
+  async function photoAction(action:()=>Promise<void>) {
+    if (busy || removed) return;
+    busy = true;
+    error = "";
+    try { await action(); }
+    catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) {
+        error = e instanceof Error ? e.message : String(e);
+        app.toast("warn", error);
+      }
+    } finally { busy = false; controller = undefined; }
+  }
+
+  async function pictureOptions(event:MouseEvent) {
+    const file = line.attachment;
+    const desktop = isTauri() && !isMobile() && !app.browserWorkspace;
+    if (!file || removed || (!desktop && !app.browserWorkspace)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const el = event.currentTarget as HTMLElement;
+    const point = event.clientX || event.clientY ? {x:event.clientX, y:event.clientY} : undefined;
+    const existing = desktop && saved?.state === "done" ? saved.note : "";
+    if (existing && !(await chatDownloadExists(existing, size).catch(() => false)) && saved?.note === existing)
+      delete app.sharedDownloads[token];
+    if (!el.isConnected || removed) return;
+    const path = desktop && saved?.state === "done" ? saved.note : "";
+    const available = !!app.browserWorkspace || home || !!path || cacheable;
+    const items: HomeAction[] = [];
+    if (!gallery) items.push({label:"View image", icon:"eye", run:showGallery});
+    if (available && size <= maxPhoto && typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
+      items.push({label:"Copy image", icon:"copy", disabled:busy, run:() => photoAction(async () => {
+        await copyPhoto(originalBlob);
+        app.toast("ok", "Image copied");
+      })});
+    }
+    if (path) {
+      const label = /^Mac/.test(navigator.platform) ? "Show in Finder" :
+        /^Win/.test(navigator.platform) ? "Show in File Explorer" : "Show in folder";
+      items.push({label, icon:"files", divider:items.length > 0, run:() => photoAction(() => localFileOpen(path, true))});
+    } else {
+      items.push({label:"Download", icon:"download", divider:items.length > 0,
+        disabled:busy || saved?.state === "fetching" || (!!phase && !!app.browserWorkspace),
+        run:() => desktop && home ? photoAction(() => savePicture(false)) : open()});
+    }
+    if (available && (desktop || browserSavePicker())) {
+      items.push({label:"Save as…", icon:"edit", disabled:busy, run:() => photoAction(() => savePicture(true))});
+    }
+    if (messageOptions) items.push({label:"Message options…", icon:"offer", divider:true, run:() => messageOptions?.(el)});
+    await media.menu?.show(el, file.name, "rooms", items, point);
+  }
+
   // Start remote photo transfers once. Saving a copy and downloading a
   // preview use separate tokens, but both surfaces follow the same source.
   $effect(() => {
@@ -149,7 +266,7 @@
         if (folder === null || line.removed) return;
         if(video) watching=true;
         await app.downloadSharedFile(host,{token,name:file.name,size:file.size},
-          file.preview && imageType(file.name) && file.size <= maxPhoto ? "save" : undefined, folder);
+          cacheable ? "save" : undefined, folder);
       }
     }catch(e){error=String(e);}
     finally{busy=false;controller=undefined;}
@@ -188,7 +305,7 @@
     <small>Attachment removed · {file.name}</small>
   {:else if gallery && picture && (image || photo || phase)}
     <ChatImageStage src={image} name={file.name} status={phase ? "" : previewStatus}
-      {loading} moveBy={gallery} close={() => media.close()}/>
+      {loading} moveBy={gallery} close={() => media.close()} oncontextmenu={pictureOptions}/>
   {:else}
     <div class="card" class:tile={tile && !expanded && !playing && !!image}
       class:expanded={expanded || playing} class:playing class:gallery={!!gallery}>
@@ -196,7 +313,7 @@
         <ChatVideo large={!!gallery} id={line.id} {file} path={saved?.state==="done" ? saved.note : undefined} source={videoUrl} body={videoBody}/>
       {:else if picture && (image || !gallery)}
         <button class="thumbnail" aria-label={expanded ? "Enlarge image" : "Expand image preview"}
-          aria-expanded={expanded} onclick={enlarge}>
+          aria-expanded={expanded} onclick={enlarge} oncontextmenu={pictureOptions}>
           {#if image}<img src={image} alt={file.name} loading={tile && !expanded ? "lazy" : "eager"} />{:else}<span>{file.name}</span>{/if}
           {@render loading()}
         </button>

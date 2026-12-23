@@ -63,6 +63,10 @@ export async function connectManagedDevice(d: Destination, device: string, appli
 // the user visited, never a cached entitlement or a copy of the remote roster.
 let pending: (Destination & { access?: boolean }) | null = null;
 export function reviewManagement(target: Destination, access = false) {
+  if (app.browserWorkspace) {
+    app.openSettings("fleet","managers");
+    return;
+  }
   pending = { ...target, access };
   app.openSettings("fleet");
 }
@@ -80,11 +84,12 @@ export function rememberRoute(d: Destination) {
 
 export function bridgeHosts() {
   const gateways = new Set<string>();
-  if (app.myFleetRole === "owner" || app.myFleetRole === "manager") gateways.add(canonicalNodeId(app.localId));
+  if (!app.browserWorkspace && (app.myFleetRole === "owner" || app.myFleetRole === "manager")) gateways.add(canonicalNodeId(app.localId));
   for (const m of app.ownedFleet?.members ?? []) {
     if (app.isMe(m.device) || !["owner", "manager"].includes(app.fleetRoleOf(m.device) ?? "")) continue;
     const node = app.machineByAnyId(m.device);
-    if (node?.online && !app.isKvm(node)) gateways.add(canonicalNodeId(m.device));
+    const online = app.browserWorkspace ? app.webFleetPeers.includes(canonicalNodeId(m.device)) : node?.online;
+    if (online && !app.isKvm(node)) gateways.add(canonicalNodeId(m.device));
   }
   return [...gateways].sort();
 }

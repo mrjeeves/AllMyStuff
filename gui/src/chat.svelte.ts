@@ -213,6 +213,13 @@ class Inbox {
     if(!this.supportsChanges)return [];
     return request<ChatHit[]>({action:"search",query,saved,thread,before});
   }
+  // Search hits contain only a preview. Resolve one original Chat card without
+  // opening the conversation, changing the reader's position or marking it read.
+  async originalMessage(hit:ChatHit){
+    const result=await request<Snapshot>({action:"history",thread:hit.thread,around:hit.id});
+    return result.lines.find(m=>m.id===hit.id && m.thread===hit.thread && m.author===hit.author &&
+      m.seq===hit.seq && !m.deleted && !m.removed && !m.withdrawn);
+  }
 
   // Save only settled text. Paths and clipboard bytes stay on the composing device.
   draft(key:string,text:string,now=false) {

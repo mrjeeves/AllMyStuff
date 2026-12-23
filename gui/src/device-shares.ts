@@ -219,6 +219,7 @@ export function sharingConnections(
   identify: (person: Person) => FleetIdentity, machine: (id: string) => MeshNode | undefined,
   canonical: (id: string) => string,
   available: MeshNode[] = [],
+  published: readonly {peer: string; grant: Grant}[] = [],
 ) {
   const groups = new Map<string, Connection>();
   function connection(group: FleetIdentity, link?: DirectConnection): Connection {
@@ -301,6 +302,16 @@ export function sharingConnections(
     }
   }
 
+  // Browser publications are tab-local and device-specific. Display them with
+  // their recipient without adding a saved partner or a fleet-wide permission.
+  for (const {peer, grant} of published) {
+    const id = canonical(peer);
+    const node = machine(peer);
+    const name = node?.label || id.slice(0,12);
+    const c = byDevice.get(id) ?? connection(identify({id:"person:"+id, name}));
+    member(c,id,name,node);
+    c.sent.push({grant,node:node ?? {id}});
+  }
   return [...groups.values()].sort((a,b) =>
     Number(!!b.link) - Number(!!a.link) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   ).map(c => ({

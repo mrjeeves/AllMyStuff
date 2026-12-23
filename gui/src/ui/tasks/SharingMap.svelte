@@ -10,12 +10,14 @@
   import Icon from "./Icon.svelte";
 
   import { matchesResource, type ShareTarget } from "../../sharing-target";
-  let { views, overview = false, dismissed, locked, manage, inspect, open, hide, focus, preview = false, beforeSettings }: {
+  let { views, overview = false, compact = false, dismissed, locked, manage, inspect, open, hide, focus, preview = false, beforeSettings, connect }: {
     focus?: ShareTarget;
     preview?: boolean;
     beforeSettings?: ()=>void;
     views: Overview[];
     overview?: boolean;
+    compact?: boolean;
+    connect?: () => void;
     dismissed: boolean;
     locked: boolean;
     manage: (row: ShareRow) => void;
@@ -34,7 +36,7 @@
   const pairs = $derived(views.map(view => ({
     view,
     lanes: (["out", "inc"] as const).map(side => ({
-      side, manager:view.management?.[side], hosts: shareHosts(view, side, expanded, crowded, linked), count: view[side].length,
+      side, manager:view.management?.[side], hosts: compact ? [] : shareHosts(view, side, expanded, crowded, linked), count: view[side].length,
     })).filter(lane => lane.count || lane.manager),
   })));
   const mine = $derived(app.catalog.nodes.filter(n => app.isMyDevice(n.id)));
@@ -72,20 +74,25 @@
     return { update(next: HTMLElement) { port = next; } };
   }
 
-  // Small inline maps show one direct arrow for each direction in use.
-  // The matching items remain grouped under the two fleets.
-  function directLinks(base: DOMRect, hub: HTMLElement, lanes: {manager?: Management; side: "out" | "inc"}[]): Line[] {
+  // On phones each direction connects the two cards directly. Spread the
+  // endpoints across the local card in the same order as the remote cards.
+  function directLinks(base: DOMRect, hubs: HTMLElement[], groups: typeof pairs): Line[] {
     const a = local.getBoundingClientRect();
-    const b = hub.getBoundingClientRect();
     const mid = a.top + a.height/2 - base.top;
-    return lanes.map(({side,manager}) => {
-      const out = side === "out";
-      const offset = lanes.length === 1 ? 0 : out ? -10 : 10;
-      const y = mid+offset;
-      const left = {x:a.right-base.left, y};
-      const right = {x:b.left-base.left, y};
-      const start = out ? left : right;
-      return {hub,out,managed:!!manager,start,legs:[segment(start,out ? right : left,offset*.6)]};
+    const count = groups.reduce((n,g)=>n+g.lanes.length,0);
+    const step = Math.min(22,(a.height-24)/Math.max(1,count-1));
+    let index = 0;
+    return hubs.flatMap((hub,i) => {
+      const b = hub.getBoundingClientRect();
+      const {lanes} = groups[i];
+      return lanes.map(({side,manager}) => {
+        const out = side === "out";
+        const offset = lanes.length === 1 ? 0 : out ? -11 : 11;
+        const left = {x:a.right-base.left, y:mid+(index++-(count-1)/2)*step};
+        const right = {x:b.left-base.left, y:b.top+b.height/2-base.top+offset};
+        const start = out ? left : right;
+        return {hub,out,managed:!!manager,start,legs:[segment(start,out ? right : left,hubs.length===1 ? offset*.6 : 0)]};
+      });
     });
   }
 
@@ -103,8 +110,8 @@
       const base = board.getBoundingClientRect();
       if (!base.width) return;
       const stacked = getComputedStyle(board).getPropertyValue("--stacked").trim() === "1";
-      if (stacked && hubs.length === 1) {
-        lines = directLinks(base,hubs[0],current[0].lanes);
+      if (stacked) {
+        lines = directLinks(base,hubs,current);
         return;
       }
       const next: Line[] = [];
@@ -148,7 +155,7 @@
   });
 </script>
 
-<div class="share-map" class:overview bind:this={board} role="group" style:--rows={pairs.length}
+<div class="share-map" class:overview class:compact bind:this={board} role="group" style:--rows={Math.max(1,pairs.length)}
   aria-label={overview ? "All fleet shares" : "Sharing map for " + views[0].fleet.name}>
   <svg class="wires" aria-hidden="true">
     {#each lines as line}
@@ -180,8 +187,12 @@
     </span>
     <small>{mine.length} {mine.length===1?"device":"devices"}</small>
   </div>
+  {#if !pairs.length && connect}
+    <button class="find-fleet" aria-haspopup="dialog" onclick={connect}><Icon name="add"/> Find a fleet</button>
+  {/if}
   {#each pairs as {view:v,lanes}, i (v.fleet.id)}
     {@const fleet = v.fleet}
+    {#if !compact}
     <div class="routes" style:--row={i+1}>
       {#each lanes as lane (lane.side)}
         {@const outgoing = lane.side === "out"}
@@ -208,7 +219,7 @@
           {#each lane.hosts as host (host.source)}
             {@const node = app.machineByAnyId(host.source)}
             {@const live = !!node?.online || app.isMe(host.source)}
-            {@const label = node ? displayName(node) : host.ports[0].row.fleet.members.get(host.source)?.label || host.source.slice(0,10)+"…"}
+            {@const label = node ? displayName(node) : app.deviceLabel(host.source,host.ports[0].row.fleet.members.get(host.source)?.label) || host.source.slice(0,10)+"…"}
             <section class="share-host" class:offline-host={!live} data-host={host.source} data-side={lane.side}>
               <div class="host-heading" role="group" aria-label={label}
                 onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}>
@@ -223,10 +234,19 @@
                 {@const row = port.row}
                 {@const item = row.item}
                 {@const bundle = port.count > 1}
+                {@const publication = outgoing && !bundle && !preview && app.browserWorkspace
+                  ? app.webShares.find(p=>item.rows.some(r=>r.grant===p.grant)) : undefined}
                 {@const launch = !outgoing && !dismissed && !bundle ? open(row) : undefined}
                 {@const editable = outgoing && !app.browserWorkspace && !!node && app.isMyDevice(node.id) && !app.isKvm(node)}
                 {@const title = bundle ? "Show " + port.count + " more" : item.label}
                 <div class="port" data-port={row.fleet.id} data-side={lane.side} data-source={host.source} class:risky={!!row.warning} class:linked={!bundle && linked(row)}>
+                  {#if publication}
+                    <div class="publication">
+                      <strong>{item.label}</strong>
+                      <span>Only {app.machineByAnyId(publication.peer)?.label || publication.peer.slice(0,12)} · {publication.count} {publication.count===1?"file":"files"} · {app.webPeers.includes(publication.peer)?"Read-only":"Offline"}</span>
+                      <button class="txt" disabled={locked} onclick={()=>app.webPublisher?.revoke(publication.key)}>Stop sharing</button>
+                    </div>
+                  {:else}
                   <button class="open-share" title={row.warning ? row.warning + " on " + label : title}
                     aria-label={bundle ? title+" on "+label : (preview ? "Review " : outgoing ? "Manage " : "Open ") + title+" on "+label+" · "+row.fleet.audience}
                     disabled={!bundle && (outgoing ? !editable || locked : !launch)}
@@ -240,6 +260,7 @@
                     {/if}
                     {#if bundle || editable || launch}<Icon name="next"/>{/if}
                   </button>
+                  {/if}
                   {#if !outgoing && !bundle && !preview}
                     <button class="visibility" disabled={locked}
                       aria-label={(dismissed ? "Restore " : "Dismiss ")+item.label+" from "+label}
@@ -257,10 +278,11 @@
         <div class="no-shares">Nothing shared yet</div>
       {/if}
     </div>
+    {/if}
     <button class="participant share-hub" data-hub={fleet.id} style:--row={i+1} style:--tint={v.color} onclick={()=>fleet.managementOnly && fleet.management ? settings(fleet.management.out ?? fleet.management.inc!) : inspect(fleet)} disabled={locked}
       onpointerenter={e=>highlight=e.currentTarget} onpointerleave={()=>highlight=undefined}
       onfocus={e=>highlight=e.currentTarget} onblur={()=>highlight=undefined}
-      aria-label={"Devices in "+fleet.audience+(v.hint ? " · "+v.hint : "")}>
+      aria-label={compact ? undefined : "Devices in "+fleet.audience+(v.hint ? " · "+v.hint : "")}>
       <strong>{fleet.name}</strong>
       {#if v.hint}<small>{v.hint}</small>{/if}
       <span class="members">
@@ -271,7 +293,19 @@
         {/each}
       </span>
       {#if fleet.devices.length}<small>{fleet.devices.length} {fleet.devices.length===1?"device":"devices"} ›</small>{/if}
-      {#if v.management?.out && v.management?.inc}<small>Mutual management</small>
+      {#if compact}
+        <span class="flows">
+          {#each lanes as lane}
+            <span class={lane.side} class:manager-summary={!!lane.manager}>
+              {#if lane.manager}<Icon name="shield"/>{managementLabel(lane.manager)}
+              {:else}{lane.side==="out" ? "→ From you" : "← To you"} <b>{lane.count}</b>{/if}
+            </span>
+          {:else}
+            <small>Nothing shared yet</small>
+          {/each}
+          {#if v.alerts.length}<span class="danger"><Icon name="alert"/>{v.alerts.length} high-risk</span>{/if}
+        </span>
+      {:else if v.management?.out && v.management?.inc}<small>Mutual management</small>
       {:else if overview && !v.management}<span class="hub-counts"><b class="pink">→ {v.out.length}</b><b class="cyan">← {v.inc.length}</b></span>{/if}
     </button>
   {/each}

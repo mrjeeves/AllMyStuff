@@ -90,6 +90,7 @@
       !(app.browserWorkspace && record.app.client.server)
   );
   const native = $derived(record?.app.client?.alternative && offersBinary(record));
+  const direct = $derived(record && offersBinary(record) && !app.browserWorkspace && (record.app.setup?.launch ?? "client") === "client");
   const mapServices = $derived(
     record?.instance &&
       !app.browserWorkspace &&
@@ -274,7 +275,7 @@
       </label>
     </section>
   {/if}
-  {#if inlineLaunch || external || native || mapServices || mapDrives}
+  {#if inlineLaunch || external || native || direct || mapServices || mapDrives}
     <h3>When opening</h3>
     <section>
       {#if inlineLaunch}
@@ -289,6 +290,12 @@
       {/if}
       {#if native && record?.app.client}
         {@render toggle("Prefer the desktop program", "native", record.app.client.kind === "binary")}
+      {/if}
+      {#if record && direct}
+        <label class="row"><span>Launch directly from Home<small>Open the chosen program when its connections are ready.</small></span>
+          <input type="checkbox" role="switch" checked={appOptions.get(mapKey(record),"launch",false)}
+            onchange={e=>appOptions.set(mapKey(record),"launch",e.currentTarget.checked)} />
+        </label>
       {/if}
       {#if mapServices && record}
         <label class="row"

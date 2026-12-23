@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RefreshButton from "./RefreshButton.svelte";
   import EmojiPicker from "./EmojiPicker.svelte";
   import ChatText from "./ChatText.svelte";
   // The call panel of a Chat conversation — what "joining" opens. It reads
@@ -303,6 +304,7 @@
             aria-label="Minimize the call"
             onclick={() => app.closeRoomPanel()}>−</button
           >
+          <RefreshButton mobileOnly />
         {/if}
       </header>
 
@@ -668,6 +670,14 @@
   .head-spacer {
     flex: 1;
   }
+  .head:has(> :global(.mobile-header)) { flex-wrap: nowrap; }
+  .head:has(> :global(.mobile-header)) .host-chip {
+    display:block; max-width:32%; overflow:hidden; text-overflow:ellipsis;
+  }
+  .head:has(> :global(.mobile-header)) .title {
+    min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .head:has(> :global(.mobile-header)) .head-spacer { display: none; }
   .title {
     font-weight: 750;
     font-size: 1rem;

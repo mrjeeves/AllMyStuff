@@ -10,6 +10,9 @@
   import NetworkServers from "./NetworkServers.svelte";
   import BrowserFleetSection from "./BrowserFleetSection.svelte";
   import FleetManagers from "./FleetManagers.svelte";
+  import { sharingManagement } from "../../sharing-management.svelte";
+  import { managementDetail, managementLabel } from "../../sharing-overview";
+  import { fleetLabel } from "../../claim-destinations";
   import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetConnections from "./FleetConnections.svelte";
   import { canonicalNodeId } from "../../device-presence";
@@ -20,6 +23,8 @@
   } from "../../tauri";
 
   const browser = !!app.browserWorkspace;
+  let reviewingManagers = $state(false);
+  const browserManagers = sharingManagement(()=>browser && reviewingManagers,true);
   const pending = $derived(browser && !!app.browserFleetStatus.progress);
   const linking = $derived(browser && !!(app.browserFleetStatus.joining || app.browserFleetStatus.offering));
   const fleet = $derived(app.ownedFleet);
@@ -488,6 +493,22 @@
     {#if browser}
       {@render claimingBlock()}
       <div class="options">
+        {#if app.inFleet}
+          <FleetOption section="managers" icon="users" title="External managers" bind:open={reviewingManagers}
+            description="Review access between fleets.">
+            {#each browserManagers() as link}
+              <div class="manager-read">
+                <strong>{fleetLabel(link.contact.name)} · {managementLabel(link)}</strong>
+                <p class="hint">{managementDetail(link)}.</p>
+                {#if link.devices.length}<p class="hint">{link.devices.map(d=>d.label).join(", ")}</p>{/if}
+              </div>
+            {/each}
+            {#if browserManagers.checking()}<p class="hint">Checking external managers…</p>
+            {:else if browserManagers.incomplete()}<p class="hint">Some connections couldn’t be verified. Check that an owner or manager computer is online.</p>
+            {:else if !browserManagers().length}<p class="hint">No active management connections reported.</p>{/if}
+            <p class="hint">Use the desktop app to change management access.</p>
+          </FleetOption>
+        {/if}
         {@render fleetVenuesOption()}
         {@render connectionsOption()}
       </div>
@@ -667,6 +688,7 @@
 </div>
 
 <style>
+  .manager-read { padding:.7rem 0; overflow-wrap:anywhere; border-bottom:1px solid var(--line); }
   .section { container-type:inline-size; color:var(--ink); }
   header, .role, .banner, .welcome, .fleet-members summary, .m-id-wrap, .members li,
   .m-actions, .role-actions, .search, .add, .leave, .manage {

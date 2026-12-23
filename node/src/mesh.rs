@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 use crate::UiSink;
 
 use allmystuff_graph::{Capability, Grant, MediaKind, NodeId, Person, PersonId, Route};
+use allmystuff_peer::sharing::pubkey_part;
 use allmystuff_protocol::{
     claim_code_network_id, format_claim_code, AppControl, ClientId, ControlMessage,
     DeviceSupportStatus, DriveRouteOffer, InventorySummary, KvmControl, NodeProfile, OwnedMember,
@@ -24198,15 +24199,6 @@ fn eviction_stamps(data: &Value) -> std::collections::HashMap<String, u64> {
             (k, stamp)
         })
         .collect()
-}
-
-fn pubkey_part(id: &str) -> &str {
-    if let Some((body, suffix)) = id.rsplit_once('-') {
-        if suffix.len() == 5 && suffix.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return body;
-        }
-    }
-    id
 }
 
 fn expire_delivered_offers(

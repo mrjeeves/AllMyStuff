@@ -1,6 +1,8 @@
 type SaveHandle = { createWritable(): Promise<FileSystemWritableFileStream> };
 const fallbackLimit = 64 * 1024 * 1024;
 const rangeBytes = 512 * 1024;
+export const browserSavePicker = () =>
+  (window as Window & { showSaveFilePicker?: (options: { suggestedName: string }) => Promise<SaveHandle> }).showSaveFilePicker?.bind(window);
 
 export async function saveBrowserFile(
   name: string,
@@ -9,7 +11,7 @@ export async function saveBrowserFile(
   read: (offset: number, length: number) => Promise<{ bytes: Uint8Array<ArrayBuffer>; total: number }>,
   progress: (written: number) => void,
 ) {
-  const picker = (window as Window & { showSaveFilePicker?: (options: { suggestedName: string }) => Promise<SaveHandle> }).showSaveFilePicker;
+  const picker = browserSavePicker();
   // Chromium writes directly to the chosen file. Other browsers get a bounded
   // Blob download so a large transfer can never run the page out of memory.
   let writer: FileSystemWritableFileStream | undefined;
@@ -17,7 +19,7 @@ export async function saveBrowserFile(
   if (!Number.isSafeInteger(size) || size < 0) throw new Error("Invalid file size.");
   try {
     if (picker) {
-      const handle = await picker.call(window, { suggestedName: name });
+      const handle = await picker({ suggestedName: name });
       signal.throwIfAborted();
       writer = await handle.createWritable();
     } else if (size > fallbackLimit) {

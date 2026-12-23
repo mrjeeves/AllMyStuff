@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type SettingsTab } from "../store.svelte";
   import { isMobile } from "../tauri";
+  import RefreshButton from "./RefreshButton.svelte";
   import type { Item } from "./tasks/catalog";
   import type { AppLibrary } from "../app-library.svelte";
   import { builtInKey } from "../app-options.svelte";
@@ -127,7 +128,7 @@
 
 <section class="panel" use:fitSidebar aria-label="Settings">
   <header bind:this={header}>
-    <button class="btn small" onclick={goBack}><Icon name="back" size={16}/> Back</button>
+    <button class="btn small back" aria-label="Back" onclick={goBack}><Icon name="back" size={16}/> <span>Back</span></button>
     <div class="trail">
       <div class="path">
         <h1>{#if sidebar}Settings{:else}<button class="crumb" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined}
@@ -150,6 +151,7 @@
       <Icon name="menu" size={19} />
     </button>
     {/if}
+    <RefreshButton mobileOnly />
   </header>
   <div class="workspace">
     {#if sidebar || expanded}
@@ -205,7 +207,7 @@
   }
   header button { min-height:44px; flex:none; }
   .trail,.path { display:flex; align-items:center; gap:inherit; min-width:0; }
-  .trail { flex-wrap:wrap; row-gap:0; }
+  .trail { flex-wrap:wrap; row-gap:0; margin-right:auto; }
   header h1,header strong,.crumb.parent { margin:0; font-size:1rem; white-space:nowrap; }
   header strong { color:var(--ink-soft); font-weight:500; overflow:hidden; text-overflow:ellipsis; }
   header :global(svg) { flex:none; }
@@ -245,6 +247,10 @@
     .crumb { padding-inline:0; }
     header h1,header strong,.crumb.parent { font-size:.91rem; }
     header .small { padding-inline:.55rem; }
+  }
+  @media (max-width:375px) {
+    :global(html.is-mobile) header .back { width:44px; padding:0; justify-content:center; }
+    :global(html.is-mobile) header .back span { display:none; }
   }
   @media (pointer:coarse) { header { padding-top:calc(.5rem + var(--safe-top)); } }
   .available::after {

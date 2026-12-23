@@ -1,0 +1,61 @@
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#17484e,#092533 75%);color:#edf5ed;font:16px system-ui;text-align:center;padding:5vmin}
+main{max-width:31rem;margin:auto}h1{font:italic bold 2.4rem Georgia;margin:.12em}small{letter-spacing:.23em;color:#ffcc96}p{margin:1em auto;line-height:1.5}
+#score{display:flex;justify-content:space-between;padding:.8em;border-block:1px solid #ffffff30;font-size:.95em}
+button{cursor:pointer;background:#143440;color:inherit;border:1px solid #ffffff55;border-radius:12px;padding:.7em 1em;font:inherit}
+#hand{display:flex;justify-content:center;gap:1.5%;margin:1.3em 0}
+#hand button,.card{color:#163344;background:#fff8e8;border:2px solid #f8d8ab;box-shadow:0 5px #050a1238;width:18%;aspect-ratio:2/3;padding:.3em;font:bold clamp(20px,5vw,34px) Georgia}
+#hand button:hover:enabled{transform:translateY(-6px);background:#fcce91}
+#hand button:disabled{opacity:.25}.card{display:grid;place-items:center;border-radius:12px}#table{display:flex;align-items:center;justify-content:center;gap:2em;margin:1.4em 0}
+#theirs{color:#bc483d}#hint{color:#b3ded8;font-size:.86em}#note{min-height:3em}
+</style>
+<main><small>THE FIVE ROUND DUEL</small><h1>High Tide</h1>
+<p id="score"></p>
+<div id="table"><b id="mine" class="card"></b>vs<b id="theirs" class="card"></b></div>
+<div id="note" aria-live="polite"></div><div id="hand"></div>
+<p id="hint">Pick one card per round. High wins a point. Each card plays only once.</p>
+<button id="again">New solo game</button></main>
+<script>
+const el=id=>document.getElementById(id),deck=()=>[1,2,3,4,5]
+let hand,other,a,b,x,y,round,online=false,match=0,peer
+function start(){
+ hand=deck();other=deck();a=b=0;round=1;x=y=null
+ el("mine").textContent="♠";el("theirs").textContent="♥"
+ draw(online?"Paired! Play your first card.":"Practice solo or join a player above.")
+}
+function draw(note){
+ el("note").textContent=note
+ el("score").innerHTML="<b>You · "+a+"</b>Round "+Math.min(round,5)+" / 5<b>"+(online?"Rival":"Tide")+" · "+b+"</b>"
+ el("hand").replaceChildren(...deck().map(n=>{
+  let c=document.createElement("button");c.textContent=n+"♠"
+  c.disabled=!!x||!hand.includes(n)
+  c.onclick=()=>{
+   if(x||!hand.includes(n))return
+   x=n
+   if(online)ams.send({match,round,n})
+   else y=other[Math.floor(Math.random()*other.length)]
+   resolveTurn()
+  };return c
+ }))
+ el("again").hidden=online
+}
+function resolveTurn(){
+ if(!x||!y)return draw(x?"Your card is down. Waiting…":"Rival is ready. Choose your card.")
+ el("mine").textContent=x+"♠";el("theirs").textContent=y+"♥"
+ hand=hand.filter(n=>n!==x);other=other.filter(n=>n!==y)
+ let note=x===y?"Tie.":x>y?"Your point!":"Their point."
+ a+=+(x>y);b+=+(y>x);round++;x=y=null
+ if(round>5)note=(a===b?"Draw!":a>b?"You won!":"They won!")+(online?" Leave to start another duel.":"")
+ draw(note)
+}
+el("again").onclick=start
+ams.on("state",s=>{
+ if(online!==!!s.connected){online=!!s.connected;peer=null;start()}
+})
+ams.on("message",({from,data})=>{
+ if(!online||y||!data||data.round!==round||data.match!==match||!other.includes(data.n)||peer&&from!==peer)return
+ peer=from;y=data.n;resolveTurn()
+})
+ams.on("error",()=>{x=null;draw("Send failed. Play again.")})
+start()
+</script>

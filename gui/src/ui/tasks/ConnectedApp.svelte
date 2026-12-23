@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RefreshButton from "../RefreshButton.svelte";
   import { acceptsServicePage, appIcon, mayShare } from "../../fleet-apps";
   import type { Snippet } from "svelte";
   import { onDestroy, untrack } from "svelte";
@@ -230,7 +231,7 @@
         title="Open in browser"
         aria-label="Open in browser ↗"
         onclick={openBrowser}
-        disabled={busy}>Browser ↗</button
+        disabled={busy}><span class="browser-label">Browser</span> ↗</button
       >
     {/if}
     {#if frame || pageHost}
@@ -241,6 +242,7 @@
         popovertarget="app-controls"><Icon name="menu" size={18} /></button
       >
     {/if}
+    <RefreshButton mobileOnly />
   </div>
   {#if restriction}
     <div class="setup">
@@ -528,6 +530,9 @@
   }
   #app-controls section {
     background: var(--bg);
+  }
+  @container tasks (width<450px) {
+    :global(html.is-mobile) .web-bar .browser-label { display: none; }
   }
   @container tasks (width<375px) {
     .web-bar {

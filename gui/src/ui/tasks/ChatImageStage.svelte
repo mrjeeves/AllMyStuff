@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, type Snippet } from "svelte";
 
-  let { src, name, status, loading, close, moveBy }: {
+  let { src, name, status, loading, close, moveBy, oncontextmenu }: {
     src: string; name: string; status: string; loading?: Snippet; close: () => void; moveBy?: (step:number) => void;
+    oncontextmenu?: (event: MouseEvent) => void;
   } = $props();
 
   let stage: HTMLButtonElement;
@@ -85,7 +86,7 @@
   });
 </script>
 
-  <button class="stage" class:zoomed={zoom > 1} bind:this={stage} aria-label="Close image"
+  <button class="stage" class:zoomed={zoom > 1} bind:this={stage} aria-label="Close image" {oncontextmenu}
     onclick={event => { if (!event.detail || (!moved && zoom === 1)) close(); }}
     onwheel={event => {
       event.preventDefault();

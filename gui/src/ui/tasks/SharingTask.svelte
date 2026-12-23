@@ -60,7 +60,13 @@
   let forget = $state("");
   const count = (n: number) => n + (n === 1 ? " item" : " items");
   const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-  const directory = $derived(sharingDirectory());
+  const directory = $derived(sharingDirectory(app.webShares));
+  let publishing = $state(false);
+  const recipients = $derived(app.webPeers.filter(id => !app.isMe(id) && !app.isFleetMember(id)));
+  function showPublication(grant:string) {
+    const fleet = connections.find(c => c.sent.some(row => row.grant.id === grant));
+    if (fleet) void follow(fleet, {fleet:fleet.id, direction:"out", grant});
+  }
   const management = sharingManagement();
   const connections = $derived(withManagement(directory.connections,management()));
   const requestedFleet = $derived(request && resolveShare(connections,request));
@@ -94,7 +100,7 @@
   }
   function labelFor(id: string) {
     const n = app.machineByAnyId(id);
-    return n ? displayName(n) : id.slice(0,10) + "…";
+    return n ? displayName(n) : app.deviceLabel(id) || id.slice(0,10) + "…";
   }
   function openResource(node: MeshNode | undefined, item: Group["items"][number]) {
     if (!node?.online) return;
@@ -150,7 +156,9 @@
   const welcome = $derived(!filtered.length && !searching && !hiddenCount);
   const current = $derived(connections.find(c => c.id === selected));
   let map = $state(false);
-  const overview = $derived(map && !inline && !dismissed);
+  const overview = $derived(map && !dismissed);
+  let width = $state(0);
+  const compact = $derived(width <= 730);
   const expanded = new SvelteSet<string>();
   let showRisks = $state(false);
   let access = $state(false);
@@ -417,7 +425,7 @@
   <ConnectFleet caption="Show fleet" close={()=>connecting=null} proceed={id=>showFleet("direct:"+id)}
     finder={connecting==="find" ? {destination:"Sharing", fleets:finderFleets, open:showFleet} : undefined}/>
 {/if}
-<div id="ams-inline-sharing" bind:this={root}>
+<div id="ams-inline-sharing" bind:this={root} bind:clientWidth={width}>
   <header class="bar">
     {#if number.formatted}
       <button class="number hrow" title="Copy your Connect Number" onclick={copyNumber}>Your Connect Number <strong>{number.formatted}</strong></button>
@@ -428,40 +436,51 @@
       <button class="pill archive" class:active={dismissed} aria-pressed={dismissed} disabled={dirty}
         onclick={()=>showDismissed(!dismissed)}>{dismissed ? "Back to Sharing" : "Dismissed ("+hiddenCount+")"}</button>
     {/if}
+    {#if app.browserWorkspace && !dismissed && (publishing || recipients.length)}
+      <button class="pill add-share" aria-expanded={publishing} onclick={()=>publishing=!publishing}>
+        <Icon name={publishing?"close":"add"}/>{publishing?"Cancel":"New share"}
+      </button>
+    {/if}
     {#if !welcome || app.direct.requests.length}
       <button class="pill" disabled={dirty} aria-haspopup="dialog" onclick={()=>connecting=app.direct.requests.length ? "requests" : "find"}>
         <Icon name="add" />{app.direct.requests.length ? "Connection requests (" + app.direct.requests.length + ")" : "Connect a fleet"}
       </button>
     {/if}
   </header>
-  {#if app.browserWorkspace && !dismissed}<BrowserShares peer={request?.direction==="out" ? request.peer : undefined}/>{/if}
+  {#if app.browserWorkspace && !dismissed}
+    <BrowserShares {recipients} onpublish={showPublication} bind:picking={publishing} peer={request?.direction==="out" ? request.peer : undefined}/>
+  {/if}
   {#if request && !requestedFleet && !dirty}
     <p class="link-note" role="status">The requested fleet isn’t available. Showing current connections.</p>
   {:else if linkedNotice}
     <p class="link-note" role="status">{linkedNotice}</p>
   {/if}
 
-  {#if welcome}
+  <div class="share-toolbar">
+    {#if welcome}
+      <strong class="hrow"><Icon name="mesh"/>Fleet connections</strong>
+    {:else}
+      <label class="lookup hrow"><Icon name="search" />
+        <input type="search" disabled={dirty} aria-label="Find a fleet, device or item"
+          placeholder={width<460?"Search sharing":"Find a fleet, device or item"} bind:value={searching} />
+      </label>
+    {/if}
+    {#if !dismissed}
+      <div class="share-modes" role="group" aria-label="Sharing view">
+        <button aria-pressed={!overview} onclick={()=>map=false}><Icon name="list"/>List</button>
+        <button aria-pressed={overview} disabled={dirty} onclick={()=>{closePanel();map=true}}><Icon name="mesh"/>Map</button>
+      </div>
+    {/if}
+  </div>
+
+  {#if welcome && !overview}
     <section class="welcome">
       <div class="symbols"><Icon name="files"/><Icon name="sharing"/><Icon name="sites"/></div>
-      <h2>{app.browserWorkspace ? "Share a file with another device" : "Share a folder or a service"}</h2>
+      <h2>{app.browserWorkspace ? "No connected fleets in this browser" : "Share a folder or a service"}</h2>
       <p>Connect with someone using their Connect Number or a mesh you both use. You choose what to share after you connect.</p>
       <button class="apply" aria-haspopup="dialog" onclick={()=>connecting="find"}><Icon name="add"/> Find a fleet</button>
     </section>
   {:else}
-    <div class="share-toolbar">
-      <label class="lookup hrow"><Icon name="search" />
-        <input type="search" disabled={dirty} aria-label="Find a fleet, device or item"
-          placeholder="Find a fleet, device or item" bind:value={searching} />
-      </label>
-      {#if !inline && !dismissed}
-        <div class="share-modes" role="group" aria-label="Sharing view">
-          <button aria-pressed={!overview} onclick={()=>map=false}><Icon name="list"/>List</button>
-          <button aria-pressed={overview} disabled={dirty} onclick={()=>{closePanel();map=true}}><Icon name="mesh"/>Map</button>
-        </div>
-      {/if}
-    </div>
-
     {#if alerts.length}
       <section class="share-alerts" class:compact={inline} class:show-all={showRisks} aria-label={managementRisks.length?"High-risk access":"High-risk shares"}>
         <strong class="hrow"><Icon name="alert"/>{alerts.length} {managementRisks.length ? (alerts.length===1?"access warning":"access warnings") : "high-risk "+(alerts.length===1?"share":"shares")}</strong>
@@ -487,11 +506,11 @@
       </section>
     {/if}
 
-    {#if !views.length}
+    {#if !views.length && !welcome}
       <div class="nothing">{searching ? "No matching fleets" : "No other fleets yet"}</div>
     {:else if overview}
-      <SharingMap {views} overview {dismissed} locked={dirty} manage={manageRow}
-        inspect={c=>manage(c,"devices")} open={launch} {hide}/>
+      <SharingMap {views} overview {compact} {dismissed} locked={dirty} manage={manageRow} connect={()=>connecting="find"}
+        inspect={c=>compact ? void reveal(c.id) : manage(c,"devices")} open={launch} {hide}/>
     {:else}
       {#snippet managerSummary(link: Management)}
         <span class="share-summary manager-summary {link.side}">
@@ -712,6 +731,18 @@
         {/if}
       </article>
     {/snippet}
+  {/if}
+  {#if app.browserWorkspace && !dismissed}
+    <p class="browser-scope">
+      {#if app.inFleet}
+        Showing shares reported by online devices and files shared from this tab.
+        {#if management.checking()}Checking external managers…
+        {:else if management.incomplete()}Some management connections couldn’t be verified.
+        {:else if !app.canManageFleet}Only owners and managers can review fleet management.{/if}
+      {:else}
+        Join your fleet to review its shares. You can also share files from this tab.
+      {/if}
+    </p>
   {/if}
 </div>
 {#if reviewing && current && risks.length}

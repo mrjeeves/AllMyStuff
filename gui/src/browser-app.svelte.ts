@@ -409,6 +409,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       fleet: (peer,channel,payload) => !!app.browserFleet?.send(peer,channel,payload),
       attestChat: (author,signature) => app.browserFleet?.attestChat(author,signature),
       styles(value) { app.deviceStyles = value; },
+      inventory(value) { app.direct = value; },
       state(value,peers) {
         app.direct = value;
         directPeers = peers;
@@ -422,6 +423,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const {chat} = connections;
     listenForChatResume(chat.resume);
     registerBrowserBackend({ ...meshCommands, ...disk!.commands, ...controls.commands, toolbox: toolbox.call,
+      fleet_management: ({input}) => connections.manage(input),
       sharing_connection: ({payload}) => (payload as {action: string}).action === "device_style"
         ? connections.styles.change(payload as Parameters<typeof connections.styles.change>[0])
         : connections.action(payload as Parameters<typeof connections.action>[0]),
@@ -489,7 +491,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         networks.offerLocalClaim(!!value.localOffer);
         if (app.localNode) app.localNode.claimable = !!value.offering;
       },
-      devices(fleet, address, peers, meshId, pending) {
+      devices(fleet, address, peers, meshId, pending, fleetId) {
         app.browserPendingFleet = pending;
         app.ownedFleet = fleet;
         const computers=peers.filter(p => p.runtime !== "browser").map(p => p.id);
@@ -497,7 +499,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
           (peer,channel,data)=>chat.push(peer,channel,data));
         fleetAddress = fleet ? address : undefined;
         fleetPeers = peers;
-        connections.reconcile(fleet, identity?.name || device.name, peers.map(p=>p.id),meshId);
+        connections.reconcile(fleet, identity?.name || device.name, peers.map(p=>p.id),meshId,fleetId,computers);
         app.webFleetPeers = computers;
         ledger.reconcile(app.webFleetPeers);
         apps?.reconcile(fleet?.network_id ?? "",peers.map(peer=>peer.id),
@@ -867,6 +869,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     for (const viewer of app.webVideos) viewer.close(true);
     app.browserSupport?.end();
     direct?.suspend();
+    app.webFleetPeers = [];
     resumeSupport = app.browserSupportReceiver?.suspend() ?? false;
     networks.discoverLocal(null);
     app.browserFleet?.cancelClaim();

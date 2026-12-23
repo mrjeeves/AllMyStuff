@@ -141,6 +141,67 @@ test("Home moves suppress pull-to-refresh through release and restore it after D
   await client.detach();
 });
 
+test("A new mobile browser can switch Sharing views before its first connection", async t => {
+  const {page,button}=await homeScreen(t);
+  page.setDefaultTimeout(6000);
+  await button("Sharing").tap();
+  const panel=page.locator("#ams-inline-sharing");
+  const view=panel.getByRole("group",{name:"Sharing view"});
+  await view.getByRole("button",{name:"List",pressed:true}).waitFor();
+  await view.getByRole("button",{name:"Map"}).tap();
+  await panel.locator(".overview .local-fleet").waitFor();
+  assert.equal(await panel.locator(".wire, .share-hub").count(),0);
+  await page.setViewportSize({width:320,height:700});
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await panel.getByRole("button",{name:"Find a fleet"}).tap();
+  await page.getByText("Connect by number",{exact:true}).waitFor();
+});
+
+test("Mobile app headers bring Home’s refresh into the open window", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(10_000);
+  const refresh = page.locator(".topbar, .app-title, .panel[aria-label=Settings] > header")
+    .getByRole("button", {name:"Refresh", exact:true});
+  const title = page.locator(".app-title");
+  const checkHeader = async bar => {
+    const control = bar.getByRole("button", {name:"Refresh", exact:true});
+    await control.waitFor();
+    assert.equal(await refresh.count(), 1);
+    const bounds = await bar.boundingBox();
+    const back = await bar.getByRole("button", {name:"Back", exact:true}).boundingBox();
+    const box = await control.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44);
+    const inset = bounds.x + bounds.width - box.x - box.width;
+    assert.ok(inset >= 0 && inset <= 18, "Refresh stays at the right edge");
+    assert.ok(Math.abs(back.y - box.y) < 4, "Refresh stays on the Back row");
+    assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth));
+  };
+
+  await button("Devices").tap();
+  await checkHeader(title);
+  const original = await page.evaluate(() => performance.timeOrigin);
+  await refresh.tap();
+  await page.locator(".refresh-panel").getByText("This window", {exact:true}).waitFor();
+  assert.ok(await refresh.isDisabled());
+  await page.locator(".refresh-panel .check.done").getByText("This window", {exact:true}).waitFor();
+  await title.locator("button.refresh:enabled").waitFor();
+  assert.equal(await page.evaluate(() => performance.timeOrigin), original);
+  assert.equal(await title.locator("strong").innerText(), "Devices");
+  await button("Back").tap();
+  await page.locator(".topbar .refresh").waitFor();
+  assert.equal(await refresh.count(), 1);
+
+  await page.setViewportSize({width:320, height:700});
+  await button("Remote control").tap();
+  await checkHeader(title);
+  await title.getByRole("button", {name:"Add device"}).tap({trial:true});
+  await button("Back").tap();
+  await button("Settings").tap();
+  await checkHeader(page.locator('.panel[aria-label="Settings"] > header'));
+  await button("Settings menu").tap();
+  await page.getByRole("navigation", {name:"Settings sections"}).waitFor();
+});
+
 test("Mobile pulls on the app name and title bar refresh independently of list scroll", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(7000);
@@ -826,16 +887,14 @@ test(
         }
       });
     }
-    const room = async () => {
+    const room = async (definition={ format: "ams.app/v1", id: "studio.chat", view: "room", name: "Studio Chat" }) => {
       const { page, button } = await homeScreen(t, { desktop: true, roomRelay });
       page.setDefaultTimeout(12000);
       await button("Launcher menu").click();
       await button("Apps").click();
       await button("Install app").click();
       const dialog = page.locator("dialog[open]").last();
-      await dialog
-        .locator("textarea")
-        .fill(JSON.stringify({ format: "ams.app/v1", id: "studio.chat", view: "room", name: "Studio Chat" }));
+      await dialog.locator("textarea").fill(JSON.stringify(definition));
       await button("Review invitation").click();
       await button("Install & open").click();
       await button("Find a match").waitFor();
@@ -859,6 +918,27 @@ test(
       await a.button("Leave").click();
       await b.button("Create room").waitFor();
     }
+
+    // The example needs no separately hosted game service. Exercise the
+    // production WASM venue, opaque page frames and both consent prompts.
+    const source = file => readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
+    const game = JSON.parse(await source("high-tide.json"));
+    game.page.html = await source("high-tide.html");
+    const [host, guest] = await Promise.all([room(game), room(game)]);
+    const hand = p => p.page.frameLocator('iframe[title="High Tide"]');
+    await host.button("Host").click();
+    const copy=host.page.getByRole("button",{name:/Copy link · \d{9}/});
+    await guest.page.getByLabel("Room number").fill((await copy.innerText()).match(/\d{9}/)[0]);
+    await guest.button("Join").click();
+    await host.button("Accept").click();
+    await guest.button("Accept").click();
+    for(const player of [host,guest]) await hand(player).getByText(/Paired!/).waitFor();
+    await hand(host).locator("#hand button").last().click();
+    await hand(guest).locator("#hand button").first().click();
+    await hand(host).getByText("Your point!").waitFor();
+    await hand(guest).getByText("Their point.").waitFor();
+    await host.button("Leave").click();
+    await hand(guest).getByText(/Practice solo/).waitFor();
   }
 );
 
@@ -1179,6 +1259,46 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   await click(button("Send message"));
   const thumb = page.locator(".msg .thumbnail").filter({has:page.getByAltText("Last.png")});
   await thumb.waitFor();
+  const item = name => page.getByRole("menuitem", {name, exact:true});
+  if (desktop) {
+    // Exercise the real download, but keep the clipboard and Save As inside this page.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {value:{write:async ([item]) => {
+        const image = await createImageBitmap(await item.getType("image/png"));
+        window.copiedSize = [image.width, image.height];
+        image.close();
+      }}});
+      window.showSaveFilePicker = async ({suggestedName}) => ({
+        createWritable: async () => ({
+          write: async blob => { window.savedPhoto = [suggestedName, blob.size]; },
+          close: async () => { window.savedPhoto.push("closed"); },
+        }),
+      });
+    });
+    await thumb.click({button:"right"});
+    await item("View image").waitFor();
+    assert.equal(await page.getByRole("menuitem", {name:/Show in/}).count(), 0);
+    assert.equal(await page.getByRole("dialog", {name:"Message options"}).count(), 0);
+    const landing = page.waitForEvent("download");
+    await item("Download").click();
+    const saved = await landing;
+    assert.equal(saved.suggestedFilename(), "Last.png");
+    assert.deepEqual(await readFile(await saved.path()), photo("Last.png").buffer);
+    await thumb.click({button:"right"});
+    await item("Save as…").click();
+    await page.waitForFunction(() => window.savedPhoto?.length === 3);
+    assert.deepEqual(await page.evaluate(() => window.savedPhoto), ["Last.png", photo("Last.png").buffer.length, "closed"]);
+    await thumb.click({button:"right"});
+    await item("Copy image").click();
+    await page.waitForFunction(() => !!window.copiedSize);
+    assert.deepEqual(await page.evaluate(() => window.copiedSize), [8,4]);
+    await thumb.click({button:"right"});
+    await item("Message options…").click();
+    await button("Reply").waitFor();
+    await page.keyboard.press("Escape");
+    await button("Reply").waitFor({state:"hidden"});
+    assert.equal(await thumb.getAttribute("aria-expanded"), "false");
+  }
   const dialog = page.locator("dialog[open]").filter({has:page.getByRole("navigation",{name:"Gallery"})});
   const at = name => dialog.locator("header strong").filter({hasText:name}).waitFor();
   const previous = button("Previous media"), next = button("Next media");
@@ -1219,6 +1339,14 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   await at("Last.png");
   assert.equal(await dialog.locator(".stage img").getAttribute("src"), full);
   assert.equal(await page.evaluate(()=>window.decodes),1);
+  if (desktop) {
+    await dialog.locator(".stage").click({button:"right"});
+    await item("Download").waitFor();
+    assert.equal(await item("View image").count(), 0);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Escape");
+    await at("Last.png");
+  }
   await click(previous);
   await at("Movie.webm");
   await dialog.locator("video").waitFor();
@@ -1255,7 +1383,12 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   await click(button("Details"));
   await click(button("Media"));
   const tile = page.locator("article .thumbnail").filter({has:page.getByAltText("First.png")});
-  await click(tile); await click(tile);
+  if (desktop) {
+    await tile.click({button:"right"});
+    await item("View image").click();
+  } else {
+    await click(tile); await click(tile);
+  }
   await at("First.png");
   await click(next);
   await at("Movie.webm");

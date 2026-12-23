@@ -139,7 +139,12 @@ class Permissions {
       this.error = "Access changed in another window. Close this review and try again.";
       return;
     }
-    if (batch.saved.length && !this.write({ ...prefs, choices: [...prefs.choices, ...batch.saved] })) return;
+    if (batch.saved.length) {
+      // Replace expired decisions. The first match is used on the next launch.
+      const keep = prefs.choices.filter(c => c.subject !== key ||
+        !batch.saved.some(s => s.permission === c.permission));
+      if (!this.write({ ...prefs, choices: [...keep, ...batch.saved] })) return;
+    }
     return batch.temporary;
   }
   remember(choice: Choice, duration?: Duration) {

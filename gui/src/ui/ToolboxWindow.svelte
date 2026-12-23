@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RefreshButton from "./RefreshButton.svelte";
   import { onMount, untrack } from "svelte";
   import Icon from "./tasks/Icon.svelte";
   import { app } from "../store.svelte";
@@ -378,6 +379,7 @@
           </button>
         {/if}
       </div>
+      {#if onBack}<RefreshButton mobileOnly />{/if}
     </header>
     {#if compactChat && chatOpened}
       <aside aria-label="Support chat" hidden={!showChat}><CecChatWindow {peer} embedded /></aside>
@@ -648,6 +650,8 @@
   header, .actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; }
   header { padding: 0.82rem 1.1rem; border-bottom: 1px solid var(--line); }
   .embedded .heading { flex: 1 1 6rem; min-width: 0; }
+  :global(html.is-mobile) .embedded header .actions { order:1; flex-basis:100%; justify-content:flex-end; }
+  :global(html.is-mobile) .embedded header .actions:empty { display:none; }
   .embedded .heading p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .back, .switch { min-height: 44px; }
   .back { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }

@@ -1,0 +1,251 @@
+// Use the same AppLibrary, handlers and room transport as an unlocked Home.
+// Only the folder picker, local executable and demo PostgreSQL service are fixtures.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+import { serve } from "./examples/app-rooms/server.mjs";
+
+const example = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
+test("Apps CLI and Home run both Davinci roles and a two-player packaged app",async t=>{
+  const signal=serve(0);
+  await once(signal,"listening");
+  t.after(()=>signal.close());
+  const server=await createServer({
+    root:fileURLToPath(new URL(".",import.meta.url)),
+    server:{host:"127.0.0.1",port:5498,strictPort:false,open:false,hmr:false,watch:null},
+    cacheDir:"node_modules/.vite-ecosystem",
+    optimizeDeps:{entries:["index.html"]},
+  });
+  await server.listen();
+  t.after(()=>server.close());
+  const browser=await chromium.launch({channel:process.env.AMS_TEST_BROWSER||"chrome"});
+  t.after(()=>browser.close());
+  const errors=[];
+  async function device(phone=false) {
+    const p=await browser.newPage(phone?{viewport:{width:390,height:844},isMobile:true,hasTouch:true,userAgent:"Android Mobile"}:{});
+    await p.route("**/src/app-library.svelte.ts*",async route=>{
+      const response=await route.fetch();
+      const body=await response.text();
+      await route.fulfill({response,body:body+"\nconst testConnect=AppLibrary.prototype.connect;AppLibrary.prototype.connect=function(...args){window.testLibrary=this;return testConnect.apply(this,args);};"});
+    });
+    p.on("pageerror",e=>{errors.push(e.message);console.error(e.message);});
+    await p.goto(server.resolvedUrls.local[0]);
+    await p.waitForFunction(()=>window.testLibrary?.ready,null,{timeout:15000}).catch(async e=>{
+      console.error((await p.locator("body").innerText()).slice(-480)); throw e;
+    });
+    p.setDefaultTimeout(8500);
+    await p.evaluate(async()=>{
+      const {appCommand}=await import("/src/app-commands.ts");
+      const {app}=await import("/src/store.svelte.ts");
+      if(app.backendConnected) throw Error("Requires a demo session");
+      window.run=(op,options={})=>appCommand(window.testLibrary,{op,...options});
+      window.demo=app;
+    });
+    return p;
+  }
+  const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
+  const dry={"dry-run":true};
+  const a=await device();
+  await t.test("Home creates a page without asking for fleet access",async()=>{
+    const click=(p,name)=>p.getByRole("button",{name,exact:true}).first().click();
+    await click(a,"Launcher menu");
+    await click(a.getByRole("group",{name:"Launcher controls"}),"Apps");
+    await click(a,"Create app");
+    const dialog=a.locator("dialog[open]").last();
+    await dialog.getByLabel("App name").fill("Pocket score");
+    await dialog.getByRole("radio",{name:"Self-contained app"}).check();
+    await click(dialog,"Next");
+    await dialog.getByLabel("Page source").fill("<h1>Five points</h1>");
+    await dialog.getByLabel("Enable multiplayer rooms").check();
+    await click(dialog,"Go to Review");
+    await dialog.getByLabel("Open after creating").waitFor();
+    assert.equal(await dialog.getByText("Access on this device").count(),0);
+    await click(dialog,"Create app");
+    await dialog.waitFor({state:"hidden"});
+    const made=(await run(a,"list")).find(item=>item.name==="Pocket score");
+    assert.equal(made.view,"page");
+    await run(a,"remove",{id:made.id,yes:true});
+  });
+  await t.test("Server launches without a database, client requires both database and media",async()=>{
+    await a.evaluate(async()=>{
+      const app=window.demo;
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      const {hostFolders}=await import("/src/app-folder-sources.svelte.ts");
+      app.localNode.id=app.localId="studiohost";
+      app.localNode.label="Studio computer";
+      app.myListening=[{id:"tcp:5432",port:5432,kind:"tcp",name:"PostgreSQL",scheme:"tcp",loopback:true,process:"postgres",title:""}];
+      app.exposedSites={...app.exposedSites,"tcp:5432":"Project database"};
+      app.syncLocalSites();
+      app.localNode.features=[...(app.localNode.features??[]),"files"];
+      hostFolders.desktop=true;
+      hostFolders.pick=async()=>"/studio/media";
+      hostFolders.register=async()=>({id:"studio-media",label:"Media",path:"/studio/media"});
+      await hostFolders.choose("studiohost",()=>true);
+      window.launches=[];
+      window.programs=new Set();
+      registerBrowserBackend({local_client:req=>{
+        if(!window.programs.has(req.subject)) return null;
+        if(req.action==="launch")window.launches.push(req);
+        return {path:"Davinci.exe",digest:"fixture"};
+      }});
+    });
+    const serverDef=JSON.parse(await example("davinci-server.amsapp"));
+    const client=JSON.parse(await example("davinci-client.amsapp"));
+    for (const def of [serverDef,client]) {
+      const {id}=def, file={package:JSON.stringify(def)};
+      await run(a,"validate",file);
+      await run(a,"create",{...file,...dry});
+      await run(a,"create",file);
+      if(def===client){
+        await assert.rejects(run(a,"setup",{id,yes:true}),/Bind/);
+        const {services,folders}=await run(a,"resources");
+        await run(a,"bind",{id,service:services.find(s=>s.ref.site==="tcp:5432").key,
+          drive:[folders.find(f=>f.ref.id==="studio-media").key]});
+      }
+      await assert.rejects(run(a,"setup",{id,yes:true}),/Select the local program/);
+      const {subject}=await run(a,"program",{id,yes:true});
+      await a.evaluate(key=>window.programs.add(key),subject);
+      const plan=await run(a,"setup",{id,...dry});
+      assert.equal(plan.actions.length,def===client?3:1);
+      assert.equal(plan.saved,false);
+      await run(a,"setup",{id,yes:true});
+      if (def===client) {
+        await a.evaluate(()=>{window.listening=window.demo.myListening;window.demo.myListening=[];});
+        await assert.rejects(run(a,"launch",{id}),/unavailable/);
+        await a.evaluate(()=>{window.demo.myListening=window.listening;});
+      }
+      assert.equal((await run(a,"launch",{id})).launched,"program");
+      const home=await a.evaluate(async id=>{
+        const {launchUserApp}=await import("/src/user-app-launch.ts");
+        const {catalog}=await import("/src/ui/tasks/catalog.ts");
+        const library=window.testLibrary;
+        return launchUserApp(library,library.installed.find(r=>r.app.id===id),()=>catalog([]));
+      },id);
+      assert.equal(home,"program");
+      assert.equal((await run(a,"export",{id})).binding,undefined);
+    }
+    const launches=await a.evaluate(()=>window.launches);
+    assert.deepEqual(launches.map(l=>l.port),[undefined,undefined,5432,5432]);
+    const id=client.id;
+    const updated=await run(a,"update",{id,package:JSON.stringify({...client,version:"1.1.1"})});
+    assert.deepEqual(updated.record.attachments,updated.previous.attachments);
+    assert.ok(updated.permissions.every(p=>p.state==="ask"));
+    await assert.rejects(run(a,"launch",{id}));
+    await run(a,"remove",{id,yes:true});
+  });
+  const b=await device(true);
+  const game=JSON.parse(await example("high-tide.json"));
+  game.page.html=await example("high-tide.html");
+  game.signal="ws://127.0.0.1:"+signal.address().port;
+  const {id}=game, file={package:JSON.stringify(game)};
+  const room=(p,action,options={})=>run(p,"room",{id,action,...options});
+  async function approve(){
+    for(const p of [a,b]){
+      await p.waitForFunction(async id=>(await window.run("room",{id,action:"status"})).request,id);
+      await assert.rejects(room(p,"accept",{request:"old"}));
+      await room(p,"accept",{request:(await room(p,"status")).request});
+    }
+  }
+  const frame=p=>p.frameLocator('iframe[title="High Tide"]');
+  await t.test("Only an original Chat card addressed to this fleet installs",async()=>{
+    await b.evaluate(async game=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const {chatInvitation}=await import("/src/fleet-apps.ts");
+      const app={...game,visibility:"private",id:"ams.examples.private-duel"};
+      const invite={format:"ams.invite/v1",type:"copy",app};
+      const card=to=>chatInvitation(invite,{from:"inviter",to});
+      window.received=card(inbox.me);
+      window.privateText=card("someone-else");
+      inbox.supportsChanges=true;
+      inbox.threads=[{key:"friend",kind:"fleet",title:"Studio",peers:[]}];
+      inbox.search=async()=>[{thread:"friend",seq:41,id:"card",author:"inviter",text:window.privateText.slice(0,240)}];
+      inbox.originalMessage=async hit=>({...hit,text:window.privateText});
+    },game);
+    const {items:[card]}=await run(b,"inbox");
+    assert.equal(card.name,game.name);
+    const request={id:card.key};
+    await assert.rejects(run(b,"receive",{...request,yes:true}),/addressed/);
+    const text=await b.evaluate(()=>window.privateText=window.received);
+    await assert.rejects(run(b,"install",{package:text}),/original Chat/);
+    assert.ok((await run(b,"receive",{...request,...dry})).installing.length);
+    const entry=await run(b,"receive",{...request,yes:true});
+    assert.equal(entry.record.source,"copy");
+    assert.deepEqual(entry.permissions,[]);
+    await run(b,"remove",{id:entry.record.app.id,yes:true});
+  });
+  await t.test("Install, isolate and play without fleet permissions",async()=>{
+    for(const extra of [{requests:{"device.name":"No"}},{client:{kind:"binary"}},{setup:{}},{page:{...game.page,players:1}}])
+      await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,...extra})}));
+    const made=await run(a,"create",file);
+    assert.deepEqual(made.permissions,[]);
+    const copy=await run(a,"export",{id});
+    const invitation=await a.evaluate(async app=>{
+      const {chatInvitation}=await import("/src/fleet-apps.ts");
+      return chatInvitation({format:"ams.invite/v1",type:"copy",app});
+    },copy);
+    assert.deepEqual((await run(b,"install",{package:invitation})).permissions,[]);
+    await room(a,"host",dry);
+    assert.equal((await room(a,"status")).status,"Offline");
+    await run(a,"launch",{id});
+    await frame(a).locator("#hand button").first().click();
+    await frame(a).getByText(/Round 2/).waitFor();
+    assert.equal(await frame(a).locator("body").evaluate(()=>{
+      try {return !!parent.document;} catch {return false;}
+    }),false);
+    assert.equal(await frame(a).locator("body").evaluate(()=>typeof window.__TAURI_INTERNALS__),"undefined");
+    await room(a,"host");
+    await a.waitForFunction(async id=>(await window.run("room",{id,action:"status"})).code,id);
+    const host=await room(a,"status");
+    assert.match(host.link,/\/join\/\d{9}$/);
+    await a.evaluate(async()=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      inbox.threads=[{key:"friend",kind:"fleet",title:"Studio",peers:[]}];
+    });
+    const request={id,fleet:"friend",mode:"join-me",...dry};
+    const invite=await run(a,"share",request);
+    assert.equal(invite.link,host.link);
+    assert.deepEqual(invite.grants,[]);
+    assert.equal(invite.sent,false);
+    await assert.rejects(run(a,"share",{...request,grant:true}));
+    await a.getByRole("button",{name:"Invite",exact:true}).click();
+    const picker=a.getByRole("dialog",{name:"Invite a player"});
+    await picker.getByText(new RegExp(host.code)).waitFor();
+    await picker.getByRole("button",{name:"Cancel"}).click();
+    await run(b,"launch",{id,link:host.link});
+    const number=b.getByRole("textbox",{name:"Room number"});
+    await number.waitFor();
+    assert.equal(await number.inputValue(),host.code);
+    await room(b,"join",{code:host.code});
+    await approve();
+    for(const p of [a,b]) await frame(p).getByText(/Paired!/).waitFor();
+    await frame(a).locator("#hand button").last().click();
+    await frame(b).locator("#hand button").first().click();
+    await frame(a).getByText("Your point!").waitFor();
+    await frame(b).getByText("Their point.").waitFor();
+    for(let i=0;i<4;i++){
+      await frame(a).locator("#hand button:enabled").last().click();
+      await frame(b).locator("#hand button:enabled").first().click();
+    }
+    for(const p of [a,b]) await frame(p).getByText(/^Draw!/).waitFor();
+    assert.ok(await frame(b).locator("body").evaluate(el=>el.scrollWidth<=innerWidth));
+    await room(a,"leave");
+    await room(b,"leave").catch(()=>{});
+    assert.equal((await room(a,"status")).connected,0);
+    await assert.rejects(run(a,"share",request),/live app room/);
+    await room(a,"match");
+    await room(b,"match");
+    await approve();
+    for(const p of [a,b]) await frame(p).getByText(/Paired!/).waitFor();
+    await assert.rejects(room(a,"send",{data:"x".repeat(4097)}));
+    await room(a,"send",{data:{round:1,n:3,match:0}});
+    await frame(b).getByText(/Rival is ready/).waitFor();
+    await room(a,"leave");
+    await run(a,"remove",{id,yes:true});
+    await a.locator('iframe[title="High Tide"]').waitFor({state:"detached"});
+  });
+  assert.deepEqual(errors,[]);
+});

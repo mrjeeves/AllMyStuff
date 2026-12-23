@@ -144,7 +144,7 @@ export function customIcon(icon: string) {
   return icon.startsWith(pngPrefix) && canonicalIcon(icon) === icon;
 }
 
-export const appIcon = (def: Definition) => def.icon ?? def.client?.kind ?? def.view;
+export const appIcon = (def: Definition) => def.icon ?? def.client?.kind ?? (def.page ? "code:lagoon" : def.view);
 export const visibilityLabel = (def: Definition) => (def.visibility === "public" ? "Public" : "Private");
 export const mayShare = (record: Installation) =>
   record.source === "own" || record.app.visibility === "public";
@@ -168,7 +168,8 @@ export type Definition = {
   version: string;
   description: string;
   desktop: "window" | "main-if-open";
-  view: "checklist" | "service" | "room" | "connection";
+  view: "checklist" | "service" | "room" | "connection" | "page";
+  page?: { html: string; multiplayer: boolean; players?: number };
   client?: Client;
   overview: { recent: boolean; attention: boolean; small: string; large: string };
   network: { supported: Mode[]; preferred?: Mode };
@@ -246,6 +247,9 @@ export function appAccess(record: Installation) {
       ]
     : [];
   switch (record.app.view) {
+    case "page":
+      return ["Run the included page in an isolated frame",
+        ...(record.app.page?.multiplayer ? ["Join an app room when you choose. Only room messages are shared."] : [])];
     case "checklist":
       return ["Read and edit this app’s fleet checklist"];
     case "room":
@@ -389,6 +393,7 @@ export function launchSuggestion(record: Installation, value: unknown) {
   return invalid("launcher choice");
 }
 export function appLink(app: Definition, route: string, key = "") {
+  if (app.page?.multiplayer && route === "join" && /^\d{9}$/.test(key)) return "ams://app/" + app.id + "/join/" + key;
   if (!app.client?.routes?.includes(route) || (key && !/^[A-Za-z0-9_-]{1,80}$/.test(key))) return "";
   return "ams://app/" + app.id + "/" + route + (key ? "/" + key : "");
 }
@@ -460,6 +465,7 @@ export function readApp(raw: unknown): Definition {
     "requests",
     "desktop",
     "view",
+    "page",
     "client",
     "overview",
     "network",
@@ -478,14 +484,27 @@ export function readApp(raw: unknown): Definition {
   const id = label(a.id, 80, "id");
   if (a.format !== "ams.app/v1" || !appIdPattern.test(id)) return invalid("format or id");
   const view = a.view;
-  if (view !== "checklist" && view !== "service" && view !== "room" && view !== "connection")
+  if (view !== "checklist" && view !== "service" && view !== "room" && view !== "connection" && view !== "page")
     return invalid("view");
+  let page: Definition["page"];
+  if (view === "page") {
+    const p = fields(a.page, ["html", "multiplayer", "players"]);
+    if (typeof p.html !== "string" || !p.html.trim() || p.html.includes("\0") ||
+        new TextEncoder().encode(p.html).length > maxPackage ||
+        (p.multiplayer !== undefined && typeof p.multiplayer !== "boolean") ||
+        Object.keys(requests).length || a.setup !== undefined) return invalid("page");
+    if (p.players !== undefined && (!p.multiplayer || typeof p.players !== "number" ||
+      !Number.isInteger(p.players) || p.players < 2 || p.players > 8)) return invalid("room size");
+    page = { html: p.html, multiplayer: p.multiplayer === true,
+      ...(typeof p.players === "number" ? { players: p.players } : {}) };
+  } else if (a.page !== undefined) return invalid("unexpected page");
+  const multiplayer = view === "room" || !!page?.multiplayer;
   if (view !== "connection" && a.client !== undefined) return invalid("unexpected client");
   const client = view === "connection" ? readClient(a.client) : undefined;
   const desktop = a.desktop ?? "window";
   if (desktop !== "window" && desktop !== "main-if-open") return invalid("desktop preference");
   const o = fields(a.overview ?? {}, ["recent", "attention", "small", "large"]);
-  const network = fields(a.network ?? { supported: view === "room" ? [...modes] : ["hubs"] }, [
+  const network = fields(a.network ?? { supported: view === "room" ? [...modes] : [page?.multiplayer ? "full_mesh" : "hubs"] }, [
     "supported",
     "preferred",
   ]);
@@ -500,10 +519,10 @@ export function readApp(raw: unknown): Definition {
     return invalid("connection modes");
   // Only a room establishes its own peer graph. Services have one host.
   // A checklist uses the existing fleet sync transport.
-  if (view !== "room" && (supported.length !== 1 || supported[0] !== "hubs"))
+  if (view !== "room" && (supported.length !== 1 || supported[0] !== (page?.multiplayer ? "full_mesh" : "hubs")))
     return invalid("network for this view");
   let signal: string | undefined;
-  if (view === "room" && a.signal !== undefined) {
+  if (multiplayer && a.signal !== undefined) {
     const url = new URL(label(a.signal, 384, "signaling address"));
     if (
       (!(url.protocol === "wss:" && publicHost(url.hostname) && !url.port) &&
@@ -519,7 +538,7 @@ export function readApp(raw: unknown): Definition {
   const stun = a.stun === undefined ? undefined : label(a.stun, 260, "STUN address");
   if (
     stun &&
-    (!signal || view !== "room" || !/^stun:[a-z0-9.-]+:3478$/i.test(stun) || !publicHost(stun.split(":")[1]))
+    (!signal || !multiplayer || !/^stun:[a-z0-9.-]+:3478$/i.test(stun) || !publicHost(stun.split(":")[1]))
   )
     return invalid("STUN address");
   const setup = a.setup === undefined ? undefined : readSetup(a.setup, id, client, view);
@@ -538,6 +557,7 @@ export function readApp(raw: unknown): Definition {
     description: label(a.description, 180, "description", true),
     desktop,
     view,
+    ...(page ? {page} : {}),
     client,
     ...(setup ? { setup } : {}),
     ...(a.visibility ? { visibility: a.visibility } : {}),

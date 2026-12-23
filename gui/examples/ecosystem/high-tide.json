@@ -1,0 +1,15 @@
+{
+  "format": "ams.app/v1",
+  "id": "ams.examples.high-tide",
+  "name": "High Tide",
+  "version": "1.0.0",
+  "visibility": "public",
+  "icon": "game:lagoon",
+  "description": "Five cards, five rounds. Practice solo or challenge a friend.",
+  "view": "page",
+  "desktop": "main-if-open",
+  "page": {
+    "multiplayer": true,
+    "players": 2
+  }
+}

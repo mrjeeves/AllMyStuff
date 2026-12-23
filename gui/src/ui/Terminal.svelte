@@ -2,6 +2,7 @@
   import { onAmsRefresh } from "../window-refresh";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import RefreshButton from "./RefreshButton.svelte";
   import WindowIcon from "./WindowIcon.svelte";
   // The tabbed terminal for one remote machine — a real shell on the far
   // side (a PTY the host spawns), xterm.js on this side, and the mesh in
@@ -819,6 +820,7 @@
           <WindowControls compact />
         {:else}
           <button class="x" onclick={() => void endAll()} aria-label="Close">✕</button>
+          <RefreshButton mobileOnly />
         {/if}
       </header>
 
@@ -1290,5 +1292,7 @@
     .head {
       padding-top: calc(0.45rem + var(--safe-top));
     }
+    .head:has(> :global(.mobile-header)) { gap: .4rem; }
+    .who .meta { min-width: 0; }
   }
 </style>

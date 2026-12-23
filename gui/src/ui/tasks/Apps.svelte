@@ -3,6 +3,7 @@
   import { appReadiness, canChooseProgram, clientRestriction } from "../../app-readiness";
   import { appServers, serviceBinding, resolveAppService } from "../../app-host";
   import { appOptions } from "../../app-options.svelte";
+  import { activeRoom } from "../../page-app";
   import { launchUserApp, mapKey, externalBrowser } from "../../user-app-launch";
   import { compatibility } from "../../app-compatibility";
   import AppCompatibility from "./AppCompatibility.svelte";
@@ -19,6 +20,7 @@
   import { permissions } from "../../app-permissions.svelte";
   import {
     appRequests,
+    permissionTitle,
     durations,
     servicePermission,
     drivePermission,
@@ -217,6 +219,7 @@
     try {
       const invitation = sharePackage(record, delivery);
       if (route) {
+        if (record.app.page && (!hostCode || hostCode !== itemId)) throw Error("The room has closed. Send a copy instead.");
         invitation.link = appLink(record.app, route, itemId);
         if (!invitation.link) throw Error("Use letters, numbers, dashes or underscores in the item ID.");
       }
@@ -251,6 +254,14 @@
   const matches = $derived(duplicate?.userApp && incoming && sameInvitation(duplicate.userApp, incoming));
   let openAfter = $state(false);
   let rows = $state<ReviewRow[]>([]);
+  const localSetup = $derived(!!incoming && canChooseProgram && offersBinary(incoming) && !offersBrowser(incoming) &&
+    rows.every(({permission:p}) => p === "binary.launch" || p === "service.use" || /^(drive|service)\.\d+$/.test(p)));
+  let customize = $state(false);
+  const hostCode = $derived.by(() => {
+    if (!record?.app.page?.multiplayer) return "";
+    const room = activeRoom(record)?.({action:"status"},true) as {code?:string} | undefined;
+    return room?.code ?? "";
+  });
   let context = $state("");
   const currentContext = $derived(JSON.stringify([app.localId, app.fleetNetworkId, permissions.revision]));
   const policy = $derived(permissions.preferences.mode);
@@ -330,13 +341,14 @@
     if (new TextEncoder().encode(JSON.stringify(entry)).length - artworkSize(entry.app) > maxPackage)
       throw Error("This setup is too large. Include fewer companion apps.");
     incoming = entry;
+    customize = false;
     companions = [];
     mount = connect = !creating;
     rows = startReview(
       appRequests(entry, !!app.fleetNetworkId).filter((p) => p !== "binary.launch" || canChooseProgram),
       permissions.preferences,
       policy === "ask",
-      !creating
+      !creating && !(canChooseProgram && offersBinary(entry) && !offersBrowser(entry))
     );
     openAfter =
       !creating && (!!entry.app.setup || canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
@@ -376,6 +388,8 @@
       }
       if (mapOnOpen) appOptions.set(mapKey(record), "map", true);
       if (mountOnOpen) appOptions.set(mapKey(record), "mount", true);
+      if (localSetup && !customize && decisions.some(r => r.permission === "binary.launch" && r.answer === "Allow" && r.duration !== null))
+        appOptions.set(mapKey(record), "launch", true);
       library.reveal = memberKey(record);
       if(reconnecting && reconnecting.id===record.app.id)library.forgetPrevious(reconnecting.scope,reconnecting.id);
       if (shareNext && creating && !open && mayShare(record)) {
@@ -590,7 +604,7 @@
             <small
               >{def.client
                 ? clientTitle(def.client)
-                : def.view === "room"
+                : def.page ? "Self-contained app" : def.view === "room"
                   ? "Chat room"
                   : def.view === "service"
                     ? "Service connection"
@@ -744,7 +758,7 @@
         {/if}
         {#if rows.length}
           <div class="access-heading" bind:this={accessHeading} tabindex="-1">
-            <Icon name="shield" size={16} /><strong>Access on this device</strong>
+            <Icon name="shield" size={16} /><strong>{localSetup ? "Set up on this computer" : "Access on this device"}</strong>
             {#if creating && shared.length === 2 && policy !== "block" && !shared.every((r) => r.answer === "Allow")}
               <button
                 class="btn small"
@@ -755,9 +769,28 @@
               >
             {/if}
           </div>
-          {#if creating}<small class="local-note"
+          {#if localSetup && policy !== "block"}
+            {#if !customize}
+              <label class="check launch">
+                <input type="checkbox" disabled={busy} checked={rows.every(r=>r.answer==="Allow")}
+                  onchange={e=>{
+                    const enabled=e.currentTarget.checked;
+                    for(const row of rows) row.answer=enabled ? "Allow" : "Later";
+                    connect=mount=enabled;
+                  }}/>
+                {policy === "ask" ? "Remember this setup for Home" : "Use this setup once"}
+              </label>
+              <small class="local-note">
+                {rows.map(r=>permissionTitle(incoming!,r.permission)).join(" · ")}
+                {#if policy === "ask"} · {durations.find(([months])=>months===rows[0].duration)?.[1]}{/if}
+              </small>
+              <small class="local-note">Choose a trusted program on this computer before launch. This never shares a service or drive.</small>
+              <button class="btn small" disabled={busy} onclick={()=>customize=true}>Choose actions separately</button>
+            {/if}
+          {:else if creating}<small class="local-note"
               >These choices apply only here. People you invite choose their own access.</small
             >{/if}
+          {#if !localSetup || customize || policy === "block"}
           <fieldset disabled={busy}>
             <AppPermissionFields
               record={incoming}
@@ -768,6 +801,7 @@
               blocked={policy === "block"}
             />
           </fieldset>
+          {/if}
         {/if}
         <div class="opening">
           {#if canMap}
@@ -821,7 +855,7 @@
           >{app.fleetNetworkId
             ? "The app syncs to your fleet. Access choices stay on this device."
             : "The app and your choices stay on this device."}
-          {#if rows.length && policy !== "block"}
+          {#if rows.length && policy !== "block" && (!localSetup || customize)}
             Later leaves access off.{/if}</small
         >
         <details class="limits">
@@ -831,7 +865,7 @@
             <small>{c.app.name} · {c.app.id} · v{c.app.version}</small>
           {/each}
           <small
-            >{def.desktop === "window" ? "Separate desktop window" : "Main window when open"} · {def.view ===
+            >{def.desktop === "window" ? "Separate desktop window" : "Main window when open"} · {def.page ? (def.page.multiplayer ? "App rooms" : "Offline page") : def.view ===
             "checklist"
               ? app.fleetNetworkId
                 ? "Fleet checklist"
@@ -997,7 +1031,20 @@
               </label>
             {/if}
           {/if}
-          {#if def.client?.url && !connected && !def.setup}
+          {#if def.page}
+            {#if hostCode}
+              <button class="choice mode" aria-pressed={route==="join"} onclick={()=>{route="join";itemId=hostCode;}}>
+                <Icon name="rooms" size={21}/><span>Join me
+                  <small>Send the app and room {hostCode}. Both players confirm before connecting.</small>
+                </span><i></i>
+              </button>
+            {/if}
+            <button class="choice mode" aria-pressed={!route} onclick={()=>{route=itemId="";}}>
+              <Icon name="copy" size={21}/><span>Run their own
+                <small>Send a copy of this page without a room or fleet access.</small>
+              </span><i></i>
+            </button>
+          {:else if def.client?.url && !connected && !def.setup}
             <div class="web-destination">
               <Icon name="sites" size={21}/>
               <span>Open the same website<small>{def.client.url}</small></span>

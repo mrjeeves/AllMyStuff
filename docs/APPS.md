@@ -1,7 +1,8 @@
 # AllMyStuff Apps
 
-See [Apps as interfaces](APP-MODEL.md) for the four launch choices,
-server connections and independent Files shares.
+Start with the [Davinci Server, Davinci Client and High Tide walkthrough](../gui/examples/ecosystem/README.md)
+for complete CLI examples. [Apps as interfaces](APP-MODEL.md) explains how an icon
+can open an existing service, a local program or a self-contained page.
 
 **Home** is the launcher. Built-in apps, installed apps and groups share
 the same pages. Swipe sideways, click a page dot or use the arrows to see
@@ -204,8 +205,10 @@ allmystuff apps create ./editor.amsapp --service "Studio database" --drive "Medi
 ```
 
 Use **create** for your own definition. Use **install** for a received
-file or public invitation. A private invitation must be reviewed in its
-original Chat. A private file installed as a copy has no forwarding rights.
+file or public invitation. For a private invitation use **inbox** to locate
+the original Chat card and **receive CARD --dry-run** to review it. Confirm
+with **receive CARD --yes**. The returned destination can be opened with
+**launch ID --link**. A private file installed as a copy has no forwarding rights.
 Neither operation silently grants access, mounts folders or runs software.
 Required companions are validated along with the app. Use exact keys when
 labels are ambiguous. A defined app can also be installed before binding.
@@ -219,6 +222,7 @@ allmystuff apps inspect studio.editor --json
 allmystuff apps update studio.editor --file ./editor.amsapp --dry-run --json
 allmystuff apps bind studio.editor --service "Studio database" --drive "Media" --dry-run --json
 allmystuff apps program studio.editor --file "/absolute/path/to/editor" --dry-run --json
+allmystuff apps setup studio.editor --dry-run --json
 allmystuff apps launch studio.editor --connect --allow service.use --allow drive.0 --allow binary.launch --dry-run --json
 allmystuff apps share studio.editor --fleet "Studio B" --mode use-mine --dry-run --json
 allmystuff apps share studio.editor --fleet "Studio B" --mode run-their-own --dry-run --json
@@ -240,6 +244,7 @@ allmystuff apps remove studio.editor --dry-run --json
   Opening the view may still show instructions or a permission request.
 - **share** sends only an invitation by default. **use-mine** keeps existing
   service and folder references. **run-their-own** sends a separate setup.
+  **join-me** includes a live page room destination and a copy of the app.
   For a verified recipient, preview `--grant --dry-run` to review additions
   for the entire fleet. Apply with `--grant --yes` only when intended.
   Check Sharing and Chat before retrying a failed or interrupted send.
@@ -559,7 +564,9 @@ after a purge until updated.
 
 ## App permissions
 
-App definitions are declarative. Only bundled AMS code runs in the AMS origin. The renderer has a separate
+Only bundled AMS code runs in the AMS origin. A self-contained HTML page runs in
+a sandboxed frame with a separate opaque origin. Its optional room connects
+players who choose to participate. The renderer has a separate
 interface for each view. It receives no shell, command dispatcher, file API,
 device list, credentials or general network client. No app definition can
 supply its own permission decision. This design does not provide a sandbox
@@ -743,6 +750,7 @@ Name it, choose **Next**, then select your fleet service. Choose
 | --- | --- | --- |
 | Use mine | A hosted app or a client configured for your service | The server and its data |
 | Run their own | An independent definition. Choose a replacement service in App settings | Any original binding, grants and saved content |
+| Join me | A self-contained app and a destination for the current room | Fleet identity, files, services and device access |
 
 A server invitation identifies the host and TCP service. It contains no
 credential. You can grant the service from the Chat review above or use

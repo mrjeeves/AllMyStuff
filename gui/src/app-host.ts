@@ -122,6 +122,15 @@ export function appSurface(
         return library.edit(def.id, id, value && { text: value.text, done: value.done });
       },
     };
+  if (def.page) return {
+    kind: "page" as const,
+    start(action: Action, code: string, changed: (state: RoomState) => void, received: (peer:string, value:unknown)=>void) {
+      check();
+      if (!def.page?.multiplayer || !["join","host","match"].includes(action) ||
+          (action==="join" && !/^\d{9}$/.test(code))) throw Error("Invalid app room.");
+      return connectRoom(record, action, code, changed, received);
+    },
+  };
   if (def.view === "room")
     return {
       kind: "room" as const,

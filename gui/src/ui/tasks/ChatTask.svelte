@@ -32,6 +32,7 @@
   import ChatGallery from "./ChatGallery.svelte";
   import { ChatMedia, setChatMedia } from "../../chat-media.svelte";
   import ChatAttachment from "./ChatAttachment.svelte";
+  import HomeActions from "./HomeActions.svelte";
   import ChatPhotoPicker from "./ChatPhotoPicker.svelte";
   import { preparePhotos } from "../../browser/chat-photos";
   import { humanBytes } from "../../types";
@@ -458,6 +459,7 @@
 
 <svelte:window onpagehide={()=>inbox.flushDrafts()}
   onkeydown={e=>{ if(e.key==="Escape"&&!popup&&!connecting&&!document.querySelector("dialog[open]")){menu=false;resetComposer();} }}/>
+<HomeActions bind:this={media.menu}/>
 {#if popup && current && popup.thread===key}
   <ChatMenu conversation={current} message={popup.message} anchor={popup.anchor} close={()=>popup=undefined} {compose} find={findHere}/>
 {/if}
@@ -656,7 +658,8 @@
                       }}>{matches ? (entry.link?"Open destination":"Open app"):"Review app"}</button>{/if}
                     </AppInvitation>
                   {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} {openChatApp} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
-                  {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
+                  {#if m.attachment}<ChatAttachment line={m} conversation={current}
+                    messageOptions={full && !current.inactive ? el => options(el, m) : undefined}/>{/if}
                 </div>
                 {#if full && !current.inactive && !m.deleted && !m.removed}
                   <button class="actions" aria-label="Message options" title="Reply, react and more" onclick={e=>options(e.currentTarget,m)}>•••</button>

@@ -416,6 +416,16 @@ export async function chatImage(path: string, size: number, sha256: string, id?:
   return new Blob([bytes]);
 }
 
+export function chatDownloadExists(path: string, size: number): Promise<boolean> {
+  return requiredInvoke("chat_download_exists", { path, size });
+}
+
+export function saveChatImage(id: string, file: { name: string; size: number; sha256: string },
+  path: string | undefined, saveAs: boolean, folder?: string): Promise<string | null> {
+  const { name, size, sha256 } = file;
+  return requiredInvoke("save_chat_image", { id, file: { name, size, sha256 }, path, saveAs, folder });
+}
+
 export function localFilePreview(path: string): Promise<LocalFilePreview> {
   return isTauri() || browserCommand("local_file_preview")
     ? requiredInvoke<LocalFilePreview>("local_file_preview", { path })

@@ -9,7 +9,6 @@
   "view": "page",
   "desktop": "main-if-open",
   "page": {
-    "installUrl": "https://allmystuff.works/play/high-tide/",
     "multiplayer": true,
     "players": 2
   }

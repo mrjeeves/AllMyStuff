@@ -6,40 +6,6 @@ database and reads media. An editor running Resolve on a workstation needs
 a different set of connections. Both should be able to start from the same
 Chat destination.
 
-## A phone icon for a single app
-
-Someone can play **High Tide** without owning or joining an AMS fleet.
-The browser build includes a separate installation at `play/high-tide/`.
-Serve that directory intact over HTTPS alongside `app/`. Keep its address
-stable. Its own manifest, artwork and start URL open the game directly.
-It never starts the AMS workspace or asks for a device name.
-
-1. Open the published game link in the phone browser. For an existing AMS
-   player, **Share app → Copy phone link** provides the public address.
-2. Choose **Add to Home Screen**. On iPhone, use Safari's Share menu, select
-   **Add to Home Screen**, keep **Open as Web App** on and tap **Add**.
-   On Android use the install prompt or the browser's install menu.
-3. Open **High Tide** from its own icon. After the first online load and
-   cache installation, try a solo round offline. No fleet setup is required.
-4. To play with someone, choose **Host** and send a room link, enter the
-   current number or choose **Find a match**. Each person confirms the
-   request. A room link fills in the number. The icon always starts at the
-   game, so it continues to work after that room ends.
-
-The player uses a temporary peer identity for multiplayer. It has no sign-in,
-fleet key, device registration or background requirement for the main AMS app.
-The page runs in the same sandbox as it does inside AMS. Its service worker
-only handles the static files for this installation. Browser storage can be
-cleared and phones can suspend a background match. Keep both players in the
-foreground. Test installation on actual phones when releasing a build.
-
-Only **public** page definitions support a phone link. Anyone with that URL
-can load the page. Never put private data in the package. A service launcher
-such as Davinci Client still needs its real connections and access checks.
-
-See [Package a phone app](../gui/examples/ecosystem/README.md#package-a-phone-app)
-to host another original game or utility on its own HTTPS origin.
-
 ## Available paths in this branch
 
 The [phone web app](MOBILE.md) is the current distribution path. The native
@@ -48,7 +14,6 @@ not establish that a feature works on either phone OS.
 
 | Client | Connection | Boundary |
 | --- | --- | --- |
-| Public page installed directly | Open the page from its own Home Screen icon and optionally connect to a temporary room. | No AMS device enrollment, service bindings or access to the fleet. |
 | Phone browser or Home Screen web app | Open a website, a built-in app, or a [self-contained page](APPS.md#where-a-web-app-opens) from one approved HTTP service over the mesh. | The service page is a single response up to 256 KiB. Its script can work locally. It cannot fetch a second resource. There is no TCP listener or OS drive mount. |
 | Native AMS on iOS or Android | The embedded node can request the same loopback-only TCP mapping as desktop. Each permitted service gets its actual allocated port. | Treat this as a foreground capability until tested on devices. Native Android currently opens web content in the system browser for isolation, which backgrounds AMS. |
 | Separate mobile app | An existing HTTPS destination can be opened through the browser. A client that accepts a host and port may be able to use a native mapping while AMS runs. | A link alone does not keep a tunnel alive. AMS cannot start a desktop executable or supply desktop drive letters here. |

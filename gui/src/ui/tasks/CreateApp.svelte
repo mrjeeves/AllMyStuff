@@ -109,7 +109,6 @@
   const browser = $derived(kind === "browser");
   let html = $state(""), multiplayer = $state(false);
   let players = $state(8);
-  let installUrl = $state("");
   const online = $derived(kind === "room" || (kind === "page" && multiplayer));
   const custom = $derived(browser || kind === "binary");
   let hasServer = $state(!!initial);
@@ -256,8 +255,7 @@
           id: appId,
           name,
           view,
-          page: kind === "page" ? {html,multiplayer,players: multiplayer ? players : undefined,
-            installUrl: visibility === "public" && installUrl.trim() || undefined} : undefined,
+          page: kind === "page" ? {html,multiplayer,players: multiplayer ? players : undefined} : undefined,
           client,
           description: client
             ? clientTitle(client)
@@ -515,13 +513,6 @@
           }}/></label>
           <label>Page source<textarea rows="7" spellcheck="false" bind:value={html} placeholder="<h1>Hello!</h1>"></textarea></label>
           <small>Include the styles and scripts in this page. It runs separately from your fleet.</small>
-          {#if visibility==="public"}
-            <details><summary>Phone Home Screen</summary>
-              <label>Published phone link<input type="url" bind:value={installUrl}
-                placeholder="https://example.com/play/cards/" maxlength="512"/></label>
-              <small>Enter the HTTPS folder where you host this app. Friends can install it without joining a fleet.</small>
-            </details>
-          {/if}
           <label class="check"><input type="checkbox" bind:checked={multiplayer}/>Enable multiplayer rooms</label>
           {#if multiplayer}
             <small>Players can host, join or find a match. Use window.ams to exchange game messages.</small>

@@ -156,7 +156,6 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const {inbox}=await import("/src/chat.svelte.ts");
       const {chatInvitation}=await import("/src/fleet-apps.ts");
       const app={...game,visibility:"private",id:"ams.examples.private-duel"};
-      delete app.page.installUrl;
       const invite={format:"ams.invite/v1",type:"copy",app};
       const card=to=>chatInvitation(invite,{from:"inviter",to});
       window.received=card(inbox.me);
@@ -181,10 +180,6 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   await t.test("Install, isolate and play without fleet permissions",async()=>{
     for(const extra of [{requests:{"device.name":"No"}},{client:{kind:"binary"}},{setup:{}},{page:{...game.page,players:1}}])
       await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,...extra})}));
-    for (const installUrl of ["http://example.org/game/", "https://example.org/game/?room=1",
-      "https://user@example.org/game/", "https://localhost/game/", "https://example.org/game/#join/123456789"])
-      await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,page:{...game.page,installUrl}})}));
-    await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,visibility:"private"})}));
     const made=await run(a,"create",file);
     assert.deepEqual(made.permissions,[]);
     const copy=await run(a,"export",{id});
@@ -206,7 +201,6 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await a.waitForFunction(async id=>(await window.run("room",{id,action:"status"})).code,id);
     const host=await room(a,"status");
     assert.match(host.link,/\/join\/\d{9}$/);
-    assert.equal(host.phoneLink,game.page.installUrl+"#join/"+host.code);
     await a.evaluate(async()=>{
       const {inbox}=await import("/src/chat.svelte.ts");
       inbox.threads=[{key:"friend",kind:"fleet",title:"Studio",peers:[]}];
@@ -219,7 +213,6 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await assert.rejects(run(a,"share",{...request,grant:true}));
     await a.getByRole("button",{name:"Invite",exact:true}).click();
     const picker=a.getByRole("dialog",{name:"Invite a player"});
-    await picker.getByRole("button",{name:"Copy phone link"}).waitFor();
     await picker.getByText(new RegExp(host.code)).waitFor();
     await picker.getByRole("button",{name:"Cancel"}).click();
     await run(b,"launch",{id,link:host.link});

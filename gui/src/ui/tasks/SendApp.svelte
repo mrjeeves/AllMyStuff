@@ -2,9 +2,10 @@
   import { onDestroy, type Snippet } from "svelte";
   import AppInvitation from "./AppInvitation.svelte";
   import { app } from "../../store.svelte";
-  import { sharePackage, chatInvitation, artworkSize, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
-  import { compactInvitation } from "../../app-icon-file";
+  import { sharePackage, chatInvitation, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
+  import { prepareAppMessage, type AppMessage } from "../../app-parcel";
   import { planAppShare, deliverAppMessage, appRecipients, privateAudience } from "../../app-sharing";
+  import { sharingManagement } from "../../sharing-management.svelte";
   import Icon from "./Icon.svelte";
   let {
     message,
@@ -46,23 +47,23 @@
   const recipient = $derived(rows.find((t) => t.key === (thread || choice)));
   const audience = $derived(privateApp && recipient ? privateAudience(recipient) : undefined);
   const original = $derived(invitation && JSON.stringify({ ...invitation, audience }));
-  const shrink = $derived(invitation && original && artworkSize(invitation.app) &&
+  const shrink = $derived(invitation && original &&
     new TextEncoder().encode(original).length > maxPackage);
-  let prepared = $state.raw<{ source: string; text?: string; error?: string }>();
+  let prepared = $state.raw<{ source: string; error?: string } & Partial<AppMessage>>();
   $effect(() => {
     if (!original || !invitation || !shrink || (privateApp && !audience)) return;
     const source = original, to = audience;
     let cancelled = false;
-    void compactInvitation($state.snapshot(invitation), to)
+    void prepareAppMessage($state.snapshot(invitation), to)
       .then(card => {
-        if (!cancelled) prepared = { source, text: chatInvitation(card, to) };
+        if (!cancelled) prepared = { source, ...card };
       })
-      .catch(() => {
-        if (!cancelled) prepared = { source, error: "The icons won’t fit in Chat. Use fewer companion apps or simpler icons." };
+      .catch(e => {
+        if (!cancelled) prepared = { source, error: String(e) };
       });
     return () => { cancelled = true; };
   });
-  const outbound = $derived.by(() => {
+  const outbound = $derived.by<Partial<AppMessage> & { error?: string }>(() => {
     if (!invitation) return record ? {} : { text: message };
     if (privateApp && !audience) return {};
     if (shrink) return prepared?.source === original ? prepared ?? {} : {};
@@ -72,6 +73,7 @@
       return { error: String(e) };
     }
   });
+  const management = sharingManagement(() => !!recipient && !!(invitation?.binding || invitation?.folder || invitation?.attachments), true);
   const review = $derived.by(() => {
     if (
       forwarding ||
@@ -84,7 +86,8 @@
     )
       return;
     try {
-      const plan = planAppShare(record, invitation.type, recipient);
+      if (management.checking()) return {reason:"Checking external management…"};
+      const plan = planAppShare(record, invitation.type, recipient, management());
       return { plan, stamp: JSON.stringify([outbound.text, record.instance, plan]) };
     } catch (e) {
       return { reason: e instanceof Error ? e.message : String(e) };
@@ -112,7 +115,7 @@
     busy = true;
     error = "";
     try {
-      await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan);
+      await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan, outbound.file);
       if (!thread) app.toast("ok", "Sent to " + row.title);
       sent?.();
       // Navigating away would close the room we just invited them to.
@@ -163,7 +166,7 @@
     {/if}
     {@render modes?.()}
     {#if shrink && (!privateApp || audience) && !outbound.error}
-      <small>{outbound.text ? "Chat includes a compact copy of the artwork." : "Fitting artwork to Chat…"}</small>
+      <small>{outbound.file?.blob ? "Includes the app and icon · " + Math.ceil(outbound.file.blob.size / 1024) + " KiB. Saved progress stays here." : outbound.text ? "Chat includes a compact copy of the artwork." : "Preparing app…"}</small>
     {/if}
   {#if privateApp && !audience}
     <small
@@ -175,6 +178,16 @@
   {:else if forwarding}<small
       >Public app · This passes on the original invitation. Only the host can grant access.</small
     >
+  {:else if review?.plan?.managed}
+    {@const plan = review.plan}
+    <div class="scopes">
+      <strong>{plan.fleet} manages this fleet</strong>
+      <small>Their {plan.managed === "owners" ? "owners" : "owners and managers"} have access through external management. Sending adds no shares.</small>
+      <button class="btn small" onclick={e=>{
+        e.currentTarget.closest("dialog")?.close();
+        app.reviewShare({peer:plan.receiver,direction:"out"});
+      }}>Review management in Sharing ↗</button>
+    </div>
   {:else if review?.plan}
     {@const plan = review.plan}
     {@const commonHost =
@@ -233,7 +246,7 @@
           : "They set up their copy. This won’t grant access to your devices.") :
           grant ? "You can revoke access later in Sharing." :
           forwarding || review?.reason || review?.plan?.changes.length ? "They may need to request access before they can use this app." :
-          "They review the app and choose permissions on their device."}</small>
+          "They can open the app and finish setup on their device."}</small>
       {/if}
       <fieldset disabled={busy}>{@render extras?.()}</fieldset>
     </aside>

@@ -71,8 +71,7 @@ services, mapped folders and companion apps. A separate optional folder
 can also provide a shortcut to Files.
 The share stays independent of the service. A single sender review can
 add the requested grants to an identified fleet using the existing Sharing controls.
-Separate hosts save independently. Recipients approve local use in their own
-install window.
+Separate hosts save independently. Recipients configure local actions on each computer.
 
 Checklists and chat rooms are built-in tools. A browser client can be a
 complete app with no app-specific executable or downloaded script. Opening
@@ -110,15 +109,12 @@ become the next program AMS launches just because the filename matches.
    matching label, port number on another host or same-named folder is
    insufficient. If a required resource is missing, offer to reconnect it.
    An optional missing folder should disable only the feature that uses it.
-3. Show the exact client, server, shares and requested identifying data in
-   one review. Remember the answers on this device. Resolve access as the
-   intersection of the provider grant, the app’s declared request and the
-   device’s decision. Recheck when a resource is used. Switching clients
-   must never transfer a grant to a different executable or web origin.
-4. Open the chosen interface through its approved adapter. The interface
-   receives only the handles it needs. A native program still has whatever
-   rights its operating system grants it. AMS permissions limit what AMS
-   hands over and cannot sandbox an arbitrary executable.
+3. Show the resolved client, server, folders and drives. Sharing and fleet
+   authority determine resource access. Check them again on use. Only the user
+   chooses a local executable and whether to automate connections on launch.
+4. Open the interface using its declared adapter. Keep program selection
+   local and scoped to the installation. Recheck the fingerprint on launch.
+   Native programs run with the rights of the OS account.
 5. If a host goes offline, retain the app and report the missing dependency.
    Revoking a folder must leave unrelated service access alone. Removing a
    tile must leave the server, files and other users’ access intact.
@@ -153,10 +149,10 @@ Sharing and remove the mapping in Files when finished.
 
 Chat transports the invitation as data. An optional `link` must name the
 included app and a route it declares. AMS keeps the destination out of
-fleet records and local permission grants. The final action remains with
+fleet records and saved launch settings. The final action remains with
 the recipient. Reopening a card checks the definition and connections.
 An ID alone does not prove who published it.
 The browser workspace can check remote HTTP services, but lacks the native
 listener needed to map a private service to a local browser address.
 Self-contained HTTP apps can opt into the [bounded page reader](APPS.md#where-a-web-app-opens).
-The installed app’s service approval and the host’s share must both be active.
+The host must authorize the connection each time.

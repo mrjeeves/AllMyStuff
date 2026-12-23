@@ -236,6 +236,9 @@ plist = "1"
 # In-house DXGI Output Duplication for screen capture, the virtual-desktop
 # absolute mouse move, and the job-object daemon lifetime tie.
 [target.'cfg(windows)'.dependencies]
+# Also used by smb-server's localfs backend. Keep cloud reads inside the same scope.
+async-trait = "0.1"
+cap-std = "3"
 tempfile = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 windows = { version = "0.61", features = [

@@ -5,7 +5,7 @@
   import { onDestroy, untrack } from "svelte";
   import { localClient, openExternal, isTauri, type AppProgram } from "../../tauri";
   import { app } from "../../store.svelte";
-  import { externalBrowser, prefersNative, webAddress } from "../../user-app-launch";
+  import { mapKey, externalBrowser, prefersNative, webAddress } from "../../user-app-launch";
   import Icon from "./Icon.svelte";
   import { appOptions } from "../../app-options.svelte";
   import {
@@ -21,7 +21,6 @@
   import { resolveAppService, serviceEndpoint, type AppSurface } from "../../app-host";
   import { folderFor, sharedFolders } from "../../app-folders";
   import type { AppLibrary } from "../../app-library.svelte";
-  import type { Permission } from "../../app-permissions";
   import type { Item } from "./catalog";
   import { additionalServices, preparation, prepared } from "../../app-preparation";
   import AppPreparation from "./AppPreparation.svelte";
@@ -34,9 +33,6 @@
     resources,
     surface,
     settings,
-    children,
-    permitted,
-    identity,
     link,
     key,
   }: {
@@ -46,9 +42,6 @@
     resources: Item[];
     surface: AppSurface;
     settings: Snippet;
-    children: Snippet;
-    permitted: (p: Permission) => boolean;
-    identity: (p: "device.name" | "fleet.name") => string | undefined;
     link?: string;
     key: string;
   } = $props();
@@ -58,21 +51,20 @@
   const desktop = canChooseProgram;
   const native = $derived(prefersNative(record));
   let suggestion = $state("");
-  const ready = $derived(prepared(preparation(record, resources, library.installed, permitted)));
+  const ready = $derived(prepared(preparation(record, resources, library.installed)));
   const method = $derived(def.setup?.launch === "service" ? suggestion : (def.setup?.launch ?? "client"));
   const restriction = $derived(clientRestriction(record));
   const canLaunch = $derived(!restriction && ready && method === "client");
   const service = $derived(surface.kind === "service" ? surface.service : undefined);
   const endpoint = $derived(service ? serviceEndpoint(record, resources) : undefined);
-  const website = $derived(canLaunch ? webAddress(record, resources, permitted("service.use"), link) : undefined);
+  const website = $derived(canLaunch ? webAddress(record, resources, link) : undefined);
   $effect(() => {
     if (!ready) suggestion = "";
   });
   const path = $derived(link ? readLink(link, def)?.path : undefined);
-  const folder = $derived(record.folder && permitted("folder.use") ? folderFor(record.folder) : undefined);
+  const folder = $derived(record.folder ? folderFor(record.folder) : undefined);
   const own = $derived(
     record.folder &&
-      permitted("folder.use") &&
       app.isMyDevice(record.folder.host) &&
       sharedFolders().find((f) => f.ref.id === record.folder?.id && f.ref.host === record.folder.host)
   );
@@ -148,12 +140,14 @@
   let route = $state(untrack(() => path?.split("/")[0] ?? "")),
     item = $state(untrack(() => path?.split("/")[1] ?? ""));
   const url = $derived(appLink(def, route || client.routes?.[0] || "", item));
-  const allowed = $derived(canLaunch && desktop && permitted("binary.launch"));
+  const selectable = $derived(!restriction && desktop && native && method === "client");
+  const direct = $derived((def.setup?.launch ?? "client") === "client");
+  let remember = $state(untrack(() => appOptions.get(mapKey(record), "launch", true)));
   $effect(() => {
     const subject = key;
     let cancelled = false;
     program = null;
-    if (allowed)
+    if (selectable)
       void localClient({ subject, action: "read" })
         .then((value) => {
           if (!cancelled) program = value;
@@ -181,8 +175,8 @@
   }
   function local(action: "choose" | "launch" | "forget") {
     return run(async () => {
-      if (!canLaunch || !desktop || !permitted("binary.launch")) throw Error("Local program access is off.");
-      const current = client.server && permitted("service.use") ? serviceEndpoint(record, resources) : undefined;
+      if (!selectable || (action === "launch" && !canLaunch)) throw Error("Finish device setup first.");
+      const current = client.server ? serviceEndpoint(record, resources) : undefined;
       if (
         action === "launch" &&
         (!program || (link && !path) || (client.server && (!current || current.address !== endpoint?.address)))
@@ -194,16 +188,20 @@
         expected: program?.digest,
         port: current?.port,
         scheme: current?.scheme,
-        services: action === "launch" ? additionalServices(record, resources, permitted) : undefined,
+        services: action === "launch" ? additionalServices(record, resources) : undefined,
         route: path,
       });
       if (action === "forget" || result) program = result;
-      if (action === "launch") status = "Program launched";
+      if (action === "forget") appOptions.set(mapKey(record), "launch", false);
+      if (action === "launch") {
+        if (direct && library.installed.includes(record)) appOptions.set(mapKey(record), "launch", remember);
+        status = "Program launched";
+      }
     });
   }
   function openBrowser() {
     return run(async () => {
-      if (!website || webAddress(record, resources, permitted("service.use"), link) !== website)
+      if (!website || webAddress(record, resources, link) !== website)
         throw Error("Check the website and service access.");
       await openExternal(website);
     });
@@ -211,7 +209,7 @@
   function openFolder() {
     return run(async () => {
       const current = record.folder && folderFor(record.folder);
-      if (!current?.node.online || !permitted("folder.use")) throw Error("This share is no longer available.");
+      if (!current?.node.online) throw Error("This share is no longer available.");
       if (app.browserWorkspace) app.openBrowserDrive(current.node.id, current.folder.id);
       else if (await app.mountSharedFolderFrom(current.node.id, current.folder)) app.openTask("files", "Drives");
     });
@@ -293,13 +291,9 @@
       {@render settings()}
     </header>
     {#if client.hardware}<p>Required hardware · {client.hardware}</p>{/if}
-    {#each ["fleet.name", "device.name"] as field}
-      {@const value = identity(field as "fleet.name" | "device.name")}
-      {#if value}<p>{value}</p>{/if}
-    {/each}
     {#if link}<p class="path">From Chat · {path ?? "This app doesn’t support that link."}</p>{/if}
     {#if def.setup}
-      <AppPreparation {record} {library} {resources} {permitted} bind:suggestion />
+      <AppPreparation {record} {library} {resources} bind:suggestion />
     {/if}
     {#if client.server && !def.setup}
       <section>
@@ -321,13 +315,12 @@
             >
           {/if}
         {:else if !record.binding}<p>Choose a server in App settings.</p>
-        {:else if !permitted("service.use")}<p>Service access is off on this device.</p>
         {:else}<p>
             {serviceReadiness(record, resources)}. Check Services or ask the host to review Sharing.
           </p>{/if}
       </section>
     {/if}
-    {#if canLaunch}
+    {#if canLaunch || selectable}
       <section>
         {#if offersBrowser(record) && offersBinary(record) && desktop}
           <div class="buttons">
@@ -344,17 +337,21 @@
         {#if native}
           <div class="row">
             <strong>{client.program}</strong>
-            {#if allowed && status === "Program launched"}<span role="status">{status}</span>{/if}
+            {#if selectable && status === "Program launched"}<span role="status">{status}</span>{/if}
           </div>
           {#if !desktop}<p>Open {client.program} yourself, or use desktop AMS to choose and launch it.</p>
-          {:else if !allowed}<p>Local program access is off.</p>
           {:else}
             <p>
               {program
                 ? "Check the file below before you launch. It runs with your account’s access."
                 : "Choose your installed copy of " + client.program + ". AMS will remember it on this computer."}
             </p>
-            {#if program}<code>{program.path}</code>{/if}
+            {#if program}
+              <code>{program.path}</code>
+              {#if direct}
+                <label><input type="checkbox" bind:checked={remember} /> Launch directly from Home next time</label>
+              {/if}
+            {/if}
             <div class="buttons">
               <button class="btn" class:primary={!program} disabled={busy} onclick={() => local("choose")}
                 >{program ? "Change program" : "Choose program"}</button
@@ -363,7 +360,7 @@
                 <button class="btn" disabled={busy} onclick={() => local("forget")}>Forget</button>
                 <button
                   class="btn primary"
-                  disabled={busy || (client.server && !endpoint) || !!(link && !path)}
+                  disabled={busy || !canLaunch || (client.server && !endpoint) || !!(link && !path)}
                   onclick={() => local("launch")}
                   >{def.setup ? "Launch " + client.program : "Launch program"}</button
                 >
@@ -401,13 +398,10 @@
           >
         {:else if own}<p>Hosted by your fleet. Manage recipients in Sharing.</p>
         {:else}<p>
-            {permitted("folder.use")
-              ? "Waiting for a matching folder grant in Sharing."
-              : "Folder access is off."}
+            Check folder access in Sharing.
           </p>{/if}
       </section>
     {/if}
-    {@render children()}
     {#if client.routes && mayShare(record)}
       <section>
         <strong>Share a link</strong>

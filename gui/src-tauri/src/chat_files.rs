@@ -202,6 +202,11 @@ async fn request(node: &NodeClient, payload: Value) -> Result<Value, String> {
 }
 
 pub(crate) async fn action(node: &NodeClient, mut payload: Value) -> Result<Value, String> {
+    if payload["action"] == "read_app_package" {
+        return tokio::task::spawn_blocking(move || read_package(&payload))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     if payload["action"] == "remove" {
         let id = payload["id"]
             .as_str()
@@ -249,8 +254,42 @@ pub(crate) async fn action(node: &NodeClient, mut payload: Value) -> Result<Valu
     request(node, payload).await
 }
 
+const MAX_PACKAGE: usize = 2 * 1024 * 1024 + 256 * 1024;
+
+fn read_package(payload: &Value) -> Result<Value, String> {
+    use sha2::{Digest, Sha256};
+    let path = Path::new(payload["path"].as_str().ok_or("Missing app file")?);
+    if path.extension().and_then(|e| e.to_str()) != Some("amsapp")
+        || !path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= MAX_PACKAGE as u64)
+    {
+        return Err("Choose a downloaded AMS app package.".into());
+    }
+    let mut body = String::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(MAX_PACKAGE as u64 + 1).read_to_string(&mut body))
+        .map_err(|e| e.to_string())?;
+    if body.len() > MAX_PACKAGE
+        || payload["sha256"] != format!("{:x}", Sha256::digest(body.as_bytes()))
+    {
+        return Err("The app package has changed.".into());
+    }
+    Ok(Value::String(body))
+}
+
 type Source = (String, u64, Box<dyn Read + Send>);
 fn source(file: Value) -> Result<Source, String> {
+    if let Some(body) = file["appPackage"].as_str() {
+        if body.is_empty() || body.len() > MAX_PACKAGE {
+            return Err("Invalid app package size.".into());
+        }
+        return Ok((
+            "Application.amsapp".into(),
+            body.len() as u64,
+            Box::new(io::Cursor::new(body.as_bytes().to_vec())),
+        ));
+    }
     if let Some(path) = file["path"].as_str() {
         let path = Path::new(path);
         let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
@@ -283,6 +322,24 @@ fn source(file: Value) -> Result<Source, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_packages_use_a_fixed_filename_and_verified_utf8() {
+        use sha2::{Digest, Sha256};
+        let body = "🂡".repeat(75000);
+        let (name, size, mut input) = source(json!({"appPackage":body,"name":"../bad"})).unwrap();
+        assert_eq!(name, "Application.amsapp");
+        assert_eq!(size, 300000);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        io::copy(&mut input, &mut fs::File::create(&path).unwrap()).unwrap();
+        let hash = format!("{:x}", Sha256::digest(body.as_bytes()));
+        let payload = json!({"path":path,"sha256":hash});
+        assert_eq!(read_package(&payload).unwrap(), body);
+        fs::write(&path, "different").unwrap();
+        assert!(read_package(&payload).is_err());
+        assert!(source(json!({"appPackage":"x".repeat(MAX_PACKAGE + 1)})).is_err());
+    }
 
     #[test]
     fn image_exports_preserve_existing_files_and_verify_originals() {

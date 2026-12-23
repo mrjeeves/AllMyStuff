@@ -5,13 +5,12 @@ import { appOptions } from "./app-options.svelte";
 import { app, canonicalNodeId } from "./store.svelte";
 import type { AppLibrary, Entry } from "./app-library.svelte";
 import type { Item } from "./ui/tasks/catalog";
-import type { Permission } from "./app-permissions";
 import { usesServer, type Installation } from "./fleet-apps";
 import { connectRoom, type Action, type RoomState } from "./app-room";
 
 export function appServers(resources: Item[]) {
   return resources.filter(
-    (r) => r.page === "sites" && (r.filter === "Hosted" || (r.site && r.node && app.isMyDevice(r.node.id)))
+    (r) => r.page === "sites" && (r.filter === "Hosted" || (r.site && r.node && app.siteAllowed(r.node, r.site)))
   );
 }
 export function serviceBinding(item: Item) {
@@ -82,8 +81,7 @@ function draftStore(key: string, check: () => void) {
 export function appSurface(
   library: AppLibrary,
   record: Installation,
-  resources: () => Item[],
-  permitted: (p: Permission) => boolean
+  resources: () => Item[]
 ) {
   const def = record.app;
   const fleet = app.fleetNetworkId,
@@ -101,15 +99,11 @@ export function appSurface(
   if (def.view === "checklist")
     return {
       kind: "checklist" as const,
-      rows:
-        !fleet || permitted("fleet.mesh")
-          ? (library.lists.get(def.id) ?? []).filter(
-              (row) => !row.done || appOptions.get("app:" + def.id, "completed")
-            )
-          : [],
+      rows: (library.lists.get(def.id) ?? []).filter(
+        (row) => !row.done || appOptions.get("app:" + def.id, "completed")
+      ),
       edit(id: string, value: Omit<Entry, "id"> | null) {
         check();
-        if (fleet && !permitted("fleet.mesh")) throw Error("Fleet mesh access is blocked.");
         if (
           !/^[a-f0-9-]{36}$/.test(id) ||
           (value !== null &&
@@ -136,7 +130,6 @@ export function appSurface(
       kind: "room" as const,
       start(action: Action, code: string, changed: (state: RoomState) => void) {
         check();
-        if (!permitted("room.connect")) throw Error("Public connections are blocked.");
         if (!["join", "match", "host"].includes(action) || (action === "join" && !/^\d{9}$/.test(code))) {
           throw Error("Invalid room request.");
         }
@@ -166,16 +159,13 @@ export function appSurface(
   return {
     kind: "service" as const,
     draft,
-    available: !!service,
-    service: service &&
-      permitted("service.use") && {
+    service: service && {
         title: service.title,
         detail: service.detail,
         status: service.status,
         action: service.live ? mode : undefined,
         async use(signal: AbortSignal) {
           check();
-          if (!permitted("service.use")) throw Error("Service use is blocked.");
           const current = resolveAppService(record, resources());
           // Recheck identity and grant at the click. Never silently change
           // actions if the service was remapped while the view was open.
@@ -199,7 +189,7 @@ export function appSurface(
               signal
             );
             check();
-            if (!permitted("service.use") || !resolveAppService(record, resources()))
+            if (!resolveAppService(record, resources()))
               throw Error("Access ended.");
             return result.status + " · " + result.preview;
           }

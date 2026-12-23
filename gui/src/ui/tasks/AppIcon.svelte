@@ -17,6 +17,15 @@
   <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background={"linear-gradient(150deg,"+colors+")"}>
     <Icon name={symbol} size={size*.66}/>
   </span>
+{:else if id === "library"}
+  <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(145deg,#6279ff,#5423ac)">
+    <svg viewBox="0 0 48 48" fill="white">
+      <rect x="8" y="8" width="14" height="14" rx="4"/>
+      <rect x="26" y="8" width="14" height="14" rx="4" fill="#87f0ee"/>
+      <rect x="8" y="26" width="14" height="14" rx="4" fill="#ffb2df"/>
+      {#each [26,34] as x}{#each [26,34] as y}<rect {x} {y} width="6" height="6" rx="2"/>{/each}{/each}
+    </svg>
+  </span>
 {:else if id === "security"}
   <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(150deg,#23c3f4,#304bd5)">
     <Icon name="shield" size={size*.72}/>

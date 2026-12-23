@@ -20028,21 +20028,24 @@ impl Mesh {
     /// made screen shares fail. [`folders::folder_id_of`] rejects every other
     /// capability shape, so `:files` can never read as a folder.
     ///
-    /// Owner/fleet passes first: they already hold the whole-machine console,
-    /// so refusing them one folder of it would be theatre.
+    /// Management and fleet membership cover this device. Otherwise require
+    /// a live grant for the exact folder. Support and calls do not apply.
     fn sender_may_open_folder(&self, sender: &str, folder_id: &str) -> bool {
-        if self.sender_may_control(sender) {
-            return true;
-        }
-        self.shares.any_out_grant_for_node(sender, |g| {
-            g.media == MediaKind::Storage
-                && g.role.allows_source()
-                && g.capability
-                    .as_ref()
-                    .map(|c| c.as_str())
-                    .and_then(crate::folders::folder_id_of)
-                    == Some(folder_id)
-        })
+        self.access_source(
+            sender,
+            |g| {
+                g.media == MediaKind::Storage
+                    && g.role.allows_source()
+                    && g.capability
+                        .as_ref()
+                        .map(|c| c.as_str())
+                        .and_then(crate::folders::folder_id_of)
+                        == Some(folder_id)
+            },
+            None,
+            || false,
+        )
+        .is_some()
     }
 
     /// Capture is the Provide end of the grant. Application windows require

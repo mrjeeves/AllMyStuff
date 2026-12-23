@@ -12,20 +12,23 @@ allmystuff apps COMMAND [--json] [--dry-run]
   resources                        Services and folders with stable keys
   fleets                           Available fleet chats with stable keys
   inbox [--before SEQ]             Incoming app cards in Chat
-  receive CARD --yes               Install an original Chat invitation without opening it
+  receive CARD --yes               Install or update from the original Chat invitation
+  library                          List all apps and their Home placement
+  hide ID                          Remove an icon from this layout and Quick launch
+  show ID                          Restore an icon to this Home layout
   template NAME [--out FILE]       davinci-server, davinci-client, high-tide, page
-  pack MANIFEST --html FILE [--out FILE]  Bundle a single HTML page with its metadata
+  pack MANIFEST --html FILE [--icon PNG] [--out FILE]  Bundle a page (up to 1 MiB)
   export ID [--out FILE]           Export a portable definition without local bindings
   validate FILE                    Check an .amsapp or portable invitation
   create FILE [connections]        Install your own original definition
-  install FILE [connections]       Install a copy or a public invitation
-  update ID --file FILE            Replace your own definition, keeping its ID
+  install FILE [connections] [--yes] Install a copy, confirm a newer file with --yes
+  edit ID --file FILE [connections] Edit a newer version and its bindings together
+  update ID --file FILE [connections] Replace your own definition, keeping its ID
   bind ID [connections]            Configure existing resources (no grants)
   program ID --file PATH --yes     Choose a trusted local executable on this device
-  setup ID --yes                   Prepare local launch and mapping choices for this exact setup
-  launch ID [--link AMS_LINK]      Launch using approved connections
-            [--allow PERMISSION]   Allow a requested permission once (repeatable)
-            [--connect]            Prepare allowed service and drive mappings
+  setup ID --yes                   Remember local mappings and program launch on this device
+  launch ID [--link AMS_LINK]      Launch with existing access and saved device setup
+            [--connect]            Also prepare service and drive mappings this time
   room ID --action host|join|match|status|leave|accept|decline|send
             [--code NUMBER] [--request ID] [--data JSON]
   share ID --fleet KEY --mode use-mine|run-their-own|join-me [--grant --yes]
@@ -33,6 +36,7 @@ allmystuff apps COMMAND [--json] [--dry-run]
 
 Connections: --service KEY for the primary server, --extra-service KEY and
 --drive KEY in setup order (repeat per slot), --folder KEY for a shortcut.
+Use --clear-folder with bind, edit or update to remove a Files shortcut.
 Use an exact unique label or key from resources or fleets. Use - for stdin.
 --dry-run previews without applying, launching or sending. Sharing sends an
 encrypted invitation only unless --grant --yes is explicit. Use --json for
@@ -49,7 +53,7 @@ fn package(name: &str) -> Result<String, String> {
         Box::new(file)
     };
     let mut text = String::new();
-    let limit = 256 * 1024;
+    let limit = 2 * 1024 * 1024 + 256 * 1024;
     input
         .take(limit + 1)
         .read_to_string(&mut text)
@@ -57,7 +61,7 @@ fn package(name: &str) -> Result<String, String> {
     if text.len() as u64 > limit {
         return Err("Package too large".into());
     }
-    Ok(text.trim_start_matches('\u{feff}').trim().to_owned())
+    Ok(text.trim_start_matches('\u{feff}').to_owned())
 }
 
 fn parse(args: &[String]) -> Result<Value, String> {
@@ -79,9 +83,15 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         match flag {
             "dry-run" => req[flag] = json!(true),
-            "yes" if matches!(op, "remove" | "share" | "program" | "setup" | "receive") => {
+            "yes"
+                if matches!(
+                    op,
+                    "remove" | "share" | "program" | "setup" | "receive" | "install"
+                ) =>
+            {
                 req[flag] = json!(true)
             }
+            "clear-folder" if matches!(op, "bind" | "edit" | "update") => req[flag] = json!(true),
             "grant" if op == "share" => req[flag] = json!(true),
             "connect" if op == "launch" => req[flag] = json!(true),
             _ => {
@@ -92,17 +102,19 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 match (op, flag) {
                     ("inbox", "before")
                     | ("template" | "pack" | "export", "out")
-                    | ("pack", "html")
+                    | ("pack", "html" | "icon")
                     | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
-                    ("update", "file") if file.is_none() => file = Some(value),
+                    ("update" | "edit", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
                     ("launch", "link")
                     | ("share", "fleet" | "mode")
-                    | ("bind" | "create" | "install", "service" | "folder") => {
+                    | ("bind" | "create" | "install" | "edit" | "update", "service" | "folder") => {
                         req[flag] = json!(value)
                     }
-                    ("launch", "allow")
-                    | ("bind" | "create" | "install", "extra-service" | "drive") => {
+                    (
+                        "bind" | "create" | "install" | "edit" | "update",
+                        "extra-service" | "drive",
+                    ) => {
                         if req[flag].is_null() {
                             req[flag] = json!([]);
                         }
@@ -114,12 +126,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
-        "list" | "resources" | "fleets" | "inbox" if positional.is_none() => {}
+        "list" | "library" | "resources" | "fleets" | "inbox" if positional.is_none() => {}
         "create" | "install" | "validate" | "pack" => {
             file = Some(positional.ok_or("Expected a package file")?)
         }
-        "inspect" | "bind" | "launch" | "share" | "update" | "remove" | "program" | "template"
-        | "setup" | "room" | "export" | "receive" => {
+        "inspect" | "bind" | "launch" | "share" | "update" | "edit" | "hide" | "show"
+        | "remove" | "program" | "template" | "setup" | "room" | "export" | "receive" => {
             req["id"] = json!(positional.ok_or("Expected an installed app ID")?);
         }
         _ => {
@@ -138,6 +150,9 @@ fn parse(args: &[String]) -> Result<Value, String> {
         if req["grant"] == true && req["mode"] != "use-mine" {
             return Err("A copy cannot grant access".into());
         }
+    }
+    if req["clear-folder"] == true && !req["folder"].is_null() {
+        return Err("Choose a folder or clear its shortcut.".into());
     }
     if op == "program"
         && !req["file"]
@@ -170,13 +185,43 @@ fn parse(args: &[String]) -> Result<Value, String> {
     {
         return Err("Review with --dry-run, then confirm with --yes".into());
     }
-    if op == "update" && file.is_none() {
+    if matches!(op, "update" | "edit") && file.is_none() {
         return Err("Specify --file FILE".into());
     }
     if let Some(name) = file {
         req["package"] = json!(package(name)?);
     }
     Ok(req)
+}
+
+fn page_icon(path: &str) -> Result<String, String> {
+    use base64::Engine;
+    use image::{imageops::FilterType, ImageFormat, ImageReader, Limits};
+    let mut reader = ImageReader::open(path).map_err(|e| e.to_string())?;
+    reader.set_format(ImageFormat::Png);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader
+        .decode()
+        .map_err(|e| format!("Cannot read PNG icon: {e}"))?;
+    for edge in [192, 160, 128, 96, 64] {
+        let icon = image
+            .resize_to_fill(edge, edge, FilterType::Lanczos3)
+            .to_rgba8();
+        let mut output = std::io::Cursor::new(Vec::new());
+        icon.write_to(&mut output, ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        if output.get_ref().len() <= 32 * 1024 {
+            return Ok(format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(output.into_inner())
+            ));
+        }
+    }
+    Err("Choose a simpler PNG icon.".into())
 }
 
 fn bundled(req: &Value) -> Result<Value, String> {
@@ -217,14 +262,31 @@ fn bundled(req: &Value) -> Result<Value, String> {
             return Err("Expected an ams.app/v1 page definition.".into());
         }
         let html = package(req["html"].as_str().ok_or("Supply --html FILE.")?)?;
-        if html.is_empty() {
+        if html.trim().is_empty() {
             return Err("The page is empty.".into());
+        }
+        if html.len() > 1024 * 1024 {
+            return Err("HTML exceeds 1 MiB.".into());
+        }
+        if let Some(path) = req["icon"].as_str() {
+            app["icon"] = json!(page_icon(path)?);
         }
         app["page"]["html"] = json!(html);
         app
     };
-    if result.to_string().len() > 6144 {
-        return Err("Package exceeds 6 KiB. Inline a smaller page.".into());
+    let mut metadata = result.clone();
+    if metadata["view"] == "page" {
+        metadata["page"]["html"] = json!("");
+    }
+    if metadata["icon"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("data:image/png;base64,"))
+    {
+        metadata["icon"] = json!("");
+    }
+    if metadata.to_string().len() > 6144 || result.to_string().len() > 2 * 1024 * 1024 + 256 * 1024
+    {
+        return Err("Package too large. Keep metadata within 6 KiB.".into());
     }
     Ok(result)
 }
@@ -294,6 +356,26 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pack_preserves_page_text_and_fits_custom_artwork() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("Game page.html");
+        let icon = dir.path().join("Game icon.png");
+        let html = "🂡".repeat(75_000) + "\n";
+        std::fs::write(&page, &html).unwrap();
+        image::RgbaImage::new(320, 300).save(&icon).unwrap();
+        let request = json!({"op":"pack", "html":page, "icon":icon,
+            "package":json!({"format":"ams.app/v1","view":"page","id":"test.game","name":"Cards"}).to_string()});
+        let app = bundled(&request).unwrap();
+        assert_eq!(app["page"]["html"], html);
+        assert!(app["icon"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+        std::fs::write(&page, vec![b'x'; 1024 * 1024 + 1]).unwrap();
+        assert!(bundled(&request).is_err());
+    }
+
     fn command(line: &str) -> Result<Value, String> {
         parse(
             &line
@@ -313,6 +395,7 @@ mod tests {
             }
         }
         assert!(command("setup a").is_err());
+        assert!(command("launch a --allow service.use").is_err());
         assert!(command("room a --action join --code 123").is_err());
         assert!(command("room a --action accept").is_err());
         assert!(command("room a --action join --code 123456789").is_ok());
@@ -336,6 +419,15 @@ mod tests {
             assert!(command(s).is_err(), "{s}");
         }
         assert!(command("remove a --dry-run --json").is_ok());
+        assert!(command("library --json").is_ok());
+        assert!(command("hide builtin:library --dry-run").is_ok());
+        assert!(command("show my.game").is_ok());
+        assert!(command("edit game").is_err());
+        assert!(command("bind game --folder f --clear-folder").is_err());
+        assert_eq!(
+            command("bind game --drive f --clear-folder").unwrap(),
+            json!({"op":"bind","id":"game","drive":["f"],"clear-folder":true})
+        );
         assert!(command("share app --fleet t --mode use-mine --grant --dry-run").is_ok());
         assert!(command("inbox --before 42").is_ok());
         assert!(command("receive 44:card --dry-run").is_ok());
@@ -349,6 +441,6 @@ mod tests {
         );
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), "\u{feff}{}\n").unwrap();
-        assert_eq!(package(file.path().to_str().unwrap()).unwrap(), "{}");
+        assert_eq!(package(file.path().to_str().unwrap()).unwrap(), "{}\n");
     }
 }

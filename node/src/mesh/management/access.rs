@@ -604,6 +604,7 @@ mod tests {
         );
         assert!(mesh.sender_may_drive(peer, DrivePlane::Terminal));
         assert!(mesh.sender_may_drive(peer, DrivePlane::Files));
+        assert!(mesh.sender_may_open_folder(peer, "media"));
         assert!(mesh.sender_may_drive(peer, DrivePlane::Sites(None)));
         assert!(mesh.sender_may_drive(peer, DrivePlane::Input));
         assert!(mesh.end_access("outsider", &a.session).await.is_err());
@@ -611,6 +612,7 @@ mod tests {
         sessions.live.lock().get_mut(&a.session).unwrap().last = Instant::now() - LEASE;
         assert!(!sessions.authorized(peer));
         assert!(!sessions.permits(&a.room(), peer));
+        assert!(!mesh.sender_may_open_folder(peer, "media"));
         assert!(!mesh.sender_may_drive(peer, DrivePlane::Input));
         assert!(sessions.track(&a, "grant", &[], None).is_err());
         sessions.live.lock().get_mut(&a.session).unwrap().last = Instant::now();

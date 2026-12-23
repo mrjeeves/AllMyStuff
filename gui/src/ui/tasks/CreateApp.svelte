@@ -10,6 +10,9 @@
   import type { Snippet } from "svelte";
   import {
     readClient,
+    maxPageBytes,
+    nextVersion,
+    compareVersions,
     clientTitle,
     readInstallation,
     type Visibility,
@@ -27,6 +30,7 @@
   import AppIcon from "./AppIcon.svelte";
 
   let {
+    editing,
     initialService,
     scheme,
     servers,
@@ -42,6 +46,7 @@
     fleet,
   }: {
     initialService?: Item;
+    editing?: Installation;
     scheme?: string;
     servers: Item[];
     installed: Installation[];
@@ -93,42 +98,43 @@
       placeholder: "Studio lounge",
     },
   ] as const);
+  const original = untrack(() => editing);
+  const def = original?.app;
   const initial = untrack(() => initialService);
   const site =
     initial?.site ?? (initial?.portId ? app.myExposedSites.find((s) => s.id === initial.portId) : undefined);
   let kind = $state<(typeof templates)[number]["id"]>(
-    initial && !(site && siteIsWeb(site)) ? "binary" : "browser"
+    def ? (def.view === "connection" ? def.client!.kind : def.view) :
+      initial && !(site && siteIsWeb(site)) ? "binary" : "browser"
   );
-  let visibility = $state<Visibility>("private"),
-    icon = $state<string>();
-  let program = $state(""),
-    url = $state(""),
-    links = $state(""),
-    alternative = $state(false),
-    external = $state(false);
+  let visibility = $state<Visibility>(def?.visibility ?? "private"),
+    icon = $state<string | undefined>(def?.icon);
+  let program = $state(def?.client?.program ?? ""),
+    url = $state(def?.client?.url ?? ""),
+    links = $state(def?.client?.routes?.join(", ") ?? ""),
+    alternative = $state(!!def?.client?.alternative),
+    external = $state(!!def?.client?.external);
   const browser = $derived(kind === "browser");
-  let html = $state(""), multiplayer = $state(false);
-  let players = $state(8);
+  let html = $state(def?.page?.html ?? ""), multiplayer = $state(!!def?.page?.multiplayer);
+  let players = $state(def?.page?.players ?? 8);
   const online = $derived(kind === "room" || (kind === "page" && multiplayer));
   const custom = $derived(browser || kind === "binary");
-  let hasServer = $state(!!initial);
+  let hasServer = $state(def?.client?.server ?? !!initial);
   const connected = $derived(custom && hasServer);
-  let live = $state(true),
-    desktopOnly = $state(false),
-    hardware = $state("");
+  let live = $state(def ? !!def.client?.liveService : true),
+    desktopOnly = $state(!!def?.client?.desktopOnly),
+    hardware = $state(def?.client?.hardware ?? "");
   const web = $derived(browser || (connected && alternative));
   const needsProgram = $derived(!browser || (connected && alternative));
   const template = $derived(templates.find((t) => t.id === kind)!);
-  const id = "local." + crypto.randomUUID();
-  let linkId = $state("");
-  let name = $state(initial?.title.slice(0, 48) ?? ""),
-    signal = $state(""),
-    stun = $state(""),
+  const id = def?.id ?? ("local." + crypto.randomUUID());
+  let linkId = $state(def?.id ?? "");
+  let version = $state(def ? nextVersion(def.version) : "1.0.0");
+  let name = $state(def?.name ?? initial?.title.slice(0, 48) ?? ""),
+    signal = $state(def?.signal ?? ""),
+    stun = $state(def?.stun ?? ""),
     problem = $state("");
-  let primary = $state(false),
-    askDevice = $state(false),
-    askFleet = $state(false),
-    expanded = $state(false);
+  let primary = $state(def?.desktop === "main-if-open");
 
   let builder = $state<SetupBuilder>();
   const configurable = $derived(custom || kind === "service");
@@ -161,7 +167,7 @@
         }
       : undefined
   );
-  const appId = $derived(custom && links.trim() && linkId.trim() ? linkId.trim() : id);
+  const appId = $derived(!original && custom && links.trim() && linkId.trim() ? linkId.trim() : id);
   const info = $derived(
     compatibility(
       { view, client, setup: configurable ? builder?.collect(true).setup : undefined },
@@ -171,7 +177,8 @@
   );
   const sourceMissing = $derived.by(() => {
     if (kind === "page" && !html.trim()) return "Choose an HTML file or paste a page.";
-    if ((connected || kind === "service") && !binding) return "Choose a service exposed to your fleet first.";
+    if (kind === "page" && new TextEncoder().encode(html).length > maxPageBytes) return "Keep the page within 1 MiB.";
+    if ((connected || kind === "service") && !binding && !original) return "Choose a service exposed to your fleet first.";
     if (browser && !connected && !url.trim()) return "Enter the website address.";
     if (custom && needsProgram && !program.trim()) return "Enter the program’s display name.";
     return "";
@@ -227,6 +234,10 @@
     changeStep(next);
   }
   export function prepare() {
+    if (!/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(version) || (def && compareVersions(version,def.version) <= 0)) {
+      fail("Basics", def ? "Choose a version newer than " + def.version + "." : "Use a version such as 1.0.0.");
+      return;
+    }
     if (!name.trim() && suggestedName) name = suggestedName;
     if (!name.trim()) {
       fail("Basics", "Give your app a name.");
@@ -243,12 +254,19 @@
       if (custom) at = "Launch";
       const entry = readInstallation({
         attachments,
-        source: "own",
-        mode: kind === "page" && multiplayer ? "full_mesh" : "hubs",
+        source: original?.source ?? "own",
+        receivedFrom: original?.receivedFrom,
+        customizedFrom: original && original.source !== "own" ? original.customizedFrom ?? def?.version : undefined,
+        instance: original?.instance,
+        mode: kind === "page" && multiplayer ? "full_mesh" : kind==="room" && original ? original.mode : "hubs",
         binding: connected || kind === "service" ? binding : undefined,
         folder: custom ? folder : undefined,
         app: {
           format: "ams.app/v1",
+          version,
+          publisher: def?.publisher,
+          overview: def?.overview,
+          network: kind==="room" ? def?.network : undefined,
           visibility,
           icon,
           setup,
@@ -257,20 +275,17 @@
           view,
           page: kind === "page" ? {html,multiplayer,players: multiplayer ? players : undefined} : undefined,
           client,
-          description: client
+          description: def?.description ?? (client
             ? clientTitle(client)
             : kind === "checklist"
               ? "Shared checklist"
               : kind === "room"
                 ? "Chat room"
-                : kind === "page" ? "Self-contained app" : "Fleet service",
-          requests: kind === "page" ? {} : {
-            ...(askFleet ? { "fleet.name": "Show which fleet this app belongs to." } : {}),
-            ...(askDevice ? { "device.name": "Show which device you are using." } : {}),
-          },
-          desktop: primary || kind === "page" ? "main-if-open" : "window",
+                : kind === "page" ? "Self-contained app" : "Fleet service"),
+          requests: {},
+          desktop: primary || (!original && kind === "page") ? "main-if-open" : "window",
           signal: online && signal.trim() ? signal.trim() : undefined,
-          stun: kind === "room" && stun.trim() ? stun.trim() : undefined,
+          stun: online && signal.trim() && stun.trim() ? stun.trim() : undefined,
         },
       });
       problem = "";
@@ -305,7 +320,12 @@
           >App name<input required={!suggestedName} maxlength="48" bind:value={name} placeholder={suggestedName || template.placeholder} /></label
         >
       </div>
-      <fieldset>
+      {#if def}
+        <label>New version<input maxlength="40" bind:value={version} /></label>
+        <small>{template.title} · Currently v{def.version} · {def.id}</small>
+        {#if original?.source==="copy"}<small>Edits apply to your fleet’s copy. Future updates can replace your changes.</small>{/if}
+      {/if}
+      <fieldset hidden={!!def}>
         <legend>What are you making?</legend>
         <div class="templates">
           {#each templates as option, i}
@@ -350,7 +370,7 @@
           {/each}
         </div>
       </fieldset>
-      <fieldset class="distribution forwarding">
+      <fieldset class="distribution forwarding" disabled={!!original && original.source !== "own"}>
         <legend>Who can invite others?</legend>
         <div class="modes">
           {#each ["private", "public"] as v}
@@ -508,11 +528,12 @@
           <label>HTML file<input type="file" accept="text/html,.html,.htm" onchange={async e=>{
             const file=e.currentTarget.files?.[0];
             if (!file) return;
-            if (file.size>6144) { problem="Choose a smaller file. The entire Chat invitation must fit in 6 KiB."; return; }
-            try {html=await file.text();} catch {problem="Couldn’t read the file.";}
+            html = problem = "";
+            if (file.size > maxPageBytes) { problem="Choose an HTML file up to 1 MiB."; return; }
+            try {html=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());} catch {problem="Choose a UTF-8 HTML file.";}
           }}/></label>
           <label>Page source<textarea rows="7" spellcheck="false" bind:value={html} placeholder="<h1>Hello!</h1>"></textarea></label>
-          <small>Include the styles and scripts in this page. It runs separately from your fleet.</small>
+          <small>Include styles, scripts and images in one HTML file up to 1 MiB. Progress stays on this device.</small>
           <label class="check"><input type="checkbox" bind:checked={multiplayer}/>Enable multiplayer rooms</label>
           {#if multiplayer}
             <small>Players can host, join or find a match. Use window.ams to exchange game messages.</small>
@@ -554,8 +575,9 @@
       {#if configurable}
         <SetupBuilder
           bind:this={builder}
+          {original}
           {servers}
-          {installed}
+          installed={installed.filter(r=>r.app.id!==id)}
           {visibility}
           connected={connected || kind === "service"}
           primary={connected || kind === "service" ? binding : undefined}
@@ -597,41 +619,11 @@
                 tip="If the app already makes Chat links, enter its published ID. Otherwise AMS creates a unique ID. Everyone who opens a link needs an installed app with that ID."
               >
                 <label
-                  >App ID for links (optional)<input maxlength="80" bind:value={linkId} placeholder={id} /></label
+                  >App ID for links (optional)<input readonly={!!original} maxlength="80" bind:value={linkId} placeholder={id} /></label
                 >
               </AppHelp>
             {/if}
           </details>
-        {/if}
-        {#if kind !== "page"}
-        <AppHelp
-          label="optional requests"
-          tip="Choose which names the app may ask to display. Each device decides whether to allow them. Both are off by default."
-        >
-          <button type="button" class="disclosure" aria-expanded={expanded} onclick={() => (expanded = !expanded)}
-            ><span aria-hidden="true">{expanded ? "▾" : "▸"}</span>Optional name requests</button
-          >
-        </AppHelp>
-        {#if expanded}
-          <div class="optional">
-            <AppHelp
-              label="the fleet name"
-              tip="Show the fleet’s display name in this app after approval. The app can still run without it."
-            >
-              <label class="check"
-                ><input type="checkbox" bind:checked={askFleet} />Ask to display the fleet name</label
-              >
-            </AppHelp>
-            <AppHelp
-              label="the device name"
-              tip="Show the name of the device using the app after approval. This does not give the app a list of other devices."
-            >
-              <label class="check"
-                ><input type="checkbox" bind:checked={askDevice} />Ask to display this device’s name</label
-              >
-            </AppHelp>
-          </div>
-        {/if}
         {/if}
       {/if}
     </fieldset>
@@ -879,22 +871,6 @@
   }
   .check input {
     accent-color: var(--accent);
-  }
-  .disclosure {
-    display: flex;
-    align-items: center;
-    gap: 0.45em;
-    cursor: pointer;
-    padding: 0.5em 0;
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-  }
-  .optional {
-    margin-left: 0.4em;
-    padding-left: 0.6em;
-    border-left: 2px solid var(--line);
   }
   .check input {
     flex-shrink: 0;

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
@@ -50,6 +51,116 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
   const a=await device();
+  if (process.env.AMS_TEST_SPIDER_HTML) await t.test("Choose the original game and artwork in Create app",async()=>{
+    const p=await device();
+    const click=(root,name)=>root.getByRole("button",{name,exact:true}).first().click();
+    await click(p,"Launcher menu");
+    await click(p.getByRole("group",{name:"Launcher controls"}),"Apps");
+    await click(p,"Create app");
+    const dialog=p.locator("dialog[open]").last();
+    await dialog.getByLabel("App name").fill("Spider Solitaire");
+    await dialog.getByRole("radio",{name:"Self-contained app"}).check();
+    await dialog.getByRole("radio",{name:"Public"}).check();
+    if(process.env.AMS_TEST_SPIDER_ICON) {
+      await click(dialog,"Choose app icon");
+      await dialog.getByLabel("Custom app icon").setInputFiles(process.env.AMS_TEST_SPIDER_ICON);
+      await dialog.getByRole("button",{name:"Reset",exact:true,disabled:false}).waitFor();
+      await click(dialog,"Done");
+    }
+    await click(dialog,"Next");
+    await dialog.getByLabel("HTML file").setInputFiles(process.env.AMS_TEST_SPIDER_HTML);
+    await click(dialog,"Go to Review");
+    await dialog.getByLabel("Open after creating").waitFor();
+    await click(dialog,"Create app");
+    await dialog.waitFor({state:"hidden"});
+    const made=(await run(p,"list")).find(row=>row.name==="Spider Solitaire");
+    const copy=await run(p,"export",{id:made.id});
+    assert.equal(copy.visibility,"public");
+    if (process.env.AMS_TEST_SPIDER_ICON) assert.ok(copy.icon.startsWith("data:image/png;"));
+    assert.ok(copy.page.html===await readFile(process.env.AMS_TEST_SPIDER_HTML,"utf8"));
+    const original=(await run(p,"inspect",{id:made.id})).record;
+    await click(p.locator(".pages"),"App Library");
+    const panel=p.getByRole("region",{name:"App Library"});
+    await click(panel,"Manage Spider Solitaire");
+    await click(panel,"Edit app");
+    const editor=p.getByRole("dialog",{name:"Edit app"});
+    assert.equal(await editor.getByLabel("New version").inputValue(),"1.0.1");
+    await click(editor,"Go to Review");
+    await click(editor,"Save & share");
+    await p.getByRole("heading",{name:"Share Spider Solitaire"}).waitFor();
+    const saved=(await run(p,"inspect",{id:made.id})).record;
+    assert.equal(saved.instance,original.instance);
+    assert.equal(saved.app.version,"1.0.1");
+    assert.equal(saved.app.icon,copy.icon);
+    assert.ok(saved.app.page.html===copy.page.html);
+    await p.close();
+  });
+  await t.test("App Library manages icons, edits and updates a copy in place", async()=>{
+    const p=await device(true);
+    const id="test.update";
+    const game={format:"ams.app/v1",id,name:"Card table",visibility:"public",version:"1.9.9",view:"page",
+      desktop:"main-if-open",page:{html:"<h1>Deal</h1>",multiplayer:false}};
+    const click=(root,name)=>root.getByRole("button",{name,exact:true}).first().click();
+    const initial=await run(p,"install",{package:JSON.stringify(game)});
+    const instance=initial.record.instance;
+    assert.ok((await run(p,"library")).some(row=>row.id==="builtin:library"));
+    assert.equal((await run(p,"hide",{id,...dry})).hidden,false);
+    assert.equal((await run(p,"hide",{id})).hidden,true);
+    assert.equal((await run(p,"show",{id})).hidden,false);
+    const pinned=await run(p,"hide",{id:"builtin:rooms"});
+    assert.ok(pinned.clearsQuickLaunch && pinned.hidden && !pinned.quickLaunch);
+    await run(p,"show",{id:"builtin:rooms"});
+    const panel=p.getByRole("region",{name:"App Library"});
+    await click(p.locator(".pages"),"App Library");
+    await panel.waitFor();
+    await click(panel,"Received");
+    await click(panel,"Manage Card table");
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if(process.env.AMS_LIBRARY_SHOT) await p.screenshot({path:process.env.AMS_LIBRARY_SHOT});
+    await click(panel,"Remove from Home");
+    await click(p.getByRole("dialog"),"Remove from Home");
+    await click(panel,"Hidden");
+    await panel.getByRole("button",{name:"Add Card table to Home"}).waitFor();
+    await click(panel,"Manage Card table");
+    await click(panel,"Edit app");
+    const editor=p.getByRole("dialog",{name:"Edit app"});
+    assert.equal(await editor.getByLabel("New version").inputValue(),"1.9.10");
+    await editor.getByLabel("App name").fill("My table");
+    await click(editor,"Next");
+    assert.equal(await editor.getByLabel("Page source").inputValue(),game.page.html);
+    await editor.getByLabel("Page source").fill("<h1>Custom</h1>");
+    await click(editor,"Go to Review");
+    await click(editor,"Save changes");
+    await editor.waitFor({state:"hidden"});
+    const changed=(await run(p,"inspect",{id})).record;
+    assert.equal(changed.instance,instance);
+    assert.equal(changed.app.name,"My table");
+    assert.equal(changed.app.page.html,"<h1>Custom</h1>");
+    assert.equal(changed.source,"copy");
+    await panel.getByRole("button",{name:"Add My table to Home"}).waitFor();
+    const next={...game,version:"1.10.0",page:{...game.page,html:"<h1>New deal</h1>"}};
+    await click(panel,"Install app");
+    await p.getByLabel("Open app file").setInputFiles({name:"Next.amsapp",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(next))});
+    const update=p.getByRole("dialog",{name:"Update app"});
+    await update.getByText(/replaces your edits/).waitFor();
+    await click(update,"Update & open");
+    await p.frameLocator('iframe[title="Card table"]').getByText("New deal").waitFor();
+    assert.equal((await run(p,"inspect",{id})).record.instance,instance);
+    await click(p,"Back");
+    if (!await panel.isVisible()) await click(p.locator(".pages"),"App Library");
+    await click(panel,"Hidden");
+    await click(panel,"Add Card table to Home");
+    await click(panel,"All");
+    await click(panel,"Manage Card table");
+    await click(panel,"Remove from fleet");
+    await click(p.getByRole("dialog"),"Cancel");
+    assert.equal((await run(p,"inspect",{id})).record.instance,instance);
+    await click(panel,"Remove from fleet");
+    await click(p.getByRole("dialog"),"Confirm removal");
+    await panel.getByRole("button",{name:"Manage Card table"}).waitFor({state:"detached"});
+    assert.equal((await run(p,"list")).length,0);
+    await p.close();
+  });
   await t.test("Home creates a page without asking for fleet access",async()=>{
     const click=(p,name)=>p.getByRole("button",{name,exact:true}).first().click();
     await click(a,"Launcher menu");
@@ -133,8 +244,25 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const id=client.id;
     const updated=await run(a,"update",{id,package:JSON.stringify({...client,version:"1.1.1"})});
     assert.deepEqual(updated.record.attachments,updated.previous.attachments);
-    assert.ok(updated.permissions.every(p=>p.state==="ask"));
-    await assert.rejects(run(a,"launch",{id}));
+    assert.equal(updated.setup.launch,true);
+    assert.equal((await run(a,"launch",{id})).launched,"program");
+    const {folders}=await run(a,"resources");
+    const key=folders.find(f=>f.ref.id==="studio-media").key;
+    const shortcut={...client,version:"1.1.2",setup:{...client.setup,drives:[]}};
+    await run(a,"edit",{id,package:JSON.stringify(shortcut),folder:key});
+    const before=await run(a,"inspect",{id});
+    assert.equal(before.setup.launch,false);
+    const change={id,package:JSON.stringify({...client,version:"1.1.3"}),drive:[key],"clear-folder":true};
+    await assert.rejects(run(a,"edit",{...change,drive:["missing"]}));
+    const preview=await run(a,"edit",{...change,...dry});
+    assert.deepEqual(preview.record.attachments.drives,[before.record.folder]);
+    assert.equal((await run(a,"inspect",{id})).record.app.version,"1.1.2");
+    const saved=await run(a,"edit",change);
+    assert.equal(saved.record.instance,before.record.instance);
+    assert.deepEqual(saved.record.binding,before.record.binding);
+    assert.equal(saved.record.folder,undefined);
+    assert.equal(saved.setup.launch,true);
+    assert.equal((await run(a,"launch",{id})).launched,"program");
     await run(a,"remove",{id,yes:true});
   });
   const b=await device(true);
@@ -143,11 +271,22 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   game.signal="ws://127.0.0.1:"+signal.address().port;
   const {id}=game, file={package:JSON.stringify(game)};
   const room=(p,action,options={})=>run(p,"room",{id,action,...options});
+  // Playwright checks a predicate's truthiness synchronously. Poll the
+  // resolved status and use the same snapshot that satisfied the wait.
+  async function waitForRoom(p, field){
+    const deadline=Date.now()+8500;
+    for(;;){
+      const state=await room(p,"status");
+      if(state[field]) return state;
+      if(Date.now()>=deadline) assert.fail(`Missing room ${field} while ${state.status}`);
+      await delay(50);
+    }
+  }
   async function approve(){
     for(const p of [a,b]){
-      await p.waitForFunction(async id=>(await window.run("room",{id,action:"status"})).request,id);
+      const {request}=await waitForRoom(p,"request");
       await assert.rejects(room(p,"accept",{request:"old"}));
-      await room(p,"accept",{request:(await room(p,"status")).request});
+      await room(p,"accept",{request});
     }
   }
   const frame=p=>p.frameLocator('iframe[title="High Tide"]');
@@ -174,20 +313,20 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.ok((await run(b,"receive",{...request,...dry})).installing.length);
     const entry=await run(b,"receive",{...request,yes:true});
     assert.equal(entry.record.source,"copy");
-    assert.deepEqual(entry.permissions,[]);
+    assert.equal(entry.permissions,undefined);
     await run(b,"remove",{id:entry.record.app.id,yes:true});
   });
   await t.test("Install, isolate and play without fleet permissions",async()=>{
     for(const extra of [{requests:{"device.name":"No"}},{client:{kind:"binary"}},{setup:{}},{page:{...game.page,players:1}}])
       await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,...extra})}));
     const made=await run(a,"create",file);
-    assert.deepEqual(made.permissions,[]);
+    assert.equal(made.permissions,undefined);
     const copy=await run(a,"export",{id});
     const invitation=await a.evaluate(async app=>{
       const {chatInvitation}=await import("/src/fleet-apps.ts");
       return chatInvitation({format:"ams.invite/v1",type:"copy",app});
     },copy);
-    assert.deepEqual((await run(b,"install",{package:invitation})).permissions,[]);
+    assert.equal((await run(b,"install",{package:invitation})).permissions,undefined);
     await room(a,"host",dry);
     assert.equal((await room(a,"status")).status,"Offline");
     await run(a,"launch",{id});
@@ -198,8 +337,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }),false);
     assert.equal(await frame(a).locator("body").evaluate(()=>typeof window.__TAURI_INTERNALS__),"undefined");
     await room(a,"host");
-    await a.waitForFunction(async id=>(await window.run("room",{id,action:"status"})).code,id);
-    const host=await room(a,"status");
+    const host=await waitForRoom(a,"link");
     assert.match(host.link,/\/join\/\d{9}$/);
     await a.evaluate(async()=>{
       const {inbox}=await import("/src/chat.svelte.ts");
@@ -246,6 +384,140 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await room(a,"leave");
     await run(a,"remove",{id,yes:true});
     await a.locator('iframe[title="High Tide"]').waitFor({state:"detached"});
+  });
+  await t.test("Large page packages survive Home sync, sharing, local saves and updates",async()=>{
+    const owner=await device(), phone=await device(true);
+    const real=process.env.AMS_TEST_SPIDER_PACKAGE;
+    const game=real ? JSON.parse(await readFile(real,"utf8")) : {
+      format:"ams.app/v1",id:"test.spider",name:"Spider Solitaire",desktop:"main-if-open",
+      visibility:"public",view:"page",page:{multiplayer:false,
+        html:'<button id="deal" onclick="localStorage.setItem(\'spider-table-v1\',\'dealt\')">Deal</button><!--' +
+          "🂡♥".repeat(45000)+"-->"},
+    };
+    const id=game.id, source=game.page.html;
+    const packaged={package:JSON.stringify(game)};
+    const before=await run(owner,"validate",packaged);
+    assert.equal(before.permissions,undefined);
+    assert.equal((await run(owner,"create",packaged)).record.source,"own");
+    assert.equal((await run(owner,"export",{id})).page.html,source);
+    const chunks=await owner.evaluate(async id=>{
+      const {artworkReader}=await import("/src/app-artwork.ts");
+      const records=window.testLibrary.source;
+      const entry=records.find(r=>r.id===id).value;
+      const piece=records.find(r=>r.id.includes("art/page/"));
+      const broken=records.filter(r=>r!==piece);
+      try { artworkReader(broken)(entry); return -1; } catch {}
+      if(records.some(r=>new TextEncoder().encode(JSON.stringify(r.value)).length>8192)) return -2;
+      return entry.app.page.html.count;
+    },id);
+    assert.ok(chunks>40);
+    const page=p=>p.frameLocator('iframe[title="Spider Solitaire"]');
+    await run(owner,"launch",{id});
+    await page(owner).locator("#deal").click();
+    await owner.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
+      localStorage[k].includes("spider-table-v1")));
+    const state=await page(owner).locator("body").evaluate(()=>{
+      localStorage.setItem("test","</script><script>throw Error('injected')</script>");
+      return localStorage.getItem("spider-table-v1");
+    });
+    assert.ok(state);
+    await owner.evaluate(async()=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      inbox.threads=[{key:"friend",kind:"fleet",title:"Studio",peers:[]}];
+      inbox.send=async(params,text,file)=>{
+        const body=await file.blob.text();
+        if(body!==file.appPackage)throw Error("Native and browser packages differ");
+        const bytes=await file.blob.arrayBuffer();
+        const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+        window.delivery={body,line:{thread:params.thread,author:"creator",seq:87,id:"package",text,
+          attachment:{name:file.name,size:bytes.byteLength,sha256}}};
+      };
+    });
+    const request={id,fleet:"friend",mode:"run-their-own"};
+    const plan=await run(owner,"share",{...request,...dry});
+    assert.ok(plan.packageBytes>300000);
+    assert.deepEqual(plan.grants,[]);
+    assert.equal(await owner.evaluate(()=>!!window.delivery),false);
+    await run(owner,"share",{...request,yes:true});
+    const delivery=await owner.evaluate(()=>window.delivery);
+    assert.ok(Buffer.byteLength(delivery.line.text)<6144);
+    assert.equal(JSON.parse(delivery.line.text.split("\n")[1]).app.version,"1.0.0");
+    assert.equal(JSON.parse(delivery.body).app.page.html,source);
+    assert.ok(!delivery.body.includes("throw Error('injected')"));
+    await phone.evaluate(async({body,line})=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      window.demo.browserWorkspace={};
+      inbox.threads=[{key:"friend",kind:"fleet",title:"Studio",peers:[]}];
+      inbox.supportsChanges=true;
+      inbox.search=async()=>[line];
+      inbox.originalMessage=async()=>line;
+      window.damaged=true;
+      registerBrowserBackend({chat_attachment:async()=>new Blob([window.damaged?"X"+body.slice(1):body])});
+    },delivery);
+    const card=(await run(phone,"inbox")).items[0];
+    await assert.rejects(run(phone,"receive",{id:card.key,...dry}),/does not match/);
+    await phone.evaluate(()=>window.damaged=false);
+    assert.equal((await run(phone,"receive",{id:card.key,...dry})).record.app.page.html,source);
+    assert.equal((await run(phone,"receive",{id:card.key,yes:true})).record.source,"copy");
+    await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
+    await run(phone,"launch",{id});
+    await page(phone).locator("#deal").waitFor();
+    assert.equal(await page(phone).locator("body").evaluate(()=>localStorage.getItem("test")),null);
+    assert.equal((await run(phone,"export",{id})).icon,game.icon);
+    const received=(await run(phone,"inspect",{id})).record;
+    assert.equal(received.receivedFrom,"creator");
+    await page(phone).locator("#deal").click();
+    await phone.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
+      localStorage[k].includes("spider-table-v1")));
+    const dealt=await page(phone).locator("body").evaluate(()=>localStorage.getItem("spider-table-v1"));
+    await owner.reload();
+    await owner.waitForFunction(()=>window.testLibrary?.ready);
+    await owner.evaluate(async()=>{
+      const {appCommand}=await import("/src/app-commands.ts");
+      window.run=(op,options={})=>appCommand(window.testLibrary,{op,...options});
+    });
+    await run(owner,"update",{id,package:JSON.stringify({...game,version:"1.0.1"})});
+    const revised=await owner.evaluate(async id=>{
+      const {prepareAppMessage}=await import("/src/app-parcel.ts");
+      const app=await window.run("export",{id});
+      const {text,file}=await prepareAppMessage({format:"ams.invite/v1",type:"copy",app});
+      return {text,body:file.appPackage,sha256:JSON.parse(text.split("\n")[1]).sha256};
+    },id);
+    await phone.evaluate(async({line,revised})=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      window.demo.browserWorkspace={};
+      line.text=revised.text;
+      line.attachment.sha256=revised.sha256;
+      line.attachment.size=new Blob([revised.body]).size;
+      line.seq=88; line.id="upgrade";
+      inbox.search=async()=>[line];
+      inbox.originalMessage=async()=>line;
+      registerBrowserBackend({chat_attachment:async()=>new Blob([revised.body])});
+    },{line:delivery.line,revised});
+    const upgrade={id:"88:upgrade"};
+    const preview=await run(phone,"receive",{...upgrade,...dry});
+    assert.equal(preview.update.senderVerified,true);
+    assert.equal(preview.update.to,"1.0.1");
+    assert.equal((await run(phone,"inspect",{id})).record.app.version,"1.0.0");
+    const updated=await run(phone,"receive",{...upgrade,yes:true});
+    assert.equal(updated.record.instance,received.instance);
+    assert.equal(updated.record.app.version,"1.0.1");
+    assert.equal((await run(phone,"list")).filter(r=>r.id===id).length,1);
+    await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
+    await page(phone).locator("#deal").waitFor();
+    assert.equal(await page(phone).locator("body").evaluate(()=>localStorage.getItem("spider-table-v1")),dealt);
+    const ownCopy=await run(phone,"edit",{id,package:JSON.stringify({...game,version:"1.0.2"})});
+    assert.equal(ownCopy.record.source,"copy");
+    assert.equal(ownCopy.record.instance,received.instance);
+    assert.equal(ownCopy.record.customizedFrom,"1.0.1");
+    await run(owner,"launch",{id});
+    await page(owner).locator("#deal").waitFor();
+    assert.equal(await page(owner).locator("body").evaluate(()=>localStorage.getItem("spider-table-v1")),state);
+    await run(owner,"remove",{id,yes:true});
+    assert.equal(await owner.evaluate(()=>window.testLibrary.source.some(r=>r.id.includes("art/page/"))),false);
+    await owner.close(); await phone.close();
   });
   assert.deepEqual(errors,[]);
 });

@@ -62,8 +62,7 @@
   const target = $derived(app.settingsTab === "apps" ? app.appSettingsTarget : "");
   const builtin = $derived(target ? appIds.find(id => builtInKey(id) === target) : undefined);
   const record = $derived(target && !builtin ? library.installed.find(r => appKey(r.app.id) === target) : undefined);
-  const detail = $derived(target === "permissions" ? "App permissions"
-    : builtin === "settings" ? "Settings App" : builtin ? pages[builtin] : record?.app.name);
+  const detail = $derived(builtin === "settings" ? "Settings App" : builtin ? pages[builtin] : record?.app.name);
   const menuId = $props.id();
   let expanded = $state(false);
   let sidebar = $state(false);

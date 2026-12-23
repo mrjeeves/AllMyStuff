@@ -9,6 +9,7 @@
   const offers = {
     home: null,
     apps: null,
+    library: null,
     settings: null,
     agents: null,
     security: null,

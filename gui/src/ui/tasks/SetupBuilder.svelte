@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { untrack } from "svelte";
   import type { Item } from "./catalog";
   import { serviceBinding } from "../../app-host";
   import { canBundle, type Visibility, type Installation, type Setup, type Attachments } from "../../fleet-apps";
@@ -8,6 +9,7 @@
   import { hostFolders } from "../../app-folder-sources.svelte";
   import AppHelp from "./AppHelp.svelte";
   let {
+    original,
     servers,
     installed,
     visibility,
@@ -16,6 +18,7 @@
     folder,
     page,
   }: {
+    original?: Installation;
     servers: Item[];
     installed: Installation[];
     visibility: Visibility;
@@ -36,16 +39,24 @@
   const apps = $derived(installed.filter((r) => canBundle(r, visibility)));
   const key = (ref: { host: string; site: string } | { host: string; id: string }) =>
     ref.host + ":" + ("site" in ref ? ref.site : ref.id);
-  let launch = $state<Setup["launch"]>("client"),
-    instructions = $state(""),
-    link = $state("");
+  const prior = untrack(()=>original);
+  const saved = prior?.app.setup;
+  let launch = $state<Setup["launch"]>(saved?.launch ?? "client"),
+    instructions = $state(saved?.instructions ?? ""),
+    link = $state(saved?.link ?? "");
   $effect(() => {
     if (!connected && launch === "service") launch = "client";
   });
   type Choice = { id: string; optional: boolean };
-  let services = $state<Choice[]>([]),
-    folders = $state<Choice[]>([]),
-    others = $state<Choice[]>([]);
+  const initial = {
+    services: saved?.services.map((s,i)=>({id:prior?.attachments ? key(prior.attachments.services[i]) : "", optional:s.optional})) ?? [],
+    folders: saved?.drives.map((s,i)=>({id:prior?.attachments ? key(prior.attachments.drives[i]) : "", optional:s.optional})) ?? [],
+    others: saved?.apps.map(s=>({id:s.app.id,optional:s.optional})) ?? [],
+  };
+  const initialSlots = JSON.stringify(initial);
+  let services = $state<Choice[]>(initial.services),
+    folders = $state<Choice[]>(initial.folders),
+    others = $state<Choice[]>(initial.others);
   const groups = $derived([
     {
       title: "Services",
@@ -69,6 +80,11 @@
   // Only data and stable references leave this form. Labels are for review,
   // never for locating a service or choosing a drive.
   export function collect(preview = false): { setup?: Setup; attachments?: Attachments } {
+    if (saved && JSON.stringify({services,folders,others}) === initialSlots) {
+      return {setup: {...saved, launch, instructions:instructions.trim() || undefined,
+        link: launch === "link" || launch === "service" ? link.trim() || undefined : undefined},
+        attachments:prior?.attachments};
+    }
     if (launch === "client" && !instructions.trim() && !services.length && !folders.length && !others.length)
       return {};
     const sites = services.map((c) => serviceChoices.find((s) => key(s.ref) === c.id));
@@ -180,7 +196,7 @@
     {#if others.length}<small
         >{visibility === "public"
           ? "Only public standalone apps can be included."
-          : "Private apps from other fleets can’t be included."} Each app keeps separate permissions.</small
+          : "Private apps from other fleets can’t be included."} Each app has its own setup.</small
       >{/if}
   </section>
 {:else if page === "Launch"}

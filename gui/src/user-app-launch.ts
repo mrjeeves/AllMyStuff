@@ -2,8 +2,8 @@ import { additionalServices, preparation, prepareConnections, prepared } from ".
 import { app } from "./store.svelte";
 import { isTauri, localClient, openExternal } from "./tauri";
 import { appOptions } from "./app-options.svelte";
-import { permissions } from "./app-permissions.svelte";
-import { decision, subject, type Permission } from "./app-permissions";
+import { setupScope } from "./app-setup";
+import { deviceLock } from "./device-lock.svelte";
 import { serviceEndpoint } from "./app-host";
 import { appKey, offersBrowser, offersBinary, readLink, type Installation } from "./fleet-apps";
 import { canChooseProgram, clientRestriction } from "./app-readiness";
@@ -31,49 +31,35 @@ export function externalBrowser(record: Installation) {
 }
 
 // Never apply a previous installation's mapping choice to a different host.
-export const mapKey = (record: Installation) =>
-  JSON.stringify([
-    app.localId,
-    app.fleetNetworkId,
-    appKey(record.app.id),
-    record.instance,
-    record.binding,
-    ...(record.attachments ? [record.attachments] : []),
-  ]);
+export const mapKey = (record: Installation) => setupScope(record, app.localId, app.fleetNetworkId);
+export const programKey = (record: Installation) =>
+  appOptions.programKey(record, app.localId, app.fleetNetworkId);
 
-export function webAddress(record: Installation, resources: Item[], permitted: boolean, link?: string) {
+export function webAddress(record: Installation, resources: Item[], link?: string) {
   if (!offersBrowser(record)) return;
   const path = link ? readLink(link, record.app)?.path : undefined;
   if (link && !path) return;
-  const endpoint = permitted && record.app.client?.server ? serviceEndpoint(record, resources) : undefined;
+  const endpoint = record.app.client?.server ? serviceEndpoint(record, resources) : undefined;
   const address =
     record.app.client?.url ?? (endpoint && endpoint.scheme !== "tcp" ? endpoint.address : undefined);
   return address && path ? address + "#" + path : address;
 }
 
-// Only explicit launches enter here. A refresh, permission change or restored
+// Only explicit launches enter here. A refresh, setup change or restored
 // workspace must never open a new tab or map a port on its own.
 export async function launchUserApp(
   library: AppLibrary,
   record: Installation,
   resources: () => Item[],
   link?: string,
-  session?: Partial<Record<Permission, boolean>>,
   command?: { current: () => boolean; connect: boolean }
 ) {
   const def = record.app;
-  const key = subject(record, app.localId, app.fleetNetworkId);
-  const revision = permissions.revision;
+  const key = programKey(record), scope = mapKey(record);
   const current = () =>
-    (!command || command.current()) &&
-    library.ready &&
-    library.installed.includes(record) &&
-    revision === permissions.revision &&
-    key === subject(record, app.localId, app.fleetNetworkId);
-  const allowed = (p: Permission = "service.use") => {
-    const state = decision(permissions.preferences, record, key, p);
-    return state === "allow" || (state === "ask" && session?.[p] === true);
-  };
+    (!command || command.current()) && !deviceLock.locked &&
+    library.ready && library.installed.includes(record) &&
+    key === programKey(record) && scope === mapKey(record);
   if (!current() || (link && !readLink(link, def))) {
     if (command) throw Error("The app or link changed. Inspect it again.");
     app.toast("warn", "The app or link changed. Reopen it from Apps.");
@@ -87,7 +73,7 @@ export async function launchUserApp(
   const mount =
     !!record.instance && !!record.attachments?.drives.length && (command?.connect || appOptions.get(mapKey(record), "mount", false));
   if (map || mount) {
-    await prepareConnections(record, resources, allowed, current, map, mount);
+    await prepareConnections(record, resources, current, map, mount);
     if (!current()) {
       if (command) throw Error("The app changed while connecting. Inspect it again.");
       app.toast("warn", "The app changed while connecting. Reopen it from Apps.");
@@ -96,28 +82,27 @@ export async function launchUserApp(
   }
   const ready =
     !def.setup ||
-    (def.setup.launch === "client" && prepared(preparation(record, resources(), library.installed, allowed)));
+    (def.setup.launch === "client" && prepared(preparation(record, resources(), library.installed)));
   const oneClick = !!record.instance && appOptions.get(mapKey(record),"launch",false);
-  if ((command || (oneClick && ready && allowed("binary.launch"))) && prefersNative(record) && (def.setup?.launch ?? "client") === "client") {
+  if ((command || (oneClick && ready)) && prefersNative(record) && (def.setup?.launch ?? "client") === "client") {
     if (!ready) throw Error("Required connections are unavailable. Inspect the app before launching.");
-    if (!allowed("binary.launch")) throw Error("Local program access is off.");
     const program = await localClient({ subject: key, action: "read" });
     if (!program && command) throw Error("Choose a trusted installed program once in AMS on this computer.");
-    const endpoint = def.client?.server && allowed("service.use") ? serviceEndpoint(record, resources()) : undefined;
+    const endpoint = def.client?.server ? serviceEndpoint(record, resources()) : undefined;
     if (!current()) throw Error("The app changed while opening it.");
-    if (program && allowed("binary.launch") && (!def.client?.server || endpoint) &&
-        prepared(preparation(record, resources(), library.installed, allowed))) {
+    if (program && (!def.client?.server || endpoint) &&
+        prepared(preparation(record, resources(), library.installed))) {
       await localClient({
         subject: key, action: "launch", expected: program.digest, port: endpoint?.port, scheme: endpoint?.scheme,
-        services: additionalServices(record, resources(), allowed), route: link ? readLink(link, def)?.path : undefined,
+        services: additionalServices(record, resources()), route: link ? readLink(link, def)?.path : undefined,
       });
       return "program";
     }
     if (command)
-      throw Error("Check the current program, permissions and connections.");
+      throw Error("Check the current program, device setup and connections.");
   }
   if (ready && !prefersNative(record) && externalBrowser(record)) {
-    const address = webAddress(record, resources(), allowed(), link);
+    const address = webAddress(record, resources(), link);
     if (address) {
       try {
         await openExternal(address);
@@ -128,17 +113,9 @@ export async function launchUserApp(
       }
     }
   }
-  if (session) {
-    await permissions.openFirstSession(key, session, () =>
-      app.showTask({ page: "userApp", selected: def.id, filter: link })
-    );
-  } else {
-    app.openTask(
-      "userApp",
-      link,
-      def.id,
-      appOptions.get(appKey(def.id), "inline", def.desktop === "main-if-open")
-    );
-  }
+  app.openTask(
+    "userApp", link, def.id,
+    appOptions.get(appKey(def.id), "inline", def.desktop === "main-if-open")
+  );
   return "app";
 }

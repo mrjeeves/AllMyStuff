@@ -24,5 +24,11 @@ export function folderFor(ref: FolderRef) {
   const node = app.machineByAnyId(ref.host);
   if (!node || canonicalNodeId(node.id) !== ref.host) return;
   const folder = app.sharedFoldersFrom(node).find((f) => f.id === ref.id);
-  return folder ? { node, folder } : undefined;
+  if (folder) return { node, folder };
+  // Owners and active external managers can open an existing named folder
+  // by ID. Never substitute a path, a broad Files share or a Support grant.
+  const authority = app.consoleSource(node, "files");
+  if (authority !== "management" && authority !== "fleet") return;
+  const known = sharedFolders().find(f => f.ref.host === ref.host && f.ref.id === ref.id);
+  return {node, folder: {id:ref.id, label:known?.label || "Shared folder", path:""}};
 }

@@ -52,7 +52,6 @@
   import { appIcon } from "../fleet-apps";
   import { builtInKey } from "../app-options.svelte";
   import {AppLibrary} from "../app-library.svelte";
-  import { permissions } from "../app-permissions.svelte";
   import NetworkingButton from "./NetworkingButton.svelte";
   import { isHome } from "../task-navigation";
   import ClaimSheet from "./ClaimSheet.svelte";
@@ -208,14 +207,15 @@
     } : undefined,device));
   });
 
-  $effect(()=>permissions.watchExpiry());
+  $effect(() => {
+    if (mainWindow && library.ready && !app.browserWorkspace)
+      appOptions.upgradePrograms(library.installed, app.localId, app.fleetNetworkId);
+  });
   onMount(frame.connect);
   onMount(() => {
-    window.addEventListener("storage",permissions.sync);
     window.addEventListener("storage",appOptions.sync);
     window.addEventListener("storage",hostFolders.sync);
     return ()=>{
-      window.removeEventListener("storage",permissions.sync);
       window.removeEventListener("storage",appOptions.sync);
       window.removeEventListener("storage",hostFolders.sync);
     };

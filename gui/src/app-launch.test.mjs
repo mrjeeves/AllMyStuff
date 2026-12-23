@@ -168,6 +168,12 @@ test("sharing uses verified routes and aborts if another host or recipient repla
     assert.throws(() => planAppShare(record, "client", { ...row, ...change }));
   const plan = () => planAppShare(record, "client", row);
   assert.throws(() => planAppShare({ ...record, source: "client" }, "client", row));
+  const contact = {peer:"peer",fleet:"theirs"};
+  const scope = (links) => planAppShare(record,"client",row,links);
+  assert.equal(scope([{side:"inc",contact}]).changes.length,2);
+  assert.equal(scope([{side:"out",contact}]).managed,"owners");
+  assert.deepEqual(scope([{side:"inc",contact},{side:"out",contact,include:true}]).changes,[]);
+  assert.equal(scope([{side:"out",contact:{...contact,peer:"unrelated"}}]).changes.length,2);
   const review = plan();
   assert.equal(review.fleet, "Verified fleet");
   assert.equal(review.route, "mesh:peer");

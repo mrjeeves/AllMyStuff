@@ -42,6 +42,7 @@
     fleet,
     show,
     canShare,
+    editApp,
     shareApp,
     shareShortcut,
     overview,
@@ -57,6 +58,7 @@
     fleet: boolean;
     show: (action: "Install app" | "Create app" | "Share app") => void;
     canShare: boolean;
+    editApp: (id: string) => void;
     shareApp: (id:string, details?:boolean) => void;
     shareShortcut: (id: BuiltIn) => void;
     overview: () => void;
@@ -286,6 +288,8 @@
   function launchActions(tile: Tile): HomeAction[] {
     const {key, sharing} = tile;
     const items: HomeAction[] = [{label:"Open", icon:"popout", run:() => activate(tile)}];
+    if (sharing && canShare && (sharing.record.source === "own" || sharing.record.source === "copy")) items.push({label:"Edit app", icon:"edit",
+      run:() => { dialog?.close(); editApp(sharing.record.app.id); }});
     if (sharing && canShare && mayShare(sharing.record))
       items.push({label:"Share app", icon:"sharing", run:() => openShare(key)});
     if (sharing?.kind && canShare)
@@ -804,7 +808,7 @@
 {/snippet}
 <SyncPage bind:this={sync} {library} layouts={() => { menuOpen = true; showSubmenu("layouts", true); }} />
 <AppBackground bind:this={background} {library} {fleet} trigger={false} />
-<HomeLibrary bind:this={appLibrary} {library} {tiles} {fleet} {shareApp} />
+<HomeLibrary bind:this={appLibrary} {library} {tiles} {fleet} {shareApp} {editApp} open={show} />
 <HomeActions bind:this={homeActions} />
 <div class="canvas" class:custom role="region" aria-label="Home workspace" bind:contentRect={area} oncontextmenu={backgroundMenu}
   data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
@@ -862,7 +866,7 @@
                   </button>
                 {/if}
                 <button class="btn small" title="Open any app or restore an icon to Home"
-                  onclick={() => choose(() => appLibrary.show())}>
+                  onclick={() => choose(() => app.openTask("library"))}>
                   <Icon name="apps" size={18} />App Library
                 </button>
               {/snippet}
@@ -993,7 +997,7 @@
           {/if}
           {@render icons(items.apps, items.slots)}
           {#if !cards.length && !items.widgets.length && !active && library.hidden.size}
-            <button class="btn library-link" onclick={() => appLibrary.show()}>App Library</button>
+            <button class="btn library-link" onclick={() => app.openTask("library")}>App Library</button>
           {/if}
           {#if positioning && i === page}
             {@const occupied = new Set([...items.occupied, ...items.slots.values()])}

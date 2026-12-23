@@ -1,19 +1,23 @@
 <style>
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#17484e,#092533 75%);color:#edf5ed;font:16px system-ui;text-align:center;padding:5vmin}
-main{max-width:31rem;margin:auto}h1{font:italic bold 2.4rem Georgia;margin:.12em}small{letter-spacing:.23em;color:#ffcc96}p{margin:1em auto;line-height:1.5}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#17484e,#092533 75%) no-repeat;color:#edf5ed;font:16px system-ui;text-align:center;padding:5vmin}
+main{max-width:31rem;margin:auto}h1{font:italic bold 2.6rem Georgia;margin:.12em}small{letter-spacing:.23em;color:#ffcc96}p{margin:1em auto;line-height:1.5}
 #score{display:flex;justify-content:space-between;padding:.8em;border-block:1px solid #ffffff30;font-size:.95em}
 button{cursor:pointer;background:#143440;color:inherit;border:1px solid #ffffff55;border-radius:12px;padding:.7em 1em;font:inherit}
 #hand{display:flex;justify-content:center;gap:1.5%;margin:1.3em 0}
-#hand button,.card{color:#163344;background:#fff8e8;border:2px solid #f8d8ab;box-shadow:0 5px #050a1238;width:18%;aspect-ratio:2/3;padding:.3em;font:bold clamp(20px,5vw,34px) Georgia}
+#hand button,.card{color:#163344;background:linear-gradient(140deg,#fffef7,#ffeaca);border:2px solid #f8d8ab;box-shadow:0 5px #050a1238;width:18%;aspect-ratio:2/3;padding:0;font:bold clamp(24px,8vw,36px)/1.1 Georgia,serif}
+#hand button:after{content:"♠";display:block;font-size:.75em}
+#table .card{width:23%;font-size:clamp(30px,9vw,46px)}
+#mine{transform:rotate(-7deg)}#theirs{transform:rotate(7deg)}
+#score b:first-child{color:#72ebd2}#score b:last-child{color:#ffb39d}
 #hand button:hover:enabled{transform:translateY(-6px);background:#fcce91}
 #hand button:disabled{opacity:.25}.card{display:grid;place-items:center;border-radius:12px}#table{display:flex;align-items:center;justify-content:center;gap:2em;margin:1.4em 0}
-#theirs{color:#bc483d}#hint{color:#b3ded8;font-size:.86em}#note{min-height:3em}
+#theirs{color:#bc483d}#hint{color:#b3ded8;font-size:.94em}#note{min-height:2em}
 </style>
-<main><small>THE FIVE ROUND DUEL</small><h1>High Tide</h1>
+<main><small>THE FIVE-ROUND DUEL</small><h1>High Tide</h1>
 <p id="score"></p>
 <div id="table"><b id="mine" class="card"></b>vs<b id="theirs" class="card"></b></div>
 <div id="note" aria-live="polite"></div><div id="hand"></div>
-<p id="hint">Pick one card per round. High wins a point. Each card plays only once.</p>
+<p id="hint">Pick a card to play. Higher card wins a point.<br>Use each card once.</p>
 <button id="again">New solo game</button></main>
 <script>
 const el=id=>document.getElementById(id),deck=()=>[1,2,3,4,5]
@@ -27,7 +31,7 @@ function draw(note){
  el("note").textContent=note
  el("score").innerHTML="<b>You · "+a+"</b>Round "+Math.min(round,5)+" / 5<b>"+(online?"Rival":"Tide")+" · "+b+"</b>"
  el("hand").replaceChildren(...deck().map(n=>{
-  let c=document.createElement("button");c.textContent=n+"♠"
+  let c=document.createElement("button");c.textContent=n;c.setAttribute("aria-label","Play "+n)
   c.disabled=!!x||!hand.includes(n)
   c.onclick=()=>{
    if(x||!hand.includes(n))return

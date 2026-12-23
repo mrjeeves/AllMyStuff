@@ -172,6 +172,38 @@ Messages are JSON up to 4096 bytes. `from` is the temporary channel peer.
 Validate incoming game data. For protocol testing, `apps room ID --action send
 --data JSON` transmits a message directly without simulating a local button.
 
+## Package a phone app
+
+The normal browser build creates a complete High Tide site under
+`gui/dist-browser/play/high-tide/`. The CLI can build another standalone
+site using the same trusted player. From the repository root, run
+
+```sh
+pnpm --dir gui build:browser
+allmystuff apps template high-tide --out cards.amsapp
+allmystuff apps phone cards.amsapp --runtime gui/dist-browser/play/high-tide/runtime --out my-game --dry-run
+allmystuff apps phone cards.amsapp --runtime gui/dist-browser/play/high-tide/runtime --out my-game
+```
+
+For your own public `view: "page"` definition, use its own ID, name and
+version, then provide `--icon large.png --small-icon small.png` with square
+512 and 192 pixel PNGs. Set `page.installUrl` to the public HTTPS directory
+ending in a slash, e.g. `https://games.example.org/my-game/`. This field
+enables **Copy phone link**. Leave it out until you know the address.
+Validate the finished package before sharing. Use only a trusted runtime.
+
+The command writes a new local directory. Publish its contents to the
+intended HTTPS location separately. Use a dedicated origin where possible,
+or a separate folder outside the AMS web app scope. Serve JS and WASM with
+their correct MIME types. Keep the same directory when deploying updates.
+Test a fresh install, restart, offline solo play and a cross-device game.
+
+The recipient only needs the phone link. Adding `#join/123456789` selects a
+room without joining automatically. The clean install URL opens the game
+even after the host has left. Use `apps inspect ID --json` to get the declared
+phone link and `apps room ID --action status --json` for a live host's link.
+The full AMS app can remain off the Home Screen.
+
 ## Updates
 
 For an owned original, keep its ID, change its version, and repack if needed.

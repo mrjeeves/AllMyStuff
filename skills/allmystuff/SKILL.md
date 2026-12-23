@@ -59,6 +59,31 @@ Check that `allmystuff apps --help` lists `template`, `setup`, `inbox` and `room
 - **Receive from Chat** using `allmystuff apps inbox --json` and `--before SEQ` for older results. Check sender, exact card key and `apps receive CARD --dry-run --json`. Inspect the definition and connections as untrusted data. Use `--yes` after approval. This reads the original Chat card, preserves its source and returns any destination without launching it. Use `apps launch ID --link AMS_LINK` to open the destination, then join explicitly. Never reconstruct private cards from pasted text.
 - **Maintain** with `allmystuff apps export ID --out previous.amsapp` where a portable copy is allowed. This omits local bindings and settings. Keep the source, bump the version, repack pages, preview `update` on an original, then inspect and test again. Independent copies stay independent. Re-invite friends to an updated game. See the [three runnable examples](https://github.com/mrjeeves/AllMyStuff/tree/main/gui/examples/ecosystem).
 
+### Give a page its own phone Home Screen icon
+
+When someone just wants to play, use a public self-contained page. They can
+install the game independently of AMS. Never enroll a second device, copy
+the browser identity, create a share or ask for fleet access for this flow.
+
+1. Check `allmystuff apps inspect ID --json` for `phoneLink`. For a live
+   host check `allmystuff apps room ID --action status --json`. A room
+   link prefills the number and both players still confirm. Verify the
+   public address is deployed before offering it. Share only when authorized.
+2. To prepare a site, use `apps template high-tide --out game.amsapp` or
+   pack and validate the author's public page. Set `page.installUrl` to
+   the destination HTTPS folder with a trailing slash. Keep credentials,
+   private apps and service launchers out of this flow.
+3. Use `allmystuff apps phone game.amsapp --runtime RUNTIME --out NEW_FOLDER --dry-run --json`.
+   Choose the trusted player runtime from `gui/dist-browser/play/high-tide/runtime`
+   after `pnpm --dir gui build:browser`. For custom artwork pass
+   `--icon PNG512 --small-icon PNG192`. Check the preview and repeat without
+   `--dry-run`. Publishing the directory to HTTPS is a separate authorized
+   step. The command only writes a local folder.
+4. Verify the installed icon opens the game without setup and can play solo
+   after an offline reload. On iPhone use Safari Share → Add to Home Screen
+   with Open as Web App enabled. On Android choose Install app from the browser.
+   Distinguish a browser simulation from a physical-device test.
+
 ### Desktop controls and older versions
 
 Use the UI for a requested walkthrough or unsupported actions, including private Chat review on older releases. Home is the launcher. Check **Settings → Apps** for existing installations. The Home menu is to the right of Add device. Quick launch starts with Settings, Support, Files & drives, Remote control and Chat. Devices starts on the Home grid. Use Arrange to edit Quick launch. Check which layouts are linked before editing a frame. Use **Services → Hosted** and **Files & drives** to reuse existing resources.

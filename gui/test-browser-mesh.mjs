@@ -19,6 +19,15 @@ async function fixture(t) {
   const server = createServer(async (req, res) => {
     if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end("<!doctype html>");
     const file = req.url.slice(1);
+    if (/^play\/high-tide\/(?:runtime\/)?[\w.-]*$/.test(file)) {
+      const path = file.endsWith("/") ? file+"index.html" : file;
+      const mime = {html:"text/html",js:"text/javascript",wasm:"application/wasm",
+        png:"image/png",amsapp:"application/json",webmanifest:"application/manifest+json"};
+      try {
+        const body=await readFile(new URL("./dist-browser/"+path,import.meta.url));
+        return res.writeHead(200,{"Content-Type":mime[path.split(".").pop()] ?? "application/octet-stream"}).end(body);
+      } catch { /* 404 below */ }
+    }
     if (/^[\w.-]+\.(js|wasm)$/.test(file)) {
       try {
         const data = await readFile(new URL("./dist-browser/app/runtime/" + file, import.meta.url));
@@ -41,6 +50,60 @@ async function fixture(t) {
   t.after(() => browser.close());
   return { host, relay, browser };
 }
+
+async function independentGame(t,roomRelay) {
+  const {host,browser}=await fixture(t);
+  const url="http://"+host+"/play/high-tide/";
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,
+    userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"});
+  page.setDefaultTimeout(10000);
+  const requests=[], sockets=[];
+  page.on("request",req=>requests.push(req.url()));
+  page.on("pageerror",err=>console.error("Phone app",err));
+  await page.addInitScript(()=>{
+    window.RTCPeerConnection=class extends RTCPeerConnection {
+      constructor(){super({iceServers:[]});}
+    };
+  });
+  await page.routeWebSocket("**/*",socket=>{
+    sockets.push(socket.url());
+    roomRelay?.(socket);
+  });
+  const button=name=>page.getByRole("button",{name,exact:true}).first();
+  return {page,button,url,requests,sockets};
+}
+
+test("High Tide installs to its own phone icon, starts offline and creates no fleet identity",async t=>{
+  const {page,button,url,requests,sockets}=await independentGame(t);
+  await page.goto(url+"#join/123456789");
+  const hand=page.frameLocator('iframe[title="High Tide"]');
+  await hand.locator("#hand button").first().click();
+  await hand.getByText(/Round 2/).waitFor();
+  assert.equal(await page.getByLabel("Room number").inputValue(),"123456789");
+  assert.equal(page.url(),url);
+  assert.equal(await page.title(),"High Tide");
+  assert.equal(await page.locator('link[rel="apple-touch-icon"]').getAttribute("href"),"./icon.png");
+  const manifest=await page.evaluate(async()=> (await fetch(document.querySelector('link[rel="manifest"]').href)).json());
+  for (const key of ["id","scope","start_url"]) assert.equal(new URL(manifest[key],url).href,url);
+  assert.equal(manifest.display,"standalone");
+  assert.equal(manifest.name,"High Tide");
+  assert.deepEqual(manifest.icons.map(icon=>icon.sizes).sort(),["192x192","512x512"]);
+  await button("Add to Home Screen").click();
+  await page.getByRole("dialog").getByText(/Safari/).waitFor();
+  await button("Got it").click();
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  await page.addInitScript(()=>Object.defineProperty(navigator,"standalone",{value:true}));
+  await page.context().setOffline(true);
+  await page.reload();
+  await hand.locator("#hand button").first().click();
+  await hand.getByText(/Round 2/).waitFor();
+  assert.equal(await button("Add to Home Screen").count(),0);
+  assert.equal(await page.getByLabel("Room number").inputValue(),"");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual(await page.evaluate(async()=>[Object.keys(localStorage),Object.keys(sessionStorage),await indexedDB.databases()]),[[],[],[]]);
+  assert.ok(requests.every(req=>req.startsWith(url)||req==="about:srcdoc"),JSON.stringify(requests));
+  assert.deepEqual(sockets,[]);
+});
 
 async function homeScreen(t, { skipSetup = true, desktop = false, roomRelay } = {}) {
   const { host, browser } = await fixture(t);
@@ -924,11 +987,14 @@ test(
     const source = file => readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
     const game = JSON.parse(await source("high-tide.json"));
     game.page.html = await source("high-tide.html");
-    const [host, guest] = await Promise.all([room(game), room(game)]);
+    const [host, guest] = await Promise.all([room(game), independentGame(t,roomRelay)]);
     const hand = p => p.page.frameLocator('iframe[title="High Tide"]');
     await host.button("Host").click();
     const copy=host.page.getByRole("button",{name:/Copy link · \d{9}/});
-    await guest.page.getByLabel("Room number").fill((await copy.innerText()).match(/\d{9}/)[0]);
+    const code = (await copy.innerText()).match(/\d{9}/)[0];
+    await guest.page.goto(guest.url+"#join/"+code);
+    await guest.page.waitForFunction(code=>document.querySelector('[aria-label="Room number"]')?.value===code,code);
+    assert.deepEqual(guest.sockets,[]);
     await guest.button("Join").click();
     await host.button("Accept").click();
     await guest.button("Accept").click();
@@ -937,6 +1003,8 @@ test(
     await hand(guest).locator("#hand button").first().click();
     await hand(host).getByText("Your point!").waitFor();
     await hand(guest).getByText("Their point.").waitFor();
+    assert.equal(guest.sockets.length,1);
+    assert.deepEqual(await guest.page.evaluate(async()=>[Object.keys(localStorage),await indexedDB.databases()]),[[],[]]);
     await host.button("Leave").click();
     await hand(guest).getByText(/Practice solo/).waitFor();
   }

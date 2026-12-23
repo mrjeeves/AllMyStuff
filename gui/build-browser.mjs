@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { build } from "vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 const gui = dirname(fileURLToPath(import.meta.url));
 const root = dirname(gui);
@@ -44,6 +45,43 @@ execFileSync(cargo, ["build", "--locked", "--release", "--target", target, "--ta
 execFileSync(bindgen, [join(chat, "target", target, "release", "browser_chat_v2.wasm"),
   "--target", "web", "--no-typescript", "--out-dir", output, "--out-name", "ams-chat-v2"],
   { cwd: gui, stdio: "inherit" });
+
+// The phone player is an independent build with no AMS startup, device
+// enrollment, profile, fleet, Chat or mounted service. It uses the same
+// sandbox and anonymous venue protocol as the desktop page view.
+const phone = join(dist, "play", "high-tide");
+const runtime = join(phone, "runtime");
+await build({
+  root: gui, configFile: false, publicDir: false,
+  plugins: [svelte({ compilerOptions: { css: "injected" } })],
+  resolve: { conditions: ["browser", "module", "import", "default"] },
+  build: {
+    target: "es2022", outDir: runtime,
+    lib: { entry: "src/phone-player.ts", formats: ["es"], fileName: () => "player.js" },
+    rollupOptions: {output: {inlineDynamicImports: true}},
+  },
+});
+for (const name of ["ams-browser-core.js","ams-browser-core_bg.wasm"])
+  cpSync(join(output,name),join(runtime,name));
+const example = join(gui, "examples", "ecosystem");
+const page = JSON.parse(readFileSync(join(example,"high-tide.json"),"utf8"));
+page.page.html = readFileSync(join(example,"high-tide.html"),"utf8").trim();
+const template = name => readFileSync(join(gui,"phone",name),"utf8");
+writeFileSync(join(phone,"app.amsapp"), JSON.stringify(page));
+cpSync(join(example,"high-tide-icon.png"),join(phone,"icon.png"));
+cpSync(join(example,"high-tide-icon-192.png"),join(phone,"icon-192.png"));
+writeFileSync(join(phone,"index.html"), template("index.html")
+  .replaceAll("__PAGE_ID__",page.id).replaceAll("__PAGE_TITLE__",page.name));
+writeFileSync(join(phone,"manifest.webmanifest"), JSON.stringify({
+  name:page.name,short_name:page.name,id:"./",start_url:"./",scope:"./",
+  display:"standalone",theme_color:"#092533",background_color:"#092533",
+  icons:[{src:"./icon.png",type:"image/png",sizes:"512x512"},
+    {src:"./icon-192.png",type:"image/png",sizes:"192x192"}],
+}));
+const revision = createHash("sha256");
+for (const path of readdirSync(phone,{recursive:true}).sort())
+  if (path !== "runtime") revision.update(readFileSync(join(phone,path)));
+writeFileSync(join(phone,"worker.js"),template("worker.js").replace("__BUILD__",revision.digest("hex")));
 
 // A web-only fix can ship under the same desktop version. Stamp the small
 // launch page itself so the updater checks the build that will actually load.

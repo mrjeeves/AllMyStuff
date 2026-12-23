@@ -18,7 +18,7 @@ import { localClient } from "./tauri";
 import { tick } from "svelte";
 import {
   allRefs, appAccess, artworkSize, audienceMatches, canBundle, chatInvitation, companionState, deliveryOptions, maxPackage,
-  appKey, readChatInvitation, sameInvitation,
+  appKey, phoneLink, readChatInvitation, sameInvitation,
   offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, type Installation, type Definition,
 } from "./fleet-apps";
 import { compactInvitation } from "./app-icon-file";
@@ -125,7 +125,7 @@ function describe(entry: Installation, library: AppLibrary) {
   const key = subject(entry, app.localId, app.fleetNetworkId);
   const state = (p: Permission) => decision(permissions.preferences, entry, key, p);
   return {
-    record: entry, access: appAccess(entry), delivery: choices(entry),
+    record: entry, access: appAccess(entry), delivery: choices(entry), phoneLink: phoneLink(entry.app),
     permissions: appRequests(entry, !!app.fleetNetworkId).map(permission => ({ permission, state: state(permission) })),
     issues: appReadiness(entry, resources(), p => state(p) === "allow", false, library.installed),
   };

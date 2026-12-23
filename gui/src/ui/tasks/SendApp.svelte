@@ -2,7 +2,7 @@
   import { onDestroy, type Snippet } from "svelte";
   import AppInvitation from "./AppInvitation.svelte";
   import { app } from "../../store.svelte";
-  import { sharePackage, chatInvitation, artworkSize, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
+  import { sharePackage, phoneLink, readLink, chatInvitation, artworkSize, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
   import { compactInvitation } from "../../app-icon-file";
   import { planAppShare, deliverAppMessage, appRecipients, privateAudience } from "../../app-sharing";
   import Icon from "./Icon.svelte";
@@ -35,6 +35,9 @@
   });
   const rows = $derived(appRecipients());
   const privateApp = $derived(!!record && record.app.visibility !== "public");
+  const phone = $derived(invitation && phoneLink(invitation.app,
+    invitation.link ? readLink(invitation.link,invitation.app)?.path.split("/")[1] : undefined));
+  let copiedLink = $state("");
   const favorites = $derived(rows.filter(t => t.key !== "own" && t.kind === "fleet" &&
     (!privateApp || privateAudience(t))).slice(0,4));
   const quickPick = $derived(!!modes && favorites.length > 0);
@@ -131,6 +134,17 @@
 
 <div class="send-app" class:composer={!!modes}>
   <fieldset disabled={busy}>
+    {#if phone}
+      {@const url = phone}
+      <div class="phone">
+        <strong>Install on a phone</strong>
+        <small>Opens {new URL(url).hostname}{invitation?.link ? " with this room ready to join" : ""}. No AMS or fleet setup required.</small>
+        <button class="btn" title={url} onclick={async()=>{
+          try { await navigator.clipboard.writeText(url); copiedLink=url; }
+          catch {error="Couldn’t copy the phone link. "+url;}
+        }}><Icon name="copy" size={15}/>{copiedLink===url ? "Phone link copied" : "Copy phone link"}</button>
+      </div>
+    {/if}
     {#if thread}
       <strong>To {recipient?.title ?? "Chat unavailable"}</strong>
     {:else}
@@ -255,6 +269,8 @@
 </div>
 
 <style>
+  .phone {display:grid;gap:.45rem;padding-bottom:.9rem;margin-bottom:.9rem;border-bottom:1px solid var(--line);}
+  .phone button {justify-self:start;}
   .review-link { color:var(--accent-ink);text-align:left;padding:0;border:0;background:none;font:inherit;cursor:pointer }
   .review-link:hover { text-decoration:underline }
   .send-app { display:grid; gap:.8rem; margin:.9em 0; min-width:0; overflow-wrap:anywhere; }

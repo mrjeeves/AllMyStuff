@@ -1,6 +1,6 @@
-// These are data-only packages. Values from a peer and from a file go
-// through exactly the same decoder. A package cannot supply JS, HTML,
-// commands, file paths, grants, credentials or native invocation names.
+// Values from a peer and from a file go through the same decoder. Only
+// isolated page apps may carry HTML. No package can specify native commands,
+// executable paths, permission decisions or fleet credentials.
 export const modes = ["hubs", "ring", "full_mesh"] as const;
 export type Mode = (typeof modes)[number];
 export type Binding = { host: string; site: string };
@@ -169,7 +169,7 @@ export type Definition = {
   description: string;
   desktop: "window" | "main-if-open";
   view: "checklist" | "service" | "room" | "connection" | "page";
-  page?: { html: string; multiplayer: boolean; players?: number };
+  page?: { html: string; multiplayer: boolean; players?: number; installUrl?: string };
   client?: Client;
   overview: { recent: boolean; attention: boolean; small: string; large: string };
   network: { supported: Mode[]; preferred?: Mode };
@@ -397,6 +397,14 @@ export function appLink(app: Definition, route: string, key = "") {
   if (!app.client?.routes?.includes(route) || (key && !/^[A-Za-z0-9_-]{1,80}$/.test(key))) return "";
   return "ams://app/" + app.id + "/" + route + (key ? "/" + key : "");
 }
+// Only use the public page address explicitly supplied by its creator.
+// Links carry the room number alone. The receiving player chooses to join.
+export function phoneLink(app: Definition, number?: string) {
+  const url = app.page?.installUrl;
+  if (app.visibility !== "public" || !url) return;
+  if (!number) return url;
+  return app.page?.multiplayer && /^\d{9}$/.test(number) ? url + "#join/" + number : undefined;
+}
 export function readLink(input: string, app?: Definition) {
   const match =
     /^ams:\/\/app\/([a-z0-9._-]{1,80})\/([a-z][a-z0-9_-]{0,31})(?:\/([A-Za-z0-9_-]{1,80}))?$/.exec(input);
@@ -488,7 +496,7 @@ export function readApp(raw: unknown): Definition {
     return invalid("view");
   let page: Definition["page"];
   if (view === "page") {
-    const p = fields(a.page, ["html", "multiplayer", "players"]);
+    const p = fields(a.page, ["html", "multiplayer", "players", "installUrl"]);
     if (typeof p.html !== "string" || !p.html.trim() || p.html.includes("\0") ||
         new TextEncoder().encode(p.html).length > maxPackage ||
         (p.multiplayer !== undefined && typeof p.multiplayer !== "boolean") ||
@@ -497,6 +505,14 @@ export function readApp(raw: unknown): Definition {
       !Number.isInteger(p.players) || p.players < 2 || p.players > 8)) return invalid("room size");
     page = { html: p.html, multiplayer: p.multiplayer === true,
       ...(typeof p.players === "number" ? { players: p.players } : {}) };
+    if (p.installUrl !== undefined) {
+      const raw = label(p.installUrl, 512, "phone link");
+      const url = new URL(raw);
+      if (a.visibility !== "public" || url.protocol !== "https:" || !publicHost(url.hostname) ||
+          url.username || url.password || url.port || /[?#\\]/.test(raw) || !url.pathname.endsWith("/"))
+        return invalid("phone link. Use the public app’s HTTPS folder address.");
+      page.installUrl = url.href;
+    }
   } else if (a.page !== undefined) return invalid("unexpected page");
   const multiplayer = view === "room" || !!page?.multiplayer;
   if (view !== "connection" && a.client !== undefined) return invalid("unexpected client");

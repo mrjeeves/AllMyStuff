@@ -15,6 +15,8 @@ allmystuff apps COMMAND [--json] [--dry-run]
   receive CARD --yes               Install an original Chat invitation without opening it
   template NAME [--out FILE]       davinci-server, davinci-client, high-tide, page
   pack MANIFEST --html FILE [--out FILE]  Bundle a single HTML page with its metadata
+  phone FILE --runtime DIR --out NEW_DIR [--icon PNG512 --small-icon PNG192]
+                                   Build a public phone app without fleet enrollment
   export ID [--out FILE]           Export a portable definition without local bindings
   validate FILE                    Check an .amsapp or portable invitation
   create FILE [connections]        Install your own original definition
@@ -90,7 +92,8 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     .filter(|v| !v.is_empty() && !v.starts_with("--"))
                     .ok_or_else(|| format!("Missing value for --{flag}"))?;
                 match (op, flag) {
-                    ("inbox", "before")
+                    ("phone", "runtime" | "icon" | "small-icon" | "out")
+                    | ("inbox", "before")
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html")
                     | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
@@ -115,7 +118,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
     }
     match op {
         "list" | "resources" | "fleets" | "inbox" if positional.is_none() => {}
-        "create" | "install" | "validate" | "pack" => {
+        "create" | "install" | "validate" | "pack" | "phone" => {
             file = Some(positional.ok_or("Expected a package file")?)
         }
         "inspect" | "bind" | "launch" | "share" | "update" | "remove" | "program" | "template"
@@ -231,6 +234,9 @@ fn bundled(req: &Value) -> Result<Value, String> {
 
 fn execute(args: &[String]) -> Result<Value, String> {
     let mut request = parse(args)?;
+    if request["op"] == "phone" {
+        return phone::build(&request);
+    }
     let out = request.as_object_mut().unwrap().remove("out");
     let preview = request["dry-run"] == true;
     let mut response = if matches!(request["op"].as_str(), Some("template" | "pack")) {
@@ -290,6 +296,8 @@ pub fn run(args: &[String]) -> ExitCode {
         ExitCode::FAILURE
     }
 }
+
+mod phone;
 
 #[cfg(test)]
 mod tests {

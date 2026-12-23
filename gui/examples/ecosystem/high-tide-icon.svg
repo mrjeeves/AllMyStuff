@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#166675"/><stop offset="1" stop-color="#061827"/></linearGradient>
+    <linearGradient id="paper" x2=".3" y2="1"><stop stop-color="#fff8e9"/><stop offset="1" stop-color="#f8d79f"/></linearGradient>
+    <path id="spade" d="M0-67C-20-35-61-16-61 15C-61 53-22 59-7 32L-14 59H14L7 32C22 59 61 53 61 15C61-16 20-35 0-67Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h512v512H0z"/>
+  <circle cx="260" cy="234" r="161" stroke="#a3ebda" opacity=".35" stroke-width="3" fill="none"/>
+  <g transform="rotate(-17 220 259)">
+    <rect x="105" y="113" width="197" height="263" rx="21" fill="#f18770" stroke="#ffbf86" stroke-width="8"/>
+    <path fill="#fff3df" d="M144 149c-17-17-37 4 0 25 37-21 17-42 0-25"/>
+  </g>
+  <g transform="rotate(13 301 237)">
+    <rect x="202" y="95" width="197" height="263" rx="25" fill="url(#paper)" stroke="#0a3543" stroke-width="10"/>
+    <use href="#spade" x="301" y="233" fill="#10394a"/>
+    <use href="#spade" transform="translate(238 138) scale(.24)" fill="#10394a"/>
+  </g>
+  <path fill="#50d6be" d="M0 342Q90 288 212 352Q370 419 512 292V512H0Z"/>
+  <path fill="#12858c" d="M0 399Q113 295 248 369Q367 432 512 316V512H0Z"/>
+  <path fill="#063145" d="M0 412Q120 330 255 400Q371 459 512 336V512H0Z"/>
+</svg>

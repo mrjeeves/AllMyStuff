@@ -22,6 +22,7 @@ mod commands;
 mod fleet;
 mod incoming;
 mod mesh;
+mod sharing;
 mod support;
 mod support_screen;
 mod tls;

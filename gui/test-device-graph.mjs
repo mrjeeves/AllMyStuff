@@ -1101,6 +1101,56 @@ test("Mobile Sharing includes temporary browser publications without broadening 
   assert.deepEqual(errors,[]);
 });
 
+test("Mobile browser Sharing shows sibling reports and only live, verified management", async t => {
+  const {page,errors}=await desktopDemo(t,{userAgent:"Android Mobile",hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
+  page.setDefaultTimeout(6500);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    const studio={name:"Sound studio",peer:"sounddesk",fleet:"their-fleet"};
+    const old={name:"Old signer",peer:"retired",fleet:"old-fleet"};
+    window.managementRequests=[];
+    registerBrowserBackend({app_library_snapshot:()=>[],fleet_management:({input})=>{
+      window.managementRequests.push(input);
+      if (input.route.length) return {home:studio,device_access:true,destinations:[],
+        devices:[{id:"sounddesk",label:"Studio workstation",role:"owner"}]};
+      return {home:{peer:input.gateway,name:"Us",fleet:"ours"},managers:[{contact:studio,include:true}],
+        destinations:[{contact:studio,id:"live",device_access:true},{contact:old,id:"stale",device_access:true}],devices:[]};
+    }});
+    app.browserWorkspace={setup:{step:"done"}};
+    app.backendConnected=true;
+    app.setLocalId("phone");
+    app.ownedFleet={key:"",network_id:"private",version:1,in_fleet:true,members:[
+      {device:"phone",label:"Phone",role:"controller"},{device:"laptop",label:"Laptop",role:"owner"},
+      {device:"member",label:"Member",role:"member"}]};
+    app.webFleetPeers=["laptop","member","stranger"];
+    app.direct={...app.direct,meshSources:{laptop:[{person:{id:"person:editor",name:"Video editor"},
+      nodes:["editor"],grants:[{id:"screen-g",media:"display",role:"provide",capability:"laptop:screen",label:"Screen"}]}]}};
+    app.showTask({page:"sharing"});
+  });
+  const panel=page.locator("#ams-inline-sharing");
+  const studio=panel.locator(".fleet-row").filter({hasText:"Sound studio"});
+  await studio.getByText("We manage them",{exact:true}).waitFor();
+  await studio.getByText("They manage us",{exact:true}).waitFor();
+  await panel.locator(".fleet-row").filter({hasText:"Video editor"}).locator(".danger").filter({hasText:"Screen view on Laptop"}).waitFor();
+  assert.equal(await panel.getByText(/Old signer/).count(),0);
+  assert.deepEqual(await page.evaluate(()=>[...new Set(window.managementRequests.map(r=>r.gateway))]),["laptop"]);
+  await panel.getByRole("button",{name:"Map",exact:true}).tap();
+  await panel.locator(".overview .wires g.management.out").waitFor({state:"attached"});
+  assert.equal(await panel.locator(".overview .wires g.management.inc").count(),1);
+  assert.equal(await panel.locator(".overview .share-hub").filter({hasText:"Video editor"}).count(),1);
+  await page.evaluate(async()=>{const {app}=await import("/src/store.svelte.ts");app.webFleetPeers=[];});
+  await panel.locator(".overview .wires g.management").first().waitFor({state:"detached"});
+  await panel.getByText(/couldn’t be verified/).waitFor();
+  await page.evaluate(async()=>{const {app}=await import("/src/store.svelte.ts");app.webFleetPeers=["laptop"];});
+  await panel.locator(".overview .wires g.management.out").waitFor({state:"attached"});
+  await panel.getByRole("button",{name:"List",exact:true}).tap();
+  await studio.locator("button.person").tap();
+  await studio.locator("div.management.out button").tap();
+  await page.locator(".manager-read").getByText(/Studio workstation/).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test("Sharing distinguishes one-way and mutual external management from ordinary shares", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6500);

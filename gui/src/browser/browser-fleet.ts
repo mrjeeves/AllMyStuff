@@ -63,7 +63,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   confirmTab?(): boolean;
   latency?(peer: string, ms: number): void;
   status(value: BrowserFleetStatus): void;
-  devices(roster: OwnedRoster | null, address: BrowserMeshAddress | undefined, peers: BrowserDevice[], meshId: string, pending: Pick<BrowserDevice, "id" | "name">[]): void;
+  devices(roster: OwnedRoster | null, address: BrowserMeshAddress | undefined, peers: BrowserDevice[], meshId: string, pending: Pick<BrowserDevice, "id" | "name">[], fleetId?:string): void;
   profile(value: Pick<BrowserIdentity, "owner" | "fleetId" | "fleetName" | "chatFleet">, home?:string): void;
   channel(peer: string, channel: string, data: unknown, link: BrowserMeshSession): void;
 }) {
@@ -351,7 +351,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     const members = roster ? peers.filter(peer => !!proof?.roles[peer.id]) : [];
     const pending = roster ? peers.filter(peer => !allowed(peer.id) && !proof?.removed.includes(canonical(peer.id)))
       .map(({ id, name }) => ({ id, name })) : [];
-    events.devices(roster, currentAddress, members, certificate.proof.key, pending);
+    events.devices(roster, currentAddress, members, certificate.proof.key, pending, roster ? fleetId : undefined);
     events.status(status());
   }
 

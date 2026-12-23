@@ -19,34 +19,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-pub(super) const CHANNEL: &str = "allmystuff/management/v1";
+pub(super) use allmystuff_peer::management::CHANNEL;
+use allmystuff_peer::management::{valid_device, valid_id, Contact};
 const MAX_LINKS: usize = 100;
 const MAX_HOPS: usize = 5;
 const DENIED: &str = "No active manager access for this device and fleet";
 const STALE: &str = "Fleet or access changed. Refresh and try again.";
 type Answer = Result<Value, String>;
-
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
-struct Contact {
-    peer: String,
-    fleet: String,
-    name: String,
-}
-impl Contact {
-    fn valid(&self) -> bool {
-        valid_device(&self.peer)
-            && self.fleet.len() == 64
-            && self.fleet.bytes().all(|c| c.is_ascii_hexdigit())
-            && self.name.len() <= 256
-    }
-}
-
-fn valid_device(id: &str) -> bool {
-    id.len() == 52
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(&c))
-}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Invite {
@@ -323,12 +302,7 @@ enum RequestBody {
     },
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Packet {
-    Ask { nonce: String, body: RequestBody },
-    Reply { nonce: String, result: Answer },
-}
+type Packet = allmystuff_peer::management::Packet<RequestBody, Answer>;
 
 impl RequestBody {
     fn timeout(&self) -> Duration {
@@ -377,13 +351,6 @@ fn random_id() -> Result<String, String> {
     getrandom::getrandom(&mut bytes).map_err(|_| "Couldn't generate a secure manager code")?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
-fn valid_id(id: &str) -> bool {
-    id.len() == 32
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
 type Pending = HashMap<(String, String), oneshot::Sender<Answer>>;
 pub(super) struct Management {
     claims: Mutex<proxy_claim::Inbox>,
@@ -1840,6 +1807,36 @@ mod tests {
         }));
         assert_eq!(saved.grants.len(), 100);
     }
+    #[test]
+    fn browser_reads_use_the_existing_start_protocol() {
+        let home = fleet(1);
+        let id = link(2).id;
+        for (route, op) in [(vec![], "browse"), (vec![id], "probe")] {
+            let wire = json!({
+                "kind": "ask", "nonce": random_id().unwrap(),
+                "body": {"kind":"start", "fleet":home.fleet, "route":route, "task":{"op":op}}
+            });
+            let Packet::Ask {
+                body:
+                    RequestBody::Start {
+                        fleet,
+                        route: steps,
+                        task,
+                    },
+                ..
+            } = serde_json::from_value(wire).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(fleet, home.fleet);
+            assert_eq!(steps, route);
+            assert!(matches!(
+                (task, op),
+                (Task::Browse, "browse") | (Task::Probe, "probe")
+            ));
+        }
+    }
+
     #[test]
     fn wire_round_trip_matches_the_authenticated_hop() {
         let l = link(4);

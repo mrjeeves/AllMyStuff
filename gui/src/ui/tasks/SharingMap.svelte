@@ -219,7 +219,7 @@
           {#each lane.hosts as host (host.source)}
             {@const node = app.machineByAnyId(host.source)}
             {@const live = !!node?.online || app.isMe(host.source)}
-            {@const label = node ? displayName(node) : host.ports[0].row.fleet.members.get(host.source)?.label || host.source.slice(0,10)+"…"}
+            {@const label = node ? displayName(node) : app.deviceLabel(host.source,host.ports[0].row.fleet.members.get(host.source)?.label) || host.source.slice(0,10)+"…"}
             <section class="share-host" class:offline-host={!live} data-host={host.source} data-side={lane.side}>
               <div class="host-heading" role="group" aria-label={label}
                 onpointerenter={e=>highlight=e.currentTarget.parentElement!} onpointerleave={()=>highlight=undefined}>

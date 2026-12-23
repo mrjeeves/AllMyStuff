@@ -70,6 +70,10 @@ export interface RouteModule {
   browser_chat_thread(mine:string, peer:string, proof:string): string | undefined;
   browser_incoming_key(grant:string): string | undefined;
   browser_connection_key(networkOrAnchor:string):string;
+  browser_share_inventory(peer:string, wire:string, members:string):string | undefined;
+  browser_management_channel():string;
+  browser_management_read(fleet:string, nonce:string, link?:string):string | undefined;
+  browser_management_reply(wire:string):string | undefined;
   browser_connection_code(ticket:string):string;
   browser_room_message(value: string): string | undefined;
   browser_profile(node: string, label: string, boot: number, now: number, details: string): string | undefined;

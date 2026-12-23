@@ -100,7 +100,7 @@
   }
   function labelFor(id: string) {
     const n = app.machineByAnyId(id);
-    return n ? displayName(n) : id.slice(0,10) + "…";
+    return n ? displayName(n) : app.deviceLabel(id) || id.slice(0,10) + "…";
   }
   function openResource(node: MeshNode | undefined, item: Group["items"][number]) {
     if (!node?.online) return;
@@ -733,7 +733,16 @@
     {/snippet}
   {/if}
   {#if app.browserWorkspace && !dismissed}
-    <p class="browser-scope">You can see shares received here and files shared from this tab. Use Sharing on desktop to review outgoing shares from other devices and external managers.</p>
+    <p class="browser-scope">
+      {#if app.inFleet}
+        Showing shares reported by online devices and files shared from this tab.
+        {#if management.checking()}Checking external managers…
+        {:else if management.incomplete()}Some management connections couldn’t be verified.
+        {:else if !app.canManageFleet}Only owners and managers can review fleet management.{/if}
+      {:else}
+        Join your fleet to review its shares. You can also share files from this tab.
+      {/if}
+    </p>
   {/if}
 </div>
 {#if reviewing && current && risks.length}

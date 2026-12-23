@@ -17,6 +17,7 @@
 //!    `ALLMYSTUFF_CLAIMABLE` flag, so a box never sits silently adoptable
 //!    across reboots after you toggled it on once.
 
+use allmystuff_peer::sharing::pubkey_part;
 use allmystuff_protocol::derive_fleet_network_id;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -762,18 +763,6 @@ fn new_fleet_key() -> String {
         let _ = write!(s, "{b:02x}");
     }
     s
-}
-
-/// The stable pubkey portion of a mesh device id — strip MyOwnMesh's trailing
-/// 5-char display suffix (`-AB12C`). Mirrors `mesh::pubkey_part` so a device
-/// in display form and bare form collapse to one fleet member.
-fn pubkey_part(id: &str) -> &str {
-    if let Some((body, suffix)) = id.rsplit_once('-') {
-        if suffix.len() == 5 && suffix.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return body;
-        }
-    }
-    id
 }
 
 /// Only the in-memory test store can acknowledge a write without a path.

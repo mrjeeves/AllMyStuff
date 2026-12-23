@@ -12,6 +12,7 @@ import type { Grant, OwnedRoster, Share } from "../types";
 import type { RouteModule } from "./browser-route-transport";
 import { discoverNumber, type SupportProtocol } from "./browser-support";
 import { incomingShares } from "./browser-incoming";
+import { browserFleetSharing } from "./browser-fleet-sharing";
 import { browserDeviceStyles } from "./browser-device-styles";
 import type { DeviceStyles } from "../device-map";
 import { meshChat, type ChatLink } from "./browser-visible";
@@ -116,6 +117,7 @@ export function connectChat(
     changed: () => void;
     styles: (styles: DeviceStyles | null) => void;
     state: (value: ConnectionState, peers: BrowserDevice[]) => void;
+    inventory: (value: ConnectionState) => void;
     fleet: (peer: string, channel: string, data: unknown) => boolean;
     receive: (peer: string, channel: string, payload: unknown, link: BrowserMeshSession) => void;
     report: (error: unknown) => void;
@@ -150,6 +152,7 @@ export function connectChat(
     });
   });
   const incoming = incomingShares(core,me,(peer,msg)=>events.fleet(peer,directChannel,msg),events.grants,events.changed);
+  const sharing = browserFleetSharing(me, core, events.fleet, nonce);
   const visible = meshChat(core);
   let meshId:string | undefined;
   const chat = createChat(
@@ -187,7 +190,8 @@ export function connectChat(
   function snapshot(): ConnectionState {
     return {
       notice,
-      links: links.map((l) => ({ ...l, number: protocol.number(l.remote.anchor) })),
+      meshSources: sharing.meshSources(),
+      links: links.map((l) => ({ ...l, number: protocol.number(l.remote.anchor), sources: sharing.sources(l.id,l.local) })),
       requests: [...pending.values()].map(
         ({ ticket, number, inbound, code, expires, accepting, preview }) => ({
           ticket,
@@ -374,6 +378,7 @@ export function connectChat(
       links.filter((l) => l.id !== link.id),
       new Set([...retired, link.id]),
     );
+    sharing.forget(link.id);
     const payload = { type: "remove", id: link.id };
     if (notify)
       for (const d of link.remote.devices)
@@ -545,13 +550,14 @@ export function connectChat(
     } else throw Error("Share browser files using the file picker.");
     return snapshot();
   }
-  function reconcile(next: OwnedRoster | null, label: string, online: string[], id=meshId) {
+  function reconcile(next: OwnedRoster | null, label: string, online: string[], id=meshId, fleetId?:string, computers:string[] = []) {
     meshId=id;
     const newSpace = me + (next?.network_id ? ":fleet:" + next.network_id : ":solo");
     const change = space !== newSpace;
     const priorHome = home;
     fleet = next;
     home = new Set(online.filter(id => id!==me && !!role(id)));
+    sharing.reconcile(fleet,fleetId,home,computers);
     device = label;
     if (change) {
       const previous = [...pending.values()];
@@ -582,6 +588,7 @@ export function connectChat(
       if (link.local.anchor === me && (!fleet || manager(me)) && refreshSide(link)) continue;
       if (!permitted(link)) {
         stop(link.id);
+        sharing.forget(link.id);
         links = links.filter((l) => l !== link);
         continue;
       }
@@ -596,6 +603,7 @@ export function connectChat(
     emit();
   }
   function homeMessage(peer: string, ch: string, value: unknown) {
+    if (sharing.receive(peer,ch,value)) return true;
     if (ch === chat.channel) {
       if(home.has(peer)) chat.receive(peer, "own", value,fleet?.network_id);
       return true;
@@ -603,6 +611,10 @@ export function connectChat(
     if (ch !== directChannel) return false;
     if (!home.has(peer) || !value) return true;
     const msg = value as Frame;
+    if (msg.type === "inventory" || msg.type === "mesh_inventory") {
+      if (!suspended && !retired.has(msg.id ?? "") && sharing.inventory(peer,value)) events.inventory(snapshot());
+      return true;
+    }
     if (msg.type === "device_styles") {
       try { styles.receive(peer,value); } catch(e) { events.report(e); }
       return true;
@@ -630,7 +642,7 @@ export function connectChat(
     chat,
     action,
     reconcile,
-    homeMessage, incoming, styles,
+    homeMessage, incoming, styles, manage: sharing.manage,
     meshesChanged() { if (space) emit(true); },
     meshMessage(peer:string, ch:string, value:unknown, link:BrowserMeshSession) {
       if (ch!==chat.channel) return false;
@@ -652,6 +664,7 @@ export function connectChat(
     },
     suspend() {
       suspended = true;
+      sharing.reconcile(null,undefined,new Set(),[]);
       for (const p of [...pending.values()]) finish(p);
       for (const id of connections.keys()) stop(id);
       emit();

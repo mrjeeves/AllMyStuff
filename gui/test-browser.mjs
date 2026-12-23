@@ -13,11 +13,99 @@ import {
 } from "./dist-browser/app/runtime/ams-browser-core.js";
 
 import { restoreBrowserFleet } from "./src/browser/restore-fleet.ts";
+import { browserFleetSharing } from "./src/browser/browser-fleet-sharing.ts";
+import * as core from "./dist-browser/app/runtime/ams-browser-core.js";
 import { ChatDevice, initSync as initChat } from "./dist-browser/app/runtime/ams-chat-v2.js";
 
 initChat({module:await readFile(new URL("./dist-browser/app/runtime/ams-chat-v2_bg.wasm",import.meta.url))});
 const module = await readFile(new URL("./dist-browser/app/runtime/ams-browser-core_bg.wasm", import.meta.url));
 initSync({ module });
+
+function sharingFixture() {
+  const me="a".repeat(52), host="b".repeat(52), member="c".repeat(52), other="d".repeat(52);
+  const fleet="f".repeat(64), link="e".repeat(32);
+  const sent=[];
+  const sharing=browserFleetSharing(me,core,(...args)=>!!sent.push(args),()=>String(sent.length).padStart(32,"0"));
+  function join(role="controller",online=[host,member],network_id="private") {
+    sharing.reconcile({network_id, members:[{device:me,role},{device:host,role:"owner"},{device:member,role:"member"}]},
+      fleet,new Set([...online,other]),online);
+  }
+  join();
+  return {me,host,member,other,fleet,link,sent,sharing,join};
+}
+
+test("native inventory reports bind the source, roster and link and clear on revocation", () => {
+  const {me,member,other,link,sharing,join}=sharingFixture();
+  const grant={id:"g",media:"display",role:"provide",capability:member+"-ABC12:screen:1",label:"Screen"};
+  const direct={type:"inventory",id:link,request:true,grants:[grant]};
+  const side={fleet:true,devices:[{key:member},{key:me}]};
+  assert.equal(sharing.inventory(other,direct),false);
+  assert.equal(sharing.inventory(member,{...direct,grants:[{...grant,capability:other+":screen"}]}),false);
+  assert.equal(sharing.inventory(member,{...direct,grants:Array(513).fill(grant)}),false);
+  assert.equal(sharing.inventory(member,direct),true);
+  assert.deepEqual(sharing.sources("another",side),{});
+  assert.deepEqual(sharing.sources(link,{fleet:true,devices:[{key:me}]}),{});
+  assert.deepEqual(sharing.sources(link,side),{[member]:[grant]});
+  const entry={person:{id:"person:"+other,name:"Studio"},nodes:[other,me+"-ABC12"],grants:[grant]};
+  const mesh={type:"mesh_inventory",entries:[entry,{...entry,nodes:[me]}],reply:null};
+  assert.equal(sharing.inventory(member,{...mesh,reply:["mesh:a","ticket",null]}),false);
+  assert.equal(sharing.inventory(member,mesh),true);
+  assert.deepEqual(sharing.meshSources(),{[member]:[{...entry,nodes:[other]}]});
+  assert.equal(sharing.inventory(member,{...mesh,entries:[]}),true);
+  assert.deepEqual(sharing.meshSources(),{[member]:[]});
+  sharing.inventory(member,mesh);
+  sharing.reconcile({network_id:"private",members:[me,member,other].map(device=>({
+    device,role:device===me?"owner":"member"
+  }))},"f".repeat(64),new Set([member]),[]);
+  assert.deepEqual(sharing.meshSources(),{[member]:[]});
+  join();
+  assert.deepEqual(sharing.meshSources(),{[member]:[]});
+  sharing.inventory(member,mesh);
+  join("member");
+  assert.equal(sharing.inventory(member,mesh),false);
+  assert.deepEqual(sharing.meshSources(),{});
+  sharing.inventory(member,{...direct,grants:[]});
+  assert.deepEqual(sharing.sources(link,side),{[member]:[]});
+  sharing.forget(link);
+  assert.deepEqual(sharing.sources(link,side),{});
+  sharing.inventory(member,direct);
+  join("owner",[]);
+  assert.deepEqual(sharing.sources(link,side),{});
+  assert.equal(sharing.inventory(member,direct),false);
+});
+
+test("management reads use a private gateway, matching nonce, fleet and current role", async () => {
+  const {host,member,other,link,fleet,sent,sharing,join}=sharingFixture();
+  const channel="allmystuff/management/v1";
+  const request={kind:"manage",gateway:host,route:[],task:{op:"browse"}};
+  const page={home:{name:"Us",peer:host,fleet},devices:[],destinations:[],
+    managers:[{contact:{name:"Studio",peer:other,fleet:"1".repeat(64)},include:true}]};
+  const reply=(response=page)=>({kind:"reply",nonce:sent.at(-1)[2].nonce,result:{Ok:response}});
+  await assert.rejects(sharing.manage({...request,gateway:member}));
+  await assert.rejects(sharing.manage({...request,task:{op:"attach"}}));
+  await assert.rejects(sharing.manage({...request,task:{op:"probe"},route:[link,link]}));
+  assert.equal(sent.length,0);
+  const first=sharing.manage(request);
+  assert.deepEqual(sent[0],[host,channel,{kind:"ask",nonce:"0".repeat(32),
+    body:{kind:"start",fleet,route:[],task:{op:"browse"}}}]);
+  const wrong={...page,home:{...page.home,fleet:"0".repeat(64)}};
+  sharing.receive(other,channel,reply(wrong));
+  sharing.receive(host,channel,{...reply(wrong),nonce:"1".repeat(32)});
+  sharing.receive(host,channel,reply());
+  assert.deepEqual(await first,page);
+  const second=sharing.manage(request);
+  sharing.receive(host,channel,reply(wrong));
+  await assert.rejects(second,/verify/);
+  const probe=sharing.manage({...request,route:[link],task:{op:"probe",ignored:true}});
+  assert.deepEqual(sent.at(-1)[2].body,{kind:"start",fleet,route:[link],task:{op:"probe"}});
+  join("member");
+  await assert.rejects(probe,/changed/);
+  await assert.rejects(sharing.manage(request));
+  join();
+  const outstanding=sharing.manage(request);
+  join("owner",[host],"another");
+  await assert.rejects(outstanding,/changed/);
+});
 
 test("Support exchanges desktop request and status frames through the shipped browser core", () => {
   const request = browser_peer_command("device_support", JSON.stringify({ request: "r", action: "arm" }));

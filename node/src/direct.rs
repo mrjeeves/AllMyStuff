@@ -2,6 +2,9 @@
 //! directory only. Neither dialled customers nor Support consent are touched.
 use super::*;
 use allmystuff_cec_protocol::{network_id_for_number, support_id_from_device};
+use allmystuff_peer::sharing::{
+    grant_from, mesh_inventory, source_inventory, MeshSelection, MAX_DEVICES,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -11,7 +14,6 @@ mod device_styles;
 #[path = "incoming.rs"]
 mod incoming;
 const TTL: u64 = 180;
-const MAX_DEVICES: usize = 128;
 const PREFIX: &str = "ams-direct-";
 
 pub(super) fn managed(network: &str) -> bool {
@@ -24,29 +26,10 @@ fn token() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn grant_from(grant: &Grant, source: &str) -> bool {
-    grant
-        .capability
-        .as_ref()
-        .and_then(|cap| cap.as_str().split_once(':'))
-        .is_some_and(|(key, scope)| !scope.is_empty() && same_node(source, key))
-}
-
 // A connection is bound to the fleet that approved it, even if this
 // computer later leaves and joins another fleet. Never send its network id.
 fn fleet_key(network: Option<&str>, anchor: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(b"AMS sharing fleet v1\0");
-    h.update(network.unwrap_or(anchor).as_bytes());
-    format!("{:x}", h.finalize())
-}
-
-// A source may still serve an older monitor-specific scope. Inventory
-// describes that exact grant, while all newly issued access must pass
-// valid_selection on the source itself.
-fn source_inventory(grants: &[Grant], source: &str) -> bool {
-    grants.len() <= 512 && grants.iter().all(|g| grant_from(g, source))
+    allmystuff_peer::sharing::connection_key(network.unwrap_or(anchor))
 }
 
 fn valid_selection(grants: &[Grant], source: &str) -> bool {
@@ -316,13 +299,6 @@ struct Saved {
     incoming: HashMap<String, incoming::Preferences>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     styles: HashMap<String, device_styles::Styles>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct MeshSelection {
-    person: Person,
-    nodes: Vec<NodeId>,
-    grants: Vec<Grant>,
 }
 
 #[derive(Default)]
@@ -1764,11 +1740,7 @@ impl Mesh {
                 if self.is_fleet_network(network)
                     && self.sender_may_control(peer)
                     && self.fleet_peer_may_manage(network, me).await
-                    && entries.iter().all(|r| {
-                        !r.nodes.is_empty()
-                            && r.nodes.len() <= MAX_DEVICES
-                            && source_inventory(&r.grants, peer)
-                    }) =>
+                    && mesh_inventory(&entries, peer) =>
             {
                 let own = self.share_members();
                 entries.retain_mut(|entry| {

@@ -31,6 +31,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use allmystuff_graph::{Grant, NodeId, Person, PersonId, Share};
+pub(crate) use allmystuff_peer::sharing::external_audience;
+use allmystuff_peer::sharing::pubkey_part;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -766,26 +768,6 @@ impl Shares {
     }
 }
 
-/// Also applied to the read-only inventories reported by older fleet members.
-/// Legacy records can have a bare key, a display suffix or no bound node.
-pub(crate) fn external_audience(
-    person: &Person,
-    nodes: &mut Vec<NodeId>,
-    own: &HashSet<String>,
-) -> bool {
-    let id = person.id.as_str();
-    let anchor = nodes.first().map(|n| n.as_str()).unwrap_or_else(|| {
-        id.strip_prefix("person:")
-            .or_else(|| id.strip_prefix("direct:"))
-            .unwrap_or(id)
-    });
-    if own.contains(pubkey_part(anchor)) {
-        return false;
-    }
-    nodes.retain(|n| !own.contains(pubkey_part(n.as_str())));
-    true
-}
-
 fn snapshot(row: &PersistedShare) -> ShareSnapshot {
     ShareSnapshot {
         person: row.person.clone(),
@@ -879,19 +861,6 @@ fn upsert_grant(grants: &mut Vec<Grant>, grant: Grant) -> bool {
             true
         }
     }
-}
-
-/// The stable pubkey portion of a mesh device id — strip MyOwnMesh's trailing
-/// 5-char display suffix (`-AB12C`). Mirrors `ownership::pubkey_part` /
-/// `mesh::pubkey_part` so a device in display form and bare form collapse to
-/// one share member.
-fn pubkey_part(id: &str) -> &str {
-    if let Some((body, suffix)) = id.rsplit_once('-') {
-        if suffix.len() == 5 && suffix.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return body;
-        }
-    }
-    id
 }
 
 /// Write the durable part. Returns whether it was saved (a missing home dir —

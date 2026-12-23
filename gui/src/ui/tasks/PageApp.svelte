@@ -5,7 +5,8 @@
   import { canEmbedWebApp } from "../../user-app-launch";
   import type { AppSurface } from "../../app-host";
   import type { connectRoom, RoomState } from "../../app-room";
-  import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
+  import { pageDocument, pageStorage, roomAction, registerRoom, type RoomRequest } from "../../page-app";
+  import { app } from "../../store.svelte";
   import { permissions } from "../../app-permissions.svelte";
   import { deviceLock } from "../../device-lock.svelte";
 
@@ -13,6 +14,7 @@
     record: Installation; surface: Extract<AppSurface,{kind:"page"}>; settings: Snippet; link?:string
   } = $props();
   const page = $derived(record.app.page!);
+  const storage = $derived(pageStorage(app.fleetNetworkId, app.localId, record));
   const destination = $derived(link && readLink(link,record.app)?.path.split("/")[1]);
   let code = $state(""), error = $state(""), copied = $state(false);
   let room = $state.raw<RoomState>();
@@ -32,8 +34,15 @@
     if (loaded) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
     loaded = true;
     const channel = new MessageChannel();
+    const owner = storage;
     port = channel.port1;
     port.onmessage = ({data}) => {
+      if (owner !== storage || deviceLock.locked) return;
+      if (typeof data?.save === "string") {
+        try { owner.write(data.save); }
+        catch { error = "Couldn’t save progress on this device. Check available storage."; }
+        return;
+      }
       if (typeof data !== "string" || data.length>4096 || blocked || !active) return;
       try {
         if (!session?.broadcast(JSON.parse(data))) post("error","No connected peer or room is busy.");
@@ -123,7 +132,7 @@
   {#if canEmbedWebApp()}
     <iframe title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
       allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-      srcdoc={pageDocument(page.html)} onload={e=>attach(e.currentTarget as HTMLIFrameElement)}></iframe>
+      srcdoc={pageDocument(page.html, storage.read())} onload={e=>attach(e.currentTarget as HTMLIFrameElement)}></iframe>
   {:else}
     <p>Open this app in the AMS web app on this device.</p>
   {/if}

@@ -1,9 +1,38 @@
 import type { RoomState, Action } from "./app-room";
 import type { Installation } from "./fleet-apps";
 
-// The sandbox never sees an AMS object. The parent gives this frame one
-// message port, with a protocol limited to the current app's room.
-export function pageDocument(html: string) {
+const saveLimit = 256 * 1024;
+function validSave(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > saveLimit || new TextEncoder().encode(value).length > saveLimit) return false;
+  const rows = JSON.parse(value);
+  return Array.isArray(rows) && rows.every(pair => Array.isArray(pair) && pair.length === 2 &&
+    typeof pair[0] === "string" && typeof pair[1] === "string");
+}
+
+// The parent chooses the namespace. Never let a frame request a key in
+// the AMS origin, even if the installed app is later replaced.
+export function pageStorage(fleet: string | null, device: string, record: Installation) {
+  const key = "ams.page/v1:" + JSON.stringify([fleet, device, record.app.id, record.instance]);
+  return {
+    read() {
+      try {
+        const value = localStorage.getItem(key);
+        if (validSave(value)) return value;
+      } catch { /* Storage may be disabled in private browsing. */ }
+      return "[]";
+    },
+    write(value: unknown) {
+      if (!validSave(value)) throw Error("Invalid app save.");
+      if (value === "[]") localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    },
+  };
+}
+
+// Keep the frame opaque. It gets a synchronous, app-only storage facade
+// and a message port, never the browser's Storage object or AMS APIs.
+export function pageDocument(html: string, saved = "[]") {
+  const initial = JSON.stringify(saved).replaceAll("<", "\\u003c");
   return `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; connect-src 'none'; frame-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -11,6 +40,24 @@ export function pageDocument(html: string) {
 (() => {
   const handlers = new Map();
   let port;
+  const values = new Map(JSON.parse(${initial}));
+  let pending;
+  function save(next) {
+    const value = JSON.stringify([...next]);
+    if (new TextEncoder().encode(value).length > ${saveLimit}) throw new DOMException("App save exceeds 256 KiB","QuotaExceededError");
+    values.clear();
+    for (const [k,v] of next) values.set(k,v);
+    if (port) port.postMessage({save:value});
+    else pending = value;
+  }
+  Object.defineProperty(window,"localStorage",{value:Object.freeze({
+    get length(){return values.size;},
+    key(i){return [...values.keys()][i] ?? null;},
+    getItem(k){return values.get(String(k)) ?? null;},
+    setItem(k,v){save(new Map(values).set(String(k),String(v)));},
+    removeItem(k){const next=new Map(values);if(next.delete(String(k)))save(next);},
+    clear(){save(new Map());}
+  })});
   window.ams = Object.freeze({
     on(event, fn) {
       if (!["state","message","error"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
@@ -28,6 +75,7 @@ export function pageDocument(html: string) {
   addEventListener("message", e => {
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
+    if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
       for (const fn of handlers.get(data.event) || []) fn(data.value);
     };

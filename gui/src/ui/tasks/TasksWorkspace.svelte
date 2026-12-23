@@ -183,6 +183,8 @@
   let settingsPanel = $state<ReturnType<typeof SettingsPanel>>();
   let chatDialog = $state<{filter: string; selected: string}>();
   function chatApp(filter:string, selected:string) {
+    // Keep verified attachments in the Chat dialog, never in navigation history.
+    if (filter === "package") { chatDialog = { filter:"install", selected }; return; }
     if (standalone && filter!=="share" && !(filter==="install" && privateCard(selected))) app.openTask("apps",filter,selected);
     else chatDialog = {filter,selected};
   }

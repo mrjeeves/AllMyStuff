@@ -2,7 +2,7 @@ import type { FleetIdentity } from "./fleet-order";
 import type { DirectConnection } from "./tauri";
 import type { OwnedMember } from "./types";
 
-export type PendingAttachment = {name:string; blob?:File; photo?:{bytes:ArrayBuffer;type:string}; path?:string; png?:string; preview?:string};
+export type PendingAttachment = {name:string; blob?:File; appPackage?:string; photo?:{bytes:ArrayBuffer;type:string}; path?:string; png?:string; preview?:string};
 export const resourceKinds = {
   device: {title:"Device", icon:"devices", cap:null},
   folder: {title:"Shared folder", icon:"files", cap:"files"},

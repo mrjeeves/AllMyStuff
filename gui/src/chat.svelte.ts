@@ -1,4 +1,4 @@
-import { readChatInvitation,privateCard } from "./fleet-apps";
+import { readAppCard,privateCard } from "./fleet-apps";
 import { ChatActivity } from "./chat-activity";
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
@@ -180,7 +180,7 @@ class Inbox {
       }
       for (const line of incoming) {
         if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
-        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:readChatInvitation(line.text)?.app.name ?? shortcutPreview(line.text) ?? line.text, at:line.at,
+        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:readAppCard(line.text)?.app.name ?? shortcutPreview(line.text) ?? line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
       if(this.selected) await this.load();
@@ -336,7 +336,7 @@ class Inbox {
   async send(params:{card?:ResourceCard;reply?:string;thread?:string;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
     if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
     let thread=params.thread;
-    const card=readChatInvitation(text);
+    const card=readAppCard(text);
     if (card && card.app.visibility!=="public"){
       const row=this.threads.find(t=>t.key===thread);
       const target=card.audience;

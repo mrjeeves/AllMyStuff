@@ -16,6 +16,8 @@ path = "src/main.rs"
 unsafe_code = "forbid"
 
 [dependencies]
+base64 = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
 allmystuff-inventory = { workspace = true }
 allmystuff-graph = { workspace = true }
 allmystuff-bridge = { workspace = true }

@@ -1,7 +1,10 @@
 import { app, canonicalNodeId } from "./store.svelte";
 import { inbox } from "./chat.svelte";
-import { address, type Conversation } from "./chat";
-import { isTauri } from "./tauri";
+import { address, type Conversation, type ChatLine, type PendingAttachment } from "./chat";
+import { isTauri, fleetfilesMaterialize, chatDownloadExists } from "./tauri";
+import { browserCommand } from "./browser/browser-backend";
+import { checkParcel, verifyParcel } from "./app-parcel";
+import { waitForPhoto } from "./chat-media.svelte";
 import { sharedFolders } from "./app-folders";
 import { isAppNode, type Grant } from "./types";
 import { allRefs, sharePackage, type Installation, type Share } from "./fleet-apps";
@@ -39,7 +42,8 @@ export async function deliverAppMessage(
   text: string,
   valid: () => boolean,
   plan?: Plan,
-  current?: () => Plan | undefined
+  current?: () => Plan | undefined,
+  file?: PendingAttachment
 ) {
   const params = address(row);
   const check = () => valid() && appRecipients().some(t => t.key === row.key &&
@@ -47,7 +51,49 @@ export async function deliverAppMessage(
   if (isTauri() && !inbox.encryptedChat) throw Error("Update the AMS node to send encrypted messages.");
   if (plan) await grantAppShare(plan, () => check() ? current?.() : undefined);
   if (!check()) throw Error("The app or chat changed. Review again.");
-  await inbox.send(params, text);
+  await inbox.send(params, text, file);
+}
+
+// No automatic downloads on rendering a card. Both Review and CLI receive
+// use the original Chat message and recheck the conversation after transfer.
+export async function reviewParcel(line: ChatLine) {
+  const fleet = app.fleetNetworkId, me = inbox.me;
+  const check = (message?: ChatLine) => {
+    const conversation = appRecipients().find(t => t.key === line.thread);
+    if (!conversation || !message || message.text !== line.text || me !== inbox.me || fleet !== app.fleetNetworkId)
+      throw Error("The conversation changed. Review the original message again.");
+    return checkParcel(message, inbox.ownDevices, conversation.kind === "group");
+  };
+  const header = check(line);
+  const { name, size, sha256 } = line.attachment!;
+  const host = app.machineByAnyId(line.author)?.id ?? line.author;
+  let body: string;
+  if (app.browserWorkspace) {
+    const file = await browserCommand("chat_attachment")?.({
+      id: line.id, peer: host, preview: true, signal: new AbortController().signal, progress: () => {},
+    });
+    if (!(file instanceof Blob) || file.size !== size) throw Error("Couldn’t download this app.");
+    body = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  } else {
+    const token = "chat:" + line.id;
+    const saved = app.sharedDownloads[token];
+    let path: string | null | undefined;
+    if (inbox.ownDevices.has(line.author)) {
+      if (/[\\/:]/.test(line.id)) throw Error("Invalid attachment.");
+      path = (await fleetfilesMaterialize("Desktop/Attachments/" + line.id + "--" + name)).path;
+    } else if (saved?.state === "done" && saved.note && await chatDownloadExists(saved.note, size)) {
+      path = saved.note;
+    } else {
+      await app.downloadSharedFile(host, { token, name, size });
+      await waitForPhoto(token);
+      path = app.sharedDownloads[token]?.note;
+    }
+    if (!path) throw Error("The download is unavailable.");
+    const { invoke } = await import("@tauri-apps/api/core");
+    body = await invoke<string>("chat_action", { payload: { action: "read_app_package", path, sha256 } });
+  }
+  check(await inbox.originalMessage(line));
+  return { body, entry: verifyParcel(header, body) };
 }
 function destination(row: Conversation) {
   if (row.kind !== "fleet" || row.unavailable || row.inactive || row.key === "own") return;

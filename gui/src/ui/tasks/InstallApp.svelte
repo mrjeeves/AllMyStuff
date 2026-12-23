@@ -21,7 +21,7 @@
     if (!file) return;
     input.value = "";
     if (file.size > maxAppFile) {
-      problem = "Choose a smaller app file. Each icon can be up to 32 KiB.";
+      problem = "Choose a package up to 2.25 MiB with at most 1 MiB of HTML.";
       return;
     }
     reading = true;

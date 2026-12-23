@@ -199,9 +199,12 @@ export type Invitation = {
 
 export const modeNames = { hubs: "Hub", ring: "Ring", full_mesh: "Full Mesh" };
 export const maxPackage = 6144;
-// The primary app and up to four standalone companions. Only validated
-// icon bytes have a separate allowance. All other JSON shares the old cap.
-export const maxAppFile = maxPackage + 5 * maxIconChars;
+// Bound source independently of JSON escaping, icons and inline Chat cards.
+export const maxPageBytes = 1024 * 1024;
+export const maxAppFile = 2 * maxPageBytes + 256 * 1024;
+export function contentSize(app: Definition) {
+  return artworkSize(app) + (app.page ? new TextEncoder().encode(JSON.stringify(app.page.html)).length - 2 : 0);
+}
 export function artworkSize(app: Definition) {
   return [app, ...(app.setup?.apps.map((item) => item.app) ?? [])].reduce(
     (n, item) => n + (item.icon?.startsWith(pngPrefix) ? item.icon.length : 0),
@@ -490,7 +493,7 @@ export function readApp(raw: unknown): Definition {
   if (view === "page") {
     const p = fields(a.page, ["html", "multiplayer", "players"]);
     if (typeof p.html !== "string" || !p.html.trim() || p.html.includes("\0") ||
-        new TextEncoder().encode(p.html).length > maxPackage ||
+        new TextEncoder().encode(p.html).length > maxPageBytes ||
         (p.multiplayer !== undefined && typeof p.multiplayer !== "boolean") ||
         Object.keys(requests).length || a.setup !== undefined) return invalid("page");
     if (p.players !== undefined && (!p.multiplayer || typeof p.players !== "number" ||
@@ -740,14 +743,45 @@ export function readChatInvitation(message: string) {
     return undefined;
   }
 }
-export function audienceMatches(card: AppReview, author: string, mine: Set<string>, group: boolean) {
+export function audienceMatches(card: { audience?: Audience }, author: string, mine: Set<string>, group: boolean) {
   if (!card.audience) return true; // Public cards and previously delivered legacy cards.
   const { from, to } = card.audience;
   return !group && from === author && (mine.has(to) || mine.has(from));
 }
 export function privateCard(text: string) {
-  const card = readChatInvitation(text);
+  const card = readAppCard(text);
   return !!card && card.app.visibility !== "public";
+}
+export type Parcel = {
+  format: "ams.package/v1";
+  app: { id: string; name: string; visibility: "private" | "public" };
+  size: number;
+  sha256: string;
+  audience?: Audience;
+};
+// A parcel header is only a preview. There is no page to install or launch
+// until the original attachment has been fetched and verified.
+export function readParcel(text: string): Parcel | undefined {
+  if (!text.startsWith("AMS app · ") || text.length > maxPackage) return;
+  try {
+    const header = JSON.parse(text.slice(text.indexOf("\n") + 1));
+    if (header?.format !== "ams.package/v1") return;
+    const { app, size, sha256, audience } = header;
+    if (!Number.isInteger(size) || size < 1 || size > maxAppFile || typeof sha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(sha256) || !appIdPattern.test(label(app.id,80,"id")) ||
+        text.split("\n",1)[0] !== "AMS app · " + label(app.name,48,"name")) return;
+    if (app.visibility === "private") {
+      if (![audience?.from, audience?.to].every(v => typeof v === "string" && /^[a-zA-Z0-9_-]{1,256}$/.test(v))) return;
+    } else if (app.visibility !== "public" || audience !== undefined) return;
+    return header;
+  } catch { return; }
+}
+export const readAppCard = (text: string) => readChatInvitation(text) ?? readParcel(text);
+export function readAttachedApp(body: string) {
+  const entry = parsePackageBody(body, "attachment", true);
+  if (entry.source !== "copy" || !entry.app.page || (!entry.audience && entry.app.visibility !== "public"))
+    return invalid("attached page");
+  return entry;
 }
 // A destination and the intended audience belong to the message only.
 export type AppReview = Installation & { link?: string; audience?: Audience };
@@ -761,9 +795,9 @@ function parseCard(text: string, chat: boolean) {
 export function parsePackage(text: string): AppReview {
   return text.startsWith("AMS app · ") ? parseCard(text, false) : parsePackageBody(text, false);
 }
-function parsePackageBody(text: string, chat: boolean, card = false): AppReview {
+function parsePackageBody(text: string, chat: boolean | "attachment", card = false): AppReview {
   const length = new TextEncoder().encode(text).length;
-  if (length > (chat ? maxPackage : maxAppFile)) throw Error("The app package is too large.");
+  if (length > (chat === true ? maxPackage : maxAppFile)) throw Error("The app package is too large.");
   const raw = JSON.parse(text);
   const invite =
     raw?.format === "ams.invite/v1"
@@ -771,7 +805,7 @@ function parsePackageBody(text: string, chat: boolean, card = false): AppReview 
       : null;
   if (card && !invite) return invalid("invitation");
   const app = readApp(invite ? invite.app : raw);
-  if (length - artworkSize(app) > maxPackage) throw Error("The app definition exceeds 6 KiB.");
+  if (length - contentSize(app) > maxPackage) throw Error("App metadata exceeds 6 KiB.");
   let audience: Audience | undefined;
   if (invite && (invite.audience !== undefined || app.visibility === "private")) {
     if (!chat || app.visibility === "public")

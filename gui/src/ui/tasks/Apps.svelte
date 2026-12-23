@@ -42,7 +42,7 @@
     deliveryOptions,
     companionState,
     maxPackage,
-    artworkSize,
+    contentSize,
     appLink,
     readLink,
     sameInvitation,
@@ -51,6 +51,7 @@
     offersBrowser,
     offersBinary,
     readChatInvitation,
+    readAttachedApp,
     modeNames,
     sharePackage,
     type Installation,
@@ -200,7 +201,8 @@
         void show("Share app");
         thread = selected;
       } else {
-        const entry = readChatInvitation(selected);
+        const entry = chatDialog?.filter === "install" && selected.startsWith("{")
+          ? readAttachedApp(selected) : readChatInvitation(selected);
         if (entry && (!entry.audience || chatDialog?.filter === "install")) {
           void show("Install app");
           review(entry);
@@ -338,7 +340,7 @@
     if (pendingLink && (!readLink(pendingLink, entry.app) || (destination && destination !== pendingLink)))
       throw Error("Choose the app and destination from the original Chat link.");
     link = pendingLink || destination || "";
-    if (new TextEncoder().encode(JSON.stringify(entry)).length - artworkSize(entry.app) > maxPackage)
+    if (new TextEncoder().encode(JSON.stringify(entry)).length - contentSize(entry.app) > maxPackage)
       throw Error("This setup is too large. Include fewer companion apps.");
     incoming = entry;
     customize = false;

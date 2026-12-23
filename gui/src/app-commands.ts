@@ -17,12 +17,12 @@ import { activeRoom, roomAction, type RoomRequest } from "./page-app";
 import { localClient } from "./tauri";
 import { tick } from "svelte";
 import {
-  allRefs, appAccess, artworkSize, audienceMatches, canBundle, chatInvitation, companionState, deliveryOptions, maxPackage,
+  allRefs, appAccess, contentSize, audienceMatches, canBundle, readParcel, companionState, deliveryOptions, maxPackage,
   appKey, readChatInvitation, sameInvitation,
   offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, type Installation, type Definition,
 } from "./fleet-apps";
-import { compactInvitation } from "./app-icon-file";
-import { appRecipients, deliverAppMessage, planAppShare, privateAudience } from "./app-sharing";
+import { prepareAppMessage } from "./app-parcel";
+import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 
 type Request = RoomRequest & {
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
@@ -65,7 +65,9 @@ async function receivedCard(key: string) {
   const item = (await cards(seq + 1)).items.find(row => row.key === key);
   const line = item && await inbox.originalMessage(item.hit);
   const thread = line && inbox.threads.find(t => t.key === line.thread);
-  const card = line && readChatInvitation(line.text);
+  if (line && !inbox.ownDevices.has(line.author) && readParcel(line.text))
+    return (await reviewParcel(line)).entry;
+  const card = line && !line.attachment && readChatInvitation(line.text);
   if (!line || !thread || !card || thread.inactive || inbox.prefs[thread.key]?.block === "1" ||
       inbox.ownDevices.has(line.author) || !audienceMatches(card, line.author, inbox.ownDevices, thread.kind === "group"))
     throw Error("The original invitation is unavailable or addressed to another fleet.");
@@ -147,7 +149,7 @@ async function share(record: Installation, req: Request, current: () => boolean)
   if (link) invitation.link = link;
   const audience = record.app.visibility === "public" ? undefined : privateAudience(target.row);
   if (record.app.visibility !== "public" && !audience) throw Error("Private apps need a verified fleet chat.");
-  const text = chatInvitation(await compactInvitation(invitation, audience), audience);
+  const {text, file} = await prepareAppMessage(invitation, audience);
   const valid = () => {
     if (!current() || !choices(record).includes(type) || (join && roomLink() !== link)) return false;
     const next = select(fleets(), req.fleet!, "fleet");
@@ -159,13 +161,14 @@ async function share(record: Installation, req: Request, current: () => boolean)
   const review = req.grant ? plan() : undefined;
   if (!req["dry-run"]) {
     try {
-      await deliverAppMessage(target.row, text, valid, review, plan);
+      await deliverAppMessage(target.row, text, valid, review, plan, file);
     } catch (e) {
       if (review) throw Error("Send incomplete. Check Sharing before retrying. Access may have been saved. " + String(e));
       throw e;
     }
   }
   return { id: record.app.id, fleet: target.key, recipient: target.label, delivery: type, link,
+    packageBytes: file?.blob?.size,
     resources: allRefs(invitation), grants: review?.scopes.filter(s => !s.existing) ?? [], sent: !req["dry-run"] };
 }
 
@@ -207,7 +210,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
       if (!preview && !req.yes) throw Error("Review this Chat invitation, then confirm with --yes.");
     }
     if (op === "validate") return { ...describe(entry, library), link, installed: !!find(id) };
-    if (new TextEncoder().encode(JSON.stringify(entry)).length - artworkSize(entry.app) > maxPackage)
+    if (new TextEncoder().encode(JSON.stringify(entry)).length - contentSize(entry.app) > maxPackage)
       throw Error("This setup is too large. Include fewer companion apps.");
     const { changes } = library.planInstall(entry);
     if (preview) return { ...describe(entry, library), link, installing: changes.map(c => c.id) };

@@ -19,6 +19,9 @@ import {
   readLink,
   chatInvitation,
   readChatInvitation,
+  readAttachedApp,
+  readParcel,
+  maxPageBytes,
   sameInvitation,
   offersBrowser,
   offersBinary,
@@ -30,6 +33,29 @@ import {
   neighbors,
   modes,
 } from "./fleet-apps.ts";
+
+test("HTML, metadata and inline cards have independent byte budgets", () => {
+  const html="🂡".repeat(maxPageBytes/4);
+  const app={format:"ams.app/v1",id:"cards",name:"Cards",visibility:"private",view:"page",page:{html}};
+  const audience={from:"studio",to:"friend"};
+  const invite={format:"ams.invite/v1",type:"copy",app};
+  const body=JSON.stringify({...invite,audience});
+  assert.equal(readAttachedApp(body).app.page.html.length,html.length);
+  assert.throws(()=>readApp({...app,page:{html:html+"x"}}));
+  assert.throws(()=>parsePackage(body),/original Chat/);
+  assert.throws(()=>readAttachedApp(" ".repeat(6200)+body),/metadata/);
+  assert.throws(()=>chatInvitation(invite,audience),/too large/);
+  const preview={format:"ams.package/v1",app:{id:"cards",name:"Cards",visibility:"private"},
+    audience,size:Buffer.byteLength(body),sha256:"a".repeat(64)};
+  const text="AMS app · Cards\n"+JSON.stringify(preview);
+  assert.equal(privateCard(text),true);
+  assert.equal(readChatInvitation(text),undefined);
+  assert.throws(()=>parsePackage(text));
+  assert.equal(audienceMatches(readParcel(text),"studio",new Set(["friend"]),false),true);
+  assert.equal(audienceMatches(readParcel(text),"studio",new Set(["outsider"]),false),false);
+  assert.equal(audienceMatches(readParcel(text),"studio",new Set(["friend"]),true),false);
+  assert.equal(readParcel(text.replace("Cards","Other")),undefined);
+});
 
 const app = { format: "ams.app/v1", visibility: "public", id: "studio.notes", name: "Notes", view: "checklist" };
 test("the agent skill's private Review recipe imports with its Chat route and no host bindings", () => {

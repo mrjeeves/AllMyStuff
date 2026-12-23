@@ -2,8 +2,8 @@
   import { onDestroy, type Snippet } from "svelte";
   import AppInvitation from "./AppInvitation.svelte";
   import { app } from "../../store.svelte";
-  import { sharePackage, chatInvitation, artworkSize, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
-  import { compactInvitation } from "../../app-icon-file";
+  import { sharePackage, chatInvitation, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
+  import { prepareAppMessage, type AppMessage } from "../../app-parcel";
   import { planAppShare, deliverAppMessage, appRecipients, privateAudience } from "../../app-sharing";
   import Icon from "./Icon.svelte";
   let {
@@ -46,23 +46,23 @@
   const recipient = $derived(rows.find((t) => t.key === (thread || choice)));
   const audience = $derived(privateApp && recipient ? privateAudience(recipient) : undefined);
   const original = $derived(invitation && JSON.stringify({ ...invitation, audience }));
-  const shrink = $derived(invitation && original && artworkSize(invitation.app) &&
+  const shrink = $derived(invitation && original &&
     new TextEncoder().encode(original).length > maxPackage);
-  let prepared = $state.raw<{ source: string; text?: string; error?: string }>();
+  let prepared = $state.raw<{ source: string; error?: string } & Partial<AppMessage>>();
   $effect(() => {
     if (!original || !invitation || !shrink || (privateApp && !audience)) return;
     const source = original, to = audience;
     let cancelled = false;
-    void compactInvitation($state.snapshot(invitation), to)
+    void prepareAppMessage($state.snapshot(invitation), to)
       .then(card => {
-        if (!cancelled) prepared = { source, text: chatInvitation(card, to) };
+        if (!cancelled) prepared = { source, ...card };
       })
-      .catch(() => {
-        if (!cancelled) prepared = { source, error: "The icons won’t fit in Chat. Use fewer companion apps or simpler icons." };
+      .catch(e => {
+        if (!cancelled) prepared = { source, error: String(e) };
       });
     return () => { cancelled = true; };
   });
-  const outbound = $derived.by(() => {
+  const outbound = $derived.by<Partial<AppMessage> & { error?: string }>(() => {
     if (!invitation) return record ? {} : { text: message };
     if (privateApp && !audience) return {};
     if (shrink) return prepared?.source === original ? prepared ?? {} : {};
@@ -112,7 +112,7 @@
     busy = true;
     error = "";
     try {
-      await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan);
+      await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan, outbound.file);
       if (!thread) app.toast("ok", "Sent to " + row.title);
       sent?.();
       // Navigating away would close the room we just invited them to.
@@ -163,7 +163,7 @@
     {/if}
     {@render modes?.()}
     {#if shrink && (!privateApp || audience) && !outbound.error}
-      <small>{outbound.text ? "Chat includes a compact copy of the artwork." : "Fitting artwork to Chat…"}</small>
+      <small>{outbound.file?.blob ? "Includes the app and icon · " + Math.ceil(outbound.file.blob.size / 1024) + " KiB. Saved progress stays here." : outbound.text ? "Chat includes a compact copy of the artwork." : "Preparing app…"}</small>
     {/if}
   {#if privateApp && !audience}
     <small

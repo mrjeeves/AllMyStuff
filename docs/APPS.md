@@ -407,7 +407,7 @@ boolean. Nested setups and server-dependent companions are rejected. A
 different installed app with the same ID must be resolved explicitly.
 A copy carries the requirements. A connected invitation also carries
 ordered host and resource references in `attachments`. Matching names
-alone never select a share. The definition excluding image data must fit in 6 KiB.
+alone never select a share. Metadata excluding icons and standalone page source must fit in 6 KiB.
 
 | `setup.launch` | What happens after required items are ready |
 | --- | --- |
@@ -778,9 +778,16 @@ mappings separately.
 
 ## Write a definition
 
-Paste JSON or choose a UTF-8 JSON or .amsapp file. The limit is 6 KiB plus
-validated custom icons. A Chat invitation fits in 6 KiB including icons. This first
-format accepts only the four bundled views. It rejects extra fields. Publishers and
+Paste JSON or choose a UTF-8 JSON or .amsapp file. Allow 6 KiB for metadata,
+32 KiB per custom icon and 1 MiB of UTF-8 HTML for a self-contained page.
+The entire serialized file must fit in 2.25 MiB. Small apps still fit in the
+Chat card. Larger pages travel as encrypted Chat attachments. Choose
+**Download & review** to fetch and check the package before installing.
+Desktop downloads can appear in Downloads. The sender or a replica must
+be available for that first download. Use an updated build on both ends.
+Once installed, the game opens from Home offline. Its localStorage methods
+save up to 256 KiB per installation on this device. Updating an original in
+place keeps that progress. A new copy starts fresh. Publishers and
 versions are informational, unsigned and unverified. Check them independently.
 There is no executable plugin loader, automatic update or download on open.
 

@@ -10,6 +10,7 @@
   import type { Snippet } from "svelte";
   import {
     readClient,
+    maxPageBytes,
     clientTitle,
     readInstallation,
     type Visibility,
@@ -171,6 +172,7 @@
   );
   const sourceMissing = $derived.by(() => {
     if (kind === "page" && !html.trim()) return "Choose an HTML file or paste a page.";
+    if (kind === "page" && new TextEncoder().encode(html).length > maxPageBytes) return "Keep the page within 1 MiB.";
     if ((connected || kind === "service") && !binding) return "Choose a service exposed to your fleet first.";
     if (browser && !connected && !url.trim()) return "Enter the website address.";
     if (custom && needsProgram && !program.trim()) return "Enter the program’s display name.";
@@ -508,11 +510,12 @@
           <label>HTML file<input type="file" accept="text/html,.html,.htm" onchange={async e=>{
             const file=e.currentTarget.files?.[0];
             if (!file) return;
-            if (file.size>6144) { problem="Choose a smaller file. The entire Chat invitation must fit in 6 KiB."; return; }
-            try {html=await file.text();} catch {problem="Couldn’t read the file.";}
+            html = problem = "";
+            if (file.size > maxPageBytes) { problem="Choose an HTML file up to 1 MiB."; return; }
+            try {html=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());} catch {problem="Choose a UTF-8 HTML file.";}
           }}/></label>
           <label>Page source<textarea rows="7" spellcheck="false" bind:value={html} placeholder="<h1>Hello!</h1>"></textarea></label>
-          <small>Include the styles and scripts in this page. It runs separately from your fleet.</small>
+          <small>Include styles, scripts and images in one HTML file up to 1 MiB. Progress stays on this device.</small>
           <label class="check"><input type="checkbox" bind:checked={multiplayer}/>Enable multiplayer rooms</label>
           {#if multiplayer}
             <small>Players can host, join or find a match. Use window.ams to exchange game messages.</small>

@@ -10,7 +10,8 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
 
-const MAX_BYTES: usize = 1024 * 1024;
+// The largest package can be JSON-escaped again inside a local IPC request.
+const MAX_BYTES: usize = 5 * 1024 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(3);
 pub const WAIT: Duration = Duration::from_secs(60);
 const NOT_RUNNING: &str = "Open an updated AllMyStuff desktop as this user, unlock it and retry.";

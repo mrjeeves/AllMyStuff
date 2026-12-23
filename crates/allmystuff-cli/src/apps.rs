@@ -14,7 +14,7 @@ allmystuff apps COMMAND [--json] [--dry-run]
   inbox [--before SEQ]             Incoming app cards in Chat
   receive CARD --yes               Install an original Chat invitation without opening it
   template NAME [--out FILE]       davinci-server, davinci-client, high-tide, page
-  pack MANIFEST --html FILE [--out FILE]  Bundle a single HTML page with its metadata
+  pack MANIFEST --html FILE [--icon PNG] [--out FILE]  Bundle a page (up to 1 MiB)
   export ID [--out FILE]           Export a portable definition without local bindings
   validate FILE                    Check an .amsapp or portable invitation
   create FILE [connections]        Install your own original definition
@@ -49,7 +49,7 @@ fn package(name: &str) -> Result<String, String> {
         Box::new(file)
     };
     let mut text = String::new();
-    let limit = 256 * 1024;
+    let limit = 2 * 1024 * 1024 + 256 * 1024;
     input
         .take(limit + 1)
         .read_to_string(&mut text)
@@ -57,7 +57,7 @@ fn package(name: &str) -> Result<String, String> {
     if text.len() as u64 > limit {
         return Err("Package too large".into());
     }
-    Ok(text.trim_start_matches('\u{feff}').trim().to_owned())
+    Ok(text.trim_start_matches('\u{feff}').to_owned())
 }
 
 fn parse(args: &[String]) -> Result<Value, String> {
@@ -92,7 +92,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 match (op, flag) {
                     ("inbox", "before")
                     | ("template" | "pack" | "export", "out")
-                    | ("pack", "html")
+                    | ("pack", "html" | "icon")
                     | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
                     ("update", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
@@ -179,6 +179,36 @@ fn parse(args: &[String]) -> Result<Value, String> {
     Ok(req)
 }
 
+fn page_icon(path: &str) -> Result<String, String> {
+    use base64::Engine;
+    use image::{imageops::FilterType, ImageFormat, ImageReader, Limits};
+    let mut reader = ImageReader::open(path).map_err(|e| e.to_string())?;
+    reader.set_format(ImageFormat::Png);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader
+        .decode()
+        .map_err(|e| format!("Cannot read PNG icon: {e}"))?;
+    for edge in [192, 160, 128, 96, 64] {
+        let icon = image
+            .resize_to_fill(edge, edge, FilterType::Lanczos3)
+            .to_rgba8();
+        let mut output = std::io::Cursor::new(Vec::new());
+        icon.write_to(&mut output, ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        if output.get_ref().len() <= 32 * 1024 {
+            return Ok(format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(output.into_inner())
+            ));
+        }
+    }
+    Err("Choose a simpler PNG icon.".into())
+}
+
 fn bundled(req: &Value) -> Result<Value, String> {
     let examples = |name: &str| -> Result<Value, String> {
         let source = match name {
@@ -217,14 +247,31 @@ fn bundled(req: &Value) -> Result<Value, String> {
             return Err("Expected an ams.app/v1 page definition.".into());
         }
         let html = package(req["html"].as_str().ok_or("Supply --html FILE.")?)?;
-        if html.is_empty() {
+        if html.trim().is_empty() {
             return Err("The page is empty.".into());
+        }
+        if html.len() > 1024 * 1024 {
+            return Err("HTML exceeds 1 MiB.".into());
+        }
+        if let Some(path) = req["icon"].as_str() {
+            app["icon"] = json!(page_icon(path)?);
         }
         app["page"]["html"] = json!(html);
         app
     };
-    if result.to_string().len() > 6144 {
-        return Err("Package exceeds 6 KiB. Inline a smaller page.".into());
+    let mut metadata = result.clone();
+    if metadata["view"] == "page" {
+        metadata["page"]["html"] = json!("");
+    }
+    if metadata["icon"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("data:image/png;base64,"))
+    {
+        metadata["icon"] = json!("");
+    }
+    if metadata.to_string().len() > 6144 || result.to_string().len() > 2 * 1024 * 1024 + 256 * 1024
+    {
+        return Err("Package too large. Keep metadata within 6 KiB.".into());
     }
     Ok(result)
 }
@@ -294,6 +341,26 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pack_preserves_page_text_and_fits_custom_artwork() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("Game page.html");
+        let icon = dir.path().join("Game icon.png");
+        let html = "🂡".repeat(75_000) + "\n";
+        std::fs::write(&page, &html).unwrap();
+        image::RgbaImage::new(320, 300).save(&icon).unwrap();
+        let request = json!({"op":"pack", "html":page, "icon":icon,
+            "package":json!({"format":"ams.app/v1","view":"page","id":"test.game","name":"Cards"}).to_string()});
+        let app = bundled(&request).unwrap();
+        assert_eq!(app["page"]["html"], html);
+        assert!(app["icon"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+        std::fs::write(&page, vec![b'x'; 1024 * 1024 + 1]).unwrap();
+        assert!(bundled(&request).is_err());
+    }
+
     fn command(line: &str) -> Result<Value, String> {
         parse(
             &line
@@ -349,6 +416,6 @@ mod tests {
         );
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), "\u{feff}{}\n").unwrap();
-        assert_eq!(package(file.path().to_str().unwrap()).unwrap(), "{}");
+        assert_eq!(package(file.path().to_str().unwrap()).unwrap(), "{}\n");
     }
 }

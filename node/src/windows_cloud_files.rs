@@ -255,18 +255,28 @@ fn is_placeholder(path: &Path) -> bool {
 }
 
 fn is_placeholder_handle(file: &File) -> bool {
+    placeholder_state(file) & CF_PLACEHOLDER_STATE_PLACEHOLDER != 0
+}
+
+pub(crate) fn placeholder_state(file: &File) -> CF_PLACEHOLDER_STATE {
     let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
-    (unsafe {
+    // SAFETY: the file and the tag buffer outlive the query.
+    if unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle() as _,
             FileAttributeTagInfo,
             (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
             std::mem::size_of_val(&info) as u32,
         )
-    }) != 0
-        && unsafe { CfGetPlaceholderStateFromAttributeTag(info.FileAttributes, info.ReparseTag) }
-            & CF_PLACEHOLDER_STATE_PLACEHOLDER
-            != 0
+    } == 0
+    {
+        return CF_PLACEHOLDER_STATE_NO_STATES;
+    }
+    // INVALID is all bits set, so never interpret it as a placeholder.
+    match unsafe { CfGetPlaceholderStateFromAttributeTag(info.FileAttributes, info.ReparseTag) } {
+        CF_PLACEHOLDER_STATE_INVALID => CF_PLACEHOLDER_STATE_NO_STATES,
+        state => state,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2127,6 +2137,7 @@ mod tests {
         let nested = source.join("nested");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(source.join("source-update.txt"), b"before").unwrap();
+        std::fs::write(nested.join("mapped.txt"), b"read from the share").unwrap();
         for index in 0..520 {
             std::fs::write(source.join(format!("entry-{index:04}.txt")), b"metadata").unwrap();
         }
@@ -2170,6 +2181,9 @@ mod tests {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        // The provider blocks its own implicit hydration. A read through the
+        // mapped-drive backend therefore needs explicit Cloud Files recall.
+        crate::smb_drives::check_cloud_read(&cache.join("nested")).await;
         let write = cache
             .join("write-back.txt")
             .to_string_lossy()

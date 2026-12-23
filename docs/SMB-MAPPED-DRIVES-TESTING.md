@@ -94,6 +94,27 @@ capability, private endpoint lifecycle, credential redaction, native endpoint
 ownership, and the existing occupied-letter selection behavior. The full
 Windows mapping and two-machine transfer checks above are manual.
 
+## Windows Cloud Files on a mapped source
+
+Run the Windows unit tests with `cargo test --locked --lib smb_drives::` in
+`node`. On an isolated Windows test account with NTFS and the Cloud Files
+filter, run `cargo test --locked --lib native_filter_reads_beyond_four_gib -- --ignored`.
+This fixture creates a temporary sync root and drive alias. Its provider
+blocks implicit hydration. The mapped-drive check verifies that a listing
+and stat leave the test file online-only and that a seek returns the
+expected bytes and materializes that range.
+
+On a test machine, check a real provider separately with a Windows Always
+On host and an existing, authorized receiver. Use a disposable file with
+known bytes. Leave the file online-only and turn off preview panes. List
+the folder, check the size and confirm no contents downloaded. From the
+mapped drive read a small range near the end first, then the start. Compare
+both ranges with the known bytes. Confirm downloads happen on the host,
+the pin has not changed, and a neighboring untouched file stays online-only.
+Repeat with the provider disconnected and an uncached file. Expect a read
+error, then a successful retry after reconnection. Repeat with another
+Windows Cloud Files provider and a receiver without that provider installed.
+
 ## Performance verification
 
 The receiver uses its OS SMB client. AMS still wraps the stream in 40 KiB

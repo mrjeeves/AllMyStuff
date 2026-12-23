@@ -162,6 +162,8 @@ amst "studio-pc" --run "whoami"
 | A project across devices | **Files & drives → Browse** for Fleetfiles. **Download now** fetches one version. **Keep available offline** follows changes. | Wait for **Kept offline** on the intended device. Check **Activity**, file history and **Manage storage** before discarding copies. |
 | Storage for a native app | On the receiver use **Files & drives → Drives**. Refresh an existing mapping or use **Available to map**. Choose a free letter (`D`, `d` or `D:`) or mount point. | Open the OS path as the account running the app. An AMS file listing alone cannot verify a mount. |
 
+On an updated Windows host, reading an online-only file through a mapped drive can trigger a download through the host’s Windows Cloud Files provider. A directory listing alone does not test this. Confirm the host is signed in, the file is visible in the sync folder and enough disk space is available. For a transfer test, compare a small read from a disposable online-only file with known bytes. The provider may download the full file even for a short read.
+
 **Sites** carry TCP services such as a dashboard or PostgreSQL.
 
 1. Test the app and its storage as the service account on the host. Reuse the right entry under **Services → Hosted**. Confirm the audience before **Local ports → Expose to fleet**. Keep application authentication enabled.

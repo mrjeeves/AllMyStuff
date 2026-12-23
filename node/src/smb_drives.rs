@@ -2,7 +2,15 @@
 //! reaches it; no OS accounts, Windows shares, firewall rules, or LAN listener.
 use allmystuff_session::{SmbEndpoint, SmbResumeKey};
 use parking_lot::Mutex;
-use smb_server::{Access, LocalFsBackend, Share, SmbServer};
+#[cfg(not(windows))]
+use smb_server::LocalFsBackend as DriveBackend;
+use smb_server::{Access, Share, SmbServer};
+#[cfg(windows)]
+mod cloud;
+#[cfg(all(windows, test))]
+pub(crate) use cloud::tests::check_cloud_read;
+#[cfg(windows)]
+use cloud::DriveBackend;
 use std::{collections::HashMap, path::Path};
 
 pub(crate) const FEATURE: &str = "smb-drives-v1";
@@ -104,7 +112,7 @@ impl SmbHosts {
         // cap-std confines all opens (including symlinks) to this root. Disable
         // SMB leases: applications can also modify the source outside SMB.
         let backend =
-            LocalFsBackend::new(root).map_err(|error| format!("open SMB share root: {error}"))?;
+            DriveBackend::new(root).map_err(|error| format!("open SMB share root: {error}"))?;
         let server = SmbServer::builder()
             .listen("127.0.0.1:0".parse().unwrap())
             .netbios_name(format!("AMS{}", &share[3..15]))

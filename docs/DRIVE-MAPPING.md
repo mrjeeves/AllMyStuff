@@ -133,6 +133,29 @@ stdin and then directly to the kernel. Saved leases contain only endpoint,
 owner and mount identity. Linux kernel mount IDs and macOS filesystem IDs
 protect replacement mounts; generation checks protect stale lease owners.
 
+### Online-only files on a Windows source
+
+The host handles online-only files in the SMB read path. The receiver uses
+the existing drive mapping and needs no cloud account or provider software.
+The source needs a signed-in sync provider using Windows Cloud Files and
+the file must be visible in its local sync folder. Selective sync exclusions
+have no placeholder to read. A virtual drive with a proprietary driver may
+have different behavior.
+
+Directory listings, metadata lookups and opening a handle do not ask for
+file contents. A thumbnailer or media indexer that reads bytes can trigger
+a download. On a data read, AMS verifies the placeholder against the share
+root, volume and file ID, checks for a validated local range, and requests
+missing data through Windows. Always On uses the signed-in user's token
+for the request. The original SMB handle supplies the bytes. The provider
+can download more than the requested range or the whole file. AMS leaves
+pinning and eviction to the provider.
+
+Up to eight blocking cloud operations can run at once. A read waits up to
+45 seconds for preparation. A failed request reports an error to the SMB
+client and can be retried. Windows may finish an in-flight download after a
+client timeout. No new sharing grants or network listeners are involved.
+
 ## Lifecycle
 
 1. The source selects/canonicalizes a folder, binds it to a new route ID and

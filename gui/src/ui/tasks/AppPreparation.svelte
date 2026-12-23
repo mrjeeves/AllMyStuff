@@ -6,28 +6,25 @@
   import { companionState, launchSuggestion, readLink, type Installation } from "../../fleet-apps";
   import { preparation, prepareConnections, prepared } from "../../app-preparation";
   import { resolveAppService, serviceEndpoint } from "../../app-host";
-  import type { Permission } from "../../app-permissions";
   import type { AppLibrary } from "../../app-library.svelte";
   import { launchUserApp } from "../../user-app-launch";
   let {
     record,
     library,
     resources,
-    permitted,
     suggestion = $bindable(""),
   }: {
     record: Installation;
     library: AppLibrary;
     resources: Item[];
-    permitted: (p: Permission) => boolean;
     suggestion?: string;
   } = $props();
   const setup = $derived(record.app.setup!);
-  const steps = $derived(preparation(record, resources, library.installed, permitted));
+  const steps = $derived(preparation(record, resources, library.installed));
   const ready = $derived(prepared(steps));
   const done = $derived(steps.filter((s) => s.ready && !s.optional).length);
   const count = $derived(steps.filter((s) => !s.optional).length);
-  const endpoint = $derived(permitted("service.use") ? serviceEndpoint(record, resources) : undefined);
+  const endpoint = $derived(serviceEndpoint(record, resources));
   const stage = $derived(setup.launch === "service" ? suggestion : setup.launch);
   const controller = new AbortController();
   onDestroy(() => controller.abort());
@@ -57,7 +54,7 @@
     });
   }
   async function recommend() {
-    if (!ready || !permitted("service.use")) return;
+    if (!ready) return;
     let data: unknown;
     const target = resolveAppService(record, resources);
     const address = endpoint?.address;
@@ -83,7 +80,7 @@
       if (body.length > 1024) throw Error("Invalid launcher response.");
       data = JSON.parse(body);
     }
-    if (current() && ready && permitted("service.use") && address === endpoint?.address)
+    if (current() && ready && address === endpoint?.address)
       suggestion = launchSuggestion(record, data);
   }
   function follow() {
@@ -120,6 +117,8 @@
             <button class="btn small" disabled={busy} onclick={() => run(() => install(step.index!))}
               >Install {step.name}</button
             >
+          {:else if step.status === "Request access in Sharing"}
+            <button class="btn small" onclick={() => app.openTask("sharing")}>Review in Sharing</button>
           {:else}<small class:ok={step.ready}>{step.status}</small>{/if}
         </div>
       {/each}
@@ -129,8 +128,8 @@
     <button
       class="btn"
       disabled={busy}
-      onclick={() => run(() => prepareConnections(record, () => resources, permitted, current, true))}
-      >Connect approved resources</button
+      onclick={() => run(() => prepareConnections(record, () => resources, current, true))}
+      >Connect services and drives</button
     >
   {/if}
   {#if ready && setup.launch === "service" && !suggestion}

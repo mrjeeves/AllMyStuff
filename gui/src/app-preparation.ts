@@ -1,7 +1,6 @@
 import { isMobile } from "./tauri";
 import { app, canonicalNodeId } from "./store.svelte";
 import { resolveAppService, serviceEndpoint } from "./app-host";
-import { drivePermission, servicePermission, type Permission } from "./app-permissions";
 import {
   companionState,
   acceptsServicePage,
@@ -14,7 +13,6 @@ import {
 import { folderFor, sharedFolders } from "./app-folders";
 import type { Item } from "./ui/tasks/catalog";
 
-type Access = (p: Permission) => boolean;
 export type Step = {
   name: string;
   optional: boolean;
@@ -53,9 +51,8 @@ function driveFor(ref: FolderRef) {
 }
 
 // Preserve slot order. Optional endpoints disappear as soon as access or the mapping does.
-export function additionalServices(record: Installation, resources: Item[], allowed: Access) {
-  return record.attachments?.services.map((binding, i) => {
-    if (!allowed(servicePermission(i))) return null;
+export function additionalServices(record: Installation, resources: Item[]) {
+  return record.attachments?.services.map((binding) => {
     const row = serviceRecord(record, binding);
     if (!resolveAppService(row, resources)?.live) return null;
     const endpoint = serviceEndpoint(row, resources);
@@ -67,12 +64,11 @@ export function preparation(
   record: Installation,
   resources: Item[],
   installed: Installation[],
-  allowed: Access
 ): Step[] {
   const setup = record.app.setup;
   if (!setup) return [];
   const steps: Step[] = [];
-  function service(binding: Binding, permission: Permission, name: string, optional: boolean, index?: number) {
+  function service(binding: Binding, name: string, optional: boolean, index?: number) {
     const row = serviceRecord(record, binding);
     const target = resolveAppService(row, resources);
     const endpoint = serviceEndpoint(row, resources);
@@ -83,10 +79,8 @@ export function preparation(
       app.webSites &&
       target?.site?.scheme === "http";
     const reachable = target?.live && (endpoint || page);
-    const status = !allowed(permission)
-      ? "Access off"
-      : !target
-        ? "Waiting for share"
+    const status = !target
+        ? "Request access in Sharing"
         : !target.live
           ? "Offline"
           : reachable
@@ -103,12 +97,12 @@ export function preparation(
       ...(status === "Map service" ? { action: "map", index } : {}),
     });
   }
-  if (record.binding) service(record.binding, "service.use", "", false);
+  if (record.binding) service(record.binding, "", false);
   if ((!record.binding && usesServer(record.app)) || (!record.attachments && setupNeedsRefs(record.app)))
     steps.push({ name: "Connections", status: "Choose in App settings", ready: false, optional: false });
   record.attachments?.services.forEach((ref, i) => {
     const slot = setup.services[i];
-    service(ref, servicePermission(i), slot.name, slot.optional, i);
+    service(ref, slot.name, slot.optional, i);
   });
   record.attachments?.drives.forEach((ref, i) => {
     const slot = setup.drives[i],
@@ -116,12 +110,10 @@ export function preparation(
     const local =
       app.isMe(ref.host) && sharedFolders().some((d) => d.ref.host === ref.host && d.ref.id === ref.id);
     const drive = source && driveFor(ref);
-    const status = !allowed(drivePermission(i))
-      ? "Access off"
-      : local
+    const status = local
         ? "Local folder"
         : !source
-          ? "Waiting for share"
+          ? "Request access in Sharing"
           : !source.node.online
             ? "Offline"
             : app.browserWorkspace || isMobile()
@@ -159,27 +151,26 @@ export const prepared = (steps: Step[]) => steps.every((s) => s.ready || s.optio
 export async function prepareConnections(
   record: Installation,
   resources: () => Item[],
-  allowed: Access,
   current: () => boolean,
   mapServices: boolean,
   mountDrives = true
 ) {
   if (app.browserWorkspace) return;
   const jobs: Array<() => Promise<void>> = [];
-  function map(binding: Binding, p: Permission) {
+  function map(binding: Binding) {
     jobs.push(async () => {
-      if (!current() || !allowed(p)) return;
+      if (!current()) return;
       const item = resolveAppService(serviceRecord(record, binding), resources());
       if (item?.live && item.node && item.site && !item.mapping)
         await app.mapSite(item.node.id, item.site, false, true, false);
     });
   }
-  if (mapServices && record.binding) map(record.binding, "service.use");
-  if (mapServices) record.attachments?.services.forEach((ref, i) => map(ref, servicePermission(i)));
+  if (mapServices && record.binding) map(record.binding);
+  if (mapServices) record.attachments?.services.forEach(ref => map(ref));
   if (mountDrives && !isMobile())
-    record.attachments?.drives.forEach((ref, i) =>
+    record.attachments?.drives.forEach(ref =>
       jobs.push(async () => {
-        if (!current() || !allowed(drivePermission(i)) || app.isMe(ref.host)) return;
+        if (!current() || app.isMe(ref.host)) return;
         const source = folderFor(ref);
         if (!source?.node.online || ["mounted", "connecting"].includes(driveFor(ref)?.status ?? "")) return;
         await app.mountSharedFolderFrom(source.node.id, source.folder);

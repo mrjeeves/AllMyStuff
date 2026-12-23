@@ -11,14 +11,12 @@
     record,
     surface,
     details,
-    serviceRequest,
     serviceReady,
     settings,
   }: {
     record: Installation;
     surface: AppSurface;
     details: Snippet;
-    serviceRequest: Snippet;
     serviceReady: boolean;
     settings: Snippet;
   } = $props();
@@ -146,8 +144,6 @@
       {:else}
         <p>Service unavailable on this device.</p>
       {/if}
-    {:else if surface.available}
-      {@render serviceRequest()}
     {:else if record.binding}
       <p>Server unavailable. Check the host and its grant in Sharing.</p>
     {:else}

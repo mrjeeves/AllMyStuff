@@ -248,7 +248,7 @@ export function appAccess(record: Installation) {
         ...setup.services.map((s) => "Connect to " + s.name + (s.optional ? " (optional)" : "")),
         ...setup.drives.map((d) => "Map " + d.name + " as a drive" + (d.optional ? " (optional)" : "")),
         ...setup.apps.map(
-          (c) => "Install " + c.app.name + (c.optional ? " (optional)" : "") + " with separate permissions"
+          (c) => "Install " + c.app.name + (c.optional ? " (optional)" : "") + " with separate setup"
         ),
       ]
     : [];
@@ -269,7 +269,7 @@ export function appAccess(record: Installation) {
       return [
         ...(offersBrowser(record) ? ["Open the web interface in AMS or your browser"] : []),
         ...(offersBinary(record) ? ["Launch a program you choose on this device"] : []),
-        ...(record.binding ? ["Connect to the primary service after approval"] : []),
+        ...(record.binding ? ["Connect to the primary service through Sharing"] : []),
         ...connections,
         ...(record.folder ? ["Open one separately shared folder in Files"] : []),
         ...(record.app.client?.routes?.length

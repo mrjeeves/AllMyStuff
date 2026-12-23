@@ -7,10 +7,9 @@ import { catalog } from "./ui/tasks/catalog";
 import { appServers, serviceBinding } from "./app-host";
 import { sharedFolders } from "./app-folders";
 import type { AppLibrary } from "./app-library.svelte";
-import { permissions } from "./app-permissions.svelte";
-import { appRequests, decision, subject, type Permission } from "./app-permissions";
+import { preparation } from "./app-preparation";
 import { appReadiness } from "./app-readiness";
-import { launchUserApp, mapKey } from "./user-app-launch";
+import { launchUserApp, mapKey, programKey } from "./user-app-launch";
 import { appOptions } from "./app-options.svelte";
 import { appIds, pages } from "./task-navigation";
 import { memberKey } from "./app-layout";
@@ -23,13 +22,14 @@ import {
   appKey, readChatInvitation, sameInvitation, planSharedUpdate, replaceDefinition, compareVersions,
   offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, type Installation,
 } from "./fleet-apps";
+import { localManagers } from "./sharing-management.svelte";
 import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 
 type Request = RoomRequest & {
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
-  service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string;
-  fleet?: string; mode?: string; grant?: boolean; link?: string; allow?: Permission[]; connect?: boolean;
+  service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string; "clear-folder"?: boolean;
+  fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean;
 };
 
 const resources = () => catalog([]);
@@ -87,7 +87,8 @@ function select<T extends { key: string; label: string }>(rows: T[], selector: s
 
 function bind(entry: Installation, request: Request) {
   const { service, folder, "extra-service": extras, drive } = request;
-  if (!service && !folder && !extras && !drive) {
+  if (folder && request["clear-folder"]) throw Error("Choose a folder or clear its shortcut.");
+  if (!service && !folder && !extras && !drive && !request["clear-folder"]) {
     if (request.op === "bind") throw Error("Specify a service, folder or setup slot.");
     return entry;
   }
@@ -103,7 +104,7 @@ function bind(entry: Installation, request: Request) {
   return readInstallation({
     ...entry,
     binding: service ? server(service) : entry.binding,
-    folder: folder ? share(folder) : entry.folder,
+    folder: request["clear-folder"] ? undefined : folder ? share(folder) : entry.folder,
     attachments,
   });
 }
@@ -118,13 +119,27 @@ function original(text: string, previous?: Installation) {
 }
 
 function describe(entry: Installation, library: AppLibrary) {
-  const key = subject(entry, app.localId, app.fleetNetworkId);
-  const state = (p: Permission) => decision(permissions.preferences, entry, key, p);
+  const scope = mapKey(entry);
+  const setup = {
+    launch: appOptions.get(scope,"launch",false),
+    map: appOptions.get(scope,"map",false),
+    mount: appOptions.get(scope,"mount",false),
+  };
+  const items = resources();
   return {
     record: entry, access: appAccess(entry), delivery: choices(entry),
-    permissions: appRequests(entry, !!app.fleetNetworkId).map(permission => ({ permission, state: state(permission) })),
-    issues: appReadiness(entry, resources(), p => state(p) === "allow", false, library.installed),
+    setup, steps: preparation(entry,items,library.installed),
+    issues: appReadiness(entry, items, setup.map, library.installed),
   };
+}
+
+async function inspectDevice(entry: Installation, library: AppLibrary, connect = false) {
+  const info = describe(entry,library);
+  const program = offersBinary(entry) ? await localClient({subject:programKey(entry),action:"read"}) : undefined;
+  if (connect) info.issues = appReadiness(entry,resources(),true,library.installed);
+  if (offersBinary(entry) && !program && (entry.app.setup?.launch ?? "client") === "client")
+    info.issues.push("Choose a program on this device");
+  return {...info,program};
 }
 
 async function share(record: Installation, req: Request, current: () => boolean) {
@@ -151,8 +166,14 @@ async function share(record: Installation, req: Request, current: () => boolean)
       (!audience || JSON.stringify(privateAudience(next.row)) === JSON.stringify(audience));
   };
   if (!valid()) throw Error("The invitation changed. Review again.");
-  const plan = () => planAppShare(record, type, select(fleets(), target.key, "fleet").row);
+  const managers = type !== "copy" ? await localManagers() : [];
+  if (!valid()) throw Error("The invitation changed. Review again.");
+  const plan = () => planAppShare(record, type, select(fleets(), target.key, "fleet").row, managers);
   const review = req.grant ? plan() : undefined;
+  let managed = review?.managed;
+  if (!review && managers.length) {
+    try { managed = plan().managed; } catch { /* Forwarded invitations do not administer shares. */ }
+  }
   if (!req["dry-run"]) {
     try {
       await deliverAppMessage(target.row, text, valid, review, plan, file);
@@ -163,7 +184,7 @@ async function share(record: Installation, req: Request, current: () => boolean)
   }
   return { id: record.app.id, fleet: target.key, recipient: target.label, delivery: type, link,
     packageBytes: file?.blob?.size,
-    resources: allRefs(invitation), grants: review?.scopes.filter(s => !s.existing) ?? [], sent: !req["dry-run"] };
+    resources: allRefs(invitation), managed, grants: review?.scopes.filter(s => !s.existing) ?? [], sent: !req["dry-run"] };
 }
 
 function accessible(library: AppLibrary) {
@@ -242,7 +263,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const record = find(req.id);
   if (!record) throw Error("Unknown app ID. Run apps list.");
   const current = () => active() && find(req.id) === record;
-  if (op === "inspect") return describe(record, library);
+  if (op === "inspect") return inspectDevice(record, library);
   if (op === "export") {
     if (!choices(record).includes("copy")) throw Error("This installation cannot be exported as a copy.");
     return sharePackage(record,"copy").app;
@@ -262,36 +283,34 @@ export async function appCommand(library: AppLibrary, req: Request) {
     return control(req,preview);
   }
   if (op === "setup") {
-    if (!offersBinary(record) || !record.instance || (record.app.setup?.launch ?? "client")!=="client")
-      throw Error("Choose a desktop client app.");
+    const binary = offersBinary(record) && (record.app.setup?.launch ?? "client")==="client";
+    const map = !!record.binding || !!record.attachments?.services.length;
+    const mount = !!record.attachments?.drives.length;
+    if (!record.instance || (!binary && !map && !mount))
+      throw Error("This app has no local actions to set up.");
     if ((usesServer(record.app) && !record.binding) || (record.app.setup?.drives.length || record.app.setup?.services.length) && !record.attachments)
       throw Error("Bind the required connections before setting up launch.");
-    const key = subject(record,app.localId,app.fleetNetworkId);
-    const program = await localClient({subject:key,action:"read"});
+    const program = binary ? await localClient({subject:programKey(record),action:"read"}) : undefined;
     if (!current()) throw Error("App changed. Inspect it again.");
-    const actions = describe(record,library).permissions.filter(row =>
-      row.permission==="binary.launch" || row.permission==="service.use" || /^(drive|service)\.\d+$/.test(row.permission));
-    const prefs = permissions.preferences;
-    const result = {id:record.app.id,program,connections:allRefs(record),actions,months:prefs.duration ?? 6,saved:!preview};
+    const actions = [
+      ...(map ? ["Connect services"] : []),
+      ...(mount ? ["Mount drives"] : []),
+      ...(binary ? ["Launch chosen program"] : []),
+    ];
+    const result = {id:record.app.id,program,connections:allRefs(record),actions,saved:!preview};
     if (preview) return result;
-    if (!req.yes || !program) throw Error("Select the local program with apps program, then confirm setup with --yes.");
-    if (prefs.mode!=="ask" || actions.some(row=>row.state==="deny"))
-      throw Error("Local policy or a previous denial prevents remembered setup.");
-    const rows = actions.filter(row=>row.state==="ask").map(({permission})=>({
-      permission, answer:"Allow" as const,duration:prefs.duration ?? 6 as const,
-    }));
-    if (!permissions.saveReview(record,key,rows)) throw Error(permissions.error);
+    if (!req.yes || (binary && !program)) throw Error("Select the local program with apps program, then confirm setup with --yes.");
     if (record.app.client?.alternative) {
       appOptions.set(appKey(record.app.id),"native",true);
       if (appOptions.error) throw Error(appOptions.error);
     }
-    appOptions.setup(mapKey(record),!!record.binding || !!record.attachments?.services.length,!!record.attachments?.drives.length);
+    appOptions.setup(mapKey(record), map, mount, binary);
     return result;
   }
   if (op === "program") {
     if (!offersBinary(record) || !record.instance) throw Error("This app has no installed desktop client.");
     if (!preview && !req.yes) throw Error("Confirm the trusted program with --yes.");
-    return { subject: subject(record, app.localId, app.fleetNetworkId) };
+    return { subject: programKey(record) };
   }
   if (op === "share") return share(record, req, current);
   if (op === "remove") {
@@ -316,7 +335,11 @@ export async function appCommand(library: AppLibrary, req: Request) {
       if (record.source === "copy") next = readInstallation({...next,customizedFrom:record.customizedFrom ?? record.app.version});
     } else next = original(req.package ?? "", record);
     if (op !== "bind") {
+      next = bind(next,req);
       for (const { app: companion } of next.app.setup?.apps ?? []) {
+        // Editing a copy may retain the exact companions it arrived with.
+        if (record.source === "copy" && record.app.setup?.apps.some(c =>
+            JSON.stringify(c.app) === JSON.stringify(companion))) continue;
         const source = find(companion.id);
         if (!source || !canBundle(source, next.app.visibility ?? "private") ||
             companionState([source], companion) !== "installed")
@@ -333,20 +356,9 @@ export async function appCommand(library: AppLibrary, req: Request) {
   }
   if (op === "launch") {
     if (req.link && !readLink(req.link, record.app)) throw Error("Invalid app link.");
-    const info = describe(record, library);
-    const once: Partial<Record<Permission, boolean>> = {};
-    for (const p of req.allow ?? []) {
-      const row = info.permissions.find(r => r.permission === p);
-      if (!row || row.state === "deny") throw Error("Permission blocked or not requested: " + p);
-      if (row.state === "ask") once[p] = true;
-    }
-    if (preview) {
-      const allowed = (p: Permission) => !!once[p] || info.permissions.some(r => r.permission === p && r.state === "allow");
-      return { ...info, once, connect: !!req.connect,
-        issues: appReadiness(record, resources(), allowed, !!req.connect, library.installed) };
-    }
-    const launched = await launchUserApp(library, record, resources, req.link,
-      Object.keys(once).length ? once : undefined, { current, connect: !!req.connect });
+    if ("allow" in req) throw Error("Use apps setup for local actions and Sharing for resource access.");
+    if (preview) return {...await inspectDevice(record,library,!!req.connect),connect:!!req.connect};
+    const launched = await launchUserApp(library, record, resources, req.link, { current, connect: !!req.connect });
     if (!launched) throw Error("Check the app’s device requirements.");
     return { id: record.app.id, launched };
   }

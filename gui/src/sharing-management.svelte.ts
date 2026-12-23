@@ -4,6 +4,23 @@ import { bridgeHosts, browseFleet } from "./managed-controls.svelte";
 import { nextDestinations, type Destination } from "./claim-destinations";
 import type { Management } from "./sharing-overview";
 
+type Page = Awaited<ReturnType<typeof browseFleet>>;
+function managers(page: Page, target: Destination): Management[] {
+  if (target.route.length || canon(page.home.peer) !== target.gateway) return [];
+  return (page.managers ?? []).map(grant => ({
+    side:"out", target, contact:grant.contact, include:grant.include, devices:[],
+  }));
+}
+
+// The desktop CLI uses the same direct, signed management agreements as Sharing.
+// This only affects the preview. The source still enforces every write.
+export async function localManagers(): Promise<Management[]> {
+  if (app.browserWorkspace || !app.ownedFleet || !app.localId) return [];
+  const target = {gateway:canon(app.localId),route:[]};
+  try { return managers(await browseFleet(target,true),target); }
+  catch { return []; }
+}
+
 // Read only direct agreements. A saved destination is a return address,
 // so require a live answer from its pinned signer before showing access.
 export function sharingManagement(enabled:()=>boolean = ()=>true, inSettings = false) {
@@ -33,9 +50,7 @@ export function sharingManagement(enabled:()=>boolean = ()=>true, inSettings = f
           if (!active) return;
           if (!target.route.length) {
             if (canon(page.home.peer) !== target.gateway) continue;
-            for (const grant of page.managers ?? []) {
-              found.push({side:"out",target,contact:grant.contact,include:grant.include,devices:[]});
-            }
+            found.push(...managers(page,target));
             queue.push(...nextDestinations(target,page).filter(d => d.route[0].device_access === true && !d.route[0].moving));
           } else if (page.device_access === true && !page.validator) {
             const devices = page.devices.filter(d=>d.role!=="available").map(d=>({id:canon(d.id),label:d.label}));

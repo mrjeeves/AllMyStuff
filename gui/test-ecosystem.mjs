@@ -243,8 +243,25 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const id=client.id;
     const updated=await run(a,"update",{id,package:JSON.stringify({...client,version:"1.1.1"})});
     assert.deepEqual(updated.record.attachments,updated.previous.attachments);
-    assert.ok(updated.permissions.every(p=>p.state==="ask"));
-    await assert.rejects(run(a,"launch",{id}));
+    assert.equal(updated.setup.launch,true);
+    assert.equal((await run(a,"launch",{id})).launched,"program");
+    const {folders}=await run(a,"resources");
+    const key=folders.find(f=>f.ref.id==="studio-media").key;
+    const shortcut={...client,version:"1.1.2",setup:{...client.setup,drives:[]}};
+    await run(a,"edit",{id,package:JSON.stringify(shortcut),folder:key});
+    const before=await run(a,"inspect",{id});
+    assert.equal(before.setup.launch,false);
+    const change={id,package:JSON.stringify({...client,version:"1.1.3"}),drive:[key],"clear-folder":true};
+    await assert.rejects(run(a,"edit",{...change,drive:["missing"]}));
+    const preview=await run(a,"edit",{...change,...dry});
+    assert.deepEqual(preview.record.attachments.drives,[before.record.folder]);
+    assert.equal((await run(a,"inspect",{id})).record.app.version,"1.1.2");
+    const saved=await run(a,"edit",change);
+    assert.equal(saved.record.instance,before.record.instance);
+    assert.deepEqual(saved.record.binding,before.record.binding);
+    assert.equal(saved.record.folder,undefined);
+    assert.equal(saved.setup.launch,true);
+    assert.equal((await run(a,"launch",{id})).launched,"program");
     await run(a,"remove",{id,yes:true});
   });
   const b=await device(true);
@@ -284,20 +301,20 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.ok((await run(b,"receive",{...request,...dry})).installing.length);
     const entry=await run(b,"receive",{...request,yes:true});
     assert.equal(entry.record.source,"copy");
-    assert.deepEqual(entry.permissions,[]);
+    assert.equal(entry.permissions,undefined);
     await run(b,"remove",{id:entry.record.app.id,yes:true});
   });
   await t.test("Install, isolate and play without fleet permissions",async()=>{
     for(const extra of [{requests:{"device.name":"No"}},{client:{kind:"binary"}},{setup:{}},{page:{...game.page,players:1}}])
       await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,...extra})}));
     const made=await run(a,"create",file);
-    assert.deepEqual(made.permissions,[]);
+    assert.equal(made.permissions,undefined);
     const copy=await run(a,"export",{id});
     const invitation=await a.evaluate(async app=>{
       const {chatInvitation}=await import("/src/fleet-apps.ts");
       return chatInvitation({format:"ams.invite/v1",type:"copy",app});
     },copy);
-    assert.deepEqual((await run(b,"install",{package:invitation})).permissions,[]);
+    assert.equal((await run(b,"install",{package:invitation})).permissions,undefined);
     await room(a,"host",dry);
     assert.equal((await room(a,"status")).status,"Offline");
     await run(a,"launch",{id});
@@ -369,7 +386,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const id=game.id, source=game.page.html;
     const packaged={package:JSON.stringify(game)};
     const before=await run(owner,"validate",packaged);
-    assert.deepEqual(before.permissions,[]);
+    assert.equal(before.permissions,undefined);
     assert.equal((await run(owner,"create",packaged)).record.source,"own");
     assert.equal((await run(owner,"export",{id})).page.html,source);
     const chunks=await owner.evaluate(async id=>{

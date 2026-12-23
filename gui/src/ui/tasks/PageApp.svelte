@@ -7,7 +7,6 @@
   import type { connectRoom, RoomState } from "../../app-room";
   import { pageDocument, pageStorage, roomAction, registerRoom, type RoomRequest } from "../../page-app";
   import { app } from "../../store.svelte";
-  import { permissions } from "../../app-permissions.svelte";
   import { deviceLock } from "../../device-lock.svelte";
 
   let { record, surface, settings, link }: {
@@ -23,7 +22,7 @@
   let session: ReturnType<typeof connectRoom> | undefined;
   let port:MessagePort | undefined;
   let loaded = false;
-  const blocked = $derived(permissions.preferences.mode==="block" || deviceLock.locked);
+  const blocked = $derived(deviceLock.locked);
   const active = $derived(room && !room.ended);
   function post(event:string,value:unknown) { port?.postMessage({event,value}); }
   function sync() {

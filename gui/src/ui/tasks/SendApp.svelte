@@ -5,6 +5,7 @@
   import { sharePackage, chatInvitation, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
   import { prepareAppMessage, type AppMessage } from "../../app-parcel";
   import { planAppShare, deliverAppMessage, appRecipients, privateAudience } from "../../app-sharing";
+  import { sharingManagement } from "../../sharing-management.svelte";
   import Icon from "./Icon.svelte";
   let {
     message,
@@ -72,6 +73,7 @@
       return { error: String(e) };
     }
   });
+  const management = sharingManagement(() => !!recipient && !!(invitation?.binding || invitation?.folder || invitation?.attachments), true);
   const review = $derived.by(() => {
     if (
       forwarding ||
@@ -84,7 +86,8 @@
     )
       return;
     try {
-      const plan = planAppShare(record, invitation.type, recipient);
+      if (management.checking()) return {reason:"Checking external management…"};
+      const plan = planAppShare(record, invitation.type, recipient, management());
       return { plan, stamp: JSON.stringify([outbound.text, record.instance, plan]) };
     } catch (e) {
       return { reason: e instanceof Error ? e.message : String(e) };
@@ -175,6 +178,16 @@
   {:else if forwarding}<small
       >Public app · This passes on the original invitation. Only the host can grant access.</small
     >
+  {:else if review?.plan?.managed}
+    {@const plan = review.plan}
+    <div class="scopes">
+      <strong>{plan.fleet} manages this fleet</strong>
+      <small>Their {plan.managed === "owners" ? "owners" : "owners and managers"} have access through external management. Sending adds no shares.</small>
+      <button class="btn small" onclick={e=>{
+        e.currentTarget.closest("dialog")?.close();
+        app.reviewShare({peer:plan.receiver,direction:"out"});
+      }}>Review management in Sharing ↗</button>
+    </div>
   {:else if review?.plan}
     {@const plan = review.plan}
     {@const commonHost =
@@ -233,7 +246,7 @@
           : "They set up their copy. This won’t grant access to your devices.") :
           grant ? "You can revoke access later in Sharing." :
           forwarding || review?.reason || review?.plan?.changes.length ? "They may need to request access before they can use this app." :
-          "They review the app and choose permissions on their device."}</small>
+          "They can open the app and finish setup on their device."}</small>
       {/if}
       <fieldset disabled={busy}>{@render extras?.()}</fieldset>
     </aside>

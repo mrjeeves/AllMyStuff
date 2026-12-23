@@ -22,14 +22,13 @@ allmystuff apps COMMAND [--json] [--dry-run]
   validate FILE                    Check an .amsapp or portable invitation
   create FILE [connections]        Install your own original definition
   install FILE [connections] [--yes] Install a copy, confirm a newer file with --yes
-  edit ID --file FILE              Edit an original or independent copy at a newer version
-  update ID --file FILE            Replace your own definition, keeping its ID
+  edit ID --file FILE [connections] Edit a newer version and its bindings together
+  update ID --file FILE [connections] Replace your own definition, keeping its ID
   bind ID [connections]            Configure existing resources (no grants)
   program ID --file PATH --yes     Choose a trusted local executable on this device
-  setup ID --yes                   Prepare local launch and mapping choices for this exact setup
-  launch ID [--link AMS_LINK]      Launch using approved connections
-            [--allow PERMISSION]   Allow a requested permission once (repeatable)
-            [--connect]            Prepare allowed service and drive mappings
+  setup ID --yes                   Remember local mappings and program launch on this device
+  launch ID [--link AMS_LINK]      Launch with existing access and saved device setup
+            [--connect]            Also prepare service and drive mappings this time
   room ID --action host|join|match|status|leave|accept|decline|send
             [--code NUMBER] [--request ID] [--data JSON]
   share ID --fleet KEY --mode use-mine|run-their-own|join-me [--grant --yes]
@@ -37,6 +36,7 @@ allmystuff apps COMMAND [--json] [--dry-run]
 
 Connections: --service KEY for the primary server, --extra-service KEY and
 --drive KEY in setup order (repeat per slot), --folder KEY for a shortcut.
+Use --clear-folder with bind, edit or update to remove a Files shortcut.
 Use an exact unique label or key from resources or fleets. Use - for stdin.
 --dry-run previews without applying, launching or sending. Sharing sends an
 encrypted invitation only unless --grant --yes is explicit. Use --json for
@@ -91,6 +91,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
             {
                 req[flag] = json!(true)
             }
+            "clear-folder" if matches!(op, "bind" | "edit" | "update") => req[flag] = json!(true),
             "grant" if op == "share" => req[flag] = json!(true),
             "connect" if op == "launch" => req[flag] = json!(true),
             _ => {
@@ -107,11 +108,13 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     ("program", "file") => req["file"] = json!(value),
                     ("launch", "link")
                     | ("share", "fleet" | "mode")
-                    | ("bind" | "create" | "install", "service" | "folder") => {
+                    | ("bind" | "create" | "install" | "edit" | "update", "service" | "folder") => {
                         req[flag] = json!(value)
                     }
-                    ("launch", "allow")
-                    | ("bind" | "create" | "install", "extra-service" | "drive") => {
+                    (
+                        "bind" | "create" | "install" | "edit" | "update",
+                        "extra-service" | "drive",
+                    ) => {
                         if req[flag].is_null() {
                             req[flag] = json!([]);
                         }
@@ -147,6 +150,9 @@ fn parse(args: &[String]) -> Result<Value, String> {
         if req["grant"] == true && req["mode"] != "use-mine" {
             return Err("A copy cannot grant access".into());
         }
+    }
+    if req["clear-folder"] == true && !req["folder"].is_null() {
+        return Err("Choose a folder or clear its shortcut.".into());
     }
     if op == "program"
         && !req["file"]
@@ -389,6 +395,7 @@ mod tests {
             }
         }
         assert!(command("setup a").is_err());
+        assert!(command("launch a --allow service.use").is_err());
         assert!(command("room a --action join --code 123").is_err());
         assert!(command("room a --action accept").is_err());
         assert!(command("room a --action join --code 123456789").is_ok());
@@ -416,6 +423,11 @@ mod tests {
         assert!(command("hide builtin:library --dry-run").is_ok());
         assert!(command("show my.game").is_ok());
         assert!(command("edit game").is_err());
+        assert!(command("bind game --folder f --clear-folder").is_err());
+        assert_eq!(
+            command("bind game --drive f --clear-folder").unwrap(),
+            json!({"op":"bind","id":"game","drive":["f"],"clear-folder":true})
+        );
         assert!(command("share app --fleet t --mode use-mine --grant --dry-run").is_ok());
         assert!(command("inbox --before 42").is_ok());
         assert!(command("receive 44:card --dry-run").is_ok());

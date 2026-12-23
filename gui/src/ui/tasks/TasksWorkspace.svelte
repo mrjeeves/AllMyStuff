@@ -5,7 +5,6 @@
   import Security from "../Security.svelte";
   import { deviceLock } from "../../device-lock.svelte";
   import {appOptions, builtInKey} from "../../app-options.svelte";
-  import {permissions} from "../../app-permissions.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import SettingsPanel from "../SettingsPanel.svelte";
   import RefreshButton from "../RefreshButton.svelte";
@@ -18,7 +17,6 @@
   import { app, canonicalNodeId } from "../../store.svelte";
   import { launchUserApp, mapKey } from "../../user-app-launch";
   import {appReadiness} from "../../app-readiness";
-  import {decision,subject} from "../../app-permissions";
   import { resolveAppService } from "../../app-host";
   import { setWindowTitle } from "../../tauri";
   import { displayName, deviceTotals } from "../../types";
@@ -106,9 +104,8 @@
     const source = resolveAppService(record,resources);
     const remaining = library.lists.get(def.id)?.filter(row=>!row.done).length ?? 0;
     const label = record.source === "client" ? "Client · " : record.source === "hosted" ? "Hosted · " : "";
-    const key = subject(record, app.localId, app.fleetNetworkId);
     const mapOnOpen = !app.browserWorkspace && !!record.instance && !!record.binding && !app.isMe(record.binding.host) && appOptions.get(mapKey(record),"map",false);
-    const [issue] = appReadiness(record, resources, p => decision(permissions.preferences, record, key, p) === "allow", mapOnOpen,library.installed);
+    const [issue] = appReadiness(record, resources, mapOnOpen,library.installed);
     const status = issue ?? (def.page ? def.page.multiplayer ? "Play together" : "Open app" : def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Chat room"
       : def.client && !def.client.server ? clientTitle(def.client) : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server")));
     const warning = def.overview.attention && appOptions.get(appKey(def.id),"attention") && (issue || def.view === "checklist" && remaining > 0) ? status : undefined;
@@ -418,7 +415,11 @@
     if (item.userApp) {
       const def = item.userApp.app;
       if (def.overview.recent) remember(item.key);
-      void launchUserApp(library,item.userApp,()=>resources,link);
+      void launchUserApp(library,item.userApp,()=>resources,link).catch(error => {
+        app.toast("warn", String(error));
+        if (library.installed.includes(item.userApp!))
+          app.showTask({page:"userApp", selected:def.id, filter:link});
+      });
       return;
     }
     remember(item.key);
@@ -566,19 +567,18 @@
           overview={kind => homeApps?.overview(kind)} {library} {performanceMonitor} {items} {resolve} {go} bind:query
           {recentItems} clearRecent={() => saveRecent([])}>
           {#snippet children(board)}
-            <Apps bind:this={homeApps} {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} {actions} />
+            <Apps bind:this={homeApps} {library} {resources} {userApps} {tiles} {go} {board} {utilities} {actions} />
           {/snippet}
         </QuickAccess>
       {/key}
     {:else if page === "library"}
       {#key app.fleetNetworkId}
-        <Apps libraryPage {library} {resources} {userApps} {tiles} {remember} {go} />
+        <Apps libraryPage {library} {resources} {userApps} {tiles} {go} />
       {/key}
     {:else if page === "userApp"}
       {#if launched}
-        {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,launched.attachments,app.taskLocation.filter])}
-          <AppSession back={standalone ? undefined : back} link={app.taskLocation.filter} record={launched} {library} {resources}
-            permissionHeader={isMobile() && !standalone && launched.app.client ? appTitle : undefined}/>
+        {#key JSON.stringify([app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,launched.attachments,app.taskLocation.filter])}
+          <AppSession back={standalone ? undefined : back} link={app.taskLocation.filter} record={launched} {library} {resources}/>
         {/key}
       {:else}
         <div class="body">{library.error || (library.ready ? "This app is no longer available." : "Loading app…")}</div>
@@ -586,7 +586,7 @@
     {:else if page === "rooms"}
       <ChatTask {library} {chatApp} {openChatApp} bind:this={chat} />
       {#if chatDialog}
-        <Apps {library} {resources} {userApps} {tiles} {remember} {go} {chatDialog} dismiss={()=>chatDialog=undefined}/>
+        <Apps {library} {resources} {userApps} {tiles} {go} {chatDialog} dismiss={()=>chatDialog=undefined}/>
       {/if}
     {:else if page === "files"}
       <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}

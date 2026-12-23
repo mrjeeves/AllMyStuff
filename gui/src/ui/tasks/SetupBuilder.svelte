@@ -196,7 +196,7 @@
     {#if others.length}<small
         >{visibility === "public"
           ? "Only public standalone apps can be included."
-          : "Private apps from other fleets can’t be included."} Each app keeps separate permissions.</small
+          : "Private apps from other fleets can’t be included."} Each app has its own setup.</small
       >{/if}
   </section>
 {:else if page === "Launch"}

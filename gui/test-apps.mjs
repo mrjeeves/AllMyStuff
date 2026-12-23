@@ -37,17 +37,6 @@ async function checkBreak(page) {
 const button = (page, name) => page.getByRole("button", { name, exact: true }).first();
 const click = (page, name) => button(page, name).click();
 const access = (p) => p.locator('dialog[open][aria-labelledby="access-title"]');
-const mesh = "One private fleet mesh";
-const term = (p, name) => access(p).getByLabel(name + " duration", { exact: true });
-async function choose(p, permission, answer, duration) {
-  const scope = access(p).getByRole("group", { name: permission, exact: true });
-  await click(scope, answer);
-  if (duration) await term(p, permission).selectOption(duration);
-}
-async function saveChoices(p) {
-  await click(access(p), "Save choices");
-  await access(p).waitFor({ state: "hidden" });
-}
 async function launcherAction(page, name) {
   await click(page, "Launcher menu");
   if (["App Library", "Install app", "Create app", "Share app"].includes(name))
@@ -57,7 +46,7 @@ async function launcherAction(page, name) {
 async function backToApps(settings) {
   const header = settings.locator(":scope > header");
   await click(header, "Back");
-  await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
+  await settings.locator("section[aria-label]").first().waitFor();
   assert.equal(await header.locator("strong").innerText(), "Apps");
 }
 const open = (page, name) => click(page, name);
@@ -131,8 +120,6 @@ async function install(page, definition, action = "Install app") {
   await page.locator("dialog textarea").fill(JSON.stringify(definition));
   await click(page, "Review invitation");
   const review = page.getByRole("dialog", { name: "Install app", exact: true });
-  for (const later of await review.getByRole("button", { name: "Later", exact: true }).all())
-    await later.click();
   await review.getByLabel("Open after installing").uncheck();
   await click(review, action);
 }
@@ -919,7 +906,7 @@ async function checkLayout(mobile) {
   assert.ok(await button(settings, "Settings menu").evaluate(el => el === document.activeElement));
   await click(settings, "Settings");
   await click(sections, "Apps");
-  await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
+  await settings.locator("section[aria-label]").first().waitFor();
   assert.equal(await sections.count(), 0);
   assert.equal(await settings.locator("header strong").innerText(), "Apps");
   if (!mobile) {
@@ -964,7 +951,7 @@ async function checkLayout(mobile) {
     if (name === "Chat") await click(header, "Apps");
     else if (mobile && name === "Agents") await p.goBack();
     else await backToApps(settings);
-    await content.getByRole("button", { name: /^App permissions/ }).waitFor();
+    await content.locator("section[aria-label]").first().waitFor();
   }
   if (mobile) await p.goBack();
   else await click(settings, "Back");
@@ -1118,8 +1105,7 @@ async function checkLayout(mobile) {
   await button(p.locator(".dock"), "Studio notes").waitFor();
   await click(p.locator(".dock"), "Studio notes");
   await p.locator(".app-title strong").filter({ hasText: "Studio notes" }).waitFor();
-  await choose(p, mesh, "Allow");
-  await saveChoices(p);
+  await p.getByLabel("New item").waitFor();
   await click(p, "Back");
   assert.equal(await button(p.locator(".pages"), "Studio notes").count(), 0);
   await group.click();
@@ -1490,7 +1476,6 @@ async function checkAppDelivery() {
   await d.getByLabel("Chat links (optional)").fill("cue");
   await d.getByLabel("App ID for links (optional)").fill("studio.clock");
   await click(d, "Review app");
-  await click(d.getByRole("group", { name: "Use this server", exact: true }), "Allow");
   await click(d, "Create app");
   // The icon's Share action opens the preselected composer. A delivery
   // change preserves the chat, never approval to edit the host's grants.
@@ -1658,7 +1643,7 @@ async function checkAppDelivery() {
   await rd.getByText("cue/break", { exact: true }).waitFor();
   await rd.getByText(/You can’t share this app again/).waitFor();
   await rd.locator('[data-app-icon="film:ocean"]').waitFor();
-  assert.equal(await rd.getByRole("button", { name: "Allow", pressed: true }).count(), 2);
+  assert.equal(await rd.getByRole("button", { name: "Allow", exact:true }).count(), 0);
   await r.evaluate(() => {
     window.preview.app.node("studiohost").online = false;
   });
@@ -1666,16 +1651,10 @@ async function checkAppDelivery() {
   await r.evaluate(() => {
     window.preview.app.node("studiohost").online = true;
   });
-  assert.ok(await rd.getByLabel("Map service when opening").isChecked());
+  assert.equal(await rd.getByLabel("Map service when opening").isChecked(),false);
+  await rd.getByLabel("Map service when opening").check();
   assert.ok(await rd.getByLabel("Open after installing").isChecked());
-  assert.deepEqual(await rd.getByRole("combobox").evaluateAll((rows) => rows.map((r) => r.value)), [
-    "6",
-    "6",
-  ]);
-  await rd.getByRole("button", { name: /2 of 2 allowed · 6 months/ }).click();
-  await rd.getByLabel("Use this server duration").selectOption("1");
-  await rd.getByRole("button", { name: /Mixed durations/ }).waitFor();
-  await rd.getByLabel("Use this server duration").selectOption("6");
+  assert.equal(await rd.getByLabel(/duration/).count(),0);
   await screenshot(r, "delivery-install");
   await click(rd, "Install & open");
   await checkBreak(r);
@@ -1707,7 +1686,7 @@ async function checkAppDelivery() {
   assert.ok(await settings.getByRole("switch", { name: /Map service when opening/ }).isChecked());
   await external.check();
   await r.keyboard.press("Escape");
-  await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
+  await settings.locator("section[aria-label]").first().waitFor();
   await r.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
   assert.equal(r.context().pages().length, 1);
@@ -1900,7 +1879,7 @@ async function checkClientKinds() {
       await dialog.getByLabel("App ID for links (optional)").fill("studio.clock");
     }
     await click(dialog, "Review app");
-    if (server) await click(dialog.getByRole("group", { name: "Use this server", exact: true }), "Allow");
+    if (server && await dialog.getByLabel("Map service when opening").count()) await dialog.getByLabel("Map service when opening").check();
     if (kind === "Binary")
       assert.equal(
         await dialog.getByRole("group", { name: "Launch a local program", exact: true }).count(),
@@ -1954,7 +1933,7 @@ async function checkClientKinds() {
   await click(phone, "Send message");
   await click(phone, "Review app");
   const install = phone.locator("dialog[open]").last();
-  await click(install.getByRole("group", { name: "Use this server", exact: true }), "Allow");
+  if (await install.getByLabel("Map service when opening").count()) await install.getByLabel("Map service when opening").check();
   await install.getByLabel("Open after installing").check();
   await click(install, "Install & open");
   await click(phone, "App controls");
@@ -2116,7 +2095,7 @@ async function checkPreparation() {
   await click(content, "Cancel");
   await click(content, "Remove from fleet");
   await click(content, "Confirm removal");
-  await content.getByRole("button", { name: /^App permissions/ }).waitFor();
+  await content.locator("section[aria-label]").first().waitFor();
   assert.equal(await copy.count(), 0);
   await content.getByRole("button", { name: /^Resolve Studio/ }).waitFor();
   await p.context().close();
@@ -2168,19 +2147,15 @@ async function checkPreparation() {
   const review = r.locator("dialog[open]").last();
   await review.locator("textarea").fill(JSON.stringify(invite));
   await click(review, "Review invitation");
-  assert.ok(await review.getByLabel("Map services when opening").isChecked());
-  assert.ok(await review.getByLabel("Map drives when opening").isChecked());
+  assert.equal(await review.getByLabel("Map services when opening").isChecked(),false);
+  assert.equal(await review.getByLabel("Map drives when opening").isChecked(),false);
+  await review.getByLabel("Map services when opening").check();
   assert.equal(await review.getByLabel(/Studio Chat · Optional/).isChecked(), false);
-  await click(review.getByRole("group", { name: "Map Assets" }), "Later");
-  await review.getByRole("button", { name: /3 of 4 allowed/ }).waitFor();
   await click(review, "Install & open");
-  await r.getByText("Access off", { exact: true }).waitFor();
-  assert.deepEqual(await r.evaluate(() => window.mounts), ["footage"]);
+  await r.getByText("Map drive",{exact:true}).first().waitFor();
+  assert.deepEqual(await r.evaluate(() => window.mounts), []);
   assert.equal(await r.getByText("Ready to launch").count(), 0);
-  await click(r, "Review permissions");
-  await choose(r, "Map Assets", "Allow");
-  await saveChoices(r);
-  await click(r, "Connect approved resources");
+  await click(r, "Connect services and drives");
   await r.getByText("Ready to launch").waitFor();
   await r.getByText(/Open DaVinci Resolve yourself/).waitFor();
   assert.deepEqual(await r.evaluate(() => window.mounts), ["footage", "assets"]);
@@ -2214,10 +2189,7 @@ async function checkService(p) {
   await click(form, "Go to Review");
   await click(form, "Create app");
   await open(p, "Studio service");
-  await click(p, "Review permissions");
-  assert.equal(await term(p, "Use this server").inputValue(), "12");
-  await choose(p, "Use this server", "Allow");
-  await saveChoices(p);
+  assert.equal(await access(p).count(), 0);
   await click(p, "Back");
   await open(p, "Studio service");
   assert.equal(await button(p, "Review permissions").count(), 0);
@@ -2355,7 +2327,7 @@ async function checkSeparateFlows(mobile) {
   await create.getByRole("alert").waitFor();
   await create.getByLabel("Room signaling server").fill("wss://rooms.example.org");
   await click(create, "Review app");
-  await create.getByRole("group", { name: "Public room connections" }).waitFor();
+  assert.equal(await create.getByRole("group", { name: "Public room connections" }).count(),0);
   await create.locator('[aria-current="step"]').filter({ hasText: "Review" }).waitFor();
   await click(create, "Back");
   assert.equal(await create.getByLabel("Room signaling server").inputValue(), "wss://rooms.example.org");
@@ -2364,24 +2336,17 @@ async function checkSeparateFlows(mobile) {
   await create.locator('[data-app-icon="music:lagoon"]').first().waitFor();
   await create.getByRole("radio", { name: "Shared checklist" }).check();
   await click(create, "Next");
-  await create.getByText("Optional name requests").click();
-  await create.getByLabel("Ask to display the fleet name").check();
+  assert.equal(await create.getByText("Optional name requests").count(), 0);
   await create.getByLabel("Use the main window when open").check();
   await click(create, "Review app");
-  assert.equal(await create.getByRole("button", { name: "Allow", exact: true }).count(), 2);
+  assert.equal(await create.getByRole("button", { name: "Allow", exact: true }).count(), 0);
   assert.equal(await create.getByText(/Unsigned|Unverified|invitation|after installing/).count(), 0);
-  await click(create.getByRole("group", { name: mesh }), "Allow");
   await click(create, "Back");
   assert.equal(await create.getByLabel("App name").inputValue(), "Private list");
-  assert.ok(await create.getByLabel("Ask to display the fleet name").isChecked());
   await click(create, "Review app");
-  assert.equal(await create.getByRole("button", { pressed: true, name: "Later" }).count(), 2);
-  await click(create.getByRole("group", { name: mesh }), "Allow");
-  await click(create.getByRole("group", { name: "Fleet name" }), "Block");
   await create.getByLabel("Open after creating").check();
   await click(create, "Create & open");
   await p.getByLabel("New item").waitFor();
-  await p.getByText("Fleet name blocked.").waitFor();
   assert.equal(await access(p).count(), 0);
   const created = await p.evaluate(
     () =>
@@ -2402,159 +2367,6 @@ async function checkSeparateFlows(mobile) {
   await p.context().close();
 }
 
-async function checkInstallPermissions(mobile) {
-  const p = await view(mobile);
-  const key = "ams.user-app-permissions.v1";
-  const fleetKey = "ams.apps.preview.v1";
-  const stored = (name) => p.evaluate((k) => JSON.parse(localStorage.getItem(k)), name);
-  await launcherAction(p, "Install app");
-  const form = p.getByRole("dialog", { name: "Install app", exact: true });
-  const sample = fileURLToPath(new URL("./examples/Sound-check.amsapp", import.meta.url));
-  const selectFile = () => form.locator("input[type=file]").setInputFiles(sample);
-  const answer = (label, choice) => click(form.getByRole("group", { name: label, exact: true }), choice);
-  await selectFile();
-  await answer(mesh, "Allow");
-  await click(form, "Back");
-  assert.equal(await stored(key), null);
-  await selectFile();
-  await form.getByLabel("Open after installing").waitFor();
-  assert.equal(await form.getByRole("button", { pressed: true, name: "Allow" }).count(), 3);
-  assert.ok(await form.getByLabel("Open after installing").isChecked());
-  assert.deepEqual(await form.getByRole("combobox").evaluateAll((opts) => opts.map((x) => x.value)), [
-    "6",
-    "6",
-    "6",
-  ]);
-  await answer(mesh, "Allow");
-  await answer("Fleet name", "Allow");
-  await answer("Device name", "Block");
-  await form.getByLabel("Device name duration").selectOption("1");
-  if (mobile) {
-    await form.getByLabel(mesh + " duration").selectOption("once");
-    assert.ok(await form.getByLabel("Open here for this session").isChecked());
-  } else {
-    await form.getByLabel("Open after installing").check();
-    await failNextWrite(p, fleetKey);
-    await click(form, "Install & open");
-    await form.getByRole("alert").waitFor();
-    assert.equal(await stored(key), null);
-    await failNextWrite(p, key);
-    await click(form, "Install & open");
-    await button(form, "Retry saving choices").waitFor();
-    assert.equal(await stored(key), null);
-    assert.equal(await p.getByLabel("New item").count(), 0);
-  }
-  await click(form, mobile ? "Install & open" : "Retry saving choices");
-  await p.getByLabel("New item").waitFor();
-  await p.getByText(/^Fleet name ·/).waitFor();
-  await p.getByText("Device name blocked.").waitFor();
-  assert.equal(await access(p).count(), 0);
-  const choices = (await stored(key)).choices;
-  assert.deepEqual(
-    choices.map((c) => [c.permission, c.allowed, c.duration]),
-    [...(mobile ? [] : [["fleet.mesh", true, 6]]), ["fleet.name", true, 6], ["device.name", false, 1]]
-  );
-  const records = await stored(fleetKey);
-  assert.equal(records.filter((r) => r.id === "studio.soundcheck").length, 1);
-  assert.doesNotMatch(JSON.stringify(records), /"expires"|"allowed"|"subject"/);
-  await click(p, "Back");
-  await open(p, "Sound check");
-  if (mobile) {
-    await access(p).waitFor();
-    assert.equal(await access(p).getByRole("group").count(), 1);
-    assert.equal(await term(p, mesh).inputValue(), "6");
-  } else {
-    await p.getByLabel("New item").waitFor();
-    assert.equal(await access(p).count(), 0);
-  }
-  await p.context().close();
-}
-
-// A settings window must also revoke access in an already open app.
-async function checkPermissionSync() {
-  const a = await view(false);
-  await launcherAction(a, "Install app");
-  await a
-    .locator("dialog[open] input[type=file]")
-    .setInputFiles(fileURLToPath(new URL("./examples/Sound-check.amsapp", import.meta.url)));
-  const launch = a.getByLabel("Open after installing");
-  await launch.waitFor();
-  assert.equal(await launch.isChecked(), true);
-  for (const later of await a
-    .locator("dialog[open]")
-    .getByRole("button", { name: "Later", exact: true })
-    .all())
-    await later.click();
-  await click(a, "Install & open");
-  await button(a, "Review permissions").waitFor();
-  assert.equal(await access(a).count(), 0);
-  await click(a, "Review permissions");
-  await access(a).waitFor();
-  assert.equal(await access(a).getByRole("group").count(), 3);
-  assert.equal(await access(a).getByRole("button", { pressed: true, name: "Later" }).count(), 3);
-  assert.equal(await button(a, "Save choices").isEnabled(), false);
-  await choose(a, mesh, "Allow");
-  await choose(a, "Fleet name", "Block", "3");
-  await click(a, "Cancel");
-  await click(a, "App settings");
-  const initial = a.getByRole("region", { name: "Settings", exact: true });
-  await initial.getByRole("heading", { name: "Sound check" }).waitFor();
-  assert.equal(await initial.getByText("Ask when requested", { exact: true }).count(), 3);
-  assert.equal(await initial.locator(":scope > header strong").innerText(), "Sound check");
-  await a.keyboard.press("Escape");
-  await initial.getByRole("button", { name: /^App permissions/ }).waitFor();
-  await a.keyboard.press("Escape");
-  await initial.waitFor({ state: "hidden" });
-  // A failed write must not activate the session-only part of the same review.
-  await click(a, "Review permissions");
-  await choose(a, mesh, "Allow", "once");
-  await choose(a, "Device name", "Allow");
-  await failNextWrite(a, "ams.user-app-permissions.v1");
-  await click(a, "Save choices");
-  await access(a).getByRole("alert").waitFor();
-  await click(a, "Cancel");
-  assert.equal(await a.getByLabel("New item").count(), 0);
-  await click(a, "Review permissions");
-  await choose(a, mesh, "Allow");
-  await choose(a, "Device name", "Allow");
-  await saveChoices(a);
-  await a.getByText(/^Device name ·/).waitFor();
-  const b = await a.context().newPage();
-  b.setDefaultTimeout(10000);
-  await b.goto(base);
-  await click(b, "Settings");
-  const settings = b.getByRole("region", { name: "Settings", exact: true });
-  await settings.getByRole("button", { name: "Apps", exact: true }).click();
-  await settings.getByRole("button", { name: /^Sound check/ }).click();
-  await settings.getByRole("button", { name: "Forget", exact: true }).first().click();
-  await a.getByText(/^Device name ·/).waitFor({ state: "hidden" });
-  assert.equal(await access(a).count(), 0);
-  await backToApps(settings);
-  await settings.getByRole("button", { name: /^App permissions/ }).click();
-  assert.equal(await settings.locator(":scope > header strong").innerText(), "App permissions");
-  await settings.getByLabel("Default duration").selectOption("36");
-  await click(a, "Review permissions");
-  assert.equal(await term(a, "Device name").inputValue(), "36");
-  assert.equal(await term(a, mesh).count(), 0);
-  await click(a, "Cancel");
-  await settings.getByRole("radio", { name: /Ask every session/ }).check();
-  await access(a).waitFor();
-  assert.equal(await access(a).getByRole("combobox").count(), 0);
-  await choose(a, mesh, "Allow");
-  await saveChoices(a);
-  await button(a, "Review permissions").waitFor();
-  await settings.getByRole("radio", { name: /Block requests/ }).check();
-  await a.getByText("One private fleet mesh blocked.").waitFor();
-  await settings.getByRole("radio", { name: /Ask before allowing/ }).check();
-  assert.equal(await term(a, mesh).inputValue(), "36");
-  await choose(a, mesh, "Allow");
-  await saveChoices(a);
-  await button(a, "Review permissions").waitFor();
-  await click(b, "Reset all app permissions");
-  await access(a).waitFor();
-
-  await a.context().close();
-}
 try {
   await checkIconGestures(false);
   await checkIconGestures(true);
@@ -2612,9 +2424,6 @@ try {
   await checkSeparateFlows(true);
   await checkLayout(false);
   await checkLayout(true);
-  await checkInstallPermissions(false);
-  await checkInstallPermissions(true);
-  await checkPermissionSync();
   const a = await view(false),
     b = await view(true);
   await launcherAction(a, "Create app");
@@ -2625,9 +2434,7 @@ try {
   await click(a, "Review app");
   await click(a.getByRole("dialog", { name: "Create app" }), "Create app");
   await open(a, "Studio notes");
-  assert.equal(await term(a, mesh).inputValue(), "6");
-  await choose(a, mesh, "Allow");
-  await saveChoices(a);
+  assert.equal(await access(a).count(),0);
   await a.getByLabel("New item").fill("Check the lights");
   await click(a, "Add");
   await a.getByText("Check the lights").waitFor();
@@ -2665,8 +2472,6 @@ try {
   await click(a, "Back");
   await install(b, copy);
   await open(b, "Studio notes");
-  await choose(b, mesh, "Allow", "once");
-  await saveChoices(b);
   await b.getByText("Your fleet’s list is empty.").waitFor();
   await b.goBack();
   await b.locator(".tile").first().waitFor();
@@ -2682,65 +2487,15 @@ try {
   };
   await install(a, privateApp);
   await open(a, privateApp.name);
-  assert.equal(await term(a, "Device name").inputValue(), "6");
-  await choose(a, mesh, "Allow", "once");
-  await choose(a, "Fleet name", "Block", "once");
-  await choose(a, "Device name", "Allow", "once");
-  await screenshot(a, "permission");
-  await saveChoices(a);
-  await a.getByText("Fleet name blocked.").waitFor();
-  await a.getByText(/^Device name ·/).waitFor();
-  assert.equal(await button(a, "Review permissions").count(), 0);
-  await click(a, "Back");
-  await open(a, privateApp.name);
-  await choose(a, mesh, "Allow", "once");
-  await choose(a, "Device name", "Allow");
-  await saveChoices(a);
-  await click(a, "Back");
-  await open(a, privateApp.name);
-  await choose(a, mesh, "Allow", "once");
-  assert.equal(await term(a, "Device name").count(), 0);
-  await saveChoices(a);
-  await a.getByText(/^Device name ·/).waitFor();
+  // Old packages still parse, but their name requests can't expose identity.
+  await a.getByLabel("New item").waitFor();
+  assert.equal(await a.getByText(/^(Fleet|Device) name/).count(),0);
+  assert.equal(await button(a,"Review permissions").count(),0);
   await click(a, "App settings");
   const settings = a.getByRole("region", { name: "Settings", exact: true });
   await backToApps(settings);
   await screenshot(a, "settings");
-  await settings.getByRole("button", { name: /^App permissions/ }).click();
-  await a.getByLabel("Default duration").selectOption("12");
-  await backToApps(settings);
-  await settings.getByRole("button", { name: /^Studio labels/ }).click();
-  const duration = a.getByLabel("Device name duration");
-  assert.equal(await duration.inputValue(), "6");
-  await screenshot(a, "app-form");
-  await duration.selectOption("0");
-  await settings
-    .getByText("Allowed indefinitely", { exact: true })
-    .filter({ visible: true })
-    .first()
-    .waitFor();
-  await duration.selectOption("1");
-  await settings.getByText(/^Allowed until/).waitFor();
-  await settings.getByRole("switch", { name: "Show in Recent" }).uncheck();
-  await a.getByRole("button", { name: "Forget", exact: true }).last().click();
-  await backToApps(settings);
-  await click(settings.locator("header").first(), "Back");
-  await click(a, "Review permissions");
-  assert.equal(await term(a, "Device name").inputValue(), "12");
-  await choose(a, "Device name", "Block");
-  await saveChoices(a);
-  await click(a, "Back");
-  await open(a, privateApp.name);
-  assert.equal(await term(a, mesh).inputValue(), "12");
-  assert.equal(await term(a, "Device name").count(), 0);
-  await choose(a, mesh, "Allow", "3");
-  await saveChoices(a);
-  await a.getByText("Device name blocked.").waitFor();
-  await click(a, "App settings");
-  if (!(await duration.count())) await settings.getByRole("button", { name: /^Studio labels/ }).click();
-  assert.equal(await duration.inputValue(), "12");
-  assert.equal(await a.getByLabel("One private fleet mesh duration").inputValue(), "3");
-  await backToApps(settings);
+  assert.equal(await settings.getByRole("button",{name:/^App permissions/}).count(),0);
   await click(settings.locator("header").first(), "Back");
   await click(a, "Back");
   await checkService(a);
@@ -2775,10 +2530,7 @@ try {
   for (const page of [a, b]) {
     await install(page, room);
     await open(page, room.name);
-    assert.equal(await button(page, "Find a match").count(), 0);
-    assert.equal(await term(page, "Public room connections").inputValue(), page === a ? "12" : "6");
-    await choose(page, "Public room connections", "Allow");
-    await saveChoices(page);
+    assert.equal(await access(page).count(),0);
     await click(page, "Find a match");
   }
   await click(a, "Accept");
@@ -2798,21 +2550,9 @@ try {
   await click(b, "Send");
   await a.getByText("Peer · Ready").waitFor();
   await screenshot(b, "room");
-  // Simulate resuming after both active room permissions expire. Neither
-  // participant should keep an open channel or a readable transcript.
-  for (const page of [a, b]) {
-    await page.evaluate(() => {
-      const original = Date.now;
-      try {
-        Date.now = () => original() + 370 * 86400000;
-        window.dispatchEvent(new Event("focus"));
-      } finally {
-        Date.now = original;
-      }
-    });
-    await button(page, "Review permissions").waitFor();
-    assert.equal(await page.getByLabel("Message", { exact: true }).count(), 0);
-  }
+  // Leaving explicitly closes the temporary app connection.
+  await click(b, "Leave");
+  await b.getByLabel("Message", {exact:true}).waitFor({state:"detached"});
   // Couple two IndexedDB libraries with an in-memory fleet transport. The
   // anonymous session above uses real WebRTC and a loopback coordinator.
   const sync = await a.evaluate(async () => {

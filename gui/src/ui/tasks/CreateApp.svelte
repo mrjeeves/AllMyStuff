@@ -134,10 +134,7 @@
     signal = $state(def?.signal ?? ""),
     stun = $state(def?.stun ?? ""),
     problem = $state("");
-  let primary = $state(def?.desktop === "main-if-open"),
-    askDevice = $state(!!def?.requests["device.name"]),
-    askFleet = $state(!!def?.requests["fleet.name"]),
-    expanded = $state(false);
+  let primary = $state(def?.desktop === "main-if-open");
 
   let builder = $state<SetupBuilder>();
   const configurable = $derived(custom || kind === "service");
@@ -285,10 +282,7 @@
               : kind === "room"
                 ? "Chat room"
                 : kind === "page" ? "Self-contained app" : "Fleet service"),
-          requests: kind === "page" ? {} : {
-            ...(askFleet ? { "fleet.name": def?.requests["fleet.name"] ?? "Show which fleet this app belongs to." } : {}),
-            ...(askDevice ? { "device.name": def?.requests["device.name"] ?? "Show which device you are using." } : {}),
-          },
+          requests: {},
           desktop: primary || (!original && kind === "page") ? "main-if-open" : "window",
           signal: online && signal.trim() ? signal.trim() : undefined,
           stun: online && signal.trim() && stun.trim() ? stun.trim() : undefined,
@@ -631,36 +625,6 @@
             {/if}
           </details>
         {/if}
-        {#if kind !== "page"}
-        <AppHelp
-          label="optional requests"
-          tip="Choose which names the app may ask to display. Each device decides whether to allow them. Both are off by default."
-        >
-          <button type="button" class="disclosure" aria-expanded={expanded} onclick={() => (expanded = !expanded)}
-            ><span aria-hidden="true">{expanded ? "▾" : "▸"}</span>Optional name requests</button
-          >
-        </AppHelp>
-        {#if expanded}
-          <div class="optional">
-            <AppHelp
-              label="the fleet name"
-              tip="Show the fleet’s display name in this app after approval. The app can still run without it."
-            >
-              <label class="check"
-                ><input type="checkbox" bind:checked={askFleet} />Ask to display the fleet name</label
-              >
-            </AppHelp>
-            <AppHelp
-              label="the device name"
-              tip="Show the name of the device using the app after approval. This does not give the app a list of other devices."
-            >
-              <label class="check"
-                ><input type="checkbox" bind:checked={askDevice} />Ask to display this device’s name</label
-              >
-            </AppHelp>
-          </div>
-        {/if}
-        {/if}
       {/if}
     </fieldset>
     <footer>
@@ -907,22 +871,6 @@
   }
   .check input {
     accent-color: var(--accent);
-  }
-  .disclosure {
-    display: flex;
-    align-items: center;
-    gap: 0.45em;
-    cursor: pointer;
-    padding: 0.5em 0;
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-  }
-  .optional {
-    margin-left: 0.4em;
-    padding-left: 0.6em;
-    border-left: 2px solid var(--line);
   }
   .check input {
     flex-shrink: 0;

@@ -25,24 +25,13 @@
     type Mode,
   } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
-  import { permissions } from "../../app-permissions.svelte";
   import { appOptions, builtInKey } from "../../app-options.svelte";
-  import {
-    declared,
-    labels,
-    permissionTitle,
-    identifying,
-    subject,
-    type Permission,
-  } from "../../app-permissions";
   import AppIcon from "../tasks/AppIcon.svelte";
   import Icon from "../tasks/Icon.svelte";
-  import GrantDuration from "./GrantDuration.svelte";
   import Security from "../Security.svelte";
   import AgentsWorkspace from "../AgentsWorkspace.svelte";
   import ChatSection from "./ChatSection.svelte";
   import PerformanceSection from "./PerformanceSection.svelte";
-  import AppPermissionsSection from "./AppPermissionsSection.svelte";
 
   let { library, resources, builtin, record }: {
     library: AppLibrary;
@@ -74,7 +63,6 @@
       ? (folders?.find((f) => f.ref.host === ref.host && f.ref.id === ref.id)?.label ??
         hostName(ref.host) + " · " + ref.id)
       : "Choose a folder";
-  const key = $derived(record && subject(record, app.localId, app.fleetNetworkId));
   const settings = $derived<Partial<Record<BuiltIn, SettingsTab>>>({
     devices: "devices",
     files: !isMobile() || app.browserWorkspace ? "files" : undefined,
@@ -109,7 +97,6 @@
       app.toast("warn", "Couldn’t save Auto-Hide Mouse");
     });
   }
-  const names = Object.keys(labels) as Permission[];
   let problem = $state(""),
     busy = $state(false);
   let editing = $state(false),
@@ -172,9 +159,7 @@
   </label>
 {/snippet}
 
-{#if selected === "permissions"}
-  <AppPermissionsSection />
-{:else if record || builtin}
+{#if record || builtin}
   <div class="identity">
     <AppIcon id={record ? appIcon(record.app) : builtin!} size={54} />
     <div>
@@ -186,59 +171,6 @@
       >
     </div>
   </div>
-  {#if record}
-    <h3>Permissions on this device</h3>
-    <section>
-      {#each names.filter((p) => declared(record!, p)) as permission}
-        {@const saved = permissions.preferences.choices.find(
-          (c) => c.subject === key && c.permission === permission
-        )}
-        {@const privateName = identifying(permission)}
-        <div class="row">
-          <span
-            >{permissionTitle(record!, permission)}
-            {#if privateName}<small>{record.app.requests[permission as "fleet.name" | "device.name"]}</small>{/if}
-            <small
-              >{permissions.preferences.mode === "block"
-                ? "Blocked by policy"
-                : !saved
-                  ? "Ask when requested"
-                  : saved.expires
-                    ? (saved.allowed ? "Allowed until " : "Blocked until ") +
-                      new Date(saved.expires).toLocaleString()
-                    : saved.allowed
-                      ? "Allowed indefinitely"
-                      : "Blocked indefinitely"}</small
-            >
-          </span>
-          {#if saved}
-            <GrantDuration
-              value={saved.duration}
-              label={permissionTitle(record!, permission) + " duration"}
-              change={(v) => permissions.changeDuration(saved, v)}
-            />
-            <button class="btn small" onclick={() => permissions.forget(saved)}>Forget</button>
-          {:else if permissions.preferences.mode === "ask" && key}
-            <button
-              class="btn small"
-              aria-label={"Block " + permissionTitle(record!, permission)}
-              onclick={() =>
-                permissions.remember({
-                  subject: key!,
-                  appId: record!.app.id,
-                  name: record!.app.name,
-                  permission,
-                  allowed: false,
-                })}>Block</button
-            >
-          {/if}
-        </div>
-      {:else}<p>No additional permissions requested.</p>{/each}
-    </section>
-    {#if permissions.preferences.choices.some((c) => c.subject === key)}<p>
-        A new duration starts today. Choose <strong>Forget</strong> to let the app ask again.
-      </p>{/if}
-  {/if}
   {#if !record || record.app.overview.recent || (record.app.overview.attention && record.app.view !== "room") || record.app.view === "checklist" || tab}
     <h3>On this device</h3>
     <section>
@@ -371,7 +303,7 @@
             <span>Chat links<small>{client.routes.join(", ")}</small></span>
           </div>{/if}
       {:else if record.app.view === "checklist"}
-        <div class="row"><span>{app.fleetNetworkId ? "One private fleet mesh" : "Local checklist"}</span></div>
+        <div class="row"><span>{app.fleetNetworkId ? "Synced across this fleet" : "Local checklist"}</span></div>
       {/if}
       {#if editing}
         <AppConnections {library} {record} {resources} close={() => (editing = false)} />
@@ -441,17 +373,10 @@
       {/if}
     </section>
   {/if}
-  {#if problem || permissions.error || appOptions.error}<p role="alert">
-      {problem || permissions.error || appOptions.error}
+  {#if problem || appOptions.error}<p role="alert">
+      {problem || appOptions.error}
     </p>{/if}
 {:else}
-  <section>
-    <button class="row" onclick={() => show("permissions")}
-      ><Icon name="settings" /><span
-        >App permissions<small>Choose when apps ask and how long access lasts</small></span
-      ><Icon name="next" size={17} /></button
-    >
-  </section>
   {#each sections as group}
     <h3>{group.name}</h3>
     <section aria-label={group.name}>

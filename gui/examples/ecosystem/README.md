@@ -72,8 +72,8 @@ allmystuff apps inspect core.davinci.remote
 allmystuff apps launch core.davinci.remote --connect
 ```
 
-Setup remembers the selected local actions for the device's configured duration.
-It respects local blocks. A click on Home uses the same preparation steps as
+Setup remembers local actions for this installation and its connections.
+Sharing controls resource access. Home uses the same preparation steps as
 the CLI. The helper receives a loopback `AMS_SERVICE_URL` with the mapped port.
 Check Resolve's Path Mapping against the mounted studio root and open a known
 clip. A successful program launch alone cannot confirm media availability.

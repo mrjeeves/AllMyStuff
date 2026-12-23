@@ -54,7 +54,7 @@ export async function checkSecurity(p) {
   await tap("Save settings");
   await p.getByText("Lock settings saved.").waitFor();
   await tap("Back");
-  await p.getByRole("button", { name: /^App permissions/ }).waitFor();
+  await p.getByRole("region", {name:"Settings",exact:true}).locator("section[aria-label]").first().waitFor();
   await tap("Back");
   await btn("Lock now").waitFor();
   const permission = await p.evaluate(async () => {

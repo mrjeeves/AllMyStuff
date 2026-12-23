@@ -9,6 +9,8 @@ import { sharedFolders } from "./app-folders";
 import { isAppNode, type Grant } from "./types";
 import { allRefs, sharePackage, type Installation, type Share } from "./fleet-apps";
 
+import type { Management } from "./sharing-overview";
+
 type Change = {
   sender: string;
   original: Grant[];
@@ -19,6 +21,7 @@ type Plan = {
   route: string;
   fleet: string;
   identity: string;
+  managed?: "owners" | "owners-and-managers";
   scopes: { label: string; host: string; source: string; choice: string; existing: boolean }[];
   changes: Change[];
 };
@@ -128,7 +131,7 @@ function destination(row: Conversation) {
 
 // Rebuild from the publisher's installed record, never from a received
 // message. Use the same scoped grants and optimistic concurrency as Sharing.
-export function planAppShare(record: Installation, type: Share, row: Conversation): Plan {
+export function planAppShare(record: Installation, type: Share, row: Conversation, links: Management[] = []): Plan {
   if (record.source === "client" || record.source === "hosted")
     throw Error("Only the host can grant service access.");
   const invite = sharePackage(record, type);
@@ -137,6 +140,16 @@ export function planAppShare(record: Installation, type: Share, row: Conversatio
   const target = destination(row);
   if (!target) throw Error("No verified Sharing route for this chat. Check the connection in Sharing.");
   const { receiver, anchor } = target;
+  // Only an agreement granting THEM management of us supersedes our outgoing
+  // shares. An agreement in the opposite direction confers no access here.
+  if (links.length) {
+    const fleet = app.receiverFleet(receiver)?.key;
+    const manager = links.find(link => link.side === "out" && link.contact.fleet && link.contact.peer &&
+      (fleet?.startsWith("fleet:id:") ? fleet === "fleet:id:" + link.contact.fleet :
+       [anchor, canonicalNodeId(receiver)].includes(link.contact.peer)));
+    if (manager) return {...target, managed: manager.include ? "owners-and-managers" : "owners",
+      changes:[], scopes:[]};
+  }
   const scopes: Plan["scopes"] = [];
   const changes: Change[] = [];
   for (const ref of allRefs(invite)) {
@@ -187,6 +200,7 @@ export async function grantAppShare(review: Plan, current: () => Plan | undefine
       !next ||
       next.scopes.length !== review.scopes.length ||
       next.identity !== review.identity ||
+      next.managed !== review.managed ||
       next.receiver !== review.receiver ||
       next.scopes.some(
         (scope, i) =>

@@ -43,7 +43,7 @@ pub async fn connect_app_commands(
                 continue;
             };
             // Keep the OS user's path on the native side. The renderer only
-            // resolves an installed app to its current permission subject.
+            // resolves an installed app to its device-local program selection.
             let program = (request["op"] == "program").then(|| {
                 (
                     request["file"].take(),

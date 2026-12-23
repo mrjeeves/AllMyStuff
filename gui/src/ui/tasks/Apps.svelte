@@ -4,7 +4,7 @@
   import { appServers, serviceBinding, resolveAppService } from "../../app-host";
   import { appOptions } from "../../app-options.svelte";
   import { activeRoom } from "../../page-app";
-  import { launchUserApp, mapKey, externalBrowser } from "../../user-app-launch";
+  import { mapKey, externalBrowser } from "../../user-app-launch";
   import { compatibility } from "../../app-compatibility";
   import AppCompatibility from "./AppCompatibility.svelte";
   import AppFolderSelect from "./AppFolderSelect.svelte";
@@ -16,21 +16,7 @@
   import AppHelp from "./AppHelp.svelte";
   import CreateApp, { type BuilderPage } from "./CreateApp.svelte";
   import InstallApp from "./InstallApp.svelte";
-  import AppPermissionFields from "./AppPermissionFields.svelte";
-  import { permissions } from "../../app-permissions.svelte";
-  import {
-    appRequests,
-    permissionTitle,
-    durations,
-    servicePermission,
-    drivePermission,
-    requiredAccess,
-    matchesReview,
-    startReview,
-    subject,
-    type Permission,
-    type ReviewRow,
-  } from "../../app-permissions";
+  import { matchesReview } from "../../app-setup";
   import { isHome, appIds, pages, shortcutPanels, chatShortcut, type AppShortcut, type ShortcutPanel, type BuiltIn } from "../../task-navigation";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
@@ -82,7 +68,6 @@
     resources,
     userApps,
     tiles,
-    remember,
     go,
   }: {
     library: AppLibrary;
@@ -95,7 +80,6 @@
     resources: Item[];
     userApps: Item[];
     tiles: AppTile[];
-    remember: (key: string) => void;
     go: (item: Item, direct: boolean, source?: string, link?: string) => void;
   } = $props();
   let dialog = $state<HTMLDialogElement>();
@@ -184,6 +168,9 @@
   let folderKey = $state(""),
     thread = $state("");
   const folders = $derived(sharedFolders());
+  const host = (id:string) => app.isMe(id) ? "This device" : app.machineByAnyId(id)?.label || id;
+  const folderName = (ref:{host:string;id:string}) =>
+    folders.find(f => f.ref.host===ref.host && f.ref.id===ref.id)?.label ?? ref.id;
   const folder = $derived(folders.find((f) => f.key === folderKey)?.ref ??
     (editing?.folder && folderKey===editing.folder.host+":"+editing.folder.id ? editing.folder : undefined));
   let opened = false;
@@ -275,40 +262,16 @@
   );
   const matches = $derived(duplicate?.userApp && incoming && sameInvitation(duplicate.userApp, incoming));
   let openAfter = $state(false);
-  let rows = $state<ReviewRow[]>([]);
-  const localSetup = $derived(!!incoming && canChooseProgram && offersBinary(incoming) && !offersBrowser(incoming) &&
-    rows.every(({permission:p}) => p === "binary.launch" || p === "service.use" || /^(drive|service)\.\d+$/.test(p)));
-  let customize = $state(false);
   const hostCode = $derived.by(() => {
     if (!record?.app.page?.multiplayer) return "";
     const room = activeRoom(record)?.({action:"status"},true) as {code?:string} | undefined;
     return room?.code ?? "";
   });
   let context = $state("");
-  const currentContext = $derived(JSON.stringify([app.localId, app.fleetNetworkId, permissions.revision]));
-  const policy = $derived(permissions.preferences.mode);
+  const currentContext = $derived(JSON.stringify([app.localId, app.fleetNetworkId]));
   const stale = $derived(context !== currentContext);
-  const required = $derived(incoming && requiredAccess(incoming, !!app.fleetNetworkId));
-  let accessHeading = $state<HTMLDivElement>();
-  const accessSummary = $derived.by(() => {
-    if (policy === "block") return "Access blocked on this device";
-    const grants = rows.filter((r) => r.answer === "Allow");
-    if (!grants.length) return "No access on this device";
-    const count = grants.length + " of " + rows.length + " allowed";
-    const first = grants[0].duration;
-    if (!grants.every((r) => r.duration === first)) return count + " · Mixed durations";
-    return (
-      count + " · " + (first === null ? "This session only" : durations.find(([months]) => months === first)?.[1])
-    );
-  });
-  const sessionOnly = $derived(rows.some((r) => r.duration === null && r.answer !== "Later"));
-  const deferred = $derived(rows.some((r) => r.permission === required && r.answer === "Later"));
   const blockedClient = $derived(incoming && clientRestriction(incoming));
-  const launchAfterInstall = $derived(!blockedClient && (openAfter || sessionOnly));
-
-  const allowed = (p: Permission) =>
-    policy !== "block" && rows.some((r) => r.permission === p && r.answer === "Allow");
-  const shared = $derived(rows.filter((r) => r.permission === "service.use" || r.permission === "folder.use"));
+  const launchAfterInstall = $derived(!blockedClient && openAfter);
   let connect = $state(false),
     mount = $state(false);
   const canMap = $derived(
@@ -317,14 +280,13 @@
       !app.browserWorkspace &&
       (((incoming.app.client?.server || incoming.app.setup) &&
         incoming.binding &&
-        !app.isMe(incoming.binding.host) &&
-        allowed("service.use")) ||
-        incoming.attachments?.services.some((s, i) => !app.isMe(s.host) && allowed(servicePermission(i))))
+        !app.isMe(incoming.binding.host)) ||
+        incoming.attachments?.services.some(s => !app.isMe(s.host)))
   );
   const canMount = $derived(
     !isMobile() &&
       !app.browserWorkspace &&
-      incoming?.attachments?.drives.some((d, i) => !app.isMe(d.host) && allowed(drivePermission(i)))
+      incoming?.attachments?.drives.some(d => !app.isMe(d.host))
   );
   const mappable = $derived.by(() => {
     if (!incoming || !canMap) return;
@@ -332,7 +294,7 @@
     return service?.live && service.node && service.site && !service.mapping ? service : undefined;
   });
   const issues = $derived(
-    incoming ? appReadiness(incoming, resources, allowed, !!(connect && mappable), library.installed) : []
+    incoming ? appReadiness(incoming, resources, !!(connect && mappable), library.installed) : []
   );
   async function show(next: typeof screen, recipient = "") {
     editing = replacing = undefined;
@@ -343,7 +305,6 @@
     thread = recipient;
     folderKey = "";
     installedInstance = "";
-    rows = [];
     openAfter = false;
     screen = next;
     shortcut = undefined;
@@ -382,15 +343,11 @@
     if (new TextEncoder().encode(JSON.stringify(entry)).length - contentSize(entry.app) > maxPackage)
       throw Error("This setup is too large. Include fewer companion apps.");
     incoming = entry;
-    customize = false;
     companions = [];
-    mount = connect = !creating && !replacing;
-    rows = startReview(
-      appRequests(entry, !!app.fleetNetworkId).filter((p) => p !== "binary.launch" || canChooseProgram),
-      permissions.preferences,
-      policy === "ask" || !!replacing,
-      !creating && !replacing && !(canChooseProgram && offersBinary(entry) && !offersBrowser(entry))
-    );
+    const scope = mapKey(entry);
+    const compatible = !!replacing && mapKey(replacing) === scope;
+    connect = compatible && appOptions.get(scope, "map", false);
+    mount = compatible && appOptions.get(scope, "mount", false);
     openAfter =
       !creating && (!!entry.app.setup || canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
     context = currentContext;
@@ -399,11 +356,9 @@
   }
   async function confirmApp(entry: Installation, shareNext = false) {
     if (stale || busy) return;
-    const open = launchAfterInstall,
-      here = sessionOnly || deferred;
-    const mapOnOpen = canMap && connect,
-      mountOnOpen = canMount && mount;
-    const decisions = rows.map((row) => ({ ...row }));
+    const open = launchAfterInstall;
+    const mapOnOpen = !!canMap && connect,
+      mountOnOpen = !!canMount && mount;
     busy = true;
     problem = "";
     try {
@@ -418,19 +373,9 @@
         problem = "The installation changed. No access was granted. Check the app in Settings → Apps.";
         return;
       }
-      const key = subject(record, app.localId, app.fleetNetworkId);
-      const grants = decisions.some((row) => row.answer !== "Later")
-        ? permissions.saveReview(record, key, decisions)
-        : {};
-      if (!grants) {
-        problem =
-          (creating ? "App created. " : "App installed. ") + "No permissions were applied. " + permissions.error;
-        return;
-      }
-      if (mapOnOpen) appOptions.set(mapKey(record), "map", true);
-      if (mountOnOpen) appOptions.set(mapKey(record), "mount", true);
-      if (localSetup && !customize && decisions.some(r => r.permission === "binary.launch" && r.answer === "Allow" && r.duration !== null))
-        appOptions.set(mapKey(record), "launch", true);
+      if (canMap) appOptions.set(mapKey(record), "map", mapOnOpen);
+      if (canMount) appOptions.set(mapKey(record), "mount", mountOnOpen);
+      if (appOptions.error) throw Error(appOptions.error);
       if (!replacing) library.reveal = memberKey(record);
       else app.toast("ok", record.app.name + " updated to v" + record.app.version);
       if(reconnecting && reconnecting.id===record.app.id)library.forgetPrevious(reconnecting.scope,reconnecting.id);
@@ -442,10 +387,7 @@
       }
       dialog.close();
       if (!open) return;
-      if (here) {
-        if (record.app.overview.recent) remember(item.key);
-        await launchUserApp(library, record, () => resources, link || undefined, grants);
-      } else go(item, true, undefined, link || undefined);
+      go(item, true, undefined, link || undefined);
     } catch (error) {
       problem = String(error);
     } finally {
@@ -734,13 +676,13 @@
         </div>
       {/if}
       {#if duplicate}
-        {#if matches}<p>This app is already installed. Your settings and permissions will stay the same.</p>
+        {#if matches}<p>This app is already installed. Your settings and connections will stay the same.</p>
         {:else}<p role="alert">
             {conflict || "You already have " + duplicate.title + " with this ID."} Nothing was changed.
           </p>{/if}
       {:else if stale}
         <p role="alert">
-          The device or permission policy changed. {installedInstance
+          The current device or fleet changed. {installedInstance
             ? "Review access in Settings → Apps."
             : "Go back and review the app again."}
         </p>
@@ -775,7 +717,7 @@
               <small
                 >{creating
                   ? "Required apps install with your app. Recipients choose the optional ones."
-                  : "Checked apps install together. Each has its own permissions."}</small
+                  : "Checked apps install together. Each has its own setup."}</small
               >
               {#each def.setup.apps as c}
                 {@const state = companionState(library.installed, c.app)}
@@ -818,52 +760,18 @@
             {/if}
           </div>
         {/if}
-        {#if rows.length}
-          <div class="access-heading" bind:this={accessHeading} tabindex="-1">
-            <Icon name="shield" size={16} /><strong>{localSetup ? "Set up on this computer" : "Access on this device"}</strong>
-            {#if creating && shared.length === 2 && policy !== "block" && !shared.every((r) => r.answer === "Allow")}
-              <button
-                class="btn small"
-                disabled={busy}
-                onclick={() => {
-                  for (const r of shared) r.answer = "Allow";
-                }}>Allow server & folder</button
-              >
-            {/if}
+        {#if incoming.binding || incoming.folder || incoming.attachments}
+          <div class="included">
+            <strong>Connections</strong>
+            {#if incoming.binding}<small>Server · {host(incoming.binding.host)} · {incoming.binding.site}</small>{/if}
+            {#each incoming.attachments?.services ?? [] as ref,i}
+              <small>{def.setup?.services[i].name} · {host(ref.host)} · {ref.site}</small>
+            {/each}
+            {#each incoming.attachments?.drives ?? [] as ref,i}
+              <small>{def.setup?.drives[i].name} · {folderName(ref)} · {host(ref.host)}</small>
+            {/each}
+            {#if incoming.folder}<small>Files shortcut · {folderName(incoming.folder)} · {host(incoming.folder.host)}</small>{/if}
           </div>
-          {#if localSetup && policy !== "block"}
-            {#if !customize}
-              <label class="check launch">
-                <input type="checkbox" disabled={busy} checked={rows.every(r=>r.answer==="Allow")}
-                  onchange={e=>{
-                    const enabled=e.currentTarget.checked;
-                    for(const row of rows) row.answer=enabled ? "Allow" : "Later";
-                    connect=mount=enabled;
-                  }}/>
-                {policy === "ask" ? "Remember this setup for Home" : "Use this setup once"}
-              </label>
-              <small class="local-note">
-                {rows.map(r=>permissionTitle(incoming!,r.permission)).join(" · ")}
-                {#if policy === "ask"} · {durations.find(([months])=>months===rows[0].duration)?.[1]}{/if}
-              </small>
-              <small class="local-note">Choose a trusted program on this computer before launch. This never shares a service or drive.</small>
-              <button class="btn small" disabled={busy} onclick={()=>customize=true}>Choose actions separately</button>
-            {/if}
-          {:else if creating}<small class="local-note"
-              >These choices apply only here. People you invite choose their own access.</small
-            >{/if}
-          {#if !localSetup || customize || policy === "block"}
-          <fieldset disabled={busy}>
-            <AppPermissionFields
-              record={incoming}
-              serverName={resolveAppService(incoming, resources)?.title}
-              bind:rows
-              {required}
-              remember={policy === "ask"}
-              blocked={policy === "block"}
-            />
-          </fieldset>
-          {/if}
         {/if}
         <div class="opening">
           {#if canMap}
@@ -884,20 +792,16 @@
           {:else}
             <AppHelp
               label="opening this app"
-              tip={sessionOnly
-                ? "A session-only choice opens this app here so the permission can stay in memory. It ends when you leave the app."
-                : "Open the app right away. Leave this off to save the app and your access choices for later."}
+              tip="Open the app on this device after saving."
             >
               <label class="check launch">
                 <input
                   type="checkbox"
                   checked={launchAfterInstall}
-                  disabled={sessionOnly || busy}
+                  disabled={busy}
                   onchange={(e) => (openAfter = e.currentTarget.checked)}
                 />
-                {sessionOnly
-                  ? "Open here for this session"
-                  : replacing
+                {replacing
                     ? "Open after updating"
                   : creating
                     ? "Open after creating"
@@ -917,10 +821,9 @@
         {/if}
         <small class="scope"
           >{app.fleetNetworkId
-            ? "The app syncs to your fleet. Access choices stay on this device."
+            ? "The app syncs to your fleet. Device setup stays here."
             : "The app and your choices stay on this device."}
-          {#if rows.length && policy !== "block" && (!localSetup || customize)}
-            Later leaves access off.{/if}</small
+</small
         >
         <details class="limits">
           <summary>App details & privacy</summary>
@@ -943,27 +846,12 @@
             {#each appAccess(incoming) as action}<li>{action}</li>{/each}
           </ul>
           <small
-            >AMS runs no code from the package. External programs run with your normal system access. Approved
-            names appear only in the AMS view on this device.</small
+            >{def.page ? "The page runs in isolation with its own saved data." : "Sharing controls resource access. Local programs run with your account’s access."}</small
           >
         </details>
       {/if}
       <div class="install-actions">
         {#if problem}<p role="alert">{problem}</p>{/if}
-        {#if rows.length && !duplicate && !stale && !creating}
-          <button
-            class="jump"
-            disabled={busy}
-            onclick={() => {
-              accessHeading?.focus({ preventScroll: true });
-              accessHeading?.scrollIntoView({ block: "start" });
-            }}
-          >
-            <Icon name="shield" size={16} /><span aria-live="polite">{accessSummary}</span><strong
-              >Review<span class="access-word">{" access"}</span></strong
-            >
-          </button>
-        {/if}
         <div class="actions">
           <button
             class="btn"
@@ -1204,20 +1092,11 @@
 {/snippet}
 
 {#snippet access(installation: Installation)}
-  <section class="permissions">
+  <section class="app-details">
     <strong><Icon name="shield" size={17} /> What this app can do</strong>
     <ul>
       {#each appAccess(installation) as action}<li>{action}</li>{/each}
     </ul>
-    {#if installation.app.view === "checklist" && app.fleetNetworkId}
-      <small>Requires permission to use one private fleet mesh. AMS keeps the credentials private.</small>
-    {/if}
-    {#each Object.entries(installation.app.requests) as [name, reason]}
-      <div class="request">
-        <strong>{name === "device.name" ? "Device name" : "Fleet name"} <small>Optional</small></strong>
-        <small>{reason}</small>
-      </div>
-    {/each}
     <small class="boundary"
       >No executable is included. A native program runs outside AMS with your account’s normal access.</small
     >
@@ -1496,82 +1375,12 @@
     padding-left: 0.7em;
     font-size: 0.94em;
   }
-  .access-heading button {
-    margin-left: auto;
-  }
-  .access-heading {
-    flex-wrap: wrap;
-    display: flex;
-    align-items: center;
-    gap: 0.45em;
-    margin: 0.9em 0 0.55em;
-    color: var(--accent-ink);
-    font-size: 0.94em;
-  }
-  fieldset {
-    padding: 0;
-    margin: 0;
-    min-width: 0;
-    border: none;
-  }
-  .jump {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 0.45em;
-    flex-wrap: wrap;
-    font: inherit;
-    font-size: 0.92em;
-    cursor: pointer;
-    color: var(--ink);
-    background: none;
-    border: 0;
-    text-align: left;
-    min-height: 2.6em;
-    padding: 0 0 0.52em;
-  }
-  .jump strong {
-    margin-left: auto;
-    color: var(--accent-ink);
-  }
   @media (max-width: 480px) {
-    .jump {
-      font-size: 0.88em;
-      gap: 0.35em;
-      flex-wrap: nowrap;
-      min-height: 2.7rem;
-      padding: 0;
-    }
-    .jump strong {
-      flex: none;
-    }
-    .access-word {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
-    .review .install-actions:has(.jump) {
-      padding-top: 0;
-    }
     .review .identity small,
     .review .included small,
     .review .scope {
       font-size: 0.88em;
     }
-  }
-  .jump:hover strong {
-    text-decoration: underline;
-  }
-  .local-note {
-    margin-bottom: 0.65em;
-  }
-  .access-heading {
-    scroll-margin-top: 1em;
-  }
-  .review:has(.jump) {
-    scroll-padding-bottom: 7rem;
   }
   .scope,
   .limits {
@@ -1618,7 +1427,6 @@
       margin: 0.5em 0;
       padding: 0.45em 0.75em;
     }
-    .access-heading,
     .check.launch {
       margin-top: 0.55em;
     }
@@ -1642,7 +1450,7 @@
     }
   }
   .identity,
-  .permissions strong {
+  .app-details strong {
     display: flex;
     align-items: center;
     gap: 0.6em;
@@ -1660,24 +1468,19 @@
   .identity div {
     min-width: 0;
   }
-  .request,
   .boundary {
     border-top: 1px solid var(--line);
     margin-top: 0.75em;
     padding-top: 0.75em;
   }
-  .permissions strong small {
-    font-weight: 400;
-    margin-left: auto;
-  }
-  .permissions {
+  .app-details {
     padding: 1em;
     background: var(--bg);
     border: 1px solid var(--line);
     border-radius: 0.7em;
     margin: 1em 0;
   }
-  .permissions ul {
+  .app-details ul {
     margin: 0.4em 0;
     padding-left: 1.3em;
     line-height: 1.5;
@@ -1774,7 +1577,7 @@
       padding: 1rem;
       max-height: 94dvh;
     }
-    .permissions {
+    .app-details {
       padding: 0.8em;
     }
   }

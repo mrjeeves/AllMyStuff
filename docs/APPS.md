@@ -48,7 +48,7 @@ carefully. A different known sender, a downgrade or a collision with your
 own original cannot overwrite the installation. Opening Chat alone never
 installs an update.
 
-Open **Settings → Apps** and select an installed app to review its permissions,
+Open **Settings → Apps** and select an installed app to review device setup,
 launch behavior and connections. **Edit connections** is available for your
 own apps and independent copies. Pick services and folders, then choose
 **Save connections** to update the fleet. Hosted apps and connected clients
@@ -65,7 +65,7 @@ as Studio or Travel. The copy includes the entire Quick launch bar, even
 if you kept the defaults or left slots empty. This device switches to the new copy. Pick another
 layout to make it the default on this device only. Everyone who chooses the
 same layout sees its app order, groups, widgets, Quick launch and background
-change together. Installations, permissions and app data are separate from
+change together. Installations, device setup and app data are separate from
 layout choices. Use the pencil to rename a saved layout or the trash icon to
 delete it for everyone. Devices using a deleted layout return to **Home**.
 
@@ -92,7 +92,7 @@ also choose **Share app** from the paperclip. Choose a built-in app or
 that screen on their own device. A Remote control shortcut opens their
 computer list. Starting a connection or granting access is a separate step.
 Older clients show the shortcut as text. An installed user app uses its
-usual invitation and permission review.
+usual invitation and setup review.
 
 ### Security
 
@@ -191,7 +191,7 @@ and IEND chunks. The picker removes metadata. AMS rejects remote URLs,
 animation and SVG. The fleet stores identical image content once. Chat
 automatically makes a compact copy when necessary. Definitions use `"visibility":"private"` or
 `"visibility":"public"`. Unmarked apps keep their existing installation
-and permission records and follow the private sharing rules.
+and device setup and follow the private sharing rules.
 
 Open a new private invitation from its original Chat. AMS checks the sender
 and intended recipient before offering review. The audience stays out of the
@@ -245,25 +245,28 @@ allmystuff apps update studio.editor --file ./editor.amsapp --dry-run --json
 allmystuff apps bind studio.editor --service "Studio database" --drive "Media" --dry-run --json
 allmystuff apps program studio.editor --file "/absolute/path/to/editor" --dry-run --json
 allmystuff apps setup studio.editor --dry-run --json
-allmystuff apps launch studio.editor --connect --allow service.use --allow drive.0 --allow binary.launch --dry-run --json
+allmystuff apps setup studio.editor --dry-run --json
+allmystuff apps launch studio.editor --connect --dry-run --json
 allmystuff apps share studio.editor --fleet "Studio B" --mode use-mine --dry-run --json
 allmystuff apps share studio.editor --fleet "Studio B" --mode run-their-own --dry-run --json
 allmystuff apps remove studio.editor --dry-run --json
 ```
 
-- **update** keeps the original ID and compatible connections. Changing the
-  service or drive slots clears the old slot assignments. Inspect the proposed
-  record and its previous version. Changes can require fresh approval.
+- **update** keeps the original ID and compatible connections. **edit** also
+  supports independent copies at a newer version. Both take the same connection
+  options as **bind**. To turn a Files shortcut into a required drive, preview
+  `allmystuff apps edit ID --file revised.amsapp --clear-folder --drive KEY --dry-run --json`.
+  Check the original and proposed bindings, then save the change in one operation.
 - **bind** also accepts repeated `--extra-service` and `--drive` keys in setup
   order and a single `--folder` shortcut. Supply the complete list for each
   changed collection. Hosted and connected invitations retain their host.
 - **program** needs `--yes` to save a trusted native executable on this
   computer. Its fingerprint is checked again on launch. The program path
-  never comes from a definition or Chat. **launch** accepts an optional
-  `--link`, one-time `--allow` decisions for requested permissions, and
-  `--connect` to prepare allowed mappings. Saved denials still apply.
-  The result distinguishes opening an AMS view, browser or local program.
-  Opening the view may still show instructions or a permission request.
+  never comes from a definition or Chat. **setup** previews local actions with
+  `--dry-run` and remembers them with `--yes`. **launch** accepts `--link` for
+  a destination and `--connect` for one-time mapping. Sharing controls access.
+  **inspect** shows the program, saved setup, resource steps and current issues.
+  Check whether launch opened an AMS view, browser or program.
 - **share** sends only an invitation by default. **use-mine** keeps existing
   service and folder references. **run-their-own** sends a separate setup.
   **join-me** includes a live page room destination and a copy of the app.
@@ -299,10 +302,10 @@ in place. If Review needs a missing field, it takes you to that page.
    the recipient should check. For a simple app, choose **Review now**.
 3. **Connect** adds extra services, drives and companion apps. Skip it
    when the source works on its own.
-4. **Launch** sets what happens after setup, where the app opens, what
-   links it accepts from Chat and any optional name requests.
+4. **Launch** sets what happens after setup, where the app opens and which
+   links it accepts from Chat.
 5. **Review** lets you jump back to each section and check local access.
-   Review permissions again after editing. Choose **Create app** to save
+   Review the connections after editing. Choose **Create app** to save
    it or **Create & share** to choose a recipient. Sending is separate.
 
 Watch the device summary beside **Next** and **Review app**. Expand it
@@ -354,9 +357,8 @@ the app. A template can also provide the complete interface.
 
 1. Pick **Shared checklist**, **Service connection** or **Chat room**.
    Try a **Shared checklist**. Name it, choose **Next**, then select **Use the main window when open**
-   if you want it in the main content area on desktop. **Optional name requests**
-   defines which names the app can ask for. Each device decides what to allow.
-   Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
+   if you want it in the main content area on desktop. Choose **Review app**.
+   Items sync automatically inside the current fleet.
    Check **Open after creating** and choose **Create & open**. To save it for
    later, leave the box unchecked and choose **Create app**.
 2. Add an item. See its open count under **Notifications → Needs attention**.
@@ -397,13 +399,11 @@ device IDs, project data, credentials, executable or paths.
    **Grant & send** to grant the listed access and send one invitation.
    This can give the recipient's fleet access outside this app. Check the
    existing permissions on your shares before sending.
-4. The recipient chooses **Review app** in Chat. **Review access** jumps
-   to the list of requests in the same window. Check the resources and the
-   local launch permission together. Decide whether to add Studio Chat. Required companions
-   install with the parent. Each companion keeps its own access decisions.
-   Leaving **Open after installing** and the connection choices on starts
-   preparation immediately after approval. Turning them off leaves manual
-   setup available. Seeing a Chat card alone does nothing.
+4. The recipient chooses **Review app** in Chat. Check the service and drive
+   names, hosts and companion apps. Choose whether to install Studio Chat.
+   Select automatic service and drive mapping to connect on launch, or use
+   **Connect services and drives** from the app. Mapped resources are available
+   to other programs on this computer.
 5. Choose **Install & open**. After **Ready to launch** appears, expand
    **Connections and apps** to check drive letters or install an optional app. Choose the trusted local program on first use, then
    press **Launch DaVinci Resolve**. AMS rechecks the selected file before
@@ -447,7 +447,7 @@ A recommendation never starts a native program on its own.
 
 A cooperating native client can read `AMS_SERVICE_URL` for the primary
 endpoint and `AMS_SERVICE_URLS` for the ordered extra service slots as a
-JSON array of loopback URLs. Unavailable or unapproved slots are `null`.
+JSON array of loopback URLs. Unavailable slots are `null`.
 The optional Chat destination is passed in `AMS_APP_LINK`. Mapped drives
 are normal operating system resources. The program runs as the current
 user and keeps the access that account already has.
@@ -466,7 +466,7 @@ user and keeps the access that account already has.
    [Studio-clock.amsapp](../gui/examples/studio-clock/Studio-clock.amsapp)
    and select the service under **Settings → Apps → Studio clock → Edit connections**. The sample describes both
    clients to exercise the picker. Only the web client is supplied.
-3. Allow the service on this device. Open Studio clock and map the service
+3. Open Studio clock and map the service
    if needed. Choose **Break**, then **Start**. Timers run independently.
 4. In the clock’s **App controls** menu, choose **cue**, enter `break` and choose
    **Share app at this link**. Select the recipient’s fleet chat and
@@ -480,21 +480,9 @@ user and keeps the access that account already has.
 
 Choose **Install app → Open app file** and select [Sound check](../gui/examples/Sound-check.amsapp).
 You can also paste a definition or invitation and choose **Review invitation**.
-Check the publisher and open **App details & privacy**
-to see what the app can do. Choose access in this same install window.
-
-In a fleet, try **Allow** for the private mesh and fleet name for six months
-and **Block** for the device name for one month. Leave **Open after installing** on
-and choose **Install & open**. The checklist opens with the fleet name visible
-and the device name hidden. Use **App settings** or **Settings → Apps → Sound check**
-to change a duration, choose **Forget** or hide completed items.
-
-Leave **Open after installing** unchecked to save remembered choices with
-**Install app**. A **This session only** answer opens the first session
-here so the answer stays in memory. **Later** grants nothing. If you open
-the app now with a required request unanswered, choose **Review permissions**
-in the app when you’re ready. Other devices decide for themselves.
-
+to see what the app can do. Choose **Install & open** to use it here or
+turn off **Open after installing** to save it for later. Checklists sync
+automatically. To play together, host a room or join one from the app.
 ## App order, groups and backgrounds
 
 Touch and hold an icon or empty space on Home, or choose **Arrange** in
@@ -513,7 +501,7 @@ icon or a blank spot. Use the arrows to change pages. Tap the selected
 icon again or choose **Cancel** to cancel a move.
 
 Tap **−** on an app and confirm **Remove from Home** to put it away.
-The app stays installed with its data, connections and permissions.
+The app stays installed with its data, connections and device setup.
 Open **Apps → App Library** in the Home menu to search all apps, launch an
 app or choose **Add to Home**. These placement changes follow the current
 layout and linked pages. On a group, **−** offers to ungroup the apps.
@@ -584,71 +572,30 @@ device. Purging keeps current apps and Home but discards older offline
 changes, including changes to app data. Old clients cannot contribute edits
 after a purge until updated.
 
-## App permissions
+## Device setup and access
 
-Only bundled AMS code runs in the AMS origin. A self-contained HTML page runs in
-a sandboxed frame with a separate opaque origin. Its optional room connects
-players who choose to participate. The renderer has a separate
-interface for each view. It receives no shell, command dispatcher, file API,
-device list, credentials or general network client. No app definition can
-supply its own permission decision. This design does not provide a sandbox
-for arbitrary executable packages.
+Sharing and existing fleet authority determine which services and folders
+are available. An invitation can point to them. Only an explicit sender
+action in Sharing or **Grant & send** adds access. Existing external
+management covers eligible owners and managers in that direction. Managing
+someone else gives them no reciprocal rights.
 
-Open **Settings → Apps** to see built-in and installed apps together.
-Choose a name to adjust its launch behavior, Home visibility and
-app-specific options. User apps also list their requested access, current
-decisions and expiry dates. These settings belong to this device. The
-network mode shown for a Public room belongs to the fleet installation.
+**Settings → Apps** lets you decide what opening an icon does on this device.
+Choose a trusted installed program on the computer that runs it. When you
+launch it, choose whether Home should launch it directly next time. Service
+ports and drive mappings are opt-in and other programs can use them. To close
+an existing mapping, disconnect it in Services or Files & drives.
 
-Use **Settings → Apps → App permissions** to choose how this device responds.
+A new icon, title or version preserves compatible setup. A new destination
+or changed launch actions require setting up automation again. Changing the
+program, sender or installation requires a fresh selection. AMS checks the
+executable fingerprint on launch. Native programs run under your OS account.
 
-- **Ask before allowing** lets you allow or deny a request for the current
-  session, or remember the choice on this device.
-- **Ask every session** disables remembered decisions.
-- **Block requests** denies names and connections. Local client drafts remain
-  available. AMS still synchronizes its own library and Home summaries.
-
-After installation, AMS groups outstanding requests in one review. On a later launch it opens when
-a checklist or room needs permission to start. Service connections let you
-work on a draft first. Choose **Review permissions** to review server
-access or revisit unanswered requests. Saved decisions stay in Settings.
-
-Installation starts with **Allow** and the **Default duration**, initially
-**6 months**. Device policies still apply. Creation and later reviews
-start at **Later**. Review each choice before confirming. **Block** saves
-a denial and **Later** leaves the request unanswered. Closing the review
-before confirming discards your edits. Select **This session only**
-on any row to answer once.
-Choose 1, 3 or 6 months, 1, 3, 5 or 10 years, or **Never expires**. This
-applies to both remembered approvals and blocks for names, a fleet mesh,
-a server and Public connections. Changing the default affects new choices.
-Change a duration in an app’s form to start a new term from today. Terms
-use calendar months, ending on the last day of the target month if needed.
-Once a choice expires, the next request needs a decision. One-time answers
-last only while that app is open.
-
-An app must declare a reason for each optional name. The review lists
-these reasons alongside the app name and version. Denying a name leaves
-the rest usable.
-Approved labels are rendered locally and never added to invitations,
-checklist rows or signaling by AMS. Every device makes its own decisions.
-
-Network capabilities follow the built-in view. A fleet checklist requests
-one private mesh. AMS binds all its edits to this app on the current fleet’s
-authenticated channel. It cannot enumerate meshes, obtain keys, change
-topology or fall back to public networking. A service client requests each bound
-service and drive separately. A Public room requests the built-in venue
-or its displayed custom coordinator and peer connections. Public sessions never receive a fleet mesh handle.
-A decision to allow enables controls. Opening a port, contacting a coordinator
-or joining peers requires further deliberate action.
-
-A remembered decision is tied to the device, fleet, installation, exact
-definition, source, server and folder bindings. A new release, different server,
-new purpose or reinstall requires fresh review. Use **Forget** to withdraw
-a choice or **Reset all app permissions** to clear all choices and end
-one-time access. Changing the policy resets those choices. Existing service
-mappings and server grants remain separately managed.
-
+A page runs in an isolated frame with its own local saves. An app room carries
+only app messages after participants join and confirm. A shared checklist
+syncs through the fleet channel. None receives fleet keys or a general device
+API. Old name requests are ignored. Review the sender and source of an update
+because the new version can read that installation’s saved data.
 ## Share in Chat
 
 Right-click an app on Home and choose **Share app**. On a touch screen,
@@ -690,14 +637,10 @@ uses the current shares. Deleting the message or uninstalling the app
 does not revoke them.
 
 On receipt, **Review app** opens one install window with the destination,
-readiness and local permissions. **Open after installing** starts on for
-runnable clients. **Map service when opening** also starts on for approved
-remote servers on devices that support local ports. The choice is local
-to this installation and server. Each launch checks the grant again.
-Mapping lets other local programs use the port. Disconnect in Services.
-Disable automatic mapping under **Settings → Apps** to prevent remapping
-on a future launch. Removing an app permission does not close an existing
-system port.
+readiness and local setup options. **Open after installing** starts on for
+runnable clients. Automatic mappings start off. Every launch rechecks the
+resource. Turn off automatic mapping under **Settings → Apps** to stop future
+remapping. Disconnect existing mappings separately.
 
 **Install & open** carries the destination into the first session. Normal
 launcher opens still go home. A matching installation offers **Open
@@ -782,8 +725,7 @@ every operation that site offers. Use a dedicated service with its own
 authorization for narrower access. The recipient must also have a working
 AMS connection and current permission. The host must remain available.
 
-Recipients review the definition before installation. **Use this server**
-requests access and shows the current service controls. In the Service connection template, draft text only leaves the editor when the user
+Recipients review the definition before installation. AMS checks current access when opening the service. In the Service connection template, draft text only leaves the editor when the user
 copies it elsewhere. The browser supports its existing HTTP preview. Port
 mapping requires a capable native client. Remove a mapping in Services and
 revoke access in Sharing. The local draft remains available. A public hosted
@@ -793,7 +735,7 @@ the next recipient any access.
 An optional folder uses its own host and ID. **Review folder share** opens
 the folder grant separately. For standalone clients, **Use mine**
 can include just that reference. A copy strips both references. Incoming
-shares require both the exact active Files grant and local app approval.
+shares require current host access. Check the exact target before connecting.
 Opening or mapping a share is a separate action. The app never receives the
 folder path from AMS. Revoke provider grants in Sharing and remove any OS
 mappings separately.
@@ -848,10 +790,6 @@ The following checklist uses the original AMS-rendered view.
   "publisher": "Studio",
   "version": "1.0.0",
   "description": "Before recording",
-  "requests": {
-    "device.name": "Show which device is displaying the list.",
-    "fleet.name": "Label the checklist with the current fleet."
-  },
   "view": "checklist",
   "desktop": "main-if-open",
   "overview": {
@@ -863,8 +801,9 @@ The following checklist uses the original AMS-rendered view.
 }
 ```
 
-Keep an ID stable across devices. A duplicate ID requires explicit removal
-before installation. The ID, name, format and view are required. The default
+Keep an ID stable across releases. Open a newer invitation from the original
+sender to update an installation in place. Review any edits it would replace.
+The ID, name, format and view are required. The default
 desktop placement is `window`. Native desktop refocuses an existing window.
 The `main-if-open` preference uses the visible main window or opens a separate
 one when hidden. Services also follows this rule from the tray. Performance

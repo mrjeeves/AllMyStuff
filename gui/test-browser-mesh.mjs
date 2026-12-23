@@ -141,6 +141,22 @@ test("Home moves suppress pull-to-refresh through release and restore it after D
   await client.detach();
 });
 
+test("A new mobile browser can switch Sharing views before its first connection", async t => {
+  const {page,button}=await homeScreen(t);
+  page.setDefaultTimeout(6000);
+  await button("Sharing").tap();
+  const panel=page.locator("#ams-inline-sharing");
+  const view=panel.getByRole("group",{name:"Sharing view"});
+  await view.getByRole("button",{name:"List",pressed:true}).waitFor();
+  await view.getByRole("button",{name:"Map"}).tap();
+  await panel.locator(".overview .local-fleet").waitFor();
+  assert.equal(await panel.locator(".wire, .share-hub").count(),0);
+  await page.setViewportSize({width:320,height:700});
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await panel.getByRole("button",{name:"Find a fleet"}).tap();
+  await page.getByText("Connect by number",{exact:true}).waitFor();
+});
+
 test("Mobile app headers bring Home’s refresh into the open window", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(10_000);

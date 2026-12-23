@@ -3,6 +3,7 @@ import { isAppNode, type MeshNode, type Person } from "./types";
 import { sharingConnections, sharingFleetHints } from "./device-shares";
 import { friendlyDeviceLabel } from "./device-presence";
 import type { FleetIdentity } from "./fleet-order";
+import type { PublishedFolder } from "./browser/browser-publisher";
 
 export { groupFleetRows, type FleetIdentity, type FleetGroup } from "./fleet-order";
 
@@ -28,7 +29,7 @@ export function sharingConnectionGroup(person: Person): FleetIdentity {
 
 /** Match the names in Sharing and the share dialog, including offline
  * connections that are absent from the dialog's available recipients. */
-export function sharingDirectory() {
+export function sharingDirectory(published: PublishedFolder[] = []) {
   const options = app.shareFleetOptions();
   const visible = new Set(options.map(f => f.key));
   const available = app.catalog.nodes.filter(n => !app.isMyDevice(n.id) && app.canReceiveShare(n.id)
@@ -43,7 +44,7 @@ export function sharingDirectory() {
     }));
   const connections = sharingConnections(
     [...records,...inventory], app.direct.links, app.localId,
-    sharingConnectionGroup, id => app.machineByAnyId(id), canonicalNodeId, available,
+    sharingConnectionGroup, id => app.machineByAnyId(id), canonicalNodeId, available, published,
   );
   const hints = sharingFleetHints([...options, ...connections.map(c => ({
     key: c.id, name: c.audience,

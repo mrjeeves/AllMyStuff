@@ -108,6 +108,12 @@
 :is(#ams-inline-sharing,.sharing-preview) .notice {flex-wrap:wrap}
 :is(#ams-inline-sharing,.sharing-preview) button:disabled {cursor:default}
 :is(#ams-inline-sharing,.sharing-preview) .share-toolbar {display:flex;gap:12px;align-items:center;margin-bottom:15px}
+#ams-inline-sharing .share-toolbar>strong {flex:1}
+#ams-inline-sharing .browser-scope {margin:14px 3px 0;color:var(--soft);font-size:.91em;line-height:1.5}
+#ams-inline-sharing .find-fleet {grid-column:-2;min-height:88px;flex-direction:column;color:var(--pink);font-weight:600;border:1px dashed #91577f;border-radius:16px}
+#ams-inline-sharing .find-fleet:hover {background:var(--pale)}
+#ams-inline-sharing .find-fleet svg {width:24px;height:24px}
+#ams-inline-sharing .lookup input:focus-visible {outline:none}
 :is(#ams-inline-sharing,.sharing-preview) .lookup {margin:0;flex:1;min-height:40px}
 :is(#ams-inline-sharing,.sharing-preview) .lookup input {font-size:1em}
 :is(#ams-inline-sharing,.sharing-preview) .share-modes {display:flex;gap:4px;border:1px solid var(--edge);background:var(--base);border-radius:12px;padding:3px}
@@ -188,6 +194,20 @@
 }
 :is(#ams-inline-sharing,.sharing-preview) .fleet-row .share-map {border-top:1px solid color-mix(in srgb,var(--tint) 24%,transparent)}
 :is(#ams-inline-sharing,.sharing-preview) .overview {margin-top:12px;border:1px solid var(--edge);border-radius:16px}
+#ams-inline-sharing .share-map.overview.compact {
+  --stacked:1;grid-template-columns:minmax(0, .86fr) minmax(0, 1.14fr);
+  column-gap:clamp(62px,22cqw,135px);row-gap:14px;padding:16px 10px;
+}
+#ams-inline-sharing .overview.compact .local-fleet {min-height:clamp(88px,calc(var(--rows)*34px),190px)}
+#ams-inline-sharing .overview.compact .share-hub {grid-column:2;gap:3px;padding:10px 6px}
+#ams-inline-sharing .overview.compact .share-hub:focus-visible {border-color:var(--tint)}
+#ams-inline-sharing .flows {display:grid;gap:4px;margin-top:4px;font-size:.92em;text-align:left}
+#ams-inline-sharing .flows :is(.out,.inc) {display:flex;align-items:center;gap:4px;color:var(--flow);font-weight:600}
+#ams-inline-sharing .flows b {margin-left:auto;padding:0 5px;border-radius:9px;background:color-mix(in srgb,var(--flow) 13%,transparent)}
+#ams-inline-sharing .flows svg {width:14px;height:14px}
+#ams-inline-sharing .publication {display:grid;gap:2px;padding:8px 12px}
+#ams-inline-sharing .publication span {font-size:.9em;color:var(--soft)}
+#ams-inline-sharing .publication .txt {justify-self:start}
 :is(#ams-inline-sharing,.sharing-preview) .share-map .wires {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
 :is(#ams-inline-sharing,.sharing-preview) .wires g {color:var(--flow);transition:opacity .15s}
 :is(#ams-inline-sharing,.sharing-preview) .wires .wire {fill:none;stroke:currentColor;stroke-width:2;opacity:.65}
@@ -252,6 +272,10 @@
   :is(#ams-inline-sharing,.sharing-preview) .open-share small+svg:last-child {margin-left:auto}
 }
 @container ams-share (max-width:730px) {
+  #ams-inline-sharing .share-toolbar {gap:7px;margin-bottom:10px}
+  #ams-inline-sharing .share-modes {flex:none;gap:2px}
+  #ams-inline-sharing .share-modes button {min-height:38px;padding:0 10px;gap:5px}
+  #ams-inline-sharing .lookup {min-height:44px}
   :is(#ams-inline-sharing,.sharing-preview) .share-list {--columns:1fr}
   :is(#ams-inline-sharing,.sharing-preview) .person {position:relative;padding:11px 12px 4px;grid-template-columns:1fr}
   :is(#ams-inline-sharing,.sharing-preview) .identity {padding:0 33px 10px 0}
@@ -290,6 +314,8 @@
   :is(#ams-inline-sharing,.sharing-preview) .port .open-share>svg:last-child {display:none}
 }
 @container ams-share (max-width:400px) {
+  #ams-inline-sharing .share-modes button {padding:0 7px}
+  #ams-inline-sharing .lookup {gap:4px;padding-inline:7px}
   :is(#ams-inline-sharing,.sharing-preview) .share-map {padding-inline:7px}
   :is(#ams-inline-sharing,.sharing-preview) .share-summary {font-size:.93em;gap:5px}
   :is(#ams-inline-sharing,.sharing-preview) .headings {font-size:.9em}
@@ -297,6 +323,10 @@
   :is(#ams-inline-sharing,.sharing-preview) .add-share {padding:7px;gap:2px}
   :is(#ams-inline-sharing,.sharing-preview) .share-list .identity>.avatar {width:29px;height:29px}
   :is(#ams-inline-sharing,.sharing-preview) .share-list .fleet-options {width:34px}
+}
+@container ams-share (max-width:342px) {
+  #ams-inline-sharing .share-modes button svg {display:none}
+  #ams-inline-sharing .share-modes button {padding:0 10px}
 }
 @media (pointer:coarse) {
   :is(#ams-inline-sharing,.sharing-preview) .port button {min-height:44px}

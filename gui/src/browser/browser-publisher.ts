@@ -7,7 +7,7 @@ type Send = (peer: string, channel: string, payload: unknown) => boolean;
 type Index = Map<string, { file?: File; entry: FileEntry }>;
 type Publication = { peer: string; grant: Grant; index: Index };
 type Session = { pub: Publication; mapping: string; ready: boolean; seq: number; pending: number };
-export type PublishedFolder = { key: string; peer: string; label: string; count: number };
+export type PublishedFolder = { key: string; peer: string; grant: Grant; count: number };
 
 function snapshot(files: File[]) {
   if (!files.length || files.length > 2048) throw new Error("Select between 1 and 2,048 files.");
@@ -39,7 +39,7 @@ export function createPublisher(id: string, name: () => string, send: Send,
   let online = new Set<string>();
   function update() {
     changed([...publications].map(([key, {peer,grant,index}]) => ({
-      key, peer, label: grant.label, count: [...index.values()].filter(x => x.file).length,
+      key, peer, grant, count: [...index.values()].filter(x => x.file).length,
     })));
   }
   function invite(peer: string) {
@@ -117,6 +117,7 @@ export function createPublisher(id: string, name: () => string, send: Send,
       publications.set(key, {peer,index,grant});
       if (!invite(peer)) { publications.delete(key); throw new Error("The recipient disconnected."); }
       update();
+      return grant.id;
     },
     receive(peer: string, channel: string, payload: unknown) {
       if (!online.has(peer) || !payload || typeof payload !== "object") return;

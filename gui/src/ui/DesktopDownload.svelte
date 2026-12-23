@@ -70,6 +70,7 @@
 
 <script lang="ts">
   import Icon from "./tasks/Icon.svelte";
+  import { isMobile } from "../tauri";
   import devices from "./desktop-devices.svg?inline";
 
   let { href, page }: { href: string; page: OfferPage } = $props();
@@ -101,7 +102,9 @@
   </a>
 {/snippet}
 
-{#if !dismissed}
+{#if !dismissed && page === "sharing" && isMobile()}
+  <div class="compact">{@render installLink(true)}</div>
+{:else if !dismissed}
   <section aria-labelledby="desktop-download-title">
     <div class="download" class:featured={!!screenshot}>
       <button type="button" class="dismiss" onclick={dismiss}

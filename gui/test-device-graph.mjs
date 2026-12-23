@@ -1059,6 +1059,48 @@ test("Mobile console buttons work during steering, simultaneous holds and scroll
   assert.deepEqual(errors,[]);
 });
 
+test("Mobile Sharing includes temporary browser publications without broadening the recipient", async t => {
+  const {page,errors}=await desktopDemo(t,{userAgent:"Android Mobile",hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {createPublisher}=await import("/src/browser/browser-publisher.ts");
+    app.showTask({page:"sharing"});
+    app.browserWorkspace={setup:{step:"done"}};
+    app.webPeers=["alex"];
+    window.invitations=[];
+    app.webPublisher=createPublisher("this",()=>"This phone",(peer,_,msg)=>{
+      window.invitations.push([peer,msg.kind]); return true;
+    }, rows=>app.webShares=rows, ()=>false);
+    app.webPublisher.peers(new Set(app.webPeers));
+  });
+  const panel=page.locator("#ams-inline-sharing");
+  const button=name=>panel.getByRole("button",{name,exact:true});
+  const search=panel.getByRole("searchbox");
+  await button("New share").tap();
+  await panel.getByLabel("Share with device").selectOption("alex");
+  await panel.getByLabel("Choose files").setInputFiles({name:"Scene notes.txt",mimeType:"text/plain",buffer:Buffer.from("test")});
+  await button("Share read-only").tap();
+  await panel.locator(".port.linked .publication").getByText("Scene notes.txt",{exact:true}).waitFor();
+  await panel.getByRole("button",{name:/Collapse Alex/}).tap();
+  await search.fill("Scene notes");
+  await panel.locator(".fleet-row").getByText(/Scene notes/).waitFor();
+  await button("Map").tap();
+  const hub=panel.locator(".overview .share-hub");
+  await hub.filter({hasText:"Alex"}).waitFor();
+  assert.equal(await hub.count(),1);
+  await hub.tap();
+  const publication=panel.locator(".publication");
+  await publication.getByText("Scene notes.txt",{exact:true}).waitFor();
+  assert.match(await publication.innerText(),/Alex.*1 file.*Read-only/);
+  await page.evaluate(async()=>{const {app}=await import("/src/store.svelte.ts");app.webPeers=[];app.webPublisher.peers(new Set());});
+  await publication.getByText(/Offline/).waitFor();
+  await button("Stop sharing").tap();
+  await panel.getByText("No matching fleets").waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.invitations),[["alex","invite"],["alex","revoke"]]);
+  assert.deepEqual(errors,[]);
+});
+
 test("Sharing distinguishes one-way and mutual external management from ordinary shares", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6500);
@@ -1115,8 +1157,15 @@ test("Sharing distinguishes one-way and mutual external management from ordinary
   await panel.locator(".overview .wires g.management.out").first().waitFor();
   assert.equal(await panel.locator(".overview .wires g.management").count(),4);
   await shot("sharing-management-map");
-  await panel.getByRole("button",{name:"List",exact:true}).click();
   await page.setViewportSize({width:390,height:890});
+  const compactMap=panel.locator(".overview.compact");
+  await compactMap.locator(".wires g.management").nth(3).waitFor({state:"attached"});
+  const mutual=compactMap.locator(".share-hub").filter({hasText:"Studio"});
+  await mutual.getByText("They manage us",{exact:true}).waitFor();
+  await mutual.getByText("We manage them",{exact:true}).waitFor();
+  assert.equal(await mutual.locator(".danger").count(),0);
+  await shot("sharing-management-mobile-map");
+  await panel.getByRole("button",{name:"List",exact:true}).click();
   await studio.locator(".wires g.management.inc").waitFor();
   await page.waitForFunction(()=>document.querySelectorAll("#ams-inline-sharing .wires g.management .wire").length===2);
   await studio.scrollIntoViewIfNeeded();
@@ -1189,14 +1238,17 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
       return {
         ordered: others.every(peer => local.right < peer.left),
         counts: ["out","inc"].every(side => board.querySelectorAll(".wires g."+side).length ===
-          board.querySelectorAll(".lane."+side+(direct ? "" : " .port")).length),
+          board.querySelectorAll(board.classList.contains("compact") ? ".flows ."+side : ".lane."+side+(direct ? "" : " .port")).length),
         directions: lines.every(line => {
           const sign = line.classList.contains("out") ? 1 : -1;
           const legs = [...line.querySelectorAll(".wire")];
           if (direct) {
             const start = line.querySelector("circle").getBoundingClientRect();
             const tip = line.querySelector(".arrowhead").getBoundingClientRect();
-            const from = sign > 0 ? local : others[0], to = sign > 0 ? others[0] : local;
+            const anchor = sign > 0 ? tip : start;
+            const peer = others.find(b => b.top <= anchor.top && b.bottom >= anchor.bottom);
+            if (!peer) return false;
+            const from = sign > 0 ? local : peer, to = sign > 0 ? peer : local;
             if (Math.abs(start.x+start.width/2 - (sign > 0 ? from.right : from.left)) > 2 ||
                 Math.abs(sign > 0 ? tip.right-to.left : tip.left-to.right) > 2 ||
                 start.top < from.top || start.bottom > from.bottom || tip.top < to.top || tip.bottom > to.bottom) return false;
@@ -1261,7 +1313,22 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
   await checkMap(overview,3);
   assert.equal(await overview.locator(".port").count(),15);
   await page.setViewportSize({width:390,height:844});
-  // Narrow windows switch to the inline maps, preserving both open fleets.
+  // Resizing keeps the selected mode. The phone draws one direct path per direction.
+  await panel.locator(".overview.compact .flows").first().waitFor();
+  await checkMap(overview,3,true);
+  assert.equal(await overview.locator(".danger").count(),2);
+  await snapshot("sharing-overview-phone");
+  await page.setViewportSize({width:320,height:740});
+  await checkMap(overview,3,true);
+  await panel.getByRole("searchbox").fill("Family");
+  await checkMap(overview,1,true);
+  await panel.getByRole("searchbox").clear();
+  await page.setViewportSize({width:1320,height:1040});
+  await overview.locator(".port").first().waitFor();
+  await checkMap(overview,3);
+  await page.setViewportSize({width:390,height:844});
+  await overview.locator(".flows").first().waitFor();
+  await overview.locator(".share-hub").filter({hasText:"Alex"}).click();
   await checkMap(studio.locator(".share-map"),1,true);
   assert.equal(await panel.locator(".overview").count(),0);
   await studio.locator("button.person").click();
@@ -1287,6 +1354,7 @@ test("Sharing opens scoped fleet maps and preserves counts across views and narr
   await alex.locator(".share-editor").getByRole("button",{name:/Project media/}).click();
   assert.ok(await alex.locator("button.person").isDisabled());
   assert.ok(await panel.getByRole("searchbox",{name:"Find a fleet, device or item"}).isDisabled());
+  assert.ok(await panel.getByRole("button",{name:"Map",exact:true}).isDisabled());
   // A refresh can make this fleet stop matching the query during an edit.
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");

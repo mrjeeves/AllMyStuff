@@ -11,16 +11,24 @@ allmystuff apps COMMAND [--json] [--dry-run]
   inspect ID                       Definition, bindings, access and readiness
   resources                        Services and folders with stable keys
   fleets                           Available fleet chats with stable keys
+  inbox [--before SEQ]             Incoming app cards in Chat
+  receive CARD --yes               Install an original Chat invitation without opening it
+  template NAME [--out FILE]       davinci-server, davinci-client, high-tide, page
+  pack MANIFEST --html FILE [--out FILE]  Bundle a single HTML page with its metadata
+  export ID [--out FILE]           Export a portable definition without local bindings
   validate FILE                    Check an .amsapp or portable invitation
   create FILE [connections]        Install your own original definition
   install FILE [connections]       Install a copy or a public invitation
   update ID --file FILE            Replace your own definition, keeping its ID
   bind ID [connections]            Configure existing resources (no grants)
   program ID --file PATH --yes     Choose a trusted local executable on this device
+  setup ID --yes                   Prepare local launch and mapping choices for this exact setup
   launch ID [--link AMS_LINK]      Launch using approved connections
             [--allow PERMISSION]   Allow a requested permission once (repeatable)
             [--connect]            Prepare allowed service and drive mappings
-  share ID --fleet KEY --mode use-mine|run-their-own [--grant --yes]
+  room ID --action host|join|match|status|leave|accept|decline|send
+            [--code NUMBER] [--request ID] [--data JSON]
+  share ID --fleet KEY --mode use-mine|run-their-own|join-me [--grant --yes]
   remove ID --yes                  Remove from fleet, keep grants and data
 
 Connections: --service KEY for the primary server, --extra-service KEY and
@@ -71,7 +79,9 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         match flag {
             "dry-run" => req[flag] = json!(true),
-            "yes" if matches!(op, "remove" | "share" | "program") => req[flag] = json!(true),
+            "yes" if matches!(op, "remove" | "share" | "program" | "setup" | "receive") => {
+                req[flag] = json!(true)
+            }
             "grant" if op == "share" => req[flag] = json!(true),
             "connect" if op == "launch" => req[flag] = json!(true),
             _ => {
@@ -80,6 +90,10 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     .filter(|v| !v.is_empty() && !v.starts_with("--"))
                     .ok_or_else(|| format!("Missing value for --{flag}"))?;
                 match (op, flag) {
+                    ("inbox", "before")
+                    | ("template" | "pack" | "export", "out")
+                    | ("pack", "html")
+                    | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
                     ("update", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
                     ("launch", "link")
@@ -100,11 +114,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
-        "list" | "resources" | "fleets" if positional.is_none() => {}
-        "create" | "install" | "validate" => {
+        "list" | "resources" | "fleets" | "inbox" if positional.is_none() => {}
+        "create" | "install" | "validate" | "pack" => {
             file = Some(positional.ok_or("Expected a package file")?)
         }
-        "inspect" | "bind" | "launch" | "share" | "update" | "remove" | "program" => {
+        "inspect" | "bind" | "launch" | "share" | "update" | "remove" | "program" | "template"
+        | "setup" | "room" | "export" | "receive" => {
             req["id"] = json!(positional.ok_or("Expected an installed app ID")?);
         }
         _ => {
@@ -113,9 +128,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
     }
     if op == "share" {
         if req["fleet"].is_null()
-            || !matches!(req["mode"].as_str(), Some("use-mine" | "run-their-own"))
+            || !matches!(
+                req["mode"].as_str(),
+                Some("use-mine" | "run-their-own" | "join-me")
+            )
         {
-            return Err("Specify --fleet KEY and --mode use-mine or run-their-own".into());
+            return Err("Specify --fleet KEY and --mode use-mine, run-their-own or join-me".into());
         }
         if req["grant"] == true && req["mode"] != "use-mine" {
             return Err("A copy cannot grant access".into());
@@ -128,7 +146,25 @@ fn parse(args: &[String]) -> Result<Value, String> {
     {
         return Err("Specify a trusted absolute local executable path with --file".into());
     }
-    if (matches!(op, "remove" | "program") || req["grant"] == true)
+    if op == "room" {
+        match req["action"].as_str() {
+            Some("join")
+                if req["code"]
+                    .as_str()
+                    .is_some_and(|s| s.len() == 9 && s.bytes().all(|b| b.is_ascii_digit())) => {}
+            Some("accept" | "decline") if req["request"].is_string() => {}
+            Some("host" | "match" | "leave" | "status") => {}
+            Some("send") => {
+                let raw = req["data"]
+                    .as_str()
+                    .filter(|s| s.len() <= 4096)
+                    .ok_or("Supply --data JSON up to 4096 bytes.")?;
+                req["data"] = serde_json::from_str(raw).map_err(|_| "Invalid message JSON")?;
+            }
+            _ => return Err("Check --action, --code or --request. See apps --help.".into()),
+        }
+    }
+    if (matches!(op, "remove" | "program" | "setup" | "receive") || req["grant"] == true)
         && req["yes"] != true
         && req["dry-run"] != true
     {
@@ -143,8 +179,83 @@ fn parse(args: &[String]) -> Result<Value, String> {
     Ok(req)
 }
 
+fn bundled(req: &Value) -> Result<Value, String> {
+    let examples = |name: &str| -> Result<Value, String> {
+        let source = match name {
+            "davinci-server" => {
+                include_str!("../../../gui/examples/ecosystem/davinci-server.amsapp")
+            }
+            "davinci-client" => {
+                include_str!("../../../gui/examples/ecosystem/davinci-client.amsapp")
+            }
+            "high-tide" => include_str!("../../../gui/examples/ecosystem/high-tide.json"),
+            "page" => {
+                return Ok(
+                    json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","desktop":"main-if-open","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
+                )
+            }
+            _ => return Err("Unknown template. See apps --help.".into()),
+        };
+        let mut app: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
+        if name == "high-tide" {
+            app["page"]["html"] = json!(include_str!(
+                "../../../gui/examples/ecosystem/high-tide.html"
+            )
+            .replace("\r\n", "\n"));
+        }
+        Ok(app)
+    };
+    let result = if req["op"] == "template" {
+        examples(req["id"].as_str().unwrap_or_default())?
+    } else {
+        let mut app: Value = serde_json::from_str(req["package"].as_str().unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+        if app["format"] != "ams.app/v1"
+            || app["view"] != "page"
+            || !(app["page"].is_null() || app["page"].is_object())
+        {
+            return Err("Expected an ams.app/v1 page definition.".into());
+        }
+        let html = package(req["html"].as_str().ok_or("Supply --html FILE.")?)?;
+        if html.is_empty() {
+            return Err("The page is empty.".into());
+        }
+        app["page"]["html"] = json!(html);
+        app
+    };
+    if result.to_string().len() > 6144 {
+        return Err("Package exceeds 6 KiB. Inline a smaller page.".into());
+    }
+    Ok(result)
+}
+
 fn execute(args: &[String]) -> Result<Value, String> {
-    let request = parse(args)?;
+    let mut request = parse(args)?;
+    let out = request.as_object_mut().unwrap().remove("out");
+    let preview = request["dry-run"] == true;
+    let mut response = if matches!(request["op"].as_str(), Some("template" | "pack")) {
+        json!({"ok":true,"command":request["op"],"dryRun":preview,"result":bundled(&request)?})
+    } else {
+        desktop(request)?
+    };
+    if let Some(path) = out
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|_| response["ok"] == true)
+    {
+        use std::io::Write;
+        let bytes = serde_json::to_vec(&response["result"]).map_err(|e| e.to_string())?;
+        if !preview {
+            let mut file = std::fs::File::create_new(path)
+                .map_err(|e| format!("Choose a new output file: {e}"))?;
+            file.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+        response["output"] = json!({"path":path,"bytes":bytes.len(),"written":!preview});
+    }
+    Ok(response)
+}
+
+fn desktop(request: Value) -> Result<Value, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -192,6 +303,22 @@ mod tests {
         )
     }
     #[test]
+    fn portable_examples_and_room_commands() {
+        for name in ["high-tide", "davinci-server", "davinci-client", "page"] {
+            let app = bundled(&command(&format!("template {name}")).unwrap()).unwrap();
+            assert_eq!(app["format"], "ams.app/v1");
+            assert!(app["binding"].is_null());
+            if name == "high-tide" {
+                assert!(app["page"]["html"].as_str().unwrap().contains("ams.send"));
+            }
+        }
+        assert!(command("setup a").is_err());
+        assert!(command("room a --action join --code 123").is_err());
+        assert!(command("room a --action accept").is_err());
+        assert!(command("room a --action join --code 123456789").is_ok());
+        assert!(command("share a --mode join-me --fleet f --grant --yes").is_err());
+    }
+    #[test]
     fn reject_unsafe_or_incomplete_actions() {
         for s in [
             "share app --fleet t",
@@ -210,6 +337,9 @@ mod tests {
         }
         assert!(command("remove a --dry-run --json").is_ok());
         assert!(command("share app --fleet t --mode use-mine --grant --dry-run").is_ok());
+        assert!(command("inbox --before 42").is_ok());
+        assert!(command("receive 44:card --dry-run").is_ok());
+        assert!(command("receive 44:card").is_err());
     }
     #[test]
     fn structured_request_preserves_slot_order() {

@@ -97,20 +97,24 @@ export async function launchUserApp(
   const ready =
     !def.setup ||
     (def.setup.launch === "client" && prepared(preparation(record, resources(), library.installed, allowed)));
-  if (command && prefersNative(record) && (def.setup?.launch ?? "client") === "client") {
+  const oneClick = !!record.instance && appOptions.get(mapKey(record),"launch",false);
+  if ((command || (oneClick && ready && allowed("binary.launch"))) && prefersNative(record) && (def.setup?.launch ?? "client") === "client") {
     if (!ready) throw Error("Required connections are unavailable. Inspect the app before launching.");
     if (!allowed("binary.launch")) throw Error("Local program access is off.");
     const program = await localClient({ subject: key, action: "read" });
-    if (!program) throw Error("Choose a trusted installed program once in AMS on this computer.");
+    if (!program && command) throw Error("Choose a trusted installed program once in AMS on this computer.");
     const endpoint = def.client?.server && allowed("service.use") ? serviceEndpoint(record, resources()) : undefined;
-    if (!current() || !allowed("binary.launch") || (def.client?.server && !endpoint) ||
-        !prepared(preparation(record, resources(), library.installed, allowed)))
+    if (!current()) throw Error("The app changed while opening it.");
+    if (program && allowed("binary.launch") && (!def.client?.server || endpoint) &&
+        prepared(preparation(record, resources(), library.installed, allowed))) {
+      await localClient({
+        subject: key, action: "launch", expected: program.digest, port: endpoint?.port, scheme: endpoint?.scheme,
+        services: additionalServices(record, resources(), allowed), route: link ? readLink(link, def)?.path : undefined,
+      });
+      return "program";
+    }
+    if (command)
       throw Error("Check the current program, permissions and connections.");
-    await localClient({
-      subject: key, action: "launch", expected: program.digest, port: endpoint?.port, scheme: endpoint?.scheme,
-      services: additionalServices(record, resources(), allowed), route: link ? readLink(link, def)?.path : undefined,
-    });
-    return "program";
   }
   if (ready && !prefersNative(record) && externalBrowser(record)) {
     const address = webAddress(record, resources(), allowed(), link);

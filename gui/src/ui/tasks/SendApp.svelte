@@ -115,7 +115,8 @@
       await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan);
       if (!thread) app.toast("ok", "Sent to " + row.title);
       sent?.();
-      app.openTask("rooms", undefined, row.key);
+      // Navigating away would close the room we just invited them to.
+      if (!invitation?.app.page || !invitation.link) app.openTask("rooms", undefined, row.key);
     } catch (e) {
       error =
         (plan ? "Send incomplete. Access may already be saved. Check Sharing before retrying. " : "") +

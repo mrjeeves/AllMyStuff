@@ -1,0 +1,28 @@
+{
+  "format": "ams.app/v1",
+  "id": "core.davinci.remote",
+  "name": "Davinci Client",
+  "version": "1.1.0",
+  "visibility": "private",
+  "icon": "film:indigo",
+  "description": "Connect the project library and media before opening Resolve on an editing computer.",
+  "desktop": "main-if-open",
+  "view": "connection",
+  "client": {
+    "kind": "binary",
+    "server": true,
+    "program": "Davinci Client"
+  },
+  "setup": {
+    "launch": "client",
+    "instructions": "Match the mounted studio media root in Resolve Path Mapping before editing. Use the loopback project library port supplied by AMS.",
+    "services": [],
+    "drives": [
+      {
+        "name": "Studio media",
+        "optional": false
+      }
+    ],
+    "apps": []
+  }
+}

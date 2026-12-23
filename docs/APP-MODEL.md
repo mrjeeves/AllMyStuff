@@ -8,8 +8,16 @@ can open. Start with a web address, a service you run, an installed program
 or a tool AMS can render. You can make the app while talking to a friend
 and send it directly in that conversation. Nothing gets listed publicly.
 
-The definition tells AMS what to open on each device, what it needs to
-connect to and which resources it can ask to use. The recipient should see
+There are two ways to build an app. A **glue app** puts the steps to start a
+service, connect storage or open an installed client behind one icon. A
+**self-contained app** carries its own HTML, styles and scripts. It can work
+alone or use an app room to talk to other players. See the
+[three examples](../gui/examples/ecosystem/README.md).
+
+Sending an icon gives the recipient the definition. Only an existing resource
+relationship or a separate Sharing decision can supply a private service or
+folder. A game room has no fleet membership or management rights.
+The recipient should see
 what opens, whose data they will use and anything they need to install.
 For a website, that can be as simple as a link and a recognizable icon.
 
@@ -133,7 +141,7 @@ for how to share a client and handle a service recommendation. Protocol conversi
 outside this format. A ready website opens in a sandboxed frame by default.
 The app or the device can prefer the external browser. Native Linux and
 Android use the system browser for isolation. A native program
-is chosen through the desktop picker, pinned by file digest and started only
+is chosen through the desktop picker or `apps program`, pinned by file digest and started only
 by explicit action. The user may need to configure the endpoint in an older
 client that does not read the AMS environment variables.
 

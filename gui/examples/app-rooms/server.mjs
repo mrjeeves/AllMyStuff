@@ -93,6 +93,13 @@ export function serve(port = 8787, timeout = 45_000) {
         )
           return reject();
         p.key = app + ":" + mode;
+        p.limit = 8;
+        if (msg.page !== undefined) {
+          if (typeof msg.page !== "string" || !/^[a-z0-9.-]{1,40}$/i.test(msg.page) ||
+              !Number.isInteger(msg.players) || msg.players < 2 || msg.players > 8) return reject();
+          p.key += ":page:" + msg.page + ":" + msg.players;
+          p.limit = msg.players;
+        }
         if (type === "host") {
           let code;
           do {
@@ -108,7 +115,7 @@ export function serve(port = 8787, timeout = 45_000) {
           if (
             !room ||
             room.owner.key !== p.key ||
-            room.members.length >= 8 ||
+            room.members.length >= p.limit ||
             room.owner.pending ||
             room.owner.ws.readyState !== 1
           )

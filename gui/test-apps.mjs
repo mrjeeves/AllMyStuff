@@ -2249,7 +2249,8 @@ async function checkSeparateFlows(mobile) {
   await launcherAction(p, "Create app");
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
-  assert.equal(await create.getByRole("radio").count(), 7);
+  assert.equal(await create.getByRole("radio").count(), 8);
+  assert.ok(await create.getByRole("radio", {name:"Self-contained app",exact:true}).isVisible());
   await click(create, "Choose app icon");
   await click(create, "Music icon");
   await click(create, "Color lagoon");

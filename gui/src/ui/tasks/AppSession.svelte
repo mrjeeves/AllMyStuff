@@ -27,6 +27,7 @@
   import AppPreparation from "./AppPreparation.svelte";
   import ConnectedApp from "./ConnectedApp.svelte";
   import UserApp from "./UserApp.svelte";
+  import PageApp from "./PageApp.svelte";
   let {
     record,
     back,
@@ -123,6 +124,10 @@
     {#if access(needed) === "deny"}<span>{labels[needed]} blocked.</span>
     {:else}{@render reviewButton()}{/if}
   </div>
+{:else if surface.kind === "page"}
+  {#key key}
+    <PageApp {record} {surface} {settings} {link} />
+  {/key}
 {:else if def.client}
   <ConnectedApp {back} {link} {record} {library} {resources} {surface} {settings} {permitted} {identity} {key}>
     {#if requests.length}{@render reviewButton()}{/if}

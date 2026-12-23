@@ -10,16 +10,22 @@ import type { AppLibrary } from "./app-library.svelte";
 import { permissions } from "./app-permissions.svelte";
 import { appRequests, decision, subject, type Permission } from "./app-permissions";
 import { appReadiness } from "./app-readiness";
-import { launchUserApp } from "./user-app-launch";
+import { launchUserApp, mapKey } from "./user-app-launch";
+import { appOptions } from "./app-options.svelte";
+import { inbox } from "./chat.svelte";
+import { activeRoom, roomAction, type RoomRequest } from "./page-app";
+import { localClient } from "./tauri";
+import { tick } from "svelte";
 import {
-  allRefs, appAccess, artworkSize, canBundle, chatInvitation, companionState, deliveryOptions, maxPackage,
+  allRefs, appAccess, artworkSize, audienceMatches, canBundle, chatInvitation, companionState, deliveryOptions, maxPackage,
+  appKey, readChatInvitation, sameInvitation,
   offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, type Installation, type Definition,
 } from "./fleet-apps";
 import { compactInvitation } from "./app-icon-file";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience } from "./app-sharing";
 
-type Request = {
-  op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean;
+type Request = RoomRequest & {
+  op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
   service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string;
   fleet?: string; mode?: string; grant?: boolean; link?: string; allow?: Permission[]; connect?: boolean;
 };
@@ -38,6 +44,32 @@ function directory() {
 function fleets() {
   return appRecipients().filter(row => row.kind === "fleet" && row.key !== "own")
     .map(row => ({ key: row.key, label: row.title, verified: !!privateAudience(row), row }));
+}
+
+async function cards(before?: number) {
+  if (!inbox.supportsChanges) throw Error("Chat search is unavailable. Check the desktop and node versions.");
+  const hits = await inbox.search("AMS app", false, undefined, before);
+  const items = hits.flatMap(hit => {
+    const thread = inbox.threads.find(t => t.key === hit.thread);
+    if (!thread || thread.inactive || inbox.prefs[hit.thread]?.block === "1" ||
+        inbox.ownDevices.has(hit.author) || !hit.text.startsWith("AMS app · ")) return [];
+    return [{ key: hit.seq + ":" + hit.id, name: hit.text.split("\n", 1)[0].slice(10),
+      from: thread.title, author: hit.author, at: hit.at, hit }];
+  });
+  return { items, before: hits.length === 40 ? hits[hits.length - 1].seq : undefined };
+}
+
+async function receivedCard(key: string) {
+  const seq = Number(key.split(":")[0]);
+  if (!Number.isSafeInteger(seq) || seq <= 0) throw Error("Use a card key from apps inbox.");
+  const item = (await cards(seq + 1)).items.find(row => row.key === key);
+  const line = item && await inbox.originalMessage(item.hit);
+  const thread = line && inbox.threads.find(t => t.key === line.thread);
+  const card = line && readChatInvitation(line.text);
+  if (!line || !thread || !card || thread.inactive || inbox.prefs[thread.key]?.block === "1" ||
+      inbox.ownDevices.has(line.author) || !audienceMatches(card, line.author, inbox.ownDevices, thread.kind === "group"))
+    throw Error("The original invitation is unavailable or addressed to another fleet.");
+  return card;
 }
 
 function select<T extends { key: string; label: string }>(rows: T[], selector: string, kind: string) {
@@ -100,19 +132,24 @@ function describe(entry: Installation, library: AppLibrary) {
 }
 
 async function share(record: Installation, req: Request, current: () => boolean) {
-  if (!req.fleet || !["use-mine", "run-their-own"].includes(req.mode ?? ""))
+  if (!req.fleet || !["use-mine", "run-their-own", "join-me"].includes(req.mode ?? ""))
     throw Error("Choose a fleet and sharing mode.");
   const target = select(fleets(), req.fleet, "fleet");
-  const type = choices(record).find(option => (option === "copy") === (req.mode === "run-their-own"));
+  const join = req.mode === "join-me";
+  const roomLink = () => (activeRoom(record)?.({action:"status"},true) as {link?:string}|undefined)?.link;
+  const link = join ? roomLink() : undefined;
+  if (join && (!record.app.page?.multiplayer || !link)) throw Error("Host a live app room before inviting a player.");
+  const type = choices(record).find(option => (option === "copy") === (join || req.mode === "run-their-own"));
   if (!type) throw Error("Sharing mode unavailable. Check the app’s origin, visibility and connections.");
   if (req.grant && (type === "copy" || (!req["dry-run"] && !req.yes)))
     throw Error("Only a confirmed service invitation can grant access.");
   const invitation = sharePackage(record, type);
+  if (link) invitation.link = link;
   const audience = record.app.visibility === "public" ? undefined : privateAudience(target.row);
   if (record.app.visibility !== "public" && !audience) throw Error("Private apps need a verified fleet chat.");
   const text = chatInvitation(await compactInvitation(invitation, audience), audience);
   const valid = () => {
-    if (!current() || !choices(record).includes(type)) return false;
+    if (!current() || !choices(record).includes(type) || (join && roomLink() !== link)) return false;
     const next = select(fleets(), req.fleet!, "fleet");
     return next.key === target.key && next.label === target.label &&
       (!audience || JSON.stringify(privateAudience(next.row)) === JSON.stringify(audience));
@@ -128,7 +165,7 @@ async function share(record: Installation, req: Request, current: () => boolean)
       throw e;
     }
   }
-  return { id: record.app.id, fleet: target.key, recipient: target.label, delivery: type,
+  return { id: record.app.id, fleet: target.key, recipient: target.label, delivery: type, link,
     resources: allRefs(invitation), grants: review?.scopes.filter(s => !s.existing) ?? [], sent: !req["dry-run"] };
 }
 
@@ -150,26 +187,85 @@ export async function appCommand(library: AppLibrary, req: Request) {
   });
   if (op === "resources") return directory();
   if (op === "fleets") return fleets().map(({ key, label, verified }) => ({ key, label, verified }));
-  if (op === "validate" || op === "install" || op === "create") {
-    if (!req.package) throw Error("Missing package.");
-    const { audience: _audience, link, ...parsed } = op === "create" ? { ...original(req.package), link: undefined, audience: undefined } : parsePackage(req.package);
+  if (op === "inbox") {
+    const before = req.before === undefined ? undefined : Number(req.before);
+    if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0)) throw Error("Invalid inbox cursor.");
+    const {items, before: next} = await cards(before);
+    if (!active()) throw Error("The current fleet changed.");
+    return { items: items.map(({hit: _hit, ...row}) => row), before: next };
+  }
+  if (op === "validate" || op === "install" || op === "create" || op === "receive") {
+    if (op !== "receive" && !req.package) throw Error("Missing package.");
+    const { audience: _audience, link, ...parsed } = op === "receive" ? await receivedCard(req.id ?? "") :
+      op === "create" ? { ...original(req.package!), link: undefined, audience: undefined } : parsePackage(req.package!);
+    if (!active()) throw Error("The current fleet changed.");
     const entry = bind(parsed, req);
     const id = entry.app.id;
+    if (op === "receive") {
+      const existing = find(id);
+      if (existing && sameInvitation(existing,entry)) return { ...describe(existing, library), installed: true, link };
+      if (!preview && !req.yes) throw Error("Review this Chat invitation, then confirm with --yes.");
+    }
     if (op === "validate") return { ...describe(entry, library), link, installed: !!find(id) };
     if (new TextEncoder().encode(JSON.stringify(entry)).length - artworkSize(entry.app) > maxPackage)
       throw Error("This setup is too large. Include fewer companion apps.");
     const { changes } = library.planInstall(entry);
-    if (preview) return { ...describe(entry, library), installing: changes.map(c => c.id) };
+    if (preview) return { ...describe(entry, library), link, installing: changes.map(c => c.id) };
     const instance = await library.install(entry);
     const saved = find(id);
     if (!active() || !saved || saved.instance !== instance)
       throw Error("Installation changed. Inspect the app before retrying.");
-    return { ...describe(saved, library), installed: true };
+    return { ...describe(saved, library), installed: true, link };
   }
   const record = find(req.id);
   if (!record) throw Error("Unknown app ID. Run apps list.");
   const current = () => active() && find(req.id) === record;
   if (op === "inspect") return describe(record, library);
+  if (op === "export") {
+    if (!choices(record).includes("copy")) throw Error("This installation cannot be exported as a copy.");
+    return sharePackage(record,"copy").app;
+  }
+  if (op === "room") {
+    if (!record.app.page?.multiplayer) throw Error("This app has no multiplayer room.");
+    let control = activeRoom(record);
+    if (!control) {
+      const action = roomAction(req,undefined);
+      if (action==="status" || preview) return {action,status:"Offline",connected:0};
+      app.showTask({page:"userApp",selected:record.app.id});
+      await tick();
+      for (let i=0;i<40 && current() && !activeRoom(record);i++) await new Promise(resolve=>setTimeout(resolve,50));
+      control=activeRoom(record);
+    }
+    if (!current() || !control) throw Error("Open the current app in the main AMS window.");
+    return control(req,preview);
+  }
+  if (op === "setup") {
+    if (!offersBinary(record) || !record.instance || (record.app.setup?.launch ?? "client")!=="client")
+      throw Error("Choose a desktop client app.");
+    if ((usesServer(record.app) && !record.binding) || (record.app.setup?.drives.length || record.app.setup?.services.length) && !record.attachments)
+      throw Error("Bind the required connections before setting up launch.");
+    const key = subject(record,app.localId,app.fleetNetworkId);
+    const program = await localClient({subject:key,action:"read"});
+    if (!current()) throw Error("App changed. Inspect it again.");
+    const actions = describe(record,library).permissions.filter(row =>
+      row.permission==="binary.launch" || row.permission==="service.use" || /^(drive|service)\.\d+$/.test(row.permission));
+    const prefs = permissions.preferences;
+    const result = {id:record.app.id,program,connections:allRefs(record),actions,months:prefs.duration ?? 6,saved:!preview};
+    if (preview) return result;
+    if (!req.yes || !program) throw Error("Select the local program with apps program, then confirm setup with --yes.");
+    if (prefs.mode!=="ask" || actions.some(row=>row.state==="deny"))
+      throw Error("Local policy or a previous denial prevents remembered setup.");
+    const rows = actions.filter(row=>row.state==="ask").map(({permission})=>({
+      permission, answer:"Allow" as const,duration:prefs.duration ?? 6 as const,
+    }));
+    if (!permissions.saveReview(record,key,rows)) throw Error(permissions.error);
+    if (record.app.client?.alternative) {
+      appOptions.set(appKey(record.app.id),"native",true);
+      if (appOptions.error) throw Error(appOptions.error);
+    }
+    appOptions.setup(mapKey(record),!!record.binding || !!record.attachments?.services.length,!!record.attachments?.drives.length);
+    return result;
+  }
   if (op === "program") {
     if (!offersBinary(record) || !record.instance) throw Error("This app has no installed desktop client.");
     if (!preview && !req.yes) throw Error("Confirm the trusted program with --yes.");

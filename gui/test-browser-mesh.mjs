@@ -887,16 +887,14 @@ test(
         }
       });
     }
-    const room = async () => {
+    const room = async (definition={ format: "ams.app/v1", id: "studio.chat", view: "room", name: "Studio Chat" }) => {
       const { page, button } = await homeScreen(t, { desktop: true, roomRelay });
       page.setDefaultTimeout(12000);
       await button("Launcher menu").click();
       await button("Apps").click();
       await button("Install app").click();
       const dialog = page.locator("dialog[open]").last();
-      await dialog
-        .locator("textarea")
-        .fill(JSON.stringify({ format: "ams.app/v1", id: "studio.chat", view: "room", name: "Studio Chat" }));
+      await dialog.locator("textarea").fill(JSON.stringify(definition));
       await button("Review invitation").click();
       await button("Install & open").click();
       await button("Find a match").waitFor();
@@ -920,6 +918,27 @@ test(
       await a.button("Leave").click();
       await b.button("Create room").waitFor();
     }
+
+    // The example needs no separately hosted game service. Exercise the
+    // production WASM venue, opaque page frames and both consent prompts.
+    const source = file => readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
+    const game = JSON.parse(await source("high-tide.json"));
+    game.page.html = await source("high-tide.html");
+    const [host, guest] = await Promise.all([room(game), room(game)]);
+    const hand = p => p.page.frameLocator('iframe[title="High Tide"]');
+    await host.button("Host").click();
+    const copy=host.page.getByRole("button",{name:/Copy link · \d{9}/});
+    await guest.page.getByLabel("Room number").fill((await copy.innerText()).match(/\d{9}/)[0]);
+    await guest.button("Join").click();
+    await host.button("Accept").click();
+    await guest.button("Accept").click();
+    for(const player of [host,guest]) await hand(player).getByText(/Paired!/).waitFor();
+    await hand(host).locator("#hand button").last().click();
+    await hand(guest).locator("#hand button").first().click();
+    await hand(host).getByText("Your point!").waitFor();
+    await hand(guest).getByText("Their point.").waitFor();
+    await host.button("Leave").click();
+    await hand(guest).getByText(/Practice solo/).waitFor();
   }
 );
 

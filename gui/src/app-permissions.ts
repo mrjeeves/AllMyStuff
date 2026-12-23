@@ -83,7 +83,7 @@ export function subject(record: Installation, device: string, fleet: string | nu
     record.app,
     ...(record.folder ? [record.folder] : []),
     ...(record.attachments ? [record.attachments] : []),
-  ], (key, value) => key === "icon" && typeof value === "string" && value.startsWith("data:image/png;base64,")
+  ], (key, value) => typeof value === "string" && (key === "html" || (key === "icon" && value.startsWith("data:image/png;base64,")))
     ? "sha256:" + bytesToHex(sha256(new TextEncoder().encode(value))) : value);
 }
 export const servicePermission = (index: number) => ("service." + index) as Permission;

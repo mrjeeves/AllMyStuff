@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RefreshButton from "./RefreshButton.svelte";
   import { mount, unmount } from "svelte";
   import VideoPopout from "./VideoPopout.svelte";
   import type { WebVideo } from "../browser/browser-windows";
@@ -32,6 +33,7 @@
         <button class="btn small" onclick={detach}>Pop out</button>
       {/if}
       <button class="btn small" onclick={() => viewer.close(true)}>Close</button>
+      <RefreshButton mobileOnly />
     </header>
     <VideoPopout {viewer} />
   </section>
@@ -50,6 +52,6 @@
   .mobile-app :global(.popout) { touch-action: none; }
   .mobile-app :global(.popout canvas) { transform: var(--app-touch-view, none); }
   .mobile-app header { padding: 4px 10px; }
-  .mobile-app strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mobile-app strong, :global(html.is-mobile) strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mobile-app button { min-height: 44px; padding-inline: 1rem; color: var(--accent-ink); }
 </style>

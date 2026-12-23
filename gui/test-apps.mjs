@@ -981,6 +981,10 @@ async function checkLayout(mobile) {
     await click(p.locator(".pages,.dock,dialog[open]"), name);
     await p.locator(".app-title strong").filter({ hasText: name }).waitFor();
     assert.equal(await p.locator("h1").filter({ hasText: name }).count(), 1);
+    // Device actions such as a KVM's own Refresh are independent of the window.
+    const refresh = p.locator(".topbar, .app-title").getByRole("button", { name: "Refresh", exact: true });
+    assert.equal(await refresh.count(), 1, name + " has one header Refresh");
+    assert.ok(await button(p.locator(mobile ? ".app-title" : ".topbar"), "Refresh").isVisible());
     if (name === "Remote control") {
       assert.equal(await p.getByText("Auto-Hide Mouse", { exact: true }).count(), 0);
       await button(p.locator(".app-title"), "Add device").waitFor();
@@ -1900,6 +1904,9 @@ async function checkClientKinds() {
   await phone.locator(".app-link").last().click();
   await checkBreak(phone);
   await button(phone, "Open in browser ↗").waitFor();
+  const webBar = phone.locator(".web-bar");
+  assert.ok(await button(webBar, "Refresh").isVisible());
+  assert.ok(await webBar.evaluate(el => el.scrollWidth <= el.clientWidth));
   assert.equal(phone.context().pages().length, 1);
   await click(phone, "App controls");
   assert.equal(await phone.getByLabel("Item ID").inputValue(), "break");

@@ -2,7 +2,7 @@
   import { appIcon } from "../../fleet-apps";
   // AMS owns the review and the ledger. The view only sees the capabilities
   // allowed for this installation on the current device.
-  import { onMount, untrack } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
   import { permissions } from "../../app-permissions.svelte";
   import AppPermissionReview from "./AppPermissionReview.svelte";
@@ -30,10 +30,11 @@
   let {
     record,
     back,
+    permissionHeader,
     library,
     resources,
     link,
-  }: { back?: () => void; link?: string; record: Installation; library: AppLibrary; resources: Item[] } =
+  }: { back?: () => void; permissionHeader?: Snippet; link?: string; record: Installation; library: AppLibrary; resources: Item[] } =
     $props();
   const def = $derived(record.app);
   const key = $derived(subject(record, app.localId, app.fleetNetworkId));
@@ -111,10 +112,11 @@
 {/snippet}
 
 {#if needed && !permitted(needed)}
+  {@render permissionHeader?.()}
   <div class="gate">
     <div class="intro" data-pull-refresh>
       <AppIcon id={appIcon(def)} size={42} />
-      {#if !back || def.client}<h2>{def.name}</h2>{/if}
+      {#if !back || (def.client && !permissionHeader)}<h2>{def.name}</h2>{/if}
       {@render settings()}
     </div>
     <p>{permissionReason(record, needed)}</p>

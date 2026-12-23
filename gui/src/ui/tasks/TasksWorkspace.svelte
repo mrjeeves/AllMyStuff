@@ -8,6 +8,7 @@
   import {permissions} from "../../app-permissions.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import SettingsPanel from "../SettingsPanel.svelte";
+  import RefreshButton from "../RefreshButton.svelte";
   import { AttentionMarks, attentionToken, type Attention } from "../../attention";
   import { memberKey } from "../../app-layout";
   import { privateCard,appKey, appIcon, clientTitle, allRefs } from "../../fleet-apps";
@@ -523,8 +524,10 @@
     </div>
     <button class="btn primary small add-device" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" /><span>Add device</span></button>
   {:else if page === "sites" && !app.browserWorkspace}
-    <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
-    <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
+    <div class="site-actions">
+      <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
+      <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
+    </div>
   {:else if page === "terminal"}
     {@render search("Search terminal hosts")}
   {:else if page === "support" && app.browserWorkspace}
@@ -533,12 +536,16 @@
     </button>
   {/if}
 {/snippet}
+{#snippet appTitle()}
+  <div class="app-title" data-pull-refresh>
+    <button class="btn small back" aria-label="Back" onclick={back}><Icon name="back" size={16}/><span>Back</span></button>
+    {@render pageHeading()}
+    <RefreshButton mobileOnly />
+  </div>
+{/snippet}
 <div class="tasks task-typography" hidden={app.settingsOpen} inert={app.settingsOpen}>
   {#if inApp && !standalone && !(page==="userApp" && launched?.app.client)}
-    <div class="app-title" data-pull-refresh>
-      <button class="btn small back" aria-label="Back" onclick={back}><Icon name="back" size={16}/><span>Back</span></button>
-      {@render pageHeading()}
-    </div>
+    {@render appTitle()}
   {/if}
   {#if page === "devices"}
     {@render devices()}
@@ -563,7 +570,8 @@
     {:else if page === "userApp"}
       {#if launched}
         {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,launched.attachments,app.taskLocation.filter])}
-          <AppSession back={standalone ? undefined : back} link={app.taskLocation.filter} record={launched} {library} {resources}/>
+          <AppSession back={standalone ? undefined : back} link={app.taskLocation.filter} record={launched} {library} {resources}
+            permissionHeader={isMobile() && !standalone && launched.app.client ? appTitle : undefined}/>
         {/key}
       {:else}
         <div class="body">{library.error || (library.ready ? "This app is no longer available." : "Loading app…")}</div>
@@ -775,6 +783,28 @@
   .app-title button { min-height:2.55rem; }
   .app-title h1, .head h1 { margin-right:auto; min-width:0; }
   .app-title .search { flex:1 1 12em; max-width:24em; }
+  .site-actions { display:contents; }
+  /* Back and Refresh share the first row, even when the page tools need a second. */
+  :global(html.is-mobile) .app-title {
+    display:grid; grid-auto-flow:column; grid-template-columns:auto minmax(0,1fr) auto;
+  }
+  :global(html.is-mobile) .app-title > .back { min-height: 44px; }
+  :global(html.is-mobile) .app-title .search { min-width:0; }
+  @media (max-width:600px) {
+    :global(html.is-mobile) .app-title .site-actions {
+      display:flex; flex-wrap:wrap; align-items:center; gap:inherit;
+    }
+    :global(html.is-mobile) .app-title :is(.site-actions, .search) { grid-area:2 / 1 / 3 / -1; }
+    :global(html.is-mobile) .app-title .add-device span { display:none; }
+    :global(html.is-mobile) .app-title .add-device { padding:0; width:2.55rem; justify-content:center; }
+  }
+  @media (max-width:375px) {
+    :global(html.is-mobile) .app-title > button:not(.back, .add-device) {
+      grid-area:2 / 1 / 3 / -1; justify-self:end;
+    }
+    :global(html.is-mobile) .app-title:has(.view-switch) { gap:4px; padding-inline:6px; }
+    :global(html.is-mobile) .app-title .view-switch button { min-width:36px; }
+  }
   .view-switch {
     display:flex; align-items:center; padding:3px; border:1px solid var(--line-strong);
     background:var(--bg); border-radius:999px; gap:2px;

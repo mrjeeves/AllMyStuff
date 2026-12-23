@@ -7,6 +7,7 @@
   import WindowControls from "./WindowControls.svelte";
   import { onAmsRefresh } from "../window-refresh";
   import WindowBar from "./WindowBar.svelte";
+  import RefreshButton from "./RefreshButton.svelte";
   import { onMount, setContext, untrack } from "svelte";
   import { notifications, startNotifications } from "../notifications.svelte";
   import { unreadIndicators } from "../browser/browser-notifications";
@@ -484,7 +485,7 @@
   <Toasts />
 {:else}
 <div class="shell" bind:this={shell} class:mobile-chat={isMobile() && taskPage === "rooms"} class:with-frame={frame.visible}>
-  {#if !appTarget && !(isMobile() && (app.taskHistory.length || app.settingsOpen))}
+  {#if !appTarget && !(isMobile() && (!isHome(taskPage) || app.settingsOpen))}
   <header class="topbar" class:browser-topbar={!!app.browserWorkspace} class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
     <div class="brand" data-tauri-drag-region={frame.deepDrag}>
       <button class="home" title="Home" aria-label="Home" onclick={() => app.openTask("home", "launcher")}>
@@ -550,7 +551,7 @@
           aria-label="Help & tips" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
         </button>
-        <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={() => void app.restartNetwork()} title={app.browserWorkspace ? "Refresh this browser and reconnect meshes" : "Rescan this device and refresh connections"} aria-label="Refresh">↻</button>
+        <RefreshButton />
         <button class="btn device" onclick={() => app.openTask("device")} title="This Device" aria-label="This Device"
           aria-current={app.settingsOpen && app.settingsTab === "device" ? "page" : undefined}>
           <Icon name={isMobile() ? "Phones" : "device"} size={19}/>
@@ -805,7 +806,7 @@
   }
   @container toolbar (width < 39rem) {
     .framed .brandtext { display: none; }
-    .framed .tools .btn { width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 17px; }
+    .framed .tools > :global(.btn) { width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 17px; }
     .framed .nudge { font-size: 13px; padding: 4px; }
   }
   .brand {
@@ -913,18 +914,6 @@
     border-color: var(--accent);
     background: var(--accent-soft);
   }
-  .refresh {
-    font-size: 1rem;
-    padding: 0.5rem 0.7rem;
-  }
-  .refresh.spinning {
-    animation: refresh-spin .9s linear infinite;
-  }
-  @keyframes refresh-spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
   .device { padding:.5rem .62rem; min-height:2.35rem; justify-content:center; }
   .device[aria-current] { background:var(--accent-soft); color:var(--accent-ink); border-color:var(--accent); }
   .stage {
@@ -1022,7 +1011,6 @@
      buttons — give them the ~40px finger minimum they're just under. */
   @media (hover: none) {
     .help,
-    .refresh,
     .device {
       padding: 0.7rem 0.85rem;
     }
@@ -1052,12 +1040,12 @@
     .topbar:not(.framed) .tools { flex: none; }
     .topbar:not(.framed) .notices .btn { padding-inline: .6rem; font-size: .8rem; white-space: nowrap; }
     .topbar:not(.framed) .nudge { padding: 0 .45em; gap: .3em; min-height: var(--tap); font-size: .74rem; }
-    .topbar:not(.framed) .tools .btn, .browser-topbar .desktop-download {
+    .topbar:not(.framed) .tools > :global(.btn), .browser-topbar .desktop-download {
       height: var(--tap);
       padding-block: 0;
       justify-content: center;
     }
-    .topbar:not(.framed) .tools button {
+    .topbar:not(.framed) .tools > :global(button.btn) {
       width: var(--tap);
       padding-inline: 0;
       font-size: 1.05rem;

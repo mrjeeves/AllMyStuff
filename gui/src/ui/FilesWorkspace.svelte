@@ -5002,7 +5002,7 @@ function newTransferId(): string {
     {#if task}
       <button title="Locations" aria-label="Show or hide Navigator" aria-pressed={showPlaces} onclick={togglePlaces}><Icon name="leftPanel"/></button>
     {/if}
-    <button onclick={refreshWorkspace} title="Refresh" aria-label="Refresh"><Icon name="refresh" size={17}/></button>
+    <button onclick={refreshWorkspace} title="Refresh folder" aria-label="Refresh folder"><Icon name="refresh" size={17}/></button>
     <button title="Back" aria-label="Back" disabled={!currentRemoteDirectory && historyIndex <= 0} onclick={goBack}><Icon name="back"/></button>
     <button title="Forward" aria-label="Forward" disabled={currentRemoteDirectory !== null || historyIndex < 0 || historyIndex >= history.length - 1} onclick={() => browseHistory(1)}><Icon name="next"/></button>
     <button title="Up one folder" aria-label="Up one folder" disabled={fleetHome || (!!app.browserWorkspace && path === "/")} onclick={goUp}><Icon name="up" size={17}/></button>

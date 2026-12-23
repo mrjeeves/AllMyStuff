@@ -141,6 +141,51 @@ test("Home moves suppress pull-to-refresh through release and restore it after D
   await client.detach();
 });
 
+test("Mobile app headers bring Home’s refresh into the open window", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(10_000);
+  const refresh = page.locator(".topbar, .app-title, .panel[aria-label=Settings] > header")
+    .getByRole("button", {name:"Refresh", exact:true});
+  const title = page.locator(".app-title");
+  const checkHeader = async bar => {
+    const control = bar.getByRole("button", {name:"Refresh", exact:true});
+    await control.waitFor();
+    assert.equal(await refresh.count(), 1);
+    const bounds = await bar.boundingBox();
+    const back = await bar.getByRole("button", {name:"Back", exact:true}).boundingBox();
+    const box = await control.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44);
+    const inset = bounds.x + bounds.width - box.x - box.width;
+    assert.ok(inset >= 0 && inset <= 18, "Refresh stays at the right edge");
+    assert.ok(Math.abs(back.y - box.y) < 4, "Refresh stays on the Back row");
+    assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth));
+  };
+
+  await button("Devices").tap();
+  await checkHeader(title);
+  const original = await page.evaluate(() => performance.timeOrigin);
+  await refresh.tap();
+  await page.locator(".refresh-panel").getByText("This window", {exact:true}).waitFor();
+  assert.ok(await refresh.isDisabled());
+  await page.locator(".refresh-panel .check.done").getByText("This window", {exact:true}).waitFor();
+  await title.locator("button.refresh:enabled").waitFor();
+  assert.equal(await page.evaluate(() => performance.timeOrigin), original);
+  assert.equal(await title.locator("strong").innerText(), "Devices");
+  await button("Back").tap();
+  await page.locator(".topbar .refresh").waitFor();
+  assert.equal(await refresh.count(), 1);
+
+  await page.setViewportSize({width:320, height:700});
+  await button("Remote control").tap();
+  await checkHeader(title);
+  await title.getByRole("button", {name:"Add device"}).tap({trial:true});
+  await button("Back").tap();
+  await button("Settings").tap();
+  await checkHeader(page.locator('.panel[aria-label="Settings"] > header'));
+  await button("Settings menu").tap();
+  await page.getByRole("navigation", {name:"Settings sections"}).waitFor();
+});
+
 test("Mobile pulls on the app name and title bar refresh independently of list scroll", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(7000);

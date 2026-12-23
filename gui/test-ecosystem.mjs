@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
@@ -270,11 +271,22 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   game.signal="ws://127.0.0.1:"+signal.address().port;
   const {id}=game, file={package:JSON.stringify(game)};
   const room=(p,action,options={})=>run(p,"room",{id,action,...options});
+  // Playwright checks a predicate's truthiness synchronously. Poll the
+  // resolved status and use the same snapshot that satisfied the wait.
+  async function waitForRoom(p, field){
+    const deadline=Date.now()+8500;
+    for(;;){
+      const state=await room(p,"status");
+      if(state[field]) return state;
+      if(Date.now()>=deadline) assert.fail(`Missing room ${field} while ${state.status}`);
+      await delay(50);
+    }
+  }
   async function approve(){
     for(const p of [a,b]){
-      await p.waitForFunction(async id=>(await window.run("room",{id,action:"status"})).request,id);
+      const {request}=await waitForRoom(p,"request");
       await assert.rejects(room(p,"accept",{request:"old"}));
-      await room(p,"accept",{request:(await room(p,"status")).request});
+      await room(p,"accept",{request});
     }
   }
   const frame=p=>p.frameLocator('iframe[title="High Tide"]');
@@ -325,8 +337,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }),false);
     assert.equal(await frame(a).locator("body").evaluate(()=>typeof window.__TAURI_INTERNALS__),"undefined");
     await room(a,"host");
-    await a.waitForFunction(async id=>(await window.run("room",{id,action:"status"})).link,id);
-    const host=await room(a,"status");
+    const host=await waitForRoom(a,"link");
     assert.match(host.link,/\/join\/\d{9}$/);
     await a.evaluate(async()=>{
       const {inbox}=await import("/src/chat.svelte.ts");

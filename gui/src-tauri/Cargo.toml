@@ -73,7 +73,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Library crates used directly by the shell.
 allmystuff-inventory = { path = "../../crates/allmystuff-inventory" }
 allmystuff-graph = { path = "../../crates/allmystuff-graph" }
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.10", features = ["nostr"] }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.11", features = ["nostr"] }
 allmystuff-protocol = { path = "../../crates/allmystuff-protocol" }
 allmystuff-updater = { path = "../../crates/allmystuff-updater" }
 # Install/manage the OS background service in-process — the same crate the CLI

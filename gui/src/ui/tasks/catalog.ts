@@ -29,6 +29,7 @@ export type AppTile = {
   detail?: string;
   run: () => void;
   badge?: number;
+  sharing?: import("../../app-relationships").AppSharing;
 };
 
 export type Item = {

@@ -54,6 +54,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 mod agent_skills;
 mod app_client;
+mod app_commands;
 mod app_venue;
 mod backend_recovery;
 mod chat_files;
@@ -6418,11 +6419,14 @@ fn main() {
             Some(vec!["--minimized"]),
         ))
         .manage(behavior)
+        .manage(app_commands::Commands::default())
         .manage(main_window::MainWindow::load())
         .manage(performance_window::PerformanceWindow::load())
         .manage(console_window::ConsoleWindows::load())
         .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
+            app_commands::connect_app_commands,
+            app_commands::finish_app_command,
             agent_skills::agent_skill_integrations,
             agent_skills::agent_skill_install,
             scan_self,

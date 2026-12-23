@@ -280,11 +280,22 @@ mod tests {
             .unwrap();
         hosts.stop("granted-route");
         assert_eq!(hosts.port("granted-route"), None);
-        tokio::task::yield_now().await;
-        let listener =
-            tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, endpoint.port))
-                .await
-                .unwrap();
+        // Aborting the server schedules its cleanup. A single yield does not
+        // guarantee the runtime has dropped the listener and its connections.
+        let address = (std::net::Ipv4Addr::LOCALHOST, endpoint.port);
+        let listener = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match tokio::net::TcpListener::bind(address).await {
+                    Ok(listener) => break listener,
+                    Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    Err(err) => panic!("failed to rebind {address:?}: {err}"),
+                }
+            }
+        })
+        .await
+        .expect("stopped SMB share did not release its listener");
         drop(listener);
         let resumed = hosts
             .start("replacement-route", &root, Some(resume))

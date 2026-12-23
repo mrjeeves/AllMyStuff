@@ -5,7 +5,7 @@ import { isAppNode } from "./types";
 import { isMobile, isTauri } from "./tauri";
 import { sendPhoneFile } from "./chat-upload";
 import { shortcutPreview } from "./task-navigation";
-import { chatDirectory, upgradeContacts, mergeHistory, unreadSummary, type ChatPrefs, type ResourceCard, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
+import { chatDirectory, upgradeContacts, mergeHistory, unreadTotal, type ChatPrefs, type ResourceCard, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
@@ -97,8 +97,7 @@ class Inbox {
     return rows;
   });
   active = $derived(this.threads.find(t=>t.key===this.selected));
-  attention = $derived(unreadSummary(this.threads, this.latest, this.unread));
-  total = $derived(this.attention.messages);
+  total = $derived(unreadTotal(this.threads, this.unread));
 
   connect() {
     const stopActivity = this.activity.watch(active => { this.activeSince = active ? Date.now() : 0; });

@@ -3,10 +3,15 @@
 [Create, install and share an app](APPS.md) covers the user flow, the
 definition format and the runnable Studio clock example.
 
-An app is a named interface to a task. Its definition tells AMS what to open
-on this device, what it needs to connect to and which resources it can ask
-to use. A user can add an app for software they already run. They can also
-make an app entirely from an interface definition that AMS renders.
+An app gives something you made a name and an icon that you and a friend
+can open. Start with a web address, a service you run, an installed program
+or a tool AMS can render. You can make the app while talking to a friend
+and send it directly in that conversation. Nothing gets listed publicly.
+
+The definition tells AMS what to open on each device, what it needs to
+connect to and which resources it can ask to use. The recipient should see
+what opens, whose data they will use and anything they need to install.
+For a website, that can be as simple as a link and a recognizable icon.
 
 ## One app, different clients
 
@@ -20,15 +25,14 @@ only watches a video needs access to the service. They do not need a mount
 of the media library, the Exports folder or access to the rest of the PC.
 The server’s own access to media stays on the server.
 
-If the owner chooses **Connect to my server**, the recipient
-gets the client description and a reference to that service. The owner
-keeps the server and its data. **Send a separate copy** leaves the recipient to
-choose a server and any folders. **Use my hosted app** opens the hosted interface
-when the app offers one.
+With **Use mine**, the recipient gets the client description and a reference
+to the owner's service. If the app supports both a hosted interface and a
+desktop program, the owner can choose which to offer. **Run their own**
+gives the recipient an independent copy to set up with their own server and folders.
 
 ## Who can share the app
 
-Distribution comes first. A private app stays with its creating fleet and
+Direct invitations are the default. A private app stays with its creating fleet and
 the fleets it invites directly. A public app can circulate. Recipients of
 a connected public app can pass on the original connection details while the
 host keeps control of access and capacity. The sharing rule is independent

@@ -123,7 +123,8 @@ test("Home moves suppress pull-to-refresh through release and restore it after D
   await button("Arrange").click();
   const client = await page.context().newCDPSession(page);
   const drag = (type, ...touchPoints) => client.send("Input.dispatchTouchEvent", {type,touchPoints});
-  const target = await button("Support").boundingBox();
+  // Drag a visible grid icon regardless of which apps are in Quick launch.
+  const target = await page.locator(".grid:not([inert]) .tile[data-app]:enabled").first().boundingBox();
   const x=target.x+target.width/2, y=target.y+target.height/2;
   await drag("touchStart",{x,y});
   await page.locator(".ghost").waitFor();

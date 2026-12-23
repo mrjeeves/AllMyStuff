@@ -32,8 +32,8 @@ use parking_lot::Mutex;
 
 use crate::byte_queues::ByteQueues;
 
-/// Raw bytes per `Chunk`/`Write` piece: base64 (×4/3) plus the JSON
-/// envelope stays under the daemon channel's ~64 KiB message ceiling.
+/// Keep the same chunk size for binary and legacy transfers. The legacy
+/// Base64 body and JSON envelope still need to fit in a 64 KiB message.
 pub const CHUNK_BYTES: usize = 40 * 1024;
 /// Response events in flight per op before its thread blocks — bounded so
 /// a slow link applies backpressure to the disk read, not to memory.

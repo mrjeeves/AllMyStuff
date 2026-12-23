@@ -75,7 +75,7 @@ export function deviceBands<T extends { id: string }>(rows: T[], options: BandOp
   return groups.flatMap(({ label, hosts }, index) => {
     if (!hosts.length) return [];
     const count = hosts.reduce((sum, cards) => sum + cards.length, 0);
-    const collapsible = index === 2 && count > 3 && !searching;
+    const collapsible = index === 2 && !searching;
     return [{ label, hosts, pairAcross: index === 1, count, collapsible, collapsed: collapsible && !expanded }];
   });
 }

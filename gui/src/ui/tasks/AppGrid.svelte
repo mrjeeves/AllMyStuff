@@ -11,7 +11,10 @@
   } from "../../widget-grid";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { RecoveryGroup } from "../../fleet-recovery";
-  import { appIcon, type Installation } from "../../fleet-apps";
+  import { appIcon, appKey, mayShare, type Installation } from "../../fleet-apps";
+  import { isBuiltIn, type BuiltIn } from "../../task-navigation";
+  import { builtInKey } from "../../app-options.svelte";
+  import { app } from "../../store.svelte";
   import { validGroupName, pageLayout, type AppGroup } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -20,6 +23,8 @@
   import AppBackground from "./AppBackground.svelte";
   import QuickLaunch from "./QuickLaunch.svelte";
   import HomeLibrary from "./HomeLibrary.svelte";
+  import AppBadge from "./AppBadge.svelte";
+  import HomeActions, { type HomeAction } from "./HomeActions.svelte";
   import { appDrag, type Drag, type Side } from "./app-drag";
   import type { AppTile as Tile } from "./catalog";
   type Folder = {
@@ -37,6 +42,9 @@
     fleet,
     show,
     canShare,
+    shareApp,
+    shareShortcut,
+    overview,
     recover,
     actions,
     utilities,
@@ -49,6 +57,9 @@
     fleet: boolean;
     show: (action: "Install app" | "Create app" | "Share app") => void;
     canShare: boolean;
+    shareApp: (id:string, details?:boolean) => void;
+    shareShortcut: (id: BuiltIn) => void;
+    overview: () => void;
     recover: (group: RecoveryGroup, entry: Installation) => void;
     actions?: Snippet<[boolean]>;
   } = $props();
@@ -63,6 +74,8 @@
     busy = $state(false),
     error = $state("");
   let appLibrary: ReturnType<typeof HomeLibrary>;
+  let quickLaunch: ReturnType<typeof QuickLaunch>;
+  let homeActions: ReturnType<typeof HomeActions>;
   const unpinned = $derived(tiles.filter(t => !library.shortcuts.includes(t.key) && !library.hidden.has(t.key)));
   const byKey = $derived(new Map(tiles.map((t) => [t.key, t])));
   const grouped = $derived(new Map(library.groups.flatMap((g) => g.members.map((key) => [key, g] as const))));
@@ -270,7 +283,94 @@
   let menuPanel = $state<HTMLDivElement>();
   let opensRight = $state(false);
   let anchor = $state.raw<{ x: number; y: number } | null>(null);
+  function launchActions(tile: Tile): HomeAction[] {
+    const {key, sharing} = tile;
+    const items: HomeAction[] = [{label:"Open", icon:"popout", run:() => activate(tile)}];
+    if (sharing && canShare && mayShare(sharing.record))
+      items.push({label:"Share app", icon:"sharing", run:() => openShare(key)});
+    if (sharing?.kind && canShare)
+      items.push({label:"Shared connections", icon:"mesh", run:() => openShare(key, true)});
+    if (isBuiltIn(key) && canShare)
+      items.push({label:"Share shortcut", icon:"sharing", run:() => { dialog?.close(); shareShortcut(key); }});
+    const settings = sharing ? appKey(sharing.record.app.id) : builtInKey(key);
+    items.push({label:"App settings", icon:"settings", run:() => { dialog?.close(); app.openAppSettings(settings); }});
+    return items;
+  }
+  function tileActions(tile: Tile): HomeAction[] {
+    const items = launchActions(tile);
+    const index = library.shortcuts.indexOf(tile.key);
+    const slots = library.shortcuts.map((key, i): HomeAction => ({
+      label:(i + 1) + " · " + (byKey.get(key)?.title ?? "Empty slot"),
+      icon:key ? "transfer" : "add", disabled:index === i,
+      run:() => { dialog?.close(); pin(i, tile.key); }
+    }));
+    if (index >= 0) {
+      items.push(
+        {label:"Move in Quick launch", icon:"transfer", divider:true, choices:slots},
+        {label:"Replace shortcut", icon:"apps", run:() => quickLaunch.replace(index)},
+        {label:"Remove from Quick launch", icon:"exclude", divider:true, remove:true,
+          run:() => update(() => library.pin(index, ""), "Shortcut removed")}
+      );
+    } else {
+      const empty = library.shortcuts.indexOf("");
+      items.push({label:"Pin to Quick launch", icon:"pin", divider:true,
+        ...(empty < 0 ? {choices:slots} : {run:() => { dialog?.close(); pin(empty,tile.key); }})});
+      if (opened) {
+        items.push({label:"Move to Home", icon:"home", run:() => outsideFolder(tile.key)});
+      } else {
+        if (free.length >= 2)
+          items.push({label:"New group with this app", icon:"newFolder", run:() => edit(undefined, [tile.key])});
+        items.push({label:"Arrange Home", icon:"apps", run:startArranging});
+        items.push({label:"Remove from Home", icon:"exclude", divider:true, remove:true, run:() => appLibrary.show(tile)});
+      }
+    }
+    return items;
+  }
+  function widgetActions(w: Widget, tile?: Tile): HomeAction[] {
+    const items = tile ? launchActions(tile) : [];
+    if (w.pin.key === "feature:app-sharing")
+      items.push({label:"View app sharing", icon:"sharing", run:overview});
+    const large = w.size === "large";
+    items.push(
+      {label:"Edit widget", icon:"edit", divider:!!items.length, run:() => editWidget(w)},
+      {label:large ? "Make smaller" : "Make larger", icon:"layouts",
+        run:() => put({...w, size:large ? "small" : "large"}, {...w, page}, true)},
+      {label:"Move widget", icon:"transfer", run:() => startPlacement(w)},
+      {label:"Remove widget", icon:"trash", remove:true, divider:true, run:() => {
+        if (board) void board.save(board.pins.filter(pin => pin.id !== w.id));
+      }}
+    );
+    return items;
+  }
+  function itemMenu(event: MouseEvent | KeyboardEvent) {
+    if (event.defaultPrevented || active || arranging || busy || !library.ready || folder?.local ||
+        !(event.target instanceof Element) || event.target.closest("input,textarea,select,[contenteditable=true]")) return false;
+    const source = event.target.closest<HTMLElement>("[data-home-widget],.tile[data-app],.dock [data-app]");
+    if (!source || (!source.closest(".launcher") && !dialog?.contains(source))) return false;
+    const point = event instanceof MouseEvent && (event.clientX || event.clientY)
+      ? {x:event.clientX, y:event.clientY} : undefined;
+    const widget = packed[page]?.widgets.find(w => w.id === source.dataset.homeWidget);
+    const key = source.dataset.app;
+    const tile = key ? byKey.get(key) : undefined;
+    const group = cards.find((t): t is Folder => "group" in t && t.key === key && !t.local);
+    if (widget) {
+      const target = tiles.find(t => (t.sharing ? appKey(t.sharing.record.app.id) : builtInKey(t.key)) === widget.pin.key);
+      void homeActions.show(source, widgetName(widget), target?.icon ?? "", widgetActions(widget,target), point);
+    } else if (tile) {
+      void homeActions.show(source, tile.title, tile.icon, tileActions(tile), point);
+    } else if (group) {
+      void homeActions.show(source, group.title, "files", [
+        {label:"Open group", icon:"files", run:() => open(group.group)},
+        {label:"Edit group", icon:"edit", run:() => edit(group.group)},
+        {label:"Arrange Home", icon:"apps", run:startArranging},
+        {label:"Ungroup", icon:"exclude", divider:true, remove:true, run:() => appLibrary.show(group)}
+      ], point);
+    } else return false;
+    event.preventDefault();
+    return true;
+  }
   function backgroundMenu(event: MouseEvent) {
+    if (itemMenu(event)) return;
     if (active || event.defaultPrevented || !(event.target instanceof Element) ||
         !event.target.matches(".canvas, .launcher, .launcher > .head, .pages, .pages > .grid, .pager")) return;
     event.preventDefault();
@@ -398,6 +498,7 @@
     library.launcherFrame = packed[index]?.frame ?? "";
   });
   function pageKey(e: KeyboardEvent) {
+    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && itemMenu(e)) return;
     if (
       e.key === "Escape" &&
       (arranging || pending) &&
@@ -534,6 +635,18 @@
       () => library.move(keys, from, to, !!opened, current ? current.members.map(key => ({key})) : naturalCards, side),
       source.title + " moved"
     );
+  }
+  function openShare(key: string, details = false) {
+    const entry = byKey.get(key)?.sharing;
+    if (!entry || !canShare || busy || (!entry.kind && !mayShare(entry.record))) return false;
+    if (opened) dialog?.close();
+    if (arranging) setArranging(false);
+    shareApp(entry.record.app.id, !!entry.kind && (details || !mayShare(entry.record)));
+    return true;
+  }
+  function badgeClick(e: MouseEvent, key:string) {
+    if (!arranging && e.target instanceof Element && e.target.closest("[data-app-sharing]")) return openShare(key,true);
+    return false;
   }
   function activate(card: Tile | Folder) {
     if (arranging) {
@@ -691,7 +804,8 @@
 {/snippet}
 <SyncPage bind:this={sync} {library} layouts={() => { menuOpen = true; showSubmenu("layouts", true); }} />
 <AppBackground bind:this={background} {library} {fleet} trigger={false} />
-<HomeLibrary bind:this={appLibrary} {library} {tiles} {fleet} />
+<HomeLibrary bind:this={appLibrary} {library} {tiles} {fleet} {shareApp} />
+<HomeActions bind:this={homeActions} />
 <div class="canvas" class:custom role="region" aria-label="Home workspace" bind:contentRect={area} oncontextmenu={backgroundMenu}
   data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
   <div
@@ -702,6 +816,7 @@
         (!key || (key.startsWith("widget:") ? arranging : !arranging || !library.automatic || library.shortcuts.includes(key))),
       editing: () => arranging,
       arrange: startArranging,
+      held: key => openShare(key),
       wallpaper: () => { if (arranging && !pending && !busy) setArranging(false); },
       paint: (v) => (drag = v),
       drop,
@@ -740,6 +855,12 @@
                   onclick={() => choose(() => show("Share app"))}>
                   <Icon name="sharing" size={18} />Share app
                 </button>
+                {#if tiles.some(tile => tile.sharing)}
+                  <button class="btn small" disabled={!canShare} title="Review connections for your apps"
+                    onclick={() => choose(overview)}>
+                    <Icon name="users" size={18} />App sharing
+                  </button>
+                {/if}
                 <button class="btn small" title="Open any app or restore an icon to Home"
                   onclick={() => choose(() => appLibrary.show())}>
                   <Icon name="apps" size={18} />App Library
@@ -836,6 +957,8 @@
             {#each items.widgets as widget (widget.id)}
               <div
                 class="widget"
+                data-home-widget={widget.id}
+                aria-keyshortcuts="Shift+F10"
                 class:lifted={placing?.id === widget.id}
                 style:grid-column={widget.column + 1 + " / span " + widget.width}
                 style:grid-row={widget.row + 1 + " / span " + widget.height}
@@ -983,6 +1106,8 @@
       {/if}
     </div>
     <QuickLaunch
+      bind:this={quickLaunch}
+      {badgeClick}
       blocked={!!placing}
       {tiles}
       {library}
@@ -1070,7 +1195,9 @@
       disabled={arranging && !opened && (local || library.automatic || busy)}
       aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
       data-drop={local ? undefined : card.key}
-      onclick={() => activate(card)}
+      onclick={e => { if (!badgeClick(e,card.key)) activate(card); }}
+      aria-keyshortcuts={local ? undefined : "Shift+F10"}
+      title={"sharing" in card && !active ? card.sharing?.caption || undefined : undefined}
     >
       <span class="tile-face">
         <span class="art">
@@ -1078,6 +1205,9 @@
             {@render folderArt(card)}
           {:else}
             <AppIcon id={card.icon} size={58} />
+            {#if !active && card.sharing && (card.sharing.kind || mayShare(card.sharing.record))}
+              <AppBadge kind={card.sharing.kind} caption={card.sharing.caption} corner />
+            {/if}
           {/if}
           {#if card.badge}
             {#if card.key==="security"}<b class="alert-dot" aria-label="Needs attention"></b>
@@ -1194,6 +1324,7 @@
         enabled: () => !folder?.local && !naming && !busy && !library.automatic && library.ready,
         editing: () => arranging,
         arrange: startArranging,
+        held: key => openShare(key),
         paint: v => drag = v,
         drop: (from, to) => to === "outside" ? outsideFolder(from) : move(from, to)
       }}
@@ -1208,11 +1339,16 @@
           disabled={naming || (arranging && (library.automatic || busy))}
           aria-pressed={arranging && !library.automatic ? selected?.key === tile.key : undefined}
           aria-label={tile.title}
-          onclick={() => activate(tile)}
+          onclick={e => { if (!badgeClick(e,tile.key)) activate(tile); }}
+          aria-keyshortcuts={folder?.local ? undefined : "Shift+F10"}
+          oncontextmenu={itemMenu}
         >
           <span class="tile-face">
             <span class="art"
-              ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}</span
+              ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}
+              {#if !arranging && tile.sharing && (tile.sharing.kind || mayShare(tile.sharing.record))}
+                <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={22} />
+              {/if}</span
             ><strong>{tile.title}</strong>
           </span>
         </button>

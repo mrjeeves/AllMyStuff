@@ -1,7 +1,7 @@
 import { deviceFleetIndex } from "./device-fleets.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { messageParts, reactionCounts, address, chatDirectory, upgradeContacts, mergeHistory, unreadSummary } from "./chat.ts";
+import { messageParts, reactionCounts, address, chatDirectory, upgradeContacts, mergeHistory, unreadTotal } from "./chat.ts";
 
 const makeLink = (id, me = "me") => ({
   id, local: { devices: [{ key: me }] },
@@ -83,15 +83,11 @@ test("legacy visibility and archived chats never manufacture a route", () => {
   for (const row of rows.slice(-2)) assert.throws(()=>address(row));
 });
 
-test("one attention summary counts unread messages and distinct chats and opens the newest", () => {
+test("the Chat badge counts unread messages once per accessible conversation", () => {
   const threads = [{key:"own"}, {key:"group:a"}, {key:"own"}];
-  const latest = [{thread:"own",at:300,unread:3}, {thread:"group:a",at:500,unread:2}];
-  const summary = unreadSummary(threads,latest,{"own":3,"group:a":2,hidden:12,"room:b":4});
-  assert.equal(summary.label,"5 unread messages in 2 chats");
-  assert.equal(summary.newest,"group:a");
-  assert.equal(unreadSummary(threads,latest,{"group:a":1}).label,"1 unread message in 1 chat");
-  assert.equal(unreadSummary(threads,latest,{}).chats,0);
-  assert.equal(unreadSummary(threads,[],{own:1}).label,"1 unread chat");
+  assert.equal(unreadTotal(threads, {own:3,"group:a":2,hidden:12,"room:b":4}), 5);
+  assert.equal(unreadTotal(threads, {"group:a":1}), 1);
+  assert.equal(unreadTotal(threads, {}), 0);
 });
 
 test("Chat removal survives pagination and only affects the matching author and thread", () => {

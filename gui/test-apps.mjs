@@ -109,8 +109,8 @@ async function view(mobile, emptyGrid = false) {
   assert.equal(await page.locator(".tile").count(), 6);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Settings",
+    "Support",
     "Files & drives",
-    "Devices",
     "Remote control",
     "Chat",
   ]);
@@ -118,7 +118,7 @@ async function view(mobile, emptyGrid = false) {
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
   assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
-  for (const name of ["Support", "Agents", "Sharing", "Performance"]) await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Devices", "Agents", "Sharing", "Performance"]) await button(page.locator(".pages"), name).waitFor();
   for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
   assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
@@ -368,6 +368,9 @@ async function checkFrame(p) {
   const frame = p.locator(".grid.frame:not([inert])");
   const titles = () => frame.locator(".tile").evaluateAll((list) => list.map((el) => el.ariaLabel));
   await btn("Tools group").waitFor();
+  const dockKeys = () => p.locator(".dock [data-app]").evaluateAll(els => els.map(el => el.dataset.app));
+  const originalDock = await dockKeys();
+  assert.deepEqual(originalDock, ["settings", "support", "files", "remote", "rooms"]);
   await menu("Layouts");
   await tap("Save current layout");
   await p.getByPlaceholder("Studio", { exact: true }).fill("Travel");
@@ -380,6 +383,13 @@ async function checkFrame(p) {
   await background.waitFor({ state: "hidden" });
   const wallpaper = p.locator(".workspace-wallpaper > [data-preset]");
   assert.equal(await wallpaper.getAttribute("data-preset"), "Sunset");
+  assert.deepEqual(await dockKeys(), originalDock);
+  await menu("Arrange");
+  await tap("Change shortcut 2, Support");
+  await tap("Chat", p.getByRole("dialog", {name:"Choose quick launch app"}));
+  await tap("Done");
+  const travelDock = ["settings", "rooms", "files", "remote", "support"];
+  assert.deepEqual(await dockKeys(), travelDock);
   await menu("Background");
   await background.getByRole("heading", { name: "Background for Travel" }).waitFor();
   await tap("Iris", background);
@@ -390,6 +400,7 @@ async function checkFrame(p) {
   await btn("Change background for Travel", layouts).locator('[data-preset="Iris"]').waitFor();
   await tap("Home", layouts);
   assert.equal(await wallpaper.getAttribute("data-preset"), "Lagoon");
+  assert.deepEqual(await dockKeys(), originalDock);
   // Existing linked pages still work even though Home no longer offers to create one.
   await p.evaluate(async () => {
     const { AppLibrary } = await import("/src/app-library.svelte.ts");
@@ -412,19 +423,21 @@ async function checkFrame(p) {
   await p.reload();
   await frame.waitFor();
   const initial = await titles();
-  assert.ok(initial.includes("Support"));
+  assert.ok(initial.includes("Devices"));
   await pick("Travel");
   await p.reload();
   await frame.waitFor();
   assert.equal(await wallpaper.getAttribute("data-preset"), "Iris");
+  assert.deepEqual(await dockKeys(), travelDock);
   assert.deepEqual(await titles(), initial);
   await menu("Arrange");
   await tap("Security", frame);
-  await tap("Support", frame);
+  await tap("Devices", frame);
   await tap("Done");
   const changed = await titles();
   assert.notDeepEqual(changed, initial);
   await pick("Home");
+  assert.deepEqual(await dockKeys(), originalDock);
   assert.deepEqual(await titles(), changed);
   await p.setViewportSize({ width: 320, height: 568 });
   await btn("Scroll down for more apps").waitFor();
@@ -524,7 +537,7 @@ async function checkPages(mobile) {
   assert.match(await p.locator(".hint").innerText(), /1\s*\/\s*2/);
   await click(shown, "Tools group");
   const manual = await names();
-  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "Support"]);
+  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "Performance"]);
   assert.equal(new Set(manual).size, size + 1);
   await click(p, "Auto A–Z");
   assert.deepEqual(await names(), [...manual].sort());
@@ -596,6 +609,9 @@ async function checkIconGestures(mobile) {
   await controls.waitFor({ state: "hidden" });
   await grid.locator(".tile").first().click({ button: "right" });
   assert.equal(await controls.count(), 0);
+  await p.getByRole("menuitem", {name:"Arrange Home"}).waitFor();
+  await p.keyboard.press("Escape");
+  await p.locator(".home-actions-menu[open]").waitFor({state:"detached"});
   await down(blank);
   await button(p, "Done").waitFor();
   await up();
@@ -612,11 +628,11 @@ async function checkIconGestures(mobile) {
   await button(p, "Launcher menu").waitFor();
 
   // Holding an icon and releasing in place must not launch it.
-  const support = button(grid, "Support");
-  await lift(support);
+  const devices = button(grid, "Devices");
+  await lift(devices);
   await up();
   await button(p, "Done").waitFor();
-  await lift(support);
+  await lift(devices);
   const gap = grid.locator(".empty-slot").last();
   const address = el => [el.style.gridRow, el.style.gridColumn];
   const expected = await gap.evaluate(address);
@@ -625,17 +641,17 @@ async function checkIconGestures(mobile) {
   await screenshot(p, "placing-" + (mobile ? "mobile" : "desktop"));
   await drop(await point(gap));
   await p.locator(".hint").getByText(/Moved/).waitFor();
-  assert.deepEqual(await support.evaluate(address), expected);
+  assert.deepEqual(await devices.evaluate(address), expected);
   await click(p, "Auto A–Z");
-  assert.notDeepEqual(await support.evaluate(address), expected);
+  assert.notDeepEqual(await devices.evaluate(address), expected);
   await click(p, "Manual");
   await click(p, "Done");
   await p.reload();
-  await support.waitFor();
-  assert.deepEqual(await support.evaluate(address), expected);
+  await devices.waitFor();
+  assert.deepEqual(await devices.evaluate(address), expected);
 
   // A canceled drag never changes the persisted position.
-  await lift(support);
+  await lift(devices);
   await move(await point(button(grid, "Sharing")));
   if (mobile) await touch("touchCancel");
   else {
@@ -643,37 +659,37 @@ async function checkIconGestures(mobile) {
     await up();
   }
   await p.locator(".ghost").waitFor({ state: "detached" });
-  assert.deepEqual(await support.evaluate(address), expected);
-  await lift(support);
+  assert.deepEqual(await devices.evaluate(address), expected);
+  await lift(devices);
   const first = grid.locator(".tile").first();
   await move(await point(first, 0.1));
   await grid.locator(".before").waitFor();
   await up();
-  await grid.locator(".tile").first().filter({ hasText: "Support" }).waitFor();
+  await grid.locator(".tile").first().filter({ hasText: "Devices" }).waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
 
   // The edge offers one temporary page. A real drop makes it permanent.
-  await lift(support);
+  await lift(devices);
   await move(await point(grid, 0.99));
   await p.locator(".hint").getByText(/New page/).waitFor();
   await drop(await point(grid.locator(".empty-slot").first()));
-  await support.waitFor();
+  await devices.waitFor();
   await click(p, "Done");
   assert.equal(await p.locator(".pages .grid").count(), 2);
   await p.reload();
   await click(p, "Next page");
-  await support.waitFor();
-  await lift(support);
+  await devices.waitFor();
+  await lift(devices);
   await drop(await point(dock.locator("button").first()));
-  await button(dock, "Change shortcut 1, Support").waitFor();
+  await button(dock, "Change shortcut 1, Devices").waitFor();
   assert.equal(await p.locator(".pages .grid").count(), 1);
   await lift(dock.locator("button").first());
   await drop(await point(dock.locator("button").nth(1)));
-  await button(dock, "Change shortcut 2, Support").waitFor();
+  await button(dock, "Change shortcut 2, Devices").waitFor();
   await lift(dock.locator("button").nth(1));
   await drop(await point(grid.locator(".empty-slot").last()));
   await button(dock, "Add shortcut 2").waitFor();
-  await support.waitFor();
+  await devices.waitFor();
   await click(p, "Done");
 
   // Dragging a member past a folder's boundary dissolves a two-app folder.
@@ -684,30 +700,30 @@ async function checkIconGestures(mobile) {
   await button(grid, "Services").waitFor();
   assert.equal(await button(grid, "Tools group").count(), 0);
   await launcherAction(p, "Arrange");
-  await click(grid, "Remove Support from Home");
+  await click(grid, "Remove Devices from Home");
   await click(p, "Cancel");
-  await support.waitFor();
-  await click(grid, "Remove Support from Home");
+  await devices.waitFor();
+  await click(grid, "Remove Devices from Home");
   await click(p, "Remove from Home");
-  await support.waitFor({state:"detached"});
+  await devices.waitFor({state:"detached"});
   await click(p, "Done");
   await p.reload();
   await launcherAction(p, "App Library");
   const library = p.getByRole("dialog", { name: "App Library" });
   await library.waitFor();
-  await library.getByRole("searchbox").fill("supp");
-  await button(library, "Support").waitFor();
+  await library.getByRole("searchbox").fill("devi");
+  await button(library, "Devices").waitFor();
   assert.equal(await library.locator(".entry").count(), 1);
   await screenshot(p, "library-" + (mobile ? "mobile" : "desktop"));
-  await click(library, "Add Support to Home");
-  await support.waitFor();
+  await click(library, "Add Devices to Home");
+  await devices.waitFor();
   const terminal = button(grid, "Terminal");
-  const [row, column] = await support.evaluate(address);
+  const [row, column] = await devices.evaluate(address);
   await lift(terminal);
-  await drop(await point(support, 0.1));
+  await drop(await point(devices, 0.1));
   await p.locator(".hint").getByText(/Moved/).waitFor();
   assert.deepEqual(await terminal.evaluate(address), [row, String(Number(column) - 1)]);
-  assert.deepEqual(await support.evaluate(address), [row, column]);
+  assert.deepEqual(await devices.evaluate(address), [row, column]);
   await client?.detach();
   await p.context().close();
   console.log("Home icon gestures passed on " + (mobile ? "touch" : "desktop"));
@@ -913,7 +929,8 @@ async function checkLayout(mobile) {
   await screenshot(p, "settings-home-" + label);
   const content = settings.locator(".content");
   await button(content.getByRole("region", { name: "Quick launch" }), "Chat").waitFor();
-  await button(content.getByRole("region", { name: "Home" }), "Support").waitFor();
+  await button(content.getByRole("region", { name: "Quick launch" }), "Support").waitFor();
+  await button(content.getByRole("region", { name: "Home" }), "Devices").waitFor();
   await button(content.getByRole("region", { name: "Tools" }), "Terminal").waitFor();
   for (const name of ["Performance", "Sharing"])
     await button(content.getByRole("region", { name: "Home" }), name).waitFor();
@@ -1086,7 +1103,7 @@ async function checkLayout(mobile) {
   await launcherAction(p, "Arrange");
   if (mobile) {
     await button(p, "Studio notes").tap();
-    await button(p, "Replace shortcut 2, Files & drives").tap();
+    await button(p, "Replace shortcut 2, Support").tap();
   } else {
     await button(p, "Studio notes").dragTo(p.locator(".dock button").nth(1));
   }
@@ -1103,7 +1120,7 @@ async function checkLayout(mobile) {
   await group.click();
   await button(p.locator("dialog[open]"), "Terminal").waitFor();
   await click(p, "Close group");
-  await replaceSlot("Studio notes", "Files & drives");
+  await replaceSlot("Studio notes", "Support");
   await button(p.locator(".pages"), "Studio notes").waitFor();
   await group.click();
   assert.deepEqual(await p.locator("dialog[open] .tile").allInnerTexts(), [
@@ -1236,7 +1253,7 @@ async function previewState(page) {
     window.preview = { app, inbox, hostFolders };
   });
 }
-async function checkAppDelivery() {
+async function deliveryFixture() {
   const p = await view(false);
   await previewState(p);
   await p.evaluate(async () => {
@@ -1283,6 +1300,80 @@ async function checkAppDelivery() {
       return true;
     };
   });
+  return p;
+}
+
+async function checkAppCommands() {
+  const p = await deliveryFixture();
+  const results = await p.evaluate(async () => {
+    const { app, inbox, hostFolders } = window.preview;
+    const { AppLibrary } = await import("/src/app-library.svelte.ts");
+    const { appCommand } = await import("/src/app-commands.ts");
+    const library = new AppLibrary();
+    const stop = library.connect(app.fleetNetworkId ?? "", false);
+    const run = (op, args = {}) => appCommand(library, { op, ...args });
+    async function rejects(op, args) {
+      try { await run(op, args); } catch { return; }
+      throw Error("Unexpected success: " + op);
+    }
+    try {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await hostFolders.choose("studiohost", () => true);
+      const id = "commands.clock", dry = { "dry-run": true };
+      const def = { format: "ams.app/v1", id, name: "Clock", visibility: "private", view: "connection",
+        client: { kind: "browser", server: true },
+        setup: { launch: "client", services: [], apps: [], drives: [{ name: "Files", optional: true }] } };
+      const file = { package: JSON.stringify(def) };
+      const before = (await run("list")).length;
+      const validated = await run("validate", file);
+      await run("create", { ...file, ...dry });
+      if ((await run("list")).length !== before) throw Error("Preview wrote an app");
+      await run("create", file);
+      await rejects("create", file);
+      await rejects("bind", { id, service: "unknown" });
+      const { services, folders } = await run("resources");
+      const service = services.find(s => s.ref.site === "tcp:5173").key;
+      const drive = [folders.find(f => f.ref.id === "exports").key];
+      await run("bind", { id, service, drive });
+      const inspection = await run("inspect", { id });
+      await rejects("update", { id, package: JSON.stringify({ ...def, id: "wrong" }) });
+      const update = await run("update", { id, package: JSON.stringify({ ...def, name: "Clock two" }) });
+      const fleet = (await run("fleets")).find(r => r.key === "fleet:studio-test").key;
+      const send = { id, fleet, mode: "use-mine" };
+      const messages = inbox.demo.length;
+      const plan = await run("share", { ...send, grant: true, ...dry });
+      await rejects("share", { ...send, grant: true });
+      await rejects("share", { ...send, mode: "run-their-own", grant: true, yes: true });
+      if (window.edits.length || inbox.demo.length !== messages) throw Error("Preview had side effects");
+      const copy = await run("share", { ...send, mode: "run-their-own" });
+      const body = inbox.demo.at(-1).text;
+      if (body.includes("tcp:5173") || body.includes("exports") || window.edits.length) throw Error("Copy leaked references");
+      await run("share", send);
+      if (window.edits.length) throw Error("Invitation granted access");
+      await run("share", { ...send, grant: true, yes: true });
+      await rejects("remove", { id });
+      await run("remove", { id, ...dry });
+      await run("remove", { id, yes: true });
+      await rejects("inspect", { id });
+      await run("install", file);
+      await rejects("update", { id, ...file });
+      await rejects("share", { ...send, mode: "run-their-own" });
+      await rejects("launch", { id, allow: ["binary.launch"] });
+      await run("launch", { id, ...dry });
+      const opened = await run("launch", { id });
+      library.securityScope = "different";
+      await rejects("list");
+      return [validated.installed, inspection.record.source, update.record.app.name, update.record.binding.site,
+        update.record.attachments.drives[0].id, plan.grants.length, copy.delivery, window.edits.length, opened.launched];
+    } finally { stop(); }
+  });
+  assert.deepEqual(results, [false, "own", "Clock two", "tcp:5173", "exports", 2, "copy", 1, "app"]);
+  await p.context().close();
+  console.log("App commands passed with offline services and Chat");
+}
+
+async function checkAppDelivery() {
+  const p = await deliveryFixture();
   const d = p.locator("dialog[open]").last();
   await launcherAction(p, "Create app");
   assert.ok(await d.getByRole("radio", { name: "Browser app", exact: true }).isChecked());
@@ -1336,16 +1427,58 @@ async function checkAppDelivery() {
   await click(d, "Review app");
   await click(d.getByRole("group", { name: "Use this server", exact: true }), "Allow");
   await click(d, "Create app");
+  // The icon's Share action opens the preselected composer. A delivery
+  // change preserves the chat, never approval to edit the host's grants.
+  const tile = button(p.locator(".pages"), "Studio clock");
+  await tile.click({ button: "right" });
+  await p.getByRole("menuitem", {name:"Share app", exact:true}).click();
+  await d.getByRole("heading", { name: "Share Studio clock" }).waitFor();
+  await d.locator(".favorites button").filter({hasText:"Alex"}).click();
+  await d.getByLabel(/Give .* access/).check();
+  await d.locator(".mode").filter({hasText:"Run their own"}).click();
+  await d.getByText("Independent copy", {exact:true}).waitFor();
+  assert.equal(await d.locator(".scopes").count(), 0);
+  assert.equal(await d.getByLabel("Choose a chat").inputValue(), "fleet:studio-test");
+  assert.ok(await button(d, "Send copy").isEnabled());
+  await screenshot(p, "home-copy");
+  await d.locator(".mode").filter({hasText:"Use mine"}).click();
+  assert.equal(await d.getByLabel(/Give .* access/).isChecked(), false);
+  await screenshot(p, "home-share");
+  const sendOnly = button(d, "Send invitation only");
+  assert.ok(await sendOnly.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  await p.setViewportSize({width:390,height:844});
+  await screenshot(p, "home-share-phone");
+  assert.ok(await d.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await click(d, "Close");
+  await p.setViewportSize({width:1090,height:780});
+  assert.equal(await p.evaluate(() => window.edits.length), 0);
   await open(p, "Chat");
   await p.locator("button").filter({ hasText: /Alex/ }).first().click();
   await click(p, "Share app in Chat");
+  // Make a website app directly in this conversation. The editor keeps the
+  // chat, can suggest a name, and never sends just because creation finished.
+  await d.getByRole("button", { name: /^Create an app/ }).click();
+  await d.getByLabel("Website", { exact: true }).fill("https://studio.example.org/scoreboard");
+  await screenshot(p, "chat-create-website");
+  await click(d, "Review now");
+  await d.getByRole("heading", { name: "studio.example.org", exact: true }).waitFor();
+  await click(d, "Create & share");
+  await d.getByText(/^To Alex/).first().waitFor();
+  await d.getByText("Open the same website", {exact:false}).first().waitFor();
+  await d.locator(".app-invite").getByText("https://studio.example.org/scoreboard", {exact:true}).waitFor();
+  assert.equal(await d.locator(".mode").count(), 0);
+  assert.ok(await button(d, "Send to Chat").isEnabled());
+  assert.equal(await p.locator(".msg .app-invite").count(), 0);
+  await screenshot(p, "chat-share-website");
+  await click(d, "Close");
+  await click(p, "Share app in Chat");
   await d.locator(".choice").filter({ hasText: "Studio clock" }).click();
-  await d.locator(".choice").filter({ hasText: "Connect to my server" }).click();
+  assert.equal(await d.locator(".mode").filter({hasText:"Use mine"}).getAttribute("aria-pressed"), "true");
   await d.getByLabel("Open at").selectOption("cue");
   await d.getByLabel("Item ID").fill("break");
   assert.equal(await d.locator("textarea").count(), 0);
   assert.equal(await button(d, "Copy invitation").count(), 0);
-  const grant = d.getByLabel("Grant missing access");
+  const grant = d.getByLabel(/Give .* access/);
   await button(d, "Send invitation only").waitFor();
   assert.equal(await p.evaluate(() => window.edits.length), 0);
   assert.equal(await p.evaluate(() => JSON.stringify(localStorage).includes("/private/studio")), false);
@@ -1358,7 +1491,7 @@ async function checkAppDelivery() {
   await p.evaluate(() => (window.failGrant = true));
   await click(d, "Grant & send");
   await d.getByRole("alert").waitFor();
-  assert.equal(await p.locator(".invitation").count(), 0);
+  assert.equal(await p.locator(".msg .app-invite").count(), 0);
   await p.evaluate(() => {
     window.failGrant = false;
     window.failChat = true;
@@ -1399,6 +1532,18 @@ async function checkAppDelivery() {
   await click(d, "Send to Chat");
   await button(p, "Open destination").waitFor();
   assert.equal(await p.evaluate(() => window.edits.length), 2);
+  // The conversation has several entries in its navigation history.
+  await p.evaluate(() => window.preview.app.openTask("home"));
+  await tile.locator('[data-app-sharing="out"]').click();
+  const overview = p.getByRole("dialog", {name:"App sharing",exact:true});
+  await overview.getByText("Shared by me").first().waitFor();
+  assert.equal(await overview.getByText("Manage ↗").count(), 2);
+  await screenshot(p,"home-shared-by-me");
+  await click(overview,"Share…");
+  await d.getByRole("heading",{name:"Share Studio clock"}).waitFor();
+  await click(d,"Close");
+  await p.evaluate(() => { window.preview.app.durableShares[0].out_grants = []; });
+  await tile.locator('[data-app-sharing="share"]').waitFor({state:"attached"});
   await p.context().close();
 
   const r = await view(true),
@@ -1614,6 +1759,10 @@ async function checkBrowserBuilder() {
   const p = await view(true);
   const d = p.locator("dialog[open]").last();
   await launcherAction(p, "Create app");
+  await d.getByLabel("Website", { exact: true }).fill("https://studio.example.org");
+  assert.ok(await d.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await screenshot(p, "create-website-phone");
+  await d.getByLabel("Website", { exact: true }).fill("");
   await d.getByLabel("App name").fill("Mix desk");
   await click(d, "Go to Review");
   const website = d.getByLabel("Website", { exact: true });
@@ -1702,7 +1851,7 @@ async function checkClientKinds() {
   await open(p, "Chat");
   await click(p, "Share app in Chat");
   await dialog.locator(".choice").filter({ hasText: "Browser clock" }).click();
-  await dialog.locator(".choice").filter({ hasText: "Connect to my server" }).click();
+  await dialog.locator(".mode").filter({ hasText: "Use mine" }).click();
   const payload = await dialog.locator("textarea").inputValue();
   assert.equal(JSON.parse(payload).app.id, "studio.clock");
   await click(dialog, "Send to Chat");
@@ -1862,8 +2011,10 @@ async function checkPreparation() {
   await click(dialog, "Go to Review");
   await click(dialog, "Create & share");
   await dialog.getByRole("heading", { name: "What should they get?" }).waitFor();
-  assert.equal(await dialog.getByRole("heading", { name: "Resolve Studio" }).count(), 1);
-  await dialog.locator(".choice").filter({ hasText: "Connect to my server" }).click();
+  assert.equal(await dialog.getByRole("heading", { name: "Share Resolve Studio" }).count(), 1);
+  await dialog.locator(".app-invite").getByText(/Requires .* on your computer/).waitFor();
+  assert.equal(await dialog.locator(".app-invite").getByText(/Mapped drive|Optional drive/).count(), 2);
+  await screenshot(p, "home-native");
   const invite = JSON.parse(await dialog.locator("textarea").inputValue());
   assert.equal(invite.app.setup.apps[0].optional, false);
   assert.equal(invite.app.setup.apps[1].optional, true);
@@ -1976,9 +2127,9 @@ async function checkPreparation() {
   await click(r, "Back");
   await launcherAction(r, "Share app");
   await review.locator(".choice").filter({ hasText: "Resolve Studio" }).click();
-  await review.locator(".choice").filter({ hasText: "Share public app" }).click();
+  await review.locator(".mode").filter({ hasText: "Forward invitation" }).waitFor();
   assert.deepEqual(JSON.parse(await review.locator("textarea").inputValue()), invite);
-  assert.equal(await review.getByLabel("Grant missing access").count(), 0);
+  assert.equal(await review.getByLabel(/Give .* access/).count(), 0);
   await r.context().close();
 }
 
@@ -2003,15 +2154,12 @@ async function checkService(p) {
   await open(p, "Studio service");
   assert.equal(await button(p, "Review permissions").count(), 0);
   await click(p, "Back");
-  for (const [expected, label] of [
-    ["hosted", "Use my hosted app"],
-    ["client", "Connect to my server"],
-    ["copy", "Send a separate copy"],
-  ]) {
+  for (const expected of ["hosted", "client", "copy"]) {
     await launcherAction(p, "Share app");
     const share = p.getByRole("dialog", { name: "Share app", exact: true });
     await share.locator(".choice").filter({ hasText: "Studio service" }).click();
-    await share.locator(".choice").filter({ hasText: label }).click();
+    if (expected === "copy") await share.locator(".mode").filter({hasText:"Run their own"}).click();
+    else await share.getByLabel("Open with").selectOption(expected);
     const invitation = JSON.parse(await share.locator("textarea").inputValue());
     assert.equal(invitation.type, expected);
     assert.equal(!!invitation.binding, expected !== "copy");
@@ -2387,6 +2535,7 @@ try {
   await checkPreparation();
   await checkPages(true);
   await checkClientKinds();
+  await checkAppCommands();
   await checkAppDelivery();
   await checkPages(false);
   await checkSeparateFlows(false);
@@ -2416,7 +2565,7 @@ try {
   await screenshot(a, "apps");
   await launcherAction(a, "Share app");
   await a.locator("dialog[open] .choice").first().click();
-  await a.locator("dialog[open] .choice").filter({ hasText: "Send a separate copy" }).click();
+  await a.locator("dialog[open] .mode").filter({ hasText: "Run their own" }).click();
   const copy = JSON.parse(await a.locator("dialog textarea").inputValue());
   assert.equal(copy.type, "copy");
   assert.ok(!JSON.stringify(copy).includes("Check the lights"));

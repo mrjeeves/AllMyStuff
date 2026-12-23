@@ -120,29 +120,10 @@ export function chatDirectory(book: Directory, latest: ChatLine[]) {
 }
 
 // Count only fleet and group conversations Chat can open.
-export function unreadSummary(
-  threads: Conversation[], latest: ChatLine[], unread: Record<string, number>,
-) {
-  const previews = new Map(latest.map(m => [m.thread, m]));
-  const seen = new Set<string>();
-  let messages = 0, newest = "", time = -1, exact = true;
-  for (const { key } of threads) {
-    const count = unread[key];
-    if (!count || seen.has(key)) continue;
-    seen.add(key);
-    messages += count;
-    const preview = previews.get(key);
-    if (preview?.unread == null) exact = false;
-    const at = preview?.at ?? 0;
-    if (at > time) { newest = key; time = at; }
-  }
-  const chats = seen.size;
-  const chatLabel = chats === 1 ? "chat" : "chats";
-  // Older nodes only report the latest line, so stick to the chat count.
-  const label = exact
-    ? messages.toLocaleString() + (messages === 1 ? " unread message in " : " unread messages in ") + chats.toLocaleString() + " " + chatLabel
-    : chats.toLocaleString() + " unread " + chatLabel;
-  return { messages, chats, newest, label, exact };
+export function unreadTotal(threads: Conversation[], unread: Record<string, number>) {
+  let messages = 0;
+  for (const key of new Set(threads.map(thread => thread.key))) messages += unread[key] ?? 0;
+  return messages;
 }
 
 export function address(conversation: Conversation) {

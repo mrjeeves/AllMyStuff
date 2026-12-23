@@ -10,7 +10,9 @@
   import SettingsPanel from "../SettingsPanel.svelte";
   import { AttentionMarks, attentionToken, type Attention } from "../../attention";
   import { memberKey } from "../../app-layout";
-  import { privateCard,appKey, appIcon, clientTitle } from "../../fleet-apps";
+  import { privateCard,appKey, appIcon, clientTitle, allRefs } from "../../fleet-apps";
+  import { sharingDirectory } from "../../fleet-groups";
+  import { appRelationships } from "../../app-relationships";
   import { tick, untrack, type Snippet } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { launchUserApp, mapKey } from "../../user-app-launch";
@@ -151,6 +153,12 @@
     remember(builtInKey(id));
     app.openTask(id);
   }
+  let homeApps = $state<ReturnType<typeof Apps>>();
+  const sharing = $derived.by(() => {
+    const records = library.installed.map(record => ({ record, refs: allRefs(record) }));
+    const directory = records.some(row => row.refs.length) ? sharingDirectory() : undefined;
+    return appRelationships(records, directory?.connections ?? [], directory?.title ?? ((_, name) => name), canonicalNodeId);
+  });
   const tiles = $derived<AppTile[]>([
     ...appIds.map((id) => ({
       key: id,
@@ -164,7 +172,8 @@
       key: memberKey(item.userApp!),
       title: item.title,
       icon: appIcon(item.userApp!.app),
-      detail: item.status,
+      detail: item.warning || sharing.get(item.userApp!.app.id)?.caption || item.status,
+      sharing: sharing.get(item.userApp!.app.id),
       run: () => go(item, true),
     })),
   ]);
@@ -290,11 +299,6 @@
       token: attentionToken("offer", !!app.ownedFleet?.claim_code),
       title: app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on",
       message: "Review or stop this offer", run: reviewPublicClaiming,
-    });
-    if (inbox.attention.chats) rows.push({
-      token: attentionToken("chat", inbox.attention.messages,
-        inbox.latest.filter(line => inbox.unread[line.thread]).map(line => line.id).sort()),
-      title: "Chat", message: inbox.attention.label, run: openUnreadChat, icon: "rooms",
     });
     for (const item of alerts) rows.push({
       token: attentionToken("resource", item.key, item.userApp?.instance, item.warning,
@@ -431,10 +435,6 @@
     navigate(item.page,"All",item.key);
   }
 
-  function openUnreadChat() {
-    navigate("rooms","All",inbox.attention.newest);
-  }
-
   async function reviewPublicClaiming() {
     app.openSettings("fleet");
     await tick();
@@ -552,10 +552,11 @@
       </div>
     {:else if isHome(page)}
       {#key app.fleetNetworkId}
-        <QuickAccess bind:this={quick} {library} {performanceMonitor} {items} {resolve} {go} bind:query
+        <QuickAccess bind:this={quick} {sharing} shareApp={(id, details) => homeApps?.shareApp(id, details)}
+          overview={kind => homeApps?.overview(kind)} {library} {performanceMonitor} {items} {resolve} {go} bind:query
           {recentItems} clearRecent={() => saveRecent([])}>
           {#snippet children(board)}
-            <Apps {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} {actions} />
+            <Apps bind:this={homeApps} {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} {actions} />
           {/snippet}
         </QuickAccess>
       {/key}

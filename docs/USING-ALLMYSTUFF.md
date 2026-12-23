@@ -50,11 +50,19 @@ and notification history.
 
 Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
-starts with **Settings**, **Files & drives**, **Devices**, **Remote control** and **Chat**.
+starts with **Settings**, **Support**, **Files & drives**, **Remote control** and **Chat**.
 **Tools** contains **Services** and **Terminal**.
-**Performance**, **Sharing**, **Support**, **Agents** and **Security** start on the grid.
+**Performance**, **Devices**, **Agents**, **Security** and **Sharing** start on the grid.
 Right-click an empty part of Home to open the menu near your pointer.
 On a phone or in a small window it opens beside **Add device**.
+
+Right-click an icon or press **Shift+F10** while it has focus. Open the
+app, share it, change its settings or pin it to Quick launch. If all five
+slots are full, choose which shortcut to replace. Right-click a pinned
+shortcut to move it, replace it or return it to Home or its group.
+Right-click a widget to edit, resize, move or remove it. Removing a widget
+or shortcut leaves the app installed. Press **Escape** to close the menu.
+
 Choose **Arrange** from the top-right Home menu beside **Add device**. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
@@ -140,8 +148,8 @@ Searching opens matching fleets. Clear the search to restore your folds.
 Expand **Device claiming** at the top to find a device or claim one by ID.
 Within each fleet, look for **Online**, **Offline · KVM attached**, and
 **Offline**. An offline computer can still be reachable through its attached
-KVM. The two cards appear together. If more than three devices are offline
-without a KVM, expand the count to see their cards.
+KVM. The two cards appear together. **Offline** starts collapsed, even for
+one device. Select the count to show or hide those cards.
 
 Select a card to inspect a device. The gear menu holds actions that don't
 fit on the card. **Support** on your own card opens the Support page. On a
@@ -402,9 +410,9 @@ view shows monitor layouts and shortcuts grouped by fleet. Switch to
 **List** beside **Add device** to focus on one computer at a time.
 The colors, role badges and online counts match the Devices graph for the
 devices available here. Select a fleet heading to fold or reopen it.
-Offline computers with an attached KVM stay together. When more than three
-other devices are offline, open **Offline** to see them. Search also shows
-matches inside folded groups. Hover over a shortcut or focus it with the
+Offline computers stay visible beside their attached KVMs. Expand **Offline**
+to see other offline devices. Search shows matches inside collapsed groups.
+Clear the search to restore your view. Hover over a shortcut or focus it with the
 keyboard to see its name.
 
 In **List** or **Nodes**, the gear beside your fleet opens **Fleet settings**.
@@ -1208,7 +1216,9 @@ Only your own fleet gets these read updates.
 
 The bell shows the newest five notifications. A red dot means unread
 alerts. A yellow dot means at least one status under **Needs attention**
-is unseen. When both apply, yellow peeks out behind red.
+is unseen. Unread chats count toward the Chat badge and use the usual
+notification history. They never light the yellow dot. When both dots
+apply, yellow peeks out behind red.
 
 Choose **Mark seen** beside a status to keep it in the list and stop it
 from lighting the yellow dot. Select **✓ Seen** to undo. **Mark all seen**

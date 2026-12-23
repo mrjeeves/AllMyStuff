@@ -51,7 +51,7 @@
           >{action === "new" ? "Save current layout as" : "Rename for everyone"}
           <input bind:this={input} bind:value={name} maxlength="40" placeholder="Studio" required />
         </label>
-        {#if action === "new"}<p>This copy becomes the default on this device.</p>{/if}
+        {#if action === "new"}<p>Includes your Quick launch bar. This copy becomes the default on this device.</p>{/if}
       {/if}
       <div class="row">
         <button class="btn" type="button" disabled={busy} onclick={() => start("")}>Cancel</button>

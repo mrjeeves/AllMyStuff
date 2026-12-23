@@ -133,6 +133,8 @@ dependencies = [
  "dirs",
  "plist",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1161,8 +1163,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-protocol"
-version = "0.4.10"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.10#ad60379242fcae513c520a6f04df9025be2dc64f"
+version = "0.4.11"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
 dependencies = [
  "bytes",
  "data-encoding",

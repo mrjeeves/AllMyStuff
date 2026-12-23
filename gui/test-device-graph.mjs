@@ -653,7 +653,13 @@ test("Fleet settings keep the overview light and expose only the current role's 
   assert.ok(await settings.getByRole("button", {name:"Apply Hub"}).isDisabled());
   const devices = settings.locator(".hub-device");
   const first = devices.first();
-  assert.equal(await devices.count(), await page.evaluate(async () => (await import("/src/store.svelte.ts")).app.ownedFleet.members.length));
+  const total = await page.evaluate(async () => (await import("/src/store.svelte.ts")).app.ownedFleet.members.length);
+  const offlineHubs = settings.locator(".connections").getByRole("button", {name:/Offline · 1$/});
+  assert.equal(await offlineHubs.getAttribute("aria-expanded"), "false");
+  assert.equal(await devices.count(), total - 1);
+  await offlineHubs.click();
+  assert.equal(await offlineHubs.getAttribute("aria-expanded"), "true");
+  assert.equal(await devices.count(), total);
   assert.equal(await first.getByRole("radio").count(), 3);
   assert.ok(await first.getByRole("radio", {name:"Auto"}).isChecked());
   await first.getByRole("radio", {name:"Always"}).check();
@@ -825,6 +831,111 @@ test("Add device waits for an offer on desktop and reviews only the selected dev
   await guide.getByRole("button", {name:/Spare NUC.*Review/}).click();
   await page.getByText("A device is ready to claim", {exact:true}).waitFor();
   assert.equal(await page.locator(".who-name").innerText(), "Spare NUC");
+  assert.deepEqual(errors, []);
+});
+
+test("Unread Chat updates its badge and notification history without adding a Needs attention status", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  const bell = page.locator(".bell");
+  const yellow = bell.locator(".attention");
+  const statuses = page.getByRole("group", {name:"Needs attention"});
+  await yellow.waitFor();
+  await bell.click();
+  await statuses.getByRole("button", {name:"Mark all seen"}).click();
+  await yellow.waitFor({state:"detached"});
+  const count = await statuses.locator(".badge").innerText();
+  await page.evaluate(async () => {
+    const {inbox} = await import("/src/chat.svelte.ts");
+    const {notifications} = await import("/src/notifications.svelte.ts");
+    const {historyItem} = await import("/src/notifications.ts");
+    const thread = inbox.threads[0].key;
+    const item = historyItem({kind:"chat", id:"demo", thread, sender:"Alex", text:"Hello"}, 1, Date.now(), true);
+    inbox.unread = {[thread]:1};
+    notifications.log = {...notifications.log, recent:[item], rows:[item], unread:1, total:1};
+  });
+  await bell.locator(".unread").waitFor();
+  await page.getByRole("region", {name:"Recent notifications"}).getByText("Hello", {exact:true}).waitFor();
+  assert.equal(await page.locator('[data-app="rooms"] b').first().innerText(), "1");
+  assert.equal(await statuses.locator(".badge").innerText(), count);
+  assert.equal(await yellow.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("Home menus apply to the clicked app, shortcut, group or widget", async t => {
+  const {page,errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  const menu = page.locator(".home-actions-menu[open]");
+  const action = name => menu.getByRole("menuitem", {name,exact:true});
+  const right = async (target,name) => {
+    await target.click({button:"right"});
+    await menu.waitFor();
+    const box = await menu.boundingBox();
+    const {width,height} = page.viewportSize();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height);
+    if(process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/"+name+".png"});
+  };
+  const dock = page.locator(".dock");
+  const chat = dock.locator('[data-app="rooms"]');
+  await right(chat, "shortcut-menu");
+  await page.mouse.click(20,140);
+  await menu.waitFor({state:"hidden"});
+  await right(chat, "shortcut-menu");
+  await action("Replace shortcut").click();
+  await page.getByRole("dialog",{name:"Choose quick launch app"}).waitFor();
+  await page.keyboard.press("Escape");
+  await chat.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.keyboard.press("Escape");
+  assert.ok(await chat.evaluate(el => document.activeElement === el));
+  await page.keyboard.press("Shift+F10");
+  await action("Move in Quick launch").focus();
+  await page.keyboard.press("ArrowRight");
+  await action("1 · Settings").click();
+  await dock.locator("button:first-child[data-app=rooms]").waitFor();
+  const devices = page.locator(".grid .tile[data-app=devices]");
+  await right(devices, "app-menu");
+  await action("Remove from Home").click();
+  await page.getByRole("dialog",{name:/Remove .*Devices/}).getByRole("button",{name:"Cancel"}).click();
+  await right(devices, "app-menu");
+  await action("Pin to Quick launch").click();
+  await action("2 · Support").click();
+  const pinned = dock.locator("[data-app=devices]");
+  await right(pinned, "pinned-menu");
+  await action("Remove from Quick launch").click();
+  await devices.waitFor();
+  await right(devices, "app-empty-slot");
+  await action("Pin to Quick launch").click();
+  await pinned.waitFor();
+  await right(page.getByRole("button",{name:"Tools group",exact:true}),"group-menu");
+  await action("Open group").click();
+  const inside = page.locator("dialog[open] .inside .tile").first();
+  await right(inside, "inside-menu");
+  await action("Move to Home").waitFor();
+  await page.keyboard.press("Escape");
+  await inside.waitFor();
+  await page.getByRole("button",{name:"Close group"}).click();
+  const widget = page.locator(".grid:not([inert]) .widget").first();
+  const id = await widget.getAttribute("data-home-widget");
+  const same = page.locator('[data-home-widget="'+id+'"]');
+  await right(widget,"widget-menu");
+  await action("Move widget").click();
+  await page.locator(".spot").first().waitFor();
+  await page.keyboard.press("Escape");
+  await right(same,"widget-menu");
+  await action("Make larger").click();
+  await page.locator('[data-home-widget="'+id+'"][data-size=large]').waitFor();
+  await right(same,"widget-large-menu");
+  await action("Edit widget").click();
+  await page.getByRole("dialog",{name:"Edit widget"}).waitFor();
+  await page.keyboard.press("Escape");
+  await right(same,"widget-remove-menu");
+  await action("Remove widget").click();
+  await same.waitFor({state:"detached"});
+  await page.setViewportSize({width:340,height:500});
+  await right(chat, "shortcut-narrow");
+  await action("Share shortcut").click();
+  await page.getByRole("dialog").getByText("Built into AllMyStuff").waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -1875,7 +1986,12 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
   });
   await page.getByRole("button", {name:"Nodes",exact:true}).click();
   const nodes = page.locator(".detail.mini");
-  assert.equal(await nodes.count(),15);
+  const offline = page.getByRole("region", {name:"Office",exact:true});
+  const more = page.locator(".section.unknown .band-toggle");
+  assert.equal(await more.getAttribute("aria-expanded"),"false");
+  assert.match(await more.innerText(), /Offline · 1/);
+  assert.equal(await offline.count(),0);
+  assert.equal(await nodes.count(),14);
   const noOverflow = async () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const boxes=await nodes.evaluateAll(els=>els.map(el=>{
@@ -1890,10 +2006,12 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
     }
   };
   await noOverflow();
-  const offline = page.getByRole("region", {name:"Office",exact:true});
+  await more.click();
+  assert.equal(await more.getAttribute("aria-expanded"),"true");
+  assert.equal(await nodes.count(),15);
   for (const name of ["View","Control"]) assert.ok(await offline.getByRole("button",{name,exact:true}).isDisabled());
   if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/remote-fleet.png"});
-  assert.deepEqual(await page.locator(".section.unknown .status-band").allTextContents(),["Online · 9","Offline · 1"]);
+  assert.equal(await page.locator(".section.unknown .status-band").first().innerText(),"Online · 9");
   await page.getByRole("button", {name:"Power",exact:true}).click();
   await page.locator(".mini .controls").first().waitFor();
   for (const width of [1040,570,375]) {
@@ -1901,6 +2019,12 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
     await noOverflow();
   }
   const search=page.getByRole("searchbox",{name:"Search remote control"});
+  await more.click();
+  assert.equal(await offline.count(),0);
+  await search.fill("Office");
+  assert.equal(await offline.count(),1);
+  await search.fill("");
+  assert.equal(await offline.count(),0);
   await search.fill("Studio-MacBook");
   assert.equal(await nodes.count(),1);
   await search.fill("No such computer");
@@ -1912,7 +2036,6 @@ test("Remote nodes fit mixed device names, offline cards and expanded KVM contro
   });
   const paired=page.locator(".section.mine .band").filter({hasText:"Offline · KVM attached"});
   assert.deepEqual(await paired.locator(".node-label").allTextContents(),["Desk PC","KVM-Desk PC"]);
-  const more=page.locator(".section.unknown .band-toggle");
   assert.equal(await more.getAttribute("aria-expanded"),"false");
   assert.equal(await offline.count(),0);
   await search.fill("Office");

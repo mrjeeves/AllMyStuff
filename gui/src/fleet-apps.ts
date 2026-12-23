@@ -661,6 +661,21 @@ export function readInstallation(raw: unknown): Installation {
     folder: share,
   };
 }
+// Retain both wire formats for services with a choice of client. A copy
+// never carries service or drive bindings, even for an incomplete setup.
+export function deliveryOptions(record: Installation, own: (id: string) => boolean): Share[] {
+  if (!mayShare(record)) return [];
+  if (record.source === "hosted" || record.source === "client") return [record.source];
+  const refs = allRefs(record);
+  if (!refs.length || (usesServer(record.app) && !record.binding) ||
+      (setupNeedsRefs(record.app) && !record.attachments) || !refs.every(ref => own(ref.host))) return ["copy"];
+  if (record.binding && (!record.app.client || offersBrowser(record))) {
+    if (!record.app.client) return ["hosted", "client", "copy"];
+    return record.app.client.program ? ["client", "hosted", "copy"] : ["hosted", "copy"];
+  }
+  return ["client", "copy"];
+}
+
 export function sharePackage(record: Installation, type: Share): Invitation {
   if (!mayShare(record)) throw Error("Only the creator can share a private app.");
   if ((record.source === "hosted" || record.source === "client") && type !== record.source)

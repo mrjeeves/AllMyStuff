@@ -31,6 +31,7 @@ import {
   change,
   launcherGroups,
   quickLaunch,
+  snapshotQuickLaunch,
   gridGroups,
   pinShortcut,
   arrange,
@@ -68,6 +69,7 @@ export class AppLibrary {
   installed = $state.raw<Installation[]>([]);
   lists = $state.raw(new Map<string, Entry[]>());
   private layout = $state.raw(new Map<string, unknown>());
+  activeLayout = $state("");
   widgets = $state.raw<Widget[] | null>(null);
   tombstones = $state(0);
   saveWidgets(value: Widget[], starters?: Widget[], placement?: { id: string; frame: string }) {
@@ -109,7 +111,7 @@ export class AppLibrary {
     return count;
   }
   private keys = $derived([...appIds, ...this.installed.map(memberKey)]);
-  shortcuts = $derived(quickLaunch(this.layout, this.keys));
+  shortcuts = $derived(quickLaunch(this.layout, this.keys, !!this.activeLayout));
   hidden = $derived(new Set(this.keys.filter(key => !this.shortcuts.includes(key) &&
     (this.layout.get(layoutPrefix + "hidden/" + key) as { hidden?: unknown } | undefined)?.hidden === true)));
   private allGroups = $derived(launcherGroups(this.layout, this.keys));
@@ -215,7 +217,6 @@ export class AppLibrary {
   private source: CanvasRecord[] = [];
   private choiceKey = "";
   layouts = $state.raw<ReturnType<typeof savedLayouts>>([]);
-  activeLayout = $state("");
   selectLayout(id: string) {
     if (!this.ready || (id && !this.layouts.some((l) => l.id === id))) throw Error("Layout unavailable.");
     localStorage.setItem(this.choiceKey, JSON.stringify({ scope: this.scope, id }));
@@ -237,6 +238,7 @@ export class AppLibrary {
       const copy = projectHome(this.source, this.activeLayout)
         .filter((r) => !r.deleted && isPlacement(r.id))
         .map((r) => independentCopy(r.id, r.value as object));
+      copy.push(...snapshotQuickLaunch(this.layout, !!this.activeLayout));
       mutations.push(...routeHome(copy, id));
     }
     await this.apply(mutations);
@@ -528,10 +530,11 @@ export class AppLibrary {
     // Backgrounds follow the layout, even when it shares pages with other layouts.
     return this.commit(routeHome(setBackground(value, this.backgroundRecords(id)), id));
   }
-  async install(value: Installation, selected: string[] = []) {
+  // Build the same validated batch for previews and commits. No state changes
+  // until install() applies it.
+  planInstall(value: Installation, selected: string[] = []) {
     if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
     const instance = crypto.randomUUID();
-    const epoch = this.generation;
     const changes = [change(value.app.id, readInstallation({ ...value, instance }))];
     for (const { app, optional } of value.app.setup?.apps ?? []) {
       if (value.source === "own") {
@@ -560,6 +563,11 @@ export class AppLibrary {
           )
         );
     }
+    return { instance, changes };
+  }
+  async install(value: Installation, selected: string[] = []) {
+    const epoch = this.generation;
+    const { instance, changes } = this.planInstall(value, selected);
     await this.apply(changes);
     // A notification can supersede the write's snapshot, and a peer
     // update can supersede that read. Follow only newly started reads.

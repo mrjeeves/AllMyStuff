@@ -5,6 +5,7 @@
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
   import AppIcon from "./AppIcon.svelte";
+  import AppInvitation from "./AppInvitation.svelte";
   import {readShortcut, shortcutPreview, shortcutTitle, type AppShortcut} from "../../task-navigation";
   function openShortcut(target: AppShortcut) {
     if (target.page !== "settings") return app.openTask(target.page);
@@ -16,7 +17,7 @@
     }
     app.openSettings(target.panel);
   }
-  import {readChatInvitation,readLink,sameInvitation,appIcon,visibilityLabel,audienceMatches} from "../../fleet-apps";
+  import {readChatInvitation,sameInvitation,audienceMatches} from "../../fleet-apps";
   import type {AppLibrary} from "../../app-library.svelte";
   let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string)=>void}=$props();
   import ChatText from "../ChatText.svelte";
@@ -645,9 +646,7 @@
                     {@const entry=readChatInvitation(m.text)!}
                     {@const currentApp=library.installed.find(r=>r.app.id===entry.app.id)}
                     {@const matches=library.ready && currentApp && sameInvitation(currentApp,entry)}
-                    <div class="invitation app-invite">
-                      <AppIcon id={appIcon(entry.app)} size={42}/>
-                      <div><strong>{entry.app.name}</strong><small>{visibilityLabel(entry.app)} · {entry.app.visibility==="public"?"Can be shared":"By invitation only"}</small>{#if entry.link}<small>Open at {readLink(entry.link)?.path}</small>{/if}<small>{matches?"Installed":entry.source==="copy"?"Independent copy":entry.source==="hosted"?"Hosted app":entry.binding?"Uses the sender’s server":"Uses shared files"} · Unsigned</small></div>
+                    <AppInvitation {entry} type={entry.source === "own" ? "copy" : entry.source} installed={!!matches} outgoing={mine}>
                       {#if !audienceMatches(entry,m.author,inbox.ownDevices,current.kind==="group")}
                         <small>Ask the creator to invite your fleet directly.</small>
                       {:else}<button class="btn small" onclick={()=>{
@@ -655,7 +654,7 @@
                           openChatApp(entry.app.id,entry.link);
                         } else chatApp("install",m.text);
                       }}>{matches ? (entry.link?"Open destination":"Open app"):"Review app"}</button>{/if}
-                    </div>
+                    </AppInvitation>
                   {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} {openChatApp} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
                   {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
                 </div>
@@ -793,9 +792,7 @@
   .shortcut:hover {border-color:var(--accent)}
   .shortcut > span {min-width:0;overflow-wrap:anywhere;white-space:normal}
   .shortcut small {display:block;color:var(--ink-soft);margin-top:.18em}
-  .app-invite { gap:.65em; padding:.55em; overflow-wrap:anywhere; }
-  .app-invite button { flex:1 0 100%; justify-content:center; min-height:2.65em; }
-  .app-invite strong { font-size:1.08em; }
+
   .invitation button { color:var(--ink); background:var(--surface-2); min-width:4.6em; }
 
   section{position:relative}

@@ -1,5 +1,7 @@
 <script lang="ts">
-  import {appIcon} from "../../fleet-apps";
+  import {appIcon,mayShare} from "../../fleet-apps";
+  import AppBadge from "./AppBadge.svelte";
+  import { directions, type AppDirection, type AppSharing } from "../../app-relationships";
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import { app } from "../../store.svelte";
@@ -24,7 +26,10 @@
   import Displays from "./Displays.svelte";
 
   import { importWidgets, readWidgets, overlayWidgets, widgetKey, type Widget, type WidgetBoard } from "../../widget-grid";
-  let { library, children, items, resolve, go, recentItems, clearRecent, performanceMonitor, query = $bindable("") }: {
+  let { library, children, items, resolve, go, recentItems, clearRecent, performanceMonitor, sharing, shareApp, overview, query = $bindable("") }: {
+    sharing: Map<string, AppSharing>;
+    shareApp: (id:string, details?:boolean) => void;
+    overview: (kind?:AppDirection) => void;
     library: AppLibrary;
     children: Snippet<[WidgetBoard]>;
     performanceMonitor: PerformanceMonitor;
@@ -42,7 +47,16 @@
     key:"feature:recent",title:"Recent",kind:"Tasks",page:"home",filter:"",icon:"recent",
     detail:"Apps, devices and files you opened on this device",
   };
-  const widgets = [status, recent];
+  const shareSummary: Item = {
+    key:"feature:app-sharing", title:"App sharing", kind:"Apps", page:"home", filter:"", icon:"sharing",
+    detail:"Apps shared with me, by me or both ways",
+  };
+  const widgets = [status, recent, shareSummary];
+  const counts = $derived.by(() => {
+    const totals = { inc:0, out:0, both:0 };
+    for (const entry of sharing.values()) if (entry.kind) totals[entry.kind]++;
+    return totals;
+  });
   const widgetItem = (key: string) => widgets.find(item => item.key === key) ?? resolve(key);
   let hiddenPins = $state.raw<Widget[]>([]);
   // TasksWorkspace keys this component by fleet. A legacy device layout
@@ -299,16 +313,43 @@
           <RecentWidget items={recentItems} large={w.size === "large"} {wide} clear={clearRecent} {go} />
         {:else if item === status}
           <AppStatus {big} warning={desktop ? availability.warning : null} />
+        {:else if item === shareSummary}
+          <div class="sharing-summary">
+            <button onclick={() => overview()}><Icon name="sharing" size={17}/>App sharing<Icon name="next" size={14}/></button>
+            {#each (Object.keys(directions) as AppDirection[]) as kind}
+              <button onclick={() => overview(kind)}>
+                <AppBadge {kind} size={19}/>{directions[kind]}<span>{counts[kind]}</span>
+              </button>
+            {/each}
+          </div>
         {:else if item.userApp}
-          {@const def = item.userApp.app}
+          {@const record = item.userApp}
+          {@const def = record.app}
+          {@const entry = sharing.get(def.id)}
           {@const large = w.size === "large"}
-          <button class="shortcut" onclick={() => go(item,true)}>
-            <AppIcon id={appIcon(def)} size={large ? 52 : 34} />
-            <span class="copy"><small class="kind">App · {item.status}</small>
+          <button class="shortcut" onclick={event => {
+            if (event.target instanceof Element && event.target.closest("[data-app-sharing]")) shareApp(def.id,true);
+            else go(item,true);
+          }}>
+            <span class="app-art">
+              <AppIcon id={appIcon(def)} size={large ? 52 : 36} />
+              {#if entry?.kind}<AppBadge kind={entry.kind} corner size={20}/>{/if}
+            </span>
+            <span class="copy">
               <strong>{item.title}</strong>
-              <small>{(large ? def.overview.large : def.overview.small) || def.description || "Open"}</small>
+              <small>{item.warning || (record.binding && app.machineByAnyId(record.binding.host)?.label
+                ? "Hosted on " + app.machineByAnyId(record.binding.host)?.label : item.status)}</small>
+              {#if large}<small>{def.overview.large || def.description}</small>{/if}
             </span>
           </button>
+          <div class="app-actions">
+            {#if entry?.kind}
+              <button class="connection" onclick={() => shareApp(def.id,true)}>{entry.caption}</button>
+            {/if}
+            {#if mayShare(record)}
+              <button class="btn small primary" onclick={() => shareApp(def.id)}><Icon name="sharing" size={15}/>Share</button>
+            {/if}
+          </div>
         {:else if notifications}
           <button class="setup notification-card" class:big disabled={alerts.busy} onclick={() => openNotifications(item)}>
             <span class="signal" aria-hidden="true">
@@ -404,6 +445,21 @@
   .preview { display:grid; place-items:center; padding:1em; background:var(--bg); border-radius:1.1em; min-height: min(20em,45dvh); }
   .preview>div { width:min(100%,17em); height:9em; }
   .preview>div.large { height:18em; }
+  .app-art { display:flex; position:relative; flex:none; }
+  .app-actions, .sharing-summary button { display:flex; align-items:center; gap:.5em; }
+  .app-actions { padding:0 .75em .6em; }
+  .app-actions .primary { margin-left:auto; min-height:1.95rem; }
+  .connection,.sharing-summary button { font:inherit; font-weight:600; border:0; background:none; color:inherit; cursor:pointer; }
+  .connection { text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.86em; }
+  .sharing-summary { display:grid; padding:.6em .9em; height:100%; }
+  .sharing-summary button { font-size:.88em; padding:.12em; }
+  .sharing-summary button:first-child { font-size:.98em; font-weight:750; }
+  .sharing-summary button > :global(:last-child) { margin-left:auto; }
+  .sharing-summary button:hover, .connection:hover { color:var(--accent-ink); }
+  @container widget (max-height:8em) {
+    .sharing-summary { padding:.2em .5em; font-size:.88em; }
+    .app-actions { padding:0 .55em .35em; }
+  }
   .sizes { margin:1em auto; border-radius:1.5em; background:var(--bg); padding:.25em; gap:.2em; }
   .sizes button { flex:1; justify-content:center; border-radius:2rem; font:inherit; padding:.7em; border:none; background:none; color:var(--ink-soft); }
   .sizes i { width:1.2em; height:.67em; border-radius:3px; background:currentColor; }

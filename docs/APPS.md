@@ -602,8 +602,8 @@ API. Old name requests are ignored. Review the sender and source of an update
 because the new version can read that installation’s saved data.
 ## Share in Chat
 
-Right-click an app on Home and choose **Share app**. On a touch screen,
-press and hold it, then release without moving.
+Right-click an app on Home, or touch and hold it and release without moving.
+Choose **Share app** from the menu.
 You can also choose **Share** on an app widget or in App Library, or start in
 a conversation with **Share app in Chat**. Select a fleet and check the preview.
 Choose **Use mine** to connect them to your service or **Run their own** to
@@ -612,10 +612,11 @@ the copy still points to the same web address. For a desktop program, the
 recipient needs their own installation. AMS sends no executable.
 
 The arrow on a Home icon shows which of its connections are shared.
-Blue points in, purple points out and green means both directions. Tap
-the arrow to see each fleet, device and resource, then open the matching
-entry in Sharing. A shared resource can power several apps. A badge tells
-you about those permissions, even if only one part of the setup is shared.
+Blue points in, purple points out and green means both directions. Tapping
+the arrow opens the app. Choose **Shared connections** from its menu to
+see the fleets, devices and resources and open the matching entry in Sharing.
+A shared resource can power several apps. A badge tells you about those
+permissions, even if only one part of the setup is shared.
 It doesn't tell you who installed an app. Sending an independent copy leaves
 the badges unchanged. Add the **App sharing** widget to filter apps by direction.
 

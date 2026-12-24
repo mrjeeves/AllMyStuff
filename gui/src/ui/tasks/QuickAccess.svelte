@@ -30,7 +30,7 @@
   import { importWidgets, readWidgets, overlayWidgets, widgetKey, type Widget, type WidgetBoard } from "../../widget-grid";
   let { library, children, items, resolve, go, recentItems, clearRecent, performanceMonitor, sharing, shareApp, overview, query = $bindable("") }: {
     sharing: Map<string, AppSharing>;
-    shareApp: (id:string, details?:boolean) => void;
+    shareApp: (id:string) => void;
     overview: (kind?:AppDirection) => void;
     library: AppLibrary;
     children: Snippet<[WidgetBoard]>;
@@ -359,32 +359,27 @@
           {@const def = record.app}
           {@const entry = sharing.get(def.id)}
           {@const large = w.size === "large"}
-          <button class="shortcut" onclick={event => {
-            if (event.target instanceof Element && event.target.closest("[data-app-sharing]")) shareApp(def.id,true);
-            else go(item,true);
-          }}>
+          <button class="shortcut" onclick={() => go(item,true)}>
             {#if !item.warning && canPreview(record) && ((draft === w ? automatic : undefined) ?? snapshotEnabled(record))}
               <WidgetSnapshot {record} />
             {/if}
             <span class="app-art">
               <AppIcon id={appIcon(def)} size={large ? 52 : 36} />
-              {#if entry?.kind}<AppBadge kind={entry.kind} corner size={20}/>{/if}
+              {#if entry?.kind}<AppBadge kind={entry.kind} caption={entry.caption} corner size={18}/>{/if}
             </span>
             <span class="copy">
               <strong>{item.title}</strong>
               <small>{item.warning || (record.binding && app.machineByAnyId(record.binding.host)?.label
                 ? "Hosted on " + app.machineByAnyId(record.binding.host)?.label : item.status)}</small>
+              {#if entry?.kind}<span class="connection">{entry.caption}</span>{/if}
               {#if large}<small>{def.overview.large || def.description}</small>{/if}
             </span>
           </button>
-          <div class="app-actions">
-            {#if entry?.kind}
-              <button class="connection" onclick={() => shareApp(def.id,true)}>{entry.caption}</button>
-            {/if}
-            {#if mayShare(record)}
-              <button class="btn small primary" aria-label="Share" onclick={() => shareApp(def.id)}><Icon name="sharing" size={15}/><span>Share</span></button>
-            {/if}
-          </div>
+          {#if mayShare(record)}
+            <button class="widget-share" aria-label="Share" title="Share app" onclick={() => shareApp(def.id)}>
+              <span><Icon name="sharing" size={14}/></span>
+            </button>
+          {/if}
         {:else if notifications}
           <button class="setup notification-card" class:big disabled={alerts.busy} onclick={() => openNotifications(item)}>
             <span class="signal" aria-hidden="true">
@@ -487,41 +482,40 @@
   .automatic input:checked { background:var(--accent); }
   .automatic input:checked::before { transform:translateX(1.05em); }
   .automatic small { display:block; font-weight:400; color:var(--ink-soft); line-height:1.4; margin-top:.28em; }
-  article:has(:global(.snapshot)) { position:relative; isolation:isolate; }
+  article:has(.widget-share),article:has(:global(.snapshot)) { position:relative; isolation:isolate; }
   article .shortcut:has(:global(.snapshot)) {
     flex-direction:row; align-items:flex-end; justify-content:flex-start; gap:.65em; padding:.65em .8em .45em; color:white;
   }
   .shortcut:has(:global(.snapshot)) .app-art { width:2.1em; height:2.1em; align-items:center; }
   .shortcut:has(:global(.snapshot)) .app-art > :global(:first-child) { width:100% !important; height:100% !important; }
   .shortcut:has(:global(.snapshot)) .app-art :global(svg:first-child) { max-width:68%; max-height:68%; }
-  article .shortcut:has(:global(.snapshot)) .copy { position:relative; width:auto; flex:1; gap:0; align-self:flex-end; }
-  article .shortcut:has(:global(.snapshot)) strong { display:block; font-size:1.05em; white-space:nowrap; line-height:2em; }
+  article .shortcut:has(:global(.snapshot)) .copy { position:relative; width:auto; flex:1; gap:0; min-height:2.1em; align-content:center; align-self:flex-end; }
+  article .shortcut:has(:global(.snapshot)) strong {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2;
+    font-size:1.05em; white-space:normal; overflow-wrap:anywhere; line-height:1.15;
+  }
   .shortcut:has(:global(.snapshot)) .copy small { display:none; }
-  .shortcut:has(:global(.snapshot)) + .app-actions { position:relative; color:white; }
-  .shortcut:has(:global(.snapshot)) + .app-actions:empty { display:none; }
-  .shortcut:has(:global(.snapshot)) + .app-actions:has(> .primary:only-child) {
-    position:absolute; bottom:.55em; right:.7em; padding:0;
-  }
-  article .shortcut:has(:global(.snapshot)):has(+ .app-actions > .primary:only-child) { padding-right:6.8em; padding-bottom:.55em; }
-  @container widget (max-width:16em) {
-    .shortcut:has(:global(.snapshot)) + .app-actions > .primary span { display:none; }
-    .shortcut:has(:global(.snapshot)) + .app-actions > .primary { width:2rem; height:2rem; padding:0; justify-content:center; }
-    article .shortcut:has(:global(.snapshot)):has(+ .app-actions > .primary:only-child) { padding-right:3.3em; }
-  }
   .app-art { display:flex; position:relative; flex:none; }
-  .app-actions, .sharing-summary button { display:flex; align-items:center; gap:.5em; }
-  .app-actions { padding:0 .75em .6em; }
-  .app-actions .primary { margin-left:auto; min-height:1.95rem; }
-  .connection,.sharing-summary button { font:inherit; font-weight:600; border:0; background:none; color:inherit; cursor:pointer; }
-  .connection { text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.86em; }
+  .connection { font-size:.82em; font-weight:600; line-height:1.25; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  article .shortcut:has(+ .widget-share) { padding-right:2.8rem; }
+  .widget-share {
+    position:absolute; right:.35rem; bottom:.35rem; display:grid; place-items:center;
+    width:2.15rem; height:2.15rem; padding:0; border:0; border-radius:50%; background:none; cursor:pointer;
+  }
+  .widget-share span {
+    display:grid; place-items:center; width:1.6rem; height:1.6rem; border-radius:50%;
+    color:var(--accent-ink); background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--line);
+  }
+  .shortcut:has(:global(.snapshot)) + .widget-share span { color:white; background:#ffffff20; box-shadow:inset 0 0 0 1px #ffffff35; }
+  article .widget-share:is(:hover,:focus-visible) span { background:var(--accent); color:white; }
+  .sharing-summary button { display:flex; align-items:center; gap:.5em; font:inherit; font-weight:600; border:0; background:none; color:inherit; cursor:pointer; }
   .sharing-summary { display:grid; padding:.6em .9em; height:100%; }
   .sharing-summary button { font-size:.88em; padding:.12em; }
   .sharing-summary button:first-child { font-size:.98em; font-weight:750; }
   .sharing-summary button > :global(:last-child) { margin-left:auto; }
-  .sharing-summary button:hover, .connection:hover { color:var(--accent-ink); }
+  .sharing-summary button:hover { color:var(--accent-ink); }
   @container widget (max-height:8em) {
     .sharing-summary { padding:.2em .5em; font-size:.88em; }
-    .app-actions { padding:0 .55em .35em; }
   }
   .sizes { margin:1em auto; border-radius:1.5em; background:var(--bg); padding:.25em; gap:.2em; }
   .sizes button { flex:1; justify-content:center; border-radius:2rem; font:inherit; padding:.7em; border:none; background:none; color:var(--ink-soft); }

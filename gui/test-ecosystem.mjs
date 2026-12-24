@@ -481,6 +481,14 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const tile=p.locator('[data-home-widget="'+widget.id+'"]');
       const image=tile.getByRole("img",{name:/Snapshot from/});
       await image.waitFor();
+      const share=tile.getByRole("button",{name:"Share",exact:true});
+      assert.equal((await share.innerText()).trim(),"");
+      assert.ok(await share.evaluate(b=>b.offsetWidth<=2.2*parseFloat(getComputedStyle(document.documentElement).fontSize)));
+      await share.click();
+      const composer=p.getByRole("dialog").filter({hasText:"Share "+game.name});
+      await composer.waitFor();
+      await composer.getByRole("button",{name:"Close",exact:true}).click();
+      await composer.waitFor({state:"hidden"});
       assert.ok(await image.evaluate(async img=>{
         await img.decode();
         return img.src.startsWith("data:image/jpeg;base64,") && img.naturalWidth<=480 && img.naturalWidth>0;

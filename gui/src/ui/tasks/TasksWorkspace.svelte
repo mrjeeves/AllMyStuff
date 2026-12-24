@@ -563,7 +563,7 @@
       </div>
     {:else if isHome(page)}
       {#key app.fleetNetworkId}
-        <QuickAccess bind:this={quick} {sharing} shareApp={(id, details) => homeApps?.shareApp(id, details)}
+        <QuickAccess bind:this={quick} {sharing} shareApp={id => homeApps?.shareApp(id)}
           overview={kind => homeApps?.overview(kind)} {library} {performanceMonitor} {items} {resolve} {go} bind:query
           {recentItems} clearRecent={() => saveRecent([])}>
           {#snippet children(board)}

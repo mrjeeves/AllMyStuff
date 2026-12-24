@@ -1654,7 +1654,16 @@ async function checkAppDelivery() {
   assert.equal(await p.evaluate(() => window.edits.length), 2);
   // The conversation has several entries in its navigation history.
   await p.evaluate(() => window.preview.app.openTask("home"));
-  await tile.locator('[data-app-sharing="out"]').click();
+  // The arrow is part of the launcher. Connection details live in the menu.
+  const badge = tile.locator('[data-app-sharing="out"]');
+  await badge.click();
+  await p.locator(".app-frame iframe").waitFor();
+  await p.evaluate(() => window.preview.app.openTask("home"));
+  await badge.click({delay:550});
+  await p.getByRole("menuitem", {name:"Share app", exact:true}).waitFor();
+  await p.keyboard.press("Escape");
+  await badge.click({button:"right"});
+  await p.getByRole("menuitem", {name:"Shared connections", exact:true}).click();
   const overview = p.getByRole("dialog", {name:"App sharing",exact:true});
   await overview.getByText("Shared by me").first().waitFor();
   assert.equal(await overview.getByText("Manage ↗").count(), 2);
@@ -1662,8 +1671,16 @@ async function checkAppDelivery() {
   await click(overview,"Share…");
   await d.getByRole("heading",{name:"Share Studio clock"}).waitFor();
   await click(d,"Close");
+  await tile.click({button:"right"});
+  await p.getByRole("menuitem", {name:"Make Widget", exact:true}).click();
+  await click(d, "Choose position");
+  await p.getByRole("button", {name:/^Place at row /}).filter({visible:true}).first().click();
+  const widget = p.locator('[data-home-widget]').filter({hasText:"Studio clock"});
+  await widget.locator('[data-app-sharing="out"]').click();
+  await p.locator(".app-frame iframe").waitFor();
+  await p.evaluate(() => window.preview.app.openTask("home"));
   await p.evaluate(() => { window.preview.app.durableShares[0].out_grants = []; });
-  await tile.locator('[data-app-sharing="share"]').waitFor({state:"attached"});
+  await tile.locator("[data-app-sharing]").waitFor({state:"detached"});
   await p.context().close();
 
   const r = await view(true),

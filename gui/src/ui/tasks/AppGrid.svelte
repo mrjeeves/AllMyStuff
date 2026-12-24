@@ -652,15 +652,16 @@
   }
   function openShare(key: string, details = false) {
     const entry = byKey.get(key)?.sharing;
-    if (!entry || !canShare || busy || (!entry.kind && !mayShare(entry.record))) return false;
+    if (!entry || !canShare || busy || (!entry.kind && !mayShare(entry.record))) return;
     if (opened) dialog?.close();
     if (arranging) setArranging(false);
     shareApp(entry.record.app.id, !!entry.kind && (details || !mayShare(entry.record)));
-    return true;
   }
-  function badgeClick(e: MouseEvent, key:string) {
-    if (!arranging && e.target instanceof Element && e.target.closest("[data-app-sharing]")) return openShare(key,true);
-    return false;
+  function heldApp(key: string, source: HTMLElement) {
+    const tile = byKey.get(key);
+    if (!tile?.sharing || !canShare || busy) return;
+    setArranging(false);
+    void homeActions.show(source, tile.title, tile.icon, tileActions(tile));
   }
   function activate(card: Tile | Folder) {
     if (arranging) {
@@ -830,7 +831,7 @@
         (!key || (key.startsWith("widget:") ? arranging : !arranging || !library.automatic || library.shortcuts.includes(key))),
       editing: () => arranging,
       arrange: startArranging,
-      held: key => openShare(key),
+      held: heldApp,
       wallpaper: () => { if (arranging && !pending && !busy) setArranging(false); },
       paint: (v) => (drag = v),
       drop,
@@ -1123,7 +1124,6 @@
     </div>
     <QuickLaunch
       bind:this={quickLaunch}
-      {badgeClick}
       blocked={!!placing}
       {tiles}
       {library}
@@ -1211,7 +1211,7 @@
       disabled={arranging && !opened && (local || library.automatic || busy)}
       aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
       data-drop={local ? undefined : card.key}
-      onclick={e => { if (!badgeClick(e,card.key)) activate(card); }}
+      onclick={() => activate(card)}
       aria-keyshortcuts={local ? undefined : "Shift+F10"}
       title={"sharing" in card && !active ? card.sharing?.caption || undefined : undefined}
     >
@@ -1221,7 +1221,7 @@
             {@render folderArt(card)}
           {:else}
             <AppIcon id={card.icon} size={58} />
-            {#if !active && card.sharing && (card.sharing.kind || mayShare(card.sharing.record))}
+            {#if !active && card.sharing?.kind}
               <AppBadge kind={card.sharing.kind} caption={card.sharing.caption} corner />
             {/if}
           {/if}
@@ -1340,7 +1340,7 @@
         enabled: () => !folder?.local && !naming && !busy && !library.automatic && library.ready,
         editing: () => arranging,
         arrange: startArranging,
-        held: key => openShare(key),
+        held: heldApp,
         paint: v => drag = v,
         drop: (from, to) => to === "outside" ? outsideFolder(from) : move(from, to)
       }}
@@ -1355,14 +1355,14 @@
           disabled={naming || (arranging && (library.automatic || busy))}
           aria-pressed={arranging && !library.automatic ? selected?.key === tile.key : undefined}
           aria-label={tile.title}
-          onclick={e => { if (!badgeClick(e,tile.key)) activate(tile); }}
+          onclick={() => activate(tile)}
           aria-keyshortcuts={folder?.local ? undefined : "Shift+F10"}
           oncontextmenu={itemMenu}
         >
           <span class="tile-face">
             <span class="art"
               ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}
-              {#if !arranging && tile.sharing && (tile.sharing.kind || mayShare(tile.sharing.record))}
+              {#if !arranging && tile.sharing?.kind}
                 <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={22} />
               {/if}</span
             ><strong>{tile.title}</strong>

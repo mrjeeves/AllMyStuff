@@ -67,9 +67,11 @@ dependencies = [
  "allmystuff-service",
  "allmystuff-updater",
  "base64",
+ "flate2",
  "fs2",
  "image",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
 ]

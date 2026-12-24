@@ -148,8 +148,11 @@ allmystuff apps template page --out page.json
 Edit the ID, name and version. Keep CSS and JavaScript in the HTML file.
 Use `apps pack page.json --html index.html --icon game.png --out mine.amsapp`
 and validate before creating. The optional PNG is resized automatically.
-Allow 1 MiB for HTML and 6 KiB for metadata. AMS attaches larger games
-to a small Chat invitation. Recipients download and review the game first.
+For a folder use `apps pack page.json --dir ./game --out mine.amsapp`.
+Include index.html at its root, relative assets and no private files.
+Keep metadata within 6 KiB. AMS compresses assets separately and attaches
+them to the Chat invitation. Recipients download and review the game first.
+Check local space with `apps storage --json` and cache it with `apps cache ID`.
 The localStorage methods keep up to 256 KiB of progress per installation
 on this device. Sharing a copy leaves the saved game behind.
 The opaque frame has no AMS filesystem, network credentials or fleet API.

@@ -15,6 +15,17 @@
     editApp:(id:string) => void;
     open:(action:"Create app"|"Install app") => void;
   } = $props();
+  import {bytesLabel} from "../../app-bundle";
+  import {storageReport,quotaMiB,setQuota} from "../../bundle-cache";
+  let limit=$state(quotaMiB());
+  let usage=$state("");
+  async function space(action="") {
+    try {
+      if(action==="set") setQuota(limit);
+      const summary=await storageReport(action==="clean");
+      usage=bytesLabel(summary.used)+" used on this device · "+bytesLabel(summary.reclaimable)+" unused in this fleet";
+    } catch(e){usage=String(e);}
+  }
   let dialog: HTMLDialogElement;
   let query = $state("");
   let filter = $state("All");
@@ -78,6 +89,14 @@
       <button class="btn" disabled={!library.ready} onclick={()=>open("Install app")}><Icon name="download" size={17}/>Install app</button>
       <button class="btn primary" disabled={!library.ready} onclick={()=>open("Create app")}><Icon name="add" size={17}/>Create app</button>
     </div>
+    <details class="space" ontoggle={e=>{if(e.currentTarget.open)void space();}}>
+      <summary>App storage</summary>
+      <p aria-live="polite">{usage}</p>
+      <label>Device limit in MiB <input type="number" min="1" step="1" bind:value={limit}/></label>
+      <button class="btn small" onclick={()=>space("set")}>Save limit</button>
+      <button class="btn small" onclick={()=>space("clean")}>Clear unused packages</button>
+      <p>Applies to compressed storage and each expanded app. Clearing unused versions keeps installed apps and saves.</p>
+    </details>
     <div class="filters" role="group" aria-label="Filter apps">
       {#each ["All","Yours","Received","Built-in","Hidden"] as tab}
         <button aria-pressed={filter===tab} onclick={()=>{filter=tab; expanded=notice="";}}>{tab}</button>
@@ -163,6 +182,10 @@
 </dialog>
 
 <style>
+  .space {margin:.6rem 0;font-size:.86rem;color:var(--ink-soft)}
+  .space summary {cursor:pointer;width:fit-content}
+  .space input {width:6.4rem}
+  .space p,.space button {margin:.4rem .3rem .2rem 0}
   .library {max-width:57rem;margin:auto;padding:clamp(.8rem,3cqw,1.65rem);container-type:inline-size;}
   .tools,.search,.actions,.filters,.more,.launch,.entry {display:flex;align-items:center;gap:.6rem;}
   .tools,.more,.entry {flex-wrap:wrap;}

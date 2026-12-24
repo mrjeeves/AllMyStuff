@@ -213,6 +213,11 @@ test("page capacity adapts to width and height, without changing the mixed order
   ]) {
     assert.deepEqual(pageLayout(w, h), { columns: cols, size });
   }
+  assert.deepEqual(pageLayout(750, 332, 172), { columns: 6, size: 12 });
+  assert.deepEqual(pageLayout(844, 320, 161), { columns: 7, size: 14 });
+  assert.deepEqual(pageLayout(667, 318, 144), { columns: 6, size: 12 });
+  assert.deepEqual(pageLayout(667, 318, 143), { columns: 6, size: 6 });
+  assert.deepEqual(pageLayout(568, 263, 112), { columns: 5, size: 5 });
   const ordered = update(new Map(), moveTile(new Map(), list, "20", "2"));
   assert.equal(
     arrange(

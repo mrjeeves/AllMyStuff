@@ -63,11 +63,11 @@ mod console_window;
 #[allow(dead_code)] // parsers for the other desktop OSes are exercised by this module's tests
 mod host_wifi;
 mod local_file_operations;
+mod main_window;
 mod mapped_file_drives;
 mod os_notifications;
 mod performance_monitor;
 mod performance_settings;
-mod main_window;
 mod performance_window;
 mod secondary_window;
 #[cfg(windows)]
@@ -168,13 +168,7 @@ async fn set_performance_foreground(
     if !performance_monitor::is_reader(window.label()) {
         return Err("Open Performance to change the sampling rate.".into());
     }
-    performance_monitor::heartbeat(
-        &state.node,
-        window.label(),
-        foreground,
-        observed_at,
-    )
-    .await
+    performance_monitor::heartbeat(&state.node, window.label(), foreground, observed_at).await
 }
 
 #[tauri::command]
@@ -377,7 +371,10 @@ async fn traffic_capture(
 // Only the requesting secondary window can set its own icon. No paths,
 // URLs, codecs, arbitrary dimensions or other window handles cross IPC.
 #[tauri::command]
-fn set_app_window_icon(window: tauri::Window, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+fn set_app_window_icon(
+    window: tauri::Window,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(pixels) = request.body() else {
         return Err("Expected a window icon.".into());
     };
@@ -385,8 +382,15 @@ fn set_app_window_icon(window: tauri::Window, request: tauri::ipc::Request<'_>) 
     if pixels.len() != 64 * 64 * 4
         || !(label == performance_monitor::WINDOW_LABEL
             || [
-                "ams-app-", "console-", "terminal-", "files-", "room-", "chat-", "video-",
-                "toolbox-", "cec-",
+                "ams-app-",
+                "console-",
+                "terminal-",
+                "files-",
+                "room-",
+                "chat-",
+                "video-",
+                "toolbox-",
+                "cec-",
             ]
             .iter()
             .any(|prefix| label.starts_with(prefix)))
@@ -1491,7 +1495,11 @@ async fn open_secondary_window(
     let application_popout = label.starts_with("video-app-");
     let window = tauri::async_runtime::spawn_blocking(move || {
         let always_on_top = performance_popout
-            && build_app.state::<AppState>().performance_settings.get().always_on_top;
+            && build_app
+                .state::<AppState>()
+                .performance_settings
+                .get()
+                .always_on_top;
         let frame = build_app.state::<window_frame::Frame>();
         #[cfg(target_os = "macos")]
         let integrated = performance_popout
@@ -1725,6 +1733,23 @@ async fn app_library_snapshot(state: State<'_, AppState>, scope: String) -> Resu
     state
         .node
         .request("app_library_snapshot", json!({ "scope": scope }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn app_bundle_send(
+    state: State<'_, AppState>,
+    scope: String,
+    peer: String,
+    packet: Value,
+) -> Result<Value, String> {
+    state
+        .node
+        .request(
+            "app_bundle_send",
+            json!({"scope":scope,"peer":peer,"packet":packet}),
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -2521,7 +2546,8 @@ async fn chat_image(
     sha256: String,
 ) -> Result<tauri::ipc::Response, String> {
     if let Some(id) = id {
-        return state.node
+        return state
+            .node
             .request_bytes("chat_preview", json!({ "id": id }))
             .await
             .map(tauri::ipc::Response::new)
@@ -4356,7 +4382,11 @@ async fn fleet_set_hubs(
     state
         .node
         .request(
-            if ring == Some(true) { "fleet_set_ring" } else { "fleet_set_hubs" },
+            if ring == Some(true) {
+                "fleet_set_ring"
+            } else {
+                "fleet_set_hubs"
+            },
             json!({ "hubs": hubs, "redundancy": redundancy, "code": code }),
         )
         .await
@@ -4404,9 +4434,16 @@ async fn fleet_mfa_disable(state: State<'_, AppState>, code: String) -> Result<V
 // forwards every `UiSink::emit` by name.
 
 #[tauri::command]
-async fn toolbox(state: State<'_, AppState>, node: String, operation: Value) -> Result<Value, String> {
-    state.node.request("toolbox", json!({ "node": node, "operation": operation }))
-        .await.map_err(|error| error.to_string())
+async fn toolbox(
+    state: State<'_, AppState>,
+    node: String,
+    operation: Value,
+) -> Result<Value, String> {
+    state
+        .node
+        .request("toolbox", json!({ "node": node, "operation": operation }))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Manage support consent on the selected device, locally or over the mesh.
@@ -6425,6 +6462,8 @@ fn main() {
         .manage(console_window::ConsoleWindows::load())
         .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
+            app_commands::app_package_read,
+            app_commands::app_package_stage,
             app_commands::connect_app_commands,
             app_commands::finish_app_command,
             agent_skills::agent_skill_integrations,
@@ -6540,6 +6579,7 @@ fn main() {
             app_library_snapshot,
             app_library_purge_tombstones,
             app_library_apply,
+            app_bundle_send,
             files_canvas_snapshot,
             files_canvas_status,
             files_canvas_apply,

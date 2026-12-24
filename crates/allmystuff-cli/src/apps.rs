@@ -1,46 +1,13 @@
 //! CLI front end for the same unlocked app library used by Home.
-//! Only this process reads a package path. The desktop receives UTF-8 data.
+//! Binary packages travel by local file reference, never in the command frame.
+#[path = "app_bundle.rs"]
+mod bundle;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::process::ExitCode;
 
-const HELP: &str = "\
-allmystuff apps COMMAND [--json] [--dry-run]
-
-  list                             Installed fleet apps
-  inspect ID                       Definition, bindings, access and readiness
-  resources                        Services and folders with stable keys
-  fleets                           Available fleet chats with stable keys
-  inbox [--before SEQ]             Incoming app cards in Chat
-  receive CARD --yes               Install or update from the original Chat invitation
-  library                          List all apps and their Home placement
-  hide ID                          Remove an icon from this layout and Quick launch
-  show ID                          Restore an icon to this Home layout
-  template NAME [--out FILE]       davinci-server, davinci-client, high-tide, page
-  pack MANIFEST --html FILE [--icon PNG] [--out FILE]  Bundle a page (up to 1 MiB)
-  export ID [--out FILE]           Export a portable definition without local bindings
-  validate FILE                    Check an .amsapp or portable invitation
-  create FILE [connections]        Install your own original definition
-  install FILE [connections] [--yes] Install a copy, confirm a newer file with --yes
-  edit ID --file FILE [connections] Edit a newer version and its bindings together
-  update ID --file FILE [connections] Replace your own definition, keeping its ID
-  bind ID [connections]            Configure existing resources (no grants)
-  program ID --file PATH --yes     Choose a trusted local executable on this device
-  setup ID --yes                   Remember local mappings and program launch on this device
-  launch ID [--link AMS_LINK]      Launch with existing access and saved device setup
-            [--connect]            Also prepare service and drive mappings this time
-  room ID --action host|join|match|status|leave|accept|decline|send
-            [--code NUMBER] [--request ID] [--data JSON]
-  share ID --fleet KEY --mode use-mine|run-their-own|join-me [--grant --yes]
-  remove ID --yes                  Remove from fleet, keep grants and data
-
-Connections: --service KEY for the primary server, --extra-service KEY and
---drive KEY in setup order (repeat per slot), --folder KEY for a shortcut.
-Use --clear-folder with bind, edit or update to remove a Files shortcut.
-Use an exact unique label or key from resources or fleets. Use - for stdin.
---dry-run previews without applying, launching or sending. Sharing sends an
-encrypted invitation only unless --grant --yes is explicit. Use --json for
-one compact JSON response. Requires the updated, unlocked AMS desktop.";
+#[path = "app_help.rs"]
+mod help;
 
 fn package(name: &str) -> Result<String, String> {
     let input: Box<dyn Read> = if name == "-" {
@@ -77,16 +44,17 @@ fn parse(args: &[String]) -> Result<Value, String> {
             }
             continue;
         };
-        let repeat = matches!(flag, "extra-service" | "drive" | "allow");
+        let repeat = matches!(flag, "extra-service" | "drive");
         if !repeat && !req[flag].is_null() {
             return Err(format!("Duplicate --{flag}"));
         }
         match flag {
+            "clean" if op == "storage" => req[flag] = json!(true),
             "dry-run" => req[flag] = json!(true),
             "yes"
                 if matches!(
                     op,
-                    "remove" | "share" | "program" | "setup" | "receive" | "install"
+                    "remove" | "share" | "program" | "setup" | "receive" | "install" | "storage"
                 ) =>
             {
                 req[flag] = json!(true)
@@ -102,7 +70,9 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 match (op, flag) {
                     ("inbox", "before")
                     | ("template" | "pack" | "export", "out")
-                    | ("pack", "html" | "icon")
+                    | ("pack", "html" | "dir" | "icon")
+                    | ("storage", "limit-mib")
+                    | ("widget", "size")
                     | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
                     ("update" | "edit", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
@@ -126,16 +96,53 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
-        "list" | "library" | "resources" | "fleets" | "inbox" if positional.is_none() => {}
+        "list" | "library" | "storage" | "resources" | "fleets" | "inbox"
+            if positional.is_none() => {}
         "create" | "install" | "validate" | "pack" => {
             file = Some(positional.ok_or("Expected a package file")?)
         }
-        "inspect" | "bind" | "launch" | "share" | "update" | "edit" | "hide" | "show"
-        | "remove" | "program" | "template" | "setup" | "room" | "export" | "receive" => {
-            req["id"] = json!(positional.ok_or("Expected an installed app ID")?);
+        "inspect" | "widget" | "cache" | "bind" | "launch" | "share" | "update" | "edit"
+        | "hide" | "show" | "remove" | "program" | "template" | "setup" | "room" | "export"
+        | "receive" => {
+            let missing = match op {
+                "receive" => "Use a card key from apps inbox.",
+                "template" => "Supply a template name. See apps help template.",
+                "widget" | "hide" | "show" => "Use an ID from apps library.",
+                _ => "Use an installed app ID from apps list.",
+            };
+            req["id"] = json!(positional.ok_or(missing)?);
         }
         _ => {
             return Err("Unknown command or unexpected argument. See allmystuff apps --help".into())
+        }
+    }
+    let storage_change = op == "storage" && (req["clean"] == true || req["limit-mib"].is_string());
+    if op == "storage" {
+        if req["clean"] == true && req["limit-mib"].is_string() {
+            return Err("Choose either --clean or --limit-mib.".into());
+        }
+        if let Some(limit) = req["limit-mib"].as_str() {
+            if !limit
+                .parse::<u64>()
+                .is_ok_and(|n| n > 0 && n < (1_u64 << 33))
+            {
+                return Err("Use a positive whole number of MiB.".into());
+            }
+        }
+    }
+    if op == "widget"
+        && req["size"]
+            .as_str()
+            .is_some_and(|s| !matches!(s, "small" | "large"))
+    {
+        return Err("Use --size small or large.".into());
+    }
+    if op == "pack" {
+        if req["dir"].is_string() == req["html"].is_string() {
+            return Err("Supply either --dir FOLDER or --html FILE.".into());
+        }
+        if req["dir"].is_string() && req["out"].is_null() && req["dry-run"] != true {
+            return Err("Give the folder package a new filename with --out FILE.amsapp.".into());
         }
     }
     if op == "share" {
@@ -179,7 +186,9 @@ fn parse(args: &[String]) -> Result<Value, String> {
             _ => return Err("Check --action, --code or --request. See apps --help.".into()),
         }
     }
-    if (matches!(op, "remove" | "program" | "setup" | "receive") || req["grant"] == true)
+    if (matches!(op, "remove" | "program" | "setup" | "receive")
+        || req["grant"] == true
+        || storage_change)
         && req["yes"] != true
         && req["dry-run"] != true
     {
@@ -189,6 +198,13 @@ fn parse(args: &[String]) -> Result<Value, String> {
         return Err("Specify --file FILE".into());
     }
     if let Some(name) = file {
+        if name != "-" && op != "pack" {
+            if let Some((body, input)) = bundle::header(name)? {
+                req["package"] = json!(body);
+                req["bundleInput"] = input;
+                return Ok(req);
+            }
+        }
         req["package"] = json!(package(name)?);
     }
     Ok(req)
@@ -236,7 +252,7 @@ fn bundled(req: &Value) -> Result<Value, String> {
             "high-tide" => include_str!("../../../gui/examples/ecosystem/high-tide.json"),
             "page" => {
                 return Ok(
-                    json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","desktop":"main-if-open","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
+                    json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","version":"1.0.0","visibility":"private","desktop":"main-if-open","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
                 )
             }
             _ => return Err("Unknown template. See apps --help.".into()),
@@ -266,10 +282,13 @@ fn bundled(req: &Value) -> Result<Value, String> {
             return Err("The page is empty.".into());
         }
         if html.len() > 1024 * 1024 {
-            return Err("HTML exceeds 1 MiB.".into());
+            return Err("Inline JSON holds up to 1 MiB of HTML. Use --out FILE.amsapp for a compressed package.".into());
         }
         if let Some(path) = req["icon"].as_str() {
             app["icon"] = json!(page_icon(path)?);
+        }
+        if let Some(page) = app["page"].as_object_mut() {
+            page.remove("bundle");
         }
         app["page"]["html"] = json!(html);
         app
@@ -295,6 +314,32 @@ fn execute(args: &[String]) -> Result<Value, String> {
     let mut request = parse(args)?;
     let out = request.as_object_mut().unwrap().remove("out");
     let preview = request["dry-run"] == true;
+    if request["op"] == "pack" {
+        let dest = out.as_ref().and_then(Value::as_str);
+        // --out selects a portable binary package for either input. Preserve
+        // the single-file JSON stdout workflow for existing automation.
+        if dest.is_none()
+            && request["html"]
+                .as_str()
+                .and_then(|path| std::fs::metadata(path).ok())
+                .is_some_and(|m| m.len() > 1024 * 1024)
+        {
+            if preview {
+                return bundle::pack(&request, None, true);
+            }
+            return Err("Save this page as a compressed package with --out FILE.amsapp.".into());
+        }
+        if request["dir"].is_string() || dest.is_some() {
+            return bundle::pack(&request, dest, preview);
+        }
+    }
+    if request["op"] == "export" {
+        if let Some(path) = out.as_ref().and_then(Value::as_str) {
+            let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+            request["outputPath"] = json!(absolute);
+            request["withFile"] = json!(true);
+        }
+    }
     let mut response = if matches!(request["op"].as_str(), Some("template" | "pack")) {
         json!({"ok":true,"command":request["op"],"dryRun":preview,"result":bundled(&request)?})
     } else {
@@ -305,6 +350,14 @@ fn execute(args: &[String]) -> Result<Value, String> {
         .and_then(Value::as_str)
         .filter(|_| response["ok"] == true)
     {
+        if response["result"]["page"]["bundle"].is_object() {
+            if !preview && !response["exportBytes"].is_u64() {
+                return Err("Incomplete app export.".into());
+            }
+            response["output"] =
+                json!({"path":path,"bytes":response["exportBytes"],"written":!preview});
+            return Ok(response);
+        }
         use std::io::Write;
         let bytes = serde_json::to_vec(&response["result"]).map_err(|e| e.to_string())?;
         if !preview {
@@ -329,15 +382,28 @@ fn desktop(request: Value) -> Result<Value, String> {
 
 pub fn run(args: &[String]) -> ExitCode {
     let compact = args.iter().any(|s| s == "--json");
-    let help = args.is_empty()
-        || args.iter().any(|s| matches!(s.as_str(), "-h" | "--help"))
-        || args.first().is_some_and(|s| s == "help");
-    let response = if help {
-        if !compact {
-            println!("{HELP}");
-            return ExitCode::SUCCESS;
+    let mut words = args
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !matches!(*s, "--json" | "-h" | "--help"));
+    let first = words.next();
+    let request_help = first.is_none()
+        || first == Some("help")
+        || args.iter().any(|s| matches!(s.as_str(), "-h" | "--help"));
+    let response = if request_help {
+        let topic = if first == Some("help") {
+            words.next()
+        } else {
+            first
+        };
+        match help::render(topic) {
+            Ok(output) if !compact => {
+                println!("{}", output["help"].as_str().unwrap());
+                return ExitCode::SUCCESS;
+            }
+            Ok(output) => output,
+            Err(error) => json!({"ok":false,"error":error}),
         }
-        json!({"ok":true,"help":HELP})
     } else {
         execute(args).unwrap_or_else(|error| json!({"ok":false,"error":error}))
     };
@@ -432,6 +498,62 @@ mod tests {
         assert!(command("inbox --before 42").is_ok());
         assert!(command("receive 44:card --dry-run").is_ok());
         assert!(command("receive 44:card").is_err());
+    }
+    #[test]
+    fn pack_keeps_inline_stdout_and_offers_binary_output_for_larger_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("game.html");
+        let manifest = dir.path().join("game.json");
+        let out = dir.path().join("game.amsapp");
+        let page = bundled(&command("template page").unwrap()).unwrap();
+        std::fs::write(&manifest, page.to_string()).unwrap();
+        std::fs::write(&source, "x".repeat(14_000)).unwrap();
+        let mut args = vec![
+            "pack".into(),
+            manifest.to_str().unwrap().into(),
+            "--html".into(),
+            source.to_str().unwrap().into(),
+        ];
+        assert_eq!(
+            execute(&args).unwrap()["result"]["page"]["html"]
+                .as_str()
+                .unwrap()
+                .len(),
+            14_000
+        );
+        std::fs::write(&source, "x".repeat(2_500_000)).unwrap();
+        assert!(execute(&args).unwrap_err().contains("--out"));
+        args.extend([
+            "--out".into(),
+            out.to_str().unwrap().into(),
+            "--dry-run".into(),
+        ]);
+        let preview = execute(&args).unwrap();
+        assert!(!out.exists());
+        args.pop();
+        let written = execute(&args).unwrap();
+        assert_eq!(written["result"], preview["result"]);
+        assert_eq!(written["result"]["page"]["bundle"]["unpacked"], 2_500_000);
+        let input = parse(&["validate".into(), out.to_str().unwrap().into()]).unwrap();
+        assert_eq!(input["bundleInput"]["size"], written["output"]["bytes"]);
+    }
+
+    #[test]
+    fn home_and_storage_commands_check_inputs_offline() {
+        for bad in [
+            "widget a --size huge",
+            "storage --clean",
+            "storage --limit-mib 5",
+            "storage --limit-mib 1.5 --yes",
+            "storage --limit-mib 10 --clean --yes",
+            "pack missing --dir site --html file",
+        ] {
+            assert!(command(bad).is_err(), "{bad}");
+        }
+        assert!(command("widget a --size large --dry-run").is_ok());
+        assert!(command("storage --limit-mib 2048 --dry-run").is_ok());
+        assert!(command("storage --clean --yes").is_ok());
+        assert!(command("cache a --dry-run").is_ok());
     }
     #[test]
     fn structured_request_preserves_slot_order() {

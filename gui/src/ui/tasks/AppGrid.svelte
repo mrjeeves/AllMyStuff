@@ -124,7 +124,6 @@
   let stripHeight = $state(0);
   // Fit complete rows between the header and pager, even on a short phone.
   const frameHeight = $derived(Math.max(1, stripHeight - 8));
-  const frameRow = $derived(Math.max(108, Math.floor(frameHeight / Math.max(1, Math.floor(frameHeight / 108)))));
   let area = $state<DOMRectReadOnly>();
   let page = $state(0);
   let showOnShortScreen = $state(false);
@@ -132,8 +131,14 @@
   const wide = $derived(!shortScreen && (area?.width ?? 0) >= 660);
   let toolbarHeight = $state(0);
   const appHeight = $derived((area?.height ?? 0) - toolbarHeight);
-  const layout = $derived(pageLayout(area?.width ?? 0, appHeight));
+  const landscape = $derived((area?.width ?? 0) >= 500 && (area?.height ?? 0) < 550);
+  const layout = $derived(pageLayout(area?.width ?? 0, appHeight, landscape ? stripHeight : undefined));
   const rows = $derived(layout.size / layout.columns);
+  const frameRow = $derived(landscape
+    ? Math.floor(frameHeight / rows)
+    : Math.max(108, Math.floor(frameHeight / Math.max(1, Math.floor(frameHeight / 108)))));
+  // Leave one label line and its spacing. Folders and badges scale with the icon.
+  const artScale = $derived(landscape ? Math.min(1, Math.max(42, frameRow - 26) / 58) : 1);
   const packed = $derived(library.pack(layout, cards, board?.pins ?? [], board?.starter));
   let sync: ReturnType<typeof SyncPage>;
   function syncCurrentPage() {
@@ -302,6 +307,11 @@
   }
   function tileActions(tile: Tile): HomeAction[] {
     const items = launchActions(tile);
+    if (board) items.push({label:"Make Widget", icon:"add", run:() => {
+      dialog?.close();
+      const key = tile.sharing ? appKey(tile.sharing.record.app.id) : builtInKey(tile.key);
+      board?.configure(null, startPlacement, { key, title: tile.title, pinned: true });
+    }});
     const index = library.shortcuts.indexOf(tile.key);
     const slots = library.shortcuts.map((key, i): HomeAction => ({
       label:(i + 1) + " · " + (byKey.get(key)?.title ?? "Empty slot"),
@@ -937,6 +947,8 @@
       class="pages"
       style:--page-rows={rows}
       class:compact={appHeight < 550}
+      class:landscape
+      style:--art-scale={artScale}
       role="region"
       aria-label="App pages"
       bind:this={strip}
@@ -2331,6 +2343,31 @@
     .inside {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+  }
+  /* Keep the measured strip independent of its row count on rotation. */
+  .pages.landscape {
+    min-height: 112px;
+  }
+  .pages.landscape .grid {
+    grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+    padding-block: 4px;
+  }
+  @container app-cell (height < 104px) {
+    .pages.landscape .tile-face {
+      padding-block: 3px;
+      gap: 3px;
+    }
+    .pages.landscape .tile strong {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pages.landscape .art {
+      zoom: var(--art-scale);
+    }
+  }
+  .pages.landscape .empty-slot::before {
+    zoom: var(--art-scale);
   }
   .pages .grid.frame {
     min-height: 0;

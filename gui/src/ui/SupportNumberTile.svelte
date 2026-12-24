@@ -74,5 +74,12 @@
     border-radius:2em; padding:.42em .85em; background:var(--surface); }
   .support-number:hover,.support-number:hover .copy { border-color:var(--accent); }
   .support-number:hover .copy { color:var(--accent-ink); }
+  /* Landscape Home can fit two rows by using the heading and number alone. */
+  @container widget (height < 94px) {
+    .get-help:not(.big) { padding-block: 3px; gap: 0; }
+    .number-block { gap: 0; }
+    .number-block small { position: absolute; clip-path: inset(50%); }
+    .number-block strong { font-size: min(14.3cqi, 24px); }
+  }
   .get-help:focus-visible { outline:2px solid var(--accent-ink); outline-offset:2px; }
 </style>

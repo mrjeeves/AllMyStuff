@@ -1,7 +1,7 @@
 {
   "name": "allmystuff",
   "version": "0.6.8",
-  "description": "Create, install and share AMS apps in Chat. Connect desktop programs and web apps to services, map drives, run remote commands, share files in encrypted chat and provide remote support.",
+  "description": "Build and update AMS apps from HTML or a folder, connect desktop clients to services, and share apps in Chat. Manage Home widgets, mapped drives, remote shells, files and support.",
   "author": {
     "name": "AllMyStuff",
     "url": "https://allmystuff.works"
@@ -24,8 +24,8 @@
   "requires_local_executor": true,
   "interface": {
     "displayName": "AllMyStuff",
-    "shortDescription": "Connect apps, share services and run commands",
-    "longDescription": "Connect software you already use to a private server, share an app in Chat or open a project from a link. Ask your agent to find out why your home server is down, mount the studio PC’s project folder on your laptop, send files in chat with hybrid post-quantum encryption, or help someone through an approved remote desktop session. Get started without a VPN or an AllMyStuff account. Nearby computers can connect directly. For internet access, use shared connection servers or run your own. Compatible data links use hybrid post-quantum key exchange.",
+    "shortDescription": "Build and share apps, connect services and manage devices",
+    "longDescription": "Package a game, update an existing app without losing progress, or connect a native client to a private server. Preview who will receive a copy or use your service before sharing in Chat. Ask your agent to find out why your home server is down, mount the studio PC’s project folder on your laptop, send files in chat with hybrid post-quantum encryption, or help someone through an approved remote desktop session. Get started without a VPN or an AllMyStuff account. Nearby computers can connect directly. For internet access, use shared connection servers or run your own. Compatible data links use hybrid post-quantum key exchange.",
     "developerName": "AllMyStuff",
     "category": "Productivity",
     "websiteURL": "https://allmystuff.works",
@@ -33,7 +33,7 @@
     "defaultPrompt": [
       "Help me connect my laptop to my home PC. Check what's installed first.",
       "Check my server logs to find out why the site is down. Don't change anything.",
-      "Create a private AMS app for my studio dashboard. Show me what you would share before sending it."
+      "Package my game folder as an AMS app. Preview the installation and show me how to share a copy."
     ],
     "brandColor": "#F31A99"
   }

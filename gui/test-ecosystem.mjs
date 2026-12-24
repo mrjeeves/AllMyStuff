@@ -51,6 +51,158 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
   const a=await device();
+  await t.test("Fetch only on demand from an online fleet replica and reuse offline",async()=>{
+    const owner=await device(),client=await device(true);
+    let chunks=0;
+    for(const [name,peer,p,target] of [["desktop","phone",owner,client],["phone","desktop",client,owner]]){
+      await p.exposeFunction("relay",async(channel,message)=>{
+        if(message.kind!=="bundle")return;
+        if(message.packet.index>=0 && message.packet.data)chunks++;
+        await target.evaluate(([from,channel,message])=>window.transport.receive(from,channel,message),[name,channel,message]);
+      });
+      await p.evaluate(async([name,peer])=>{
+        const {createBrowserApps}=await import("/src/browser/browser-apps.ts");
+        const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+        const cache=await import("/src/bundle-cache.ts");
+        window.transport=createBrowserApps(name,(target,channel,message)=>{
+          if(target!==peer)throw Error("Unexpected peer");
+          if(message.kind==="bundle")void window.relay(channel,message);
+          return true;
+        });
+        window.transport.reconcile("our-fleet",[peer]);
+        registerBrowserBackend(window.transport.commands);
+        window.records=[];
+        window.disconnect=cache.connectBundles("our-fleet",name,()=>window.records);
+        window.cache=cache;
+      },[name,peer]);
+    }
+    const ref=await owner.evaluate(async()=>{
+      const file=new Blob(Array.from({length:6},()=>crypto.getRandomValues(new Uint8Array(65000))));
+      const ref=await window.cache.prepareFolder([{path:"index.html",file:new Blob(["<h1>Ready</h1>"])},{path:"data.bin",file}]);
+      await window.cache.saveBundle(ref);
+      window.records.push({app:{page:{bundle:ref}}});
+      return ref;
+    });
+    await client.evaluate(ref=>window.records.push({app:{page:{bundle:ref}}}),ref);
+    await owner.evaluate(ref=>{
+      window.transport.receive("outside","allmystuff/apps/v1",{kind:"bundle",packet:{index:0,hash:ref.sha256,id:"request"}});
+    },ref);
+    assert.equal(chunks,0);
+    const loaded=await client.evaluate(async ref=>{
+      const result=await window.cache.openBundle(ref);
+      window.transport.reconcile("our-fleet",[]);
+      return [result.assets.get("data.bin").size,(await window.cache.openBundle(ref)).html];
+    },ref);
+    assert.deepEqual(loaded,[390000,"<h1>Ready</h1>"]);
+    assert.ok(chunks>8);
+    await owner.close();await client.close();
+  });
+  await t.test("Folder package, app widget, encrypted Chat attachment and offline phone launch",async()=>{
+    const owner=await device(),phone=await device(true),id="test.bundle";
+    const ref=await owner.evaluate(async id=>{
+      const {prepareFolder}=await import("/src/bundle-cache.ts");
+      const bundle=await prepareFolder([
+        ["index.html",'<link rel="stylesheet" href="css/game.css"><button id="deal"></button><script src="game.js"></script>'],
+        ["css/game.css","#deal{color:rgb(3, 7, 11);background-image:url('../star.svg')}"],
+        ["star.svg",'<svg xmlns="http://www.w3.org/2000/svg"/>'],
+        ["game.js",'fetch("cards.json").then(r=>r.json()).then(cards=>{document.querySelector("#deal").textContent=cards[0];localStorage.setItem("cards","saved")})'],
+        ["cards.json",'["Deal"]'],["cards.bin",new Uint8Array(2200000)]
+      ].map(([path,data])=>({path,file:new Blob([data])})));
+      const app={format:"ams.app/v1",id,name:"Packaged Cards",desktop:"main-if-open",visibility:"public",
+        version:"1.0.0",view:"page",page:{html:"",bundle,multiplayer:false}};
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+      return bundle;
+    },id);
+    assert.ok(ref.unpacked>2*1024*1024);
+    assert.ok((await run(owner,"storage")).used>=ref.bytes);
+    const tile=owner.locator(".pages").getByRole("button",{name:"Packaged Cards",exact:true}).first();
+    await tile.click({button:"right"});
+    await owner.getByText("Make Widget",{exact:true}).first().click();
+    await owner.getByRole("group",{name:"Widget size"}).waitFor();
+    await owner.keyboard.press("Escape");
+    assert.equal((await run(owner,"widget",{id,...dry})).pin.key,"app:"+id);
+    const widgets = async ()=>(await run(owner,"library")).find(item=>item.id===id).widgets;
+    assert.deepEqual(await widgets(),[]);
+    const widget=await run(owner,"widget",{id,size:"large"});
+    assert.equal((await widgets())[0].size,"large");
+    assert.equal((await run(owner,"widget",{id,size:"small"})).id,widget.id);
+    assert.equal((await widgets()).length,1);
+    const delivery=await owner.evaluate(async id=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const {hashBlob}=await import("/src/app-bundle.ts");
+      inbox.threads=[{key:"friend",kind:"fleet",title:"Studio",peers:[]}];
+      let result;
+      inbox.send=async(params,text,file)=>{
+        const bytes=await file.blob.arrayBuffer();
+        result={body:Array.from(new Uint8Array(bytes)),line:{thread:params.thread,author:"creator",seq:88,id:"binary",text,
+          attachment:{name:file.name,size:bytes.byteLength,sha256:await hashBlob(file.blob)}}};
+      };
+      await window.run("share",{id,fleet:"friend",mode:"run-their-own",yes:true});
+      return result;
+    },id);
+    assert.ok(delivery.line.text.length<1024);
+    await phone.evaluate(async({body,line})=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      window.demo.browserWorkspace={};
+      inbox.threads=[{key:"friend",kind:"fleet",title:"Studio",peers:[]}];
+      inbox.supportsChanges=true;
+      inbox.search=async()=>[line];
+      inbox.originalMessage=async()=>line;
+      registerBrowserBackend({chat_attachment:async()=>new Blob([new Uint8Array(body)])});
+    },delivery);
+    const card=(await run(phone,"inbox")).items[0];
+    await run(phone,"receive",{id:card.key,...dry});
+    assert.equal((await run(phone,"storage")).used,0);
+    await run(phone,"storage",{"limit-mib":"1",yes:true});
+    await assert.rejects(run(phone,"receive",{id:card.key,yes:true}),/storage|limit/i);
+    await run(phone,"storage",{"limit-mib":"20",yes:true});
+    assert.deepEqual((await run(phone,"receive",{id:card.key,yes:true})).record.app.page.bundle,ref);
+    await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
+    assert.equal((await run(phone,"cache",{id,...dry})).cached,true);
+    assert.equal((await run(phone,"cache",{id})).cached,true);
+    await run(phone,"launch",{id});
+    const deal=phone.frameLocator('iframe[title="Packaged Cards"]').getByText("Deal",{exact:true});
+    await deal.waitFor();
+    assert.equal(await deal.evaluate(el=>getComputedStyle(el).color),"rgb(3, 7, 11)");
+    assert.match(await deal.evaluate(el=>getComputedStyle(el).backgroundImage),/blob:/);
+    await phone.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:")&&localStorage[k].includes("cards")));
+    assert.equal((await run(phone,"storage",{clean:true,yes:true})).used,ref.bytes);
+    const current=(await run(owner,"inspect",{id})).record;
+    const revised={...current.app,name:"Card Table",version:"1.0.1"};
+    const metadata={id,package:JSON.stringify(revised)};
+    await assert.rejects(run(owner,"create",{...metadata,...dry}),/complete .amsapp/);
+    await assert.rejects(run(owner,"install",{...metadata,...dry}),/complete .amsapp/);
+    for(const change of [{bytes:ref.bytes+1},{sha256:"f".repeat(64)},{files:1},{unpacked:7}]){
+      const page={...revised.page,bundle:{...ref,...change}};
+      await assert.rejects(run(owner,"edit",{id,package:JSON.stringify({...revised,page}),...dry}),/complete .amsapp/);
+    }
+    assert.equal((await run(owner,"edit",{...metadata,...dry})).saved,false);
+    assert.equal((await run(owner,"inspect",{id})).record.app.version,current.app.version);
+    const renamed=(await run(owner,"edit",metadata)).record;
+    assert.equal(renamed.app.name,"Card Table");
+    assert.equal(renamed.instance,current.instance);
+    assert.deepEqual(renamed.app.page.bundle,ref);
+    assert.equal((await run(owner,"storage")).used,ref.bytes);
+    const update=await owner.evaluate(async id=>{
+      const library=window.testLibrary;
+      const prior=library.installed.find(r=>r.app.id===id);
+      const {replaceDefinition}=await import("/src/fleet-apps.ts");
+      const {prepareFolder,storageReport}=await import("/src/bundle-cache.ts");
+      const old=prior.app.page.bundle;
+      const change=bundle=>replaceDefinition(prior,{...prior.app,version:"1.1.0",page:{...prior.app.page,bundle}});
+      let rejected=false;
+      try{await library.install(change({...old,sha256:"a".repeat(64)}),[],prior);}catch{rejected=true;}
+      if(!rejected || library.installed.find(r=>r.app.id===id)!==prior)throw Error("Missing data replaced a working app");
+      const fresh=await prepareFolder([{path:"index.html",file:new Blob(["<h1>New version</h1>"])}]);
+      await library.install(change(fresh),[],prior);
+      const next=library.installed.find(r=>r.app.id===id);
+      return [next.instance===prior.instance,next.app.version,(await storageReport()).reclaimable,(await storageReport(true)).used===fresh.bytes];
+    },id);
+    assert.deepEqual(update,[true,"1.1.0",ref.bytes,true]);
+    await owner.close();await phone.close();
+  });
   if (process.env.AMS_TEST_SPIDER_HTML) await t.test("Choose the original game and artwork in Create app",async()=>{
     const p=await device();
     const click=(root,name)=>root.getByRole("button",{name,exact:true}).first().click();
@@ -74,10 +226,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await click(dialog,"Create app");
     await dialog.waitFor({state:"hidden"});
     const made=(await run(p,"list")).find(row=>row.name==="Spider Solitaire");
-    const copy=await run(p,"export",{id:made.id});
+    const copy=await run(p,"export",{id:made.id,...dry});
     assert.equal(copy.visibility,"public");
     if (process.env.AMS_TEST_SPIDER_ICON) assert.ok(copy.icon.startsWith("data:image/png;"));
-    assert.ok(copy.page.html===await readFile(process.env.AMS_TEST_SPIDER_HTML,"utf8"));
+    const pageText=copy.page.bundle ? await p.evaluate(async ref=>(await (await import("/src/bundle-cache.ts")).openBundle(ref)).html,copy.page.bundle) : copy.page.html;
+    assert.ok(pageText===await readFile(process.env.AMS_TEST_SPIDER_HTML,"utf8"));
     const original=(await run(p,"inspect",{id:made.id})).record;
     await click(p.locator(".pages"),"App Library");
     const panel=p.getByRole("region",{name:"App Library"});
@@ -115,6 +268,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await panel.waitFor();
     await click(panel,"Received");
     await click(panel,"Manage Card table");
+    await panel.getByRole("button",{name:"App settings",exact:true}).waitFor();
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     if(process.env.AMS_LIBRARY_SHOT) await p.screenshot({path:process.env.AMS_LIBRARY_SHOT});
     await click(panel,"Remove from Home");
@@ -349,6 +503,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(invite.grants,[]);
     assert.equal(invite.sent,false);
     await assert.rejects(run(a,"share",{...request,grant:true}));
+    await a.getByRole("button",{name:"Game room",exact:true}).click();
     await a.getByRole("button",{name:"Invite",exact:true}).click();
     const picker=a.getByRole("dialog",{name:"Invite a player"});
     await picker.getByText(new RegExp(host.code)).waitFor();
@@ -376,6 +531,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await assert.rejects(run(a,"share",request),/live app room/);
     await room(a,"match");
     await room(b,"match");
+    for (const p of [a,b]) await p.getByRole("button",{name:"Accept",exact:true}).waitFor();
     await approve();
     for(const p of [a,b]) await frame(p).getByText(/Paired!/).waitFor();
     await assert.rejects(room(a,"send",{data:"x".repeat(4097)}));
@@ -463,6 +619,34 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
     await run(phone,"launch",{id});
     await page(phone).locator("#deal").waitFor();
+    const viewer=phone.locator(".page-app");
+    const exit=viewer.getByRole("button",{name:"Back",exact:true});
+    await exit.waitFor();
+    assert.equal(await phone.locator(".tasks .app-title, .page-app header").count(),0);
+    assert.deepEqual(await viewer.getByRole("button").evaluateAll(nodes=>nodes.map(n=>n.ariaLabel)),["Back"]);
+    if(process.env.AMS_SPIDER_SHOT) {
+      await delay(1800); // Let the deal finish before capturing the table.
+      await phone.screenshot({path:process.env.AMS_SPIDER_SHOT});
+    }
+    assert.deepEqual(await viewer.locator("iframe").boundingBox(),await viewer.boundingBox());
+    await viewer.evaluate(el=>el.style.setProperty("--safe-top","50px"));
+    const tab=await exit.boundingBox();
+    assert.equal(tab.width,44);
+    assert.equal(tab.height,44);
+    assert.ok(tab.x===0 && tab.y>=50 && tab.y<100);
+    assert.equal((await viewer.locator("iframe").boundingBox()).y,50);
+    await exit.hover({position:{x:10,y:22}});
+    await phone.mouse.down();
+    await phone.mouse.move(10,440,{steps:18});
+    await phone.mouse.up();
+    const moved=await exit.boundingBox();
+    assert.ok(moved.y>400,`Back tab stayed at ${moved.y}`);
+    await viewer.evaluate(el=>el.style.removeProperty("--safe-top"));
+    await phone.setViewportSize({width:844,height:320});
+    await phone.waitForFunction(()=>innerHeight===320);
+    assert.ok((await exit.boundingBox()).y+44<=320);
+    assert.deepEqual(await viewer.locator("iframe").boundingBox(),await viewer.boundingBox());
+    await phone.setViewportSize({width:390,height:844});
     assert.equal(await page(phone).locator("body").evaluate(()=>localStorage.getItem("test")),null);
     assert.equal((await run(phone,"export",{id})).icon,game.icon);
     const received=(await run(phone,"inspect",{id})).record;
@@ -471,6 +655,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await phone.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
       localStorage[k].includes("spider-table-v1")));
     const dealt=await page(phone).locator("body").evaluate(()=>localStorage.getItem("spider-table-v1"));
+    await exit.tap();
+    await viewer.waitFor({state:"detached"});
+    await run(phone,"launch",{id});
+    await page(phone).locator("#deal").waitFor();
+    assert.equal(await page(phone).locator("body").evaluate(()=>localStorage.getItem("spider-table-v1")),dealt);
     await owner.reload();
     await owner.waitForFunction(()=>window.testLibrary?.ready);
     await owner.evaluate(async()=>{

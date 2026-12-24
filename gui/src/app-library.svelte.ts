@@ -58,6 +58,7 @@ import { canBundle, companionState, readInstallation, type Installation } from "
 // No app data is executed on receipt. A checklist entry is a separate
 // register so checking off one item cannot overwrite a different item.
 export type Entry = { id: string; text: string; done: boolean };
+import {connectBundles,saveBundle} from "./bundle-cache";
 const localKey = "ams.apps.preview.v1";
 export class AppLibrary {
   previousFleets = $state.raw<RecoveryGroup[]>([]);
@@ -337,6 +338,7 @@ export class AppLibrary {
     return JSON.parse(localStorage.getItem(localKey) ?? "[]");
   }
   connect(scope: string, browser: boolean, device?: HomeDevice, localId = device?.id ?? "local") {
+    const disconnectBundles=connectBundles(scope,localId,()=>this.installed,!!device);
     this.choiceKey = selectionKey(localId);
     this.source = [];
     this.layouts = [];
@@ -417,6 +419,7 @@ export class AppLibrary {
       this.lists = new Map();
       this.layout = new Map();
       this.ready = false;
+      disconnectBundles();
       stop?.();
       window.removeEventListener("storage", sync);
       unsubscribe();
@@ -429,6 +432,12 @@ export class AppLibrary {
   private async apply(mutations: CanvasMutation[]) {
     if (!this.ready) throw Error("The app library is still loading.");
     if (!mutations.length) return;
+    const generation=this.generation;
+    for(const mutation of mutations){
+      const ref=(mutation.value as Installation | null)?.app?.page?.bundle;
+      if(ref && !mutation.id.includes(":")) await saveBundle(ref);
+    }
+    if(generation!==this.generation) throw Error("Fleet changed. Try again.");
     const edits = artworkEdits(mutations, this.installed, this.layout);
     return this.commit(withFrameEdits(this.source, this.activeLayout, this.layout, this.keys, edits));
   }

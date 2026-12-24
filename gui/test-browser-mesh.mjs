@@ -675,6 +675,80 @@ test("Chat fills the Home Screen again after switching apps with the keyboard up
   assert.equal(await search.evaluate(el => document.activeElement === el), true);
 });
 
+test("Chat keeps its draft above a panned iPhone keyboard on focus, resume and a second tap", async t => {
+  const { page, button } = await homeScreen(t);
+  page.setDefaultTimeout(6000);
+  await seedTestFleet(page, true);
+  await button("Chat").tap();
+  await page.locator(".chat .person").first().tap();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("First line\nStill typing");
+  const draft = await message.inputValue();
+  const shell = page.locator(".mobile-chat");
+
+  // The layout viewport remains 844px tall. WebKit can report the smaller
+  // innerHeight at the same time as it pans to the focused field.
+  await page.evaluate(() => {
+    window.originalHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 470 });
+    Object.defineProperties(visualViewport, {
+      height: { configurable: true, value: 470 },
+      offsetTop: { configurable: true, value: 374 },
+      pageTop: { configurable: true, value: 374 },
+    });
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  async function check(top) {
+    await page.waitForFunction(top => {
+      const shell = document.querySelector(".mobile-chat").getBoundingClientRect();
+      const footer = document.querySelector(".chat footer").getBoundingClientRect();
+      const log = document.querySelector(".chat .log").getBoundingClientRect();
+      return Math.abs(shell.top - top) < 1 && Math.abs(footer.bottom - (top + 470)) < 1 &&
+        log.height > 0 && log.top >= top && log.bottom <= footer.top + 1;
+    }, top);
+    assert.equal(await message.inputValue(), draft);
+    assert.ok(await message.evaluate(el => document.activeElement === el));
+  }
+  await check(374);
+  // Standalone WebKit sometimes leaves offsetTop at zero. pageTop is in
+  // document coordinates. A restored page scroll must not displace Chat.
+  await page.evaluate(() => {
+    document.body.style.height = "1300px";
+    window.scrollTo(0, 300);
+    Object.defineProperties(visualViewport, {
+      offsetTop: { configurable: true, value: 0 },
+      pageTop: { configurable: true, get: () => 321 + scrollY },
+    });
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await check(321);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+
+  // Tapping an already focused field can move the keyboard without focusin
+  // or resize. Wait for the previous transition to finish before the tap.
+  await page.waitForTimeout(650);
+  await message.evaluate(el => {
+    el.addEventListener("pointerup", () => requestAnimationFrame(() => {
+      Object.defineProperty(visualViewport, "pageTop", { configurable: true, value: 282 });
+    }), { once: true });
+  });
+  await message.tap();
+  await check(282);
+  await message.evaluate(el => {
+    el.blur();
+    document.body.style.height = "";
+    if (window.originalHeight) Object.defineProperty(window, "innerHeight", window.originalHeight);
+    else delete window.innerHeight;
+    delete visualViewport.height;
+    delete visualViewport.offsetTop;
+    delete visualViewport.pageTop;
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await shell.locator(".app-title").waitFor();
+  assert.equal((await shell.boundingBox()).height, 844);
+  assert.equal(await message.inputValue(), draft);
+});
+
 test("A long fleet conversation keeps the mobile reply box reachable across bad keyboard readings", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(8000);
@@ -897,6 +971,7 @@ test(
       await dialog.locator("textarea").fill(JSON.stringify(definition));
       await button("Review invitation").click();
       await button("Install & open").click();
+      if (definition.page) await button("Game room").click();
       await button("Find a match").waitFor();
       return { page, button };
     };
@@ -937,6 +1012,7 @@ test(
     await hand(guest).locator("#hand button").first().click();
     await hand(host).getByText("Your point!").waitFor();
     await hand(guest).getByText("Their point.").waitFor();
+    await host.button("Game room").click();
     await host.button("Leave").click();
     await hand(guest).getByText(/Practice solo/).waitFor();
   }

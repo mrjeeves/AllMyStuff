@@ -42,7 +42,7 @@ const SECTIONS: &[Section] = &[
         ("remove ID --yes", "Uninstall across the fleet. Data and resource grants remain."),
     ]),
     ("Home and local storage", &[
-        ("widget ID [--size small|large]", "Make a widget or resize the first matching one."),
+        ("widget ID [--size small|large] [--snapshot on|off]", "Make or resize a widget. Web app snapshots update on this device. Off clears the image."),
         ("hide ID", "Hide the icon in this layout and clear its Quick launch slot."),
         ("show ID", "Restore a hidden Home icon in this layout."),
         ("cache ID", "Fetch the installed package for offline use on this device."),

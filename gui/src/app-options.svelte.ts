@@ -5,7 +5,7 @@ import { readChatColors, type ChatColors } from "./chat-colors";
 // Device preferences control launch behavior. They never create a share or
 // change the fleet definition. Keys match the existing Recent shortcuts.
 export const builtInKey = (id: string) => "feature:" + (id === "remote" ? "remote-control" : id);
-type Option = "recent" | "attention" | "inline" | "completed" | "native" | "external" | "map" | "mount" | "launch";
+type Option = "recent" | "attention" | "inline" | "completed" | "native" | "external" | "map" | "mount" | "launch" | "snapshot";
 const key = "ams.app-options.v1";
 type Preferences = Partial<Record<Option, boolean>> & { chatColors?: ChatColors; previousProgram?: string };
 type Choices = Record<string, Preferences>;

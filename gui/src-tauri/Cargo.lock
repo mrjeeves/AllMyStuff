@@ -150,6 +150,7 @@ dependencies = [
  "clipboard-win",
  "dirs 5.0.1",
  "gtk",
+ "image",
  "libc",
  "myownmesh-protocol",
  "notify",

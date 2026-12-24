@@ -72,7 +72,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html" | "dir" | "icon")
                     | ("storage", "limit-mib")
-                    | ("widget", "size")
+                    | ("widget", "size" | "snapshot")
                     | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
                     ("update" | "edit", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
@@ -129,6 +129,13 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 return Err("Use a positive whole number of MiB.".into());
             }
         }
+    }
+    if op == "widget"
+        && req["snapshot"]
+            .as_str()
+            .is_some_and(|s| !matches!(s, "on" | "off"))
+    {
+        return Err("Use --snapshot on or off.".into());
     }
     if op == "widget"
         && req["size"]
@@ -542,6 +549,7 @@ mod tests {
     fn home_and_storage_commands_check_inputs_offline() {
         for bad in [
             "widget a --size huge",
+            "widget a --snapshot maybe",
             "storage --clean",
             "storage --limit-mib 5",
             "storage --limit-mib 1.5 --yes",
@@ -551,6 +559,7 @@ mod tests {
             assert!(command(bad).is_err(), "{bad}");
         }
         assert!(command("widget a --size large --dry-run").is_ok());
+        assert!(command("widget a --snapshot off --dry-run").is_ok());
         assert!(command("storage --limit-mib 2048 --dry-run").is_ok());
         assert!(command("storage --clean --yes").is_ok());
         assert!(command("cache a --dry-run").is_ok());

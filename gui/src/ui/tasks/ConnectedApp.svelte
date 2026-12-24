@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watchWidget } from "../../widget-snapshot";
   import RefreshButton from "../RefreshButton.svelte";
   import { acceptsServicePage, appIcon, mayShare } from "../../fleet-apps";
   import type { Snippet } from "svelte";
@@ -273,6 +274,7 @@
     {#if frame}
       {#key reload + ":" + frame}
         <iframe
+          use:watchWidget={{record,library}}
           title={def.name}
           sandbox="allow-scripts"
           referrerpolicy="no-referrer"

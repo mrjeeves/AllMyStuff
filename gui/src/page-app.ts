@@ -31,7 +31,7 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
 
 // Keep the frame opaque. It gets a synchronous, app-only storage facade
 // and a message port, never the browser's Storage object or AMS APIs.
-export function pageDocument(html: string, saved = "[]", loader = "") {
+export function pageDocument(html: string, saved = "[]", loader = "", snapshot = "") {
   const local = loader ? " blob:" : "";
   const initial = JSON.stringify(saved).replaceAll("<", "\\u003c");
   return `<!doctype html><meta charset="utf-8">
@@ -82,6 +82,7 @@ export function pageDocument(html: string, saved = "[]", loader = "") {
     };
   });
 })();
+${snapshot}
 </script>` + (loader ? "<script>" + loader + "</script><body></body>" : html);
 }
 

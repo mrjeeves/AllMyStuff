@@ -602,8 +602,8 @@ API. Old name requests are ignored. Review the sender and source of an update
 because the new version can read that installation’s saved data.
 ## Share in Chat
 
-Right-click an app on Home and choose **Share app**. On a touch screen,
-press and hold it, then release without moving.
+Right-click an app on Home, or touch and hold it and release without moving.
+Choose **Share app** from the menu.
 You can also choose **Share** on an app widget or in App Library, or start in
 a conversation with **Share app in Chat**. Select a fleet and check the preview.
 Choose **Use mine** to connect them to your service or **Run their own** to
@@ -612,10 +612,11 @@ the copy still points to the same web address. For a desktop program, the
 recipient needs their own installation. AMS sends no executable.
 
 The arrow on a Home icon shows which of its connections are shared.
-Blue points in, purple points out and green means both directions. Tap
-the arrow to see each fleet, device and resource, then open the matching
-entry in Sharing. A shared resource can power several apps. A badge tells
-you about those permissions, even if only one part of the setup is shared.
+Blue points in, purple points out and green means both directions. Tapping
+the arrow opens the app. Choose **Shared connections** from its menu to
+see the fleets, devices and resources and open the matching entry in Sharing.
+A shared resource can power several apps. A badge tells you about those
+permissions, even if only one part of the setup is shared.
 It doesn't tell you who installed an app. Sending an independent copy leaves
 the badges unchanged. Add the **App sharing** widget to filter apps by direction.
 
@@ -777,7 +778,41 @@ For a single file use `--html game.html` in place of `--dir ./game`.
 Keep the output outside the source folder. Install the original with
 `apps create game.amsapp` or open a received file in **Install app**.
 Use **Make Widget** on the Home icon to choose a size and placement.
-The CLI equivalent is `apps widget ID --size small`.
+The CLI equivalent is `apps widget ID --size small`. For a web app, add
+`--snapshot off` to keep the icon or `--snapshot on` to resume automatic
+updates. `apps library --json` shows the preference on each eligible widget.
+
+### Web app snapshots
+
+Web app widgets show a recent image when one is available. The camera
+symbol marks a still image. Open the widget to use the app. The preview
+can include private information visible in the app. In **Add widget** or
+**Edit widget**, turn off **Automatically update snapshot** and save to
+clear the image for all widgets of this app on this device. The setting
+and image stay here, even when you sync a layout or send the app in Chat.
+
+Snapshots are on by default. AMS takes one after the app opens and updates
+it periodically while the app is visible. Home never opens a hidden page
+to update the picture. Self-contained pages can render a preview inside
+their sandbox. Windows can also capture the embedded page directly.
+External browsers and unsupported sites keep the usual icon.
+
+A hosted web app can provide its own preview where direct capture is
+unavailable. For example, a game can return its board without player
+names. Only send content suitable for display on Home. Verify the
+embedding origin against your deployment’s trusted AMS origin first.
+
+```js
+window.addEventListener("message", async event => {
+  if (event.source !== parent || event.origin !== trustedAmsOrigin ||
+      event.data?.kind !== "ams.widget-snapshot/v1" || !event.ports[0]) return;
+  const board = await createImageBitmap(document.querySelector("#board"));
+  event.ports[0].postMessage(board, [board]);
+});
+```
+
+AMS accepts an ImageBitmap through this one-time channel and stores
+a small JPEG. Sites cannot supply a URL for the widget to fetch.
 
 Home syncs a small description with a SHA-256 digest. **App Library → App
 storage** shows local usage and unused versions. The default 1024 MiB

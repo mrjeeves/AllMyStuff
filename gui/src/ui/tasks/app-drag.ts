@@ -6,12 +6,13 @@ type Options = {
   enabled: (key: string) => boolean;
   editing: () => boolean;
   arrange: () => void;
-  held?: (key: string) => void;
+  held?: (key: string, source: HTMLElement) => void;
   wallpaper?: () => void;
   paint: (drag: Drag | null) => void;
   drop: (from: string, to: string, side?: Side) => void;
 };
 export function appDrag(grid: HTMLElement, options: Options) {
+  let origin: HTMLElement | undefined;
   let start: Drag | null = null,
     dragging = false,
     moved = false,
@@ -25,6 +26,7 @@ export function appDrag(grid: HTMLElement, options: Options) {
     if (dragging) blockClickUntil = performance.now() + 450;
     clearTimeout(hold);
     start = null;
+    origin = undefined;
     moved = dragging = false;
     options.paint(null);
   }
@@ -46,11 +48,13 @@ export function appDrag(grid: HTMLElement, options: Options) {
     if (start.key && options.enabled(start.key)) options.paint(start);
   }
   function begin(target: EventTarget | null, x: number, y: number) {
-    if (start || !(target instanceof Element) || target.closest("[data-app-sharing]")) return;
+    if (start || !(target instanceof Element)) return;
     startedEditing = options.editing();
     blockClickUntil = 0;
-    const key = target.closest<HTMLElement>(".tile[data-app],.widget-move[data-app],.dock [data-app]")?.dataset.app ?? "";
+    const source = target.closest<HTMLElement>(".tile[data-app],.widget-move[data-app],.dock [data-app]");
+    const key = source?.dataset.app ?? "";
     if ((!key && (!options.wallpaper || !wallpaper(target))) || !options.enabled(key)) return;
+    origin = source ?? undefined;
     start = { key, x, y, over: "" };
     hold = setTimeout(lift, key && options.editing() ? 160 : 400);
   }
@@ -95,11 +99,11 @@ export function appDrag(grid: HTMLElement, options: Options) {
   }
   function finish(x: number, y: number) {
     if (dragging) move(x, y, false);
-    const drag = start;
+    const drag = start, source = origin;
     const held = dragging && !moved && !startedEditing;
     reset();
-    if (held && drag?.key && options.held) {
-      requestAnimationFrame(() => { if (!signal.aborted) options.held?.(drag.key); });
+    if (held && drag?.key && source && options.held) {
+      requestAnimationFrame(() => { if (!signal.aborted && source.isConnected) options.held?.(drag.key, source); });
       return;
     }
     // Open the dialog after pointerup. Otherwise that same gesture can

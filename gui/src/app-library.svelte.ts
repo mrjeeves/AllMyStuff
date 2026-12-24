@@ -1,4 +1,5 @@
 import { policyId, failurePrefix, isPolicy, readIncident, type Policy, type Failure } from "./security";
+import { canPreview, clearSnapshot, snapshotKey } from "./widget-snapshot";
 import { windowRefresh } from "./window-refresh";
 import {
   savedLayouts,
@@ -321,6 +322,11 @@ export class AppLibrary {
       } catch {
         /* Unsupported records do not block unrelated apps. */
       }
+    }
+    // Also discard a local preview when another device uninstalls the app.
+    for (const old of existing.values()) {
+      if (canPreview(old) && !apps.some(r => r.app.id === old.app.id && r.instance === old.instance))
+        void clearSnapshot(snapshotKey(old)).catch(() => {});
     }
     this.installed = apps.sort(
       (a, b) => a.app.name.localeCompare(b.app.name, "en") || a.app.id.localeCompare(b.app.id, "en")

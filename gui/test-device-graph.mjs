@@ -2483,5 +2483,11 @@ test("desktop Chat lists Mesh with AMS resources and shares a name-only card by 
   await button("Send card ↑").click();
   const card=page.getByRole("button",{name:/Mesh invitation home-7f3a91c2x/});
   await card.getByText("Saved venues or Public").waitFor();
+  await button("Download mesh").waitFor();
+  await page.locator('button[title="Home"]').click();
+  await button("Settings").click();
+  await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Networking"}).click();
+  await page.getByRole("region",{name:"Join a mesh"}).waitFor();
+  assert.ok(await page.locator(".content.networking").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.deepEqual(errors, []);
 });

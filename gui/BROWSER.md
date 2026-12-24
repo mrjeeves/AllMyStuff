@@ -53,7 +53,7 @@ Direct remote control, terminal and files use the target's existing permissions.
 
 ### Local network
 
-Open Networking or device claiming on the web and choose **Find nearby**. Allow local network access if your browser asks. Keep at least one AMS computer running on the same private IPv4 network. The browser uses `ams.local` for discovery and WebRTC negotiation. It advertises this browser's device identity until **Stop discovery** or tab close. Existing fleet, claim and sharing rules still apply. Nearby games use a separate session identity and work without device discovery.
+Open **Settings → Networking**, use the Networking shortcut in the top bar, or open device claiming and choose **Find nearby**. Allow local network access if your browser asks. Keep at least one AMS computer running on the same private IPv4 network. The browser uses `ams.local` for discovery and WebRTC negotiation. It advertises this browser's device identity until **Stop discovery** or tab close. Existing fleet, claim and sharing rules still apply. Nearby games use a separate session identity and work without device discovery.
 
 Open the web app online once in the browser or installed Home Screen app you'll use offline. AMS checks the build's public interface, icons, lazy imports and both WebAssembly modules. Look for **Ready offline on this device** in the installation guide. The standalone app offers a retry from Home if setup fails. Each launch checks for missing files and repairs the cache when online. Install any games and their assets on both devices before disconnecting. Browsers can evict site storage. A hosted site still needs its server.
 
@@ -64,6 +64,8 @@ For a two-player game without an AMS computer or internet, open the same game on
 Choose **Mesh** in Chat’s share menu and pick a discovery mesh. **Include venue settings** starts off. The card uses locally saved venues, or Public for a new mesh. When enabled, the built-in Public venue travels as a reference. Custom venues show a warning and send a snapshot of the server addresses. They omit authenticated TURN servers unless you explicitly include the logins. Everyone in the conversation can read the included settings.
 
 **Join mesh** or **Activate mesh** affects the device opening the card. It reuses matching venues and retains other mesh selections. Fleet membership, claiming and resource permissions are separate. Fleet and system meshes cannot be shared this way.
+
+Choose **Download mesh** on any card to save a `.network-settings.json` file without joining or activating the mesh. The export contains only the shared settings. A name-only card stays name-only even on a device with private venues. Public uses the built-in login on the importing device. A file with explicitly shared private TURN logins contains those credentials, so keep it private. Use **Settings → Networking → Import from file** to add the mesh on another device.
 
 ## Online fallback
 

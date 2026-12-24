@@ -342,6 +342,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
+  | "networking"
   | "apps"
   | "notifications"
   | "device"
@@ -9289,27 +9290,36 @@ class AppStore {
       this.toast("warn", "That file isn't an AllMyStuff network-settings export");
       return;
     }
-    if (this.networks.some((n) => n.network_id === env.network_id)) {
-      this.toast("info", `Already on ${env.label || env.network_id}`);
+    if (this.meshRows.some(row=>row.key===env.network_id)) {
+      this.toast("info", `Already saved ${env.label || env.network_id}`);
       return;
     }
     try {
       const config = networkAddPayloadFromEnvelope(env);
-      await meshNetworkAdd(config);
-      // No toast — the imported mesh appears as a row in the Meshes list.
-      await this.refreshNetworks();
-      await this.loadNetworkConfigs();
-      // Recreate the venues the mesh travelled with, map the mesh to them, and
-      // refresh any remote ones from their host. The flat servers in the file
-      // already seeded the right config, so this is for future edits/updates.
-      const brought = venuesFromEnvelope(env);
-      if (brought.length) {
-        this.venues = [...this.venues, ...brought];
-        this.persistVenues();
-        this.networkVenues[env.network_id] = brought.map((v) => v.id);
-        this.persistNetworkVenues();
-        for (const v of brought) if (v.url) void this.refreshVenue(v.id);
+      // Register imported names before the browser publishes network events.
+      // Otherwise its relay discovery gives the same venue a second name.
+      const added: Venue[] = [];
+      const ids = new Set<string>();
+      if (env.public_venue) ids.add(PUBLIC_VENUE_ID);
+      for (const v of venuesFromEnvelope(env)) {
+        const known = [...this.venues,...added].find(item => v.url
+          ? v.url === item.url : !item.url && sameVenue(item,v) && sameVenue(v,item));
+        if (!known) added.push(v);
+        ids.add(known?.id ?? v.id);
       }
+      this.venues = [...this.venues, ...added];
+      try { await meshNetworkAdd(config); }
+      catch (error) {
+        this.venues = this.venues.filter(item=>!added.some(v=>v.id===item.id));
+        throw error;
+      }
+      if (added.length) this.persistVenues();
+      if (ids.size) {
+        this.networkVenues[env.network_id] = [...ids];
+        this.persistNetworkVenues();
+      }
+      await Promise.all([this.refreshNetworks(), this.loadNetworkConfigs()]);
+      for (const v of added) if (v.url) void this.refreshVenue(v.id);
     } catch (e) {
       this.toast("warn", `Couldn't import the network: ${errMsg(e)}`);
     }

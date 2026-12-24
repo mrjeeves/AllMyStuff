@@ -20,7 +20,7 @@ export type TaskLocation = { page: Page; filter?: string; selected?: string };
 // from this client. Never interpret a sender's arguments as a device, command,
 // service, executable, permission, or external URL.
 export const shortcutPanels = {
-  device: "This Device", fleet: "Fleet", apps: "Apps", devices: "Devices", files: "Files",
+  device: "This Device", fleet: "Fleet", networking: "Networking", apps: "Apps", devices: "Devices", files: "Files",
   notifications: "Notifications", font_size: "Font Size", updates: "Updates", always_on: "Always On"
 } as const;
 export type ShortcutPanel = keyof typeof shortcutPanels;

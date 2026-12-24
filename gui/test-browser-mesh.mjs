@@ -1522,6 +1522,24 @@ test("Chat mesh cards opt into custom venues and activate only the chosen mesh",
   await send("public-lab",true,false);
   await send("studio-lab",false,false);
   await send("studio-lab",true,true);
+  await send("unrelated",false,false);
+  const download = async (invitation,key) => {
+    const downloading = page.waitForEvent("download");
+    await page.locator(".invite").filter({has:invitation}).getByRole("button",{name:"Download mesh"}).click();
+    const result = await downloading;
+    assert.equal(result.suggestedFilename(),key+".network-settings.json");
+    const payload=JSON.parse(await readFile(await result.path(),"utf8"));
+    assert.equal(payload.network_id,key);
+    assert.equal(payload.kind,"allmystuff.network-settings");
+    assert.deepEqual(payload.turn_servers,[]);
+    return payload;
+  };
+  const nameOnly = await download(page.getByRole("button",{name:/Mesh invitation studio-lab Saved venues/}),"studio-lab");
+  assert.deepEqual(nameOnly.signaling_servers,[]);
+  assert.equal(nameOnly.venues,undefined);
+  const builtin = await download(page.getByRole("button",{name:/Mesh invitation public-lab/}),"public-lab");
+  assert.equal(builtin.public_venue,true);
+  const plain = await download(page.getByRole("button",{name:/Mesh invitation unrelated/}),"unrelated");
   await networking();
   await switches("public-lab").first().click();
   await switches("unrelated").first().click();
@@ -1538,6 +1556,11 @@ test("Chat mesh cards opt into custom venues and activate only the chosen mesh",
   await activate.click();
   await activate.waitFor({state:"hidden"});
   const card=page.getByRole("button",{name:/Mesh invitation studio-lab .*studio.example.*Join mesh/});
+  const file = await download(card,"studio-lab");
+  assert.equal(file.venues.length,1);
+  assert.equal(file.venues[0].label,"Studio");
+  assert.ok(file.signaling_servers.includes("wss://studio.example"));
+  // Downloading the invitation must leave Join mesh available.
   await card.click();
   await card.waitFor({state:"hidden"});
   await networking();
@@ -1545,4 +1568,25 @@ test("Chat mesh cards opt into custom venues and activate only the chosen mesh",
   assert.equal(await switches("public-lab").first().getAttribute("aria-checked"),"true");
   assert.equal(await switches("studio-lab").count(),2);
   await page.getByRole("button",{name:"Sync Lock for studio-lab at Studio"}).waitFor();
+
+  // Re-import into a clean browser via Settings, independently of Chat.
+  const other = await homeScreen(t);
+  other.page.setDefaultTimeout(8000);
+  await other.button("Settings").tap();
+  await other.button("Settings menu").tap();
+  await other.page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Networking"}).tap();
+  const joinPanel = other.page.getByRole("region",{name:"Join a mesh"});
+  await joinPanel.waitFor();
+  const importFile=async env=>{
+    await joinPanel.locator('input[type="file"]').setInputFiles({
+      name:env.network_id+".network-settings.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(env))
+    });
+    await other.page.getByRole("switch",{name:env.network_id+" mesh"}).first().waitFor();
+  };
+  await importFile(builtin);
+  await importFile(plain);
+  await importFile(file);
+  await other.page.getByRole("button",{name:"Sync Lock for studio-lab at Studio"}).waitFor();
+  assert.equal(await other.page.getByRole("switch",{name:"studio-lab mesh"}).count(),2);
+  assert.ok(await other.page.locator(".content.networking").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
 });

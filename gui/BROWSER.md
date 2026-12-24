@@ -55,11 +55,29 @@ Direct remote control, terminal and files use the target's existing permissions.
 
 Open Networking or device claiming on the web and choose **Find nearby**. Allow local network access if your browser asks. Keep at least one AMS computer running on the same private IPv4 network. The browser uses `ams.local` for discovery and WebRTC negotiation. It advertises this browser's device identity until **Stop discovery** or tab close. Existing fleet, claim and sharing rules still apply. Nearby games use a separate session identity and work without device discovery.
 
-On supported browsers, visiting the web app online once installs an offline copy of its public interface. After the worker finishes installing, open the regular app URL or Home Screen icon even without internet. Apps and assets must already be available locally. Nearby sessions use no public signaling or ICE servers. Separately configured meshes and other online features keep their normal behavior.
+Open the web app online once in the browser or installed Home Screen app you'll use offline. AMS checks the build's public interface, icons, lazy imports and both WebAssembly modules. Look for **Ready offline on this device** in the installation guide. The standalone app offers a retry from Home if setup fails. Each launch checks for missing files and repairs the cache when online. Install any games and their assets on both devices before disconnecting. Browsers can evict site storage. A hosted site still needs its server.
+
+For a two-player game without an AMS computer or internet, open the same game on both devices. Under **Game room → Play on the same network**, choose **Create offline QR** on one device and **Join offline** on the other. Scan the invitation and then the reply. Keep both codes private. The network must allow direct connections.
+
+## Chat mesh cards
+
+Choose **Mesh** in Chat’s share menu and pick a discovery mesh. **Include venue settings** starts off. The card uses locally saved venues, or Public for a new mesh. When enabled, the built-in Public venue travels as a reference. Custom venues show a warning and send a snapshot of the server addresses. They omit authenticated TURN servers unless you explicitly include the logins. Everyone in the conversation can read the included settings.
+
+**Join mesh** or **Activate mesh** affects the device opening the card. It reuses matching venues and retains other mesh selections. Fleet membership, claiming and resource permissions are separate. Fleet and system meshes cannot be shared this way.
+
+## Online fallback
+
+When the standard venue is unavailable, the browser can use ordinary public Nostr relays. Foreground lookups and games start fallback after four seconds. Saved meshes allow twenty seconds. Custom servers stay private by default. The browser honors the fallback opt-out and relay exclusions. Relays can observe connection addresses and signaling metadata. An established WebRTC channel stays open while signaling reconnects. **Find nearby** and offline QR pairing never change to public matchmaking.
+
+In Support or **Connect a fleet**, show your Connect Number as a QR or scan theirs to fill the number. Sending and accepting the request are separate actions.
+
+## Testing local and offline connections
 
 A browser may block local WebSockets from an HTTPS page. Client isolation, filtered multicast, a conflicting local name or a host firewall may also prevent discovery. Check **Networking → Local network** on the computer, browser permissions, mDNS and TCP 47837. Use a trusted LAN. Another participant can see discovery identifiers and signaling metadata. The bridge has no management API and cannot authorize a connection.
 
 After building the browser bundle, run `node --test gui/test-local.mjs` from the repository root for an isolated check. This is also part of `pnpm --dir gui run test:browser`. Cargo runs the election and protocol tests, then a loopback fixture accepts connections from disposable Chromium profiles. The tests map `ams.local` inside those profiles and exercise WebRTC, reconnect, a two-player High Tide match and an offline restart. Set `AMS_TEST_BROWSER=msedge` to use Edge.
+
+Run `node --test gui/test-independent.mjs` for the separate browser-only check. It launches two fresh browsers, blocks the primary service and local bridge, and uses an ordinary relay fixture for online tests. The offline case reloads from Cache Storage after clearing the HTTP cache, permits LAN traffic while blocking the site and relays, and passes rendered invitation codes to the camera decoder. The address test substitutes a fixed STUN result.
 
 For a physical check, run two native computers on one LAN. Confirm one hosts and the other shows its address. Disconnect the host, then verify the standby takes over and two phones can find one another again. Repeat with internet disconnected, using previously loaded web apps. Check a denied local network permission and a guest Wi-Fi network with client isolation.
 

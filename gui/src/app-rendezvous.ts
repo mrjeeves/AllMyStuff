@@ -1,6 +1,8 @@
 import type { Action } from "./app-room";
 import type { Installation } from "./fleet-apps";
-import { MYOWNMESH_SIGNALING, isTauri } from "./tauri";
+import { roomRelays } from "./room-relays";
+import { wifiGroup } from "./wifi-group";
+import { isTauri } from "./tauri";
 
 // No persistent device name, fleet key, Support directory or application
 // endpoint. Only the platform venue and a short-lived random peer ID.
@@ -56,11 +58,13 @@ export interface RoomSocket {
 }
 // Host admission and pair matching live at the edges. A directed invitation
 // and mutual acceptance must precede any exchange of WebRTC descriptions.
-export function publicRoom(record: Installation, action: Action, number: string, nearby = false): RoomSocket {
+export function publicRoom(record: Installation, action: Action, number: string, nearby: boolean | "wifi" = false,
+  hasLink: (id:string)=>boolean = () => false): RoomSocket {
   const me = crypto.randomUUID(),
     matching = action === "match";
   const code =
     action === "host" ? String(100000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000000)) : number;
+  let routes: ReturnType<typeof roomRelays> | undefined;
   let socket: WebSocket | undefined,
     codec: Codec | undefined,
     closed = false;
@@ -81,12 +85,13 @@ export function publicRoom(record: Installation, action: Action, number: string,
   function transmit(to?: string, packet?: Packet) {
     writes = writes
       .then(async () => {
-        if (!codec || socket?.readyState !== 1) return;
+        if (!codec || (!routes && socket?.readyState !== 1)) return;
         const msg = packet
           ? { kind: "offer", peer_id: me, offer_id: "ams-app-room-v1", sdp: JSON.stringify(packet) }
           : { kind: "announce", peer_id: me };
         const data = await codec.publish(to, JSON.stringify(msg));
-        if (data && socket?.readyState === 1) socket.send(data);
+        if (data && routes) routes.send(data);
+        else if (data && socket?.readyState === 1) socket.send(data);
       })
       .catch(fail);
   }
@@ -182,7 +187,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
     if ((action === "host" || (matching && !members.length)) && !pending) transmit();
     for (const peer of members) {
       if (peer === me || (owner !== me && peer !== owner)) continue;
-      if (Date.now() - (last.get(peer) ?? lastSeen) > 65000) leave(peer);
+      if (!hasLink(peer) && Date.now() - (last.get(peer) ?? lastSeen) > 65000) leave(peer);
       else transmit(peer, { type: "alive" });
     }
   }
@@ -192,6 +197,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
     closed = true;
     api.readyState = 3;
     clearInterval(timer);
+    routes?.close();
     socket?.close();
     codec?.close();
   }
@@ -241,6 +247,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
   };
   async function open() {
     const name = JSON.stringify([record.app.id, record.mode, matching ? "match" : code,
+      ...(nearby === "wifi" ? ["wifi-v1", await wifiGroup()] : []),
       ...(record.app.page ? ["page-v1",record.app.version,record.app.page.players ?? 8] : [])]);
     const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)));
     const mesh = "amsapp-" + Array.from(bytes.slice(0, 24), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -251,7 +258,21 @@ export function publicRoom(record: Installation, action: Action, number: string,
       return;
     }
     codec = transport;
-    const ws = (socket = new WebSocket(nearby ? "ws://ams.local:47837/ams/rooms/v1/" + mesh : MYOWNMESH_SIGNALING));
+    if (nearby !== true) {
+      let started = false;
+      routes = roomRelays(transport.subscriptions, () => {
+        if (closed) return;
+        api.readyState = 1;
+        if (!started) { started = true; api.onopen?.(); }
+        else { pulse(); emit({type:"resumed"}); }
+      }, () => {
+        if (closed) return;
+        api.readyState = 0;
+        emit({type:"reconnecting"});
+      }, processFrame);
+      return;
+    }
+    const ws = (socket = new WebSocket("ws://ams.local:47837/ams/rooms/v1/" + mesh));
     ws.onopen = () => {
       for (const sub of transport.subscriptions) ws.send(sub);
       api.readyState = 1;
@@ -261,15 +282,18 @@ export function publicRoom(record: Installation, action: Action, number: string,
     ws.onclose = finish;
     ws.onmessage = ({ data }) => {
       if (typeof data !== "string" || data.length > 65536) return;
+      try { processFrame(JSON.parse(data)); } catch { /* Ignore malformed frames. */ }
+    };
+    function processFrame(frame: unknown[], source?: string) {
       reads = reads
         .then(async () => {
           if (closed) return;
-          const frame = JSON.parse(data);
           if (frame?.[0] === "CLOSED") return fail();
           if (frame?.[0] !== "EVENT") return;
-          const msg = await transport.receive(data);
+          const msg = await transport.receive(JSON.stringify(frame));
           if (closed || !msg || !valid(msg.from) || msg.peer_id !== msg.from) return;
-          const signer = frame[2]?.pubkey;
+          if (source) routes?.received(source);
+          const signer = (frame[2] as {pubkey?:string})?.pubkey;
           if (!signer || (signers.has(msg.from) && signers.get(msg.from) !== signer)) return;
           const firstSeen = !signers.has(msg.from);
           if (firstSeen && signers.size >= 128) return;
@@ -283,7 +307,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
             if (action === "join" || (matching && me > msg.from)) transmit(msg.from, { type: "knock" });
             // The bridge keeps no presence history. A later arrival may
             // need our announcement to initiate instead of waiting 12s.
-            else if (nearby && matching && firstSeen) transmit();
+            else if (matching && firstSeen) transmit();
           } else if (msg.kind === "offer" && msg.offer_id === "ams-app-room-v1" && msg.sdp) {
             try {
               receive(msg.from, JSON.parse(msg.sdp));

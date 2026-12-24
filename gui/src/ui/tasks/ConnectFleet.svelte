@@ -4,6 +4,7 @@
   import { useSupportNumber } from "../../support-number.svelte";
   import { onMount, tick, untrack } from "svelte";
   import type { FleetFinder } from "../../fleet-finder";
+  import InviteCode, {connectDigits} from "./InviteCode.svelte";
   import Icon from "./Icon.svelte";
   import FleetMesh from "./FleetMesh.svelte";
 
@@ -118,12 +119,16 @@
         </div>
         {#if digits && digits === number.raw}<small class="warn" role="alert">That’s your Connect Number. Enter theirs instead.</small>{/if}
       </form>
+      {#if canConnect && !pending}
+        <InviteCode scan="Scan Connect Number" accept={text=>{digits=connectDigits(text);error="";}}/>
+      {/if}
       {#if number.formatted}
         <small class="divider">or give them yours</small>
         <button class="my-number" title="Copy your Connect Number" onclick={copyNumber}>
           Your Connect Number <b>{number.formatted}</b>
           <span aria-live="polite"><Icon name="copy" size={15}/>{copied ? "Copied" : "Copy"}</span>
         </button>
+        <InviteCode value={"ams://connect/"+number.raw}/>
       {:else if number.error}
         <button class="btn small" onclick={number.retry}>Retry Connect Number</button>
       {/if}

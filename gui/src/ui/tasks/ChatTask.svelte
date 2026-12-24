@@ -5,6 +5,8 @@
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
   import AppIcon from "./AppIcon.svelte";
+  import MeshInvitation from "./MeshInvitation.svelte";
+  import { readMeshCard } from "../../mesh-card";
   import AppInvitation from "./AppInvitation.svelte";
   import {readShortcut, shortcutPreview, shortcutTitle, type AppShortcut} from "../../task-navigation";
   function openShortcut(target: AppShortcut) {
@@ -610,6 +612,7 @@
             {@const mine=isMine(m)}
             {@const invite = invitedRoom(m)}
             {@const parcel = !m.deleted && m.attachment && readParcel(m.text)}
+            {@const meshCard = !m.deleted && !m.attachment && !m.card && readMeshCard(m.text)}
             {@const shortcut = !m.deleted && !m.attachment && readShortcut(m.text)}
             {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000}
             {#if !prev || new Date(prev.at).toDateString()!==new Date(m.at).toDateString()}
@@ -650,6 +653,8 @@
                     </div>
                   {:else if m.card && !m.deleted}
                     <ChatResource card={m.card}/>
+                  {:else if meshCard}
+                    <MeshInvitation card={meshCard} text={m.text}/>
                   {:else if shortcut}
                     <button class="shortcut" aria-label={"Open "+shortcutTitle(shortcut)} onclick={()=>openShortcut(shortcut)}>
                       {#if shortcut.page==="home" || shortcut.page==="networking"}
@@ -787,10 +792,11 @@
         {/if}
         <div class="compose">
           {#if full && current && !current.viaFleet && inbox.encryptedChat && !editing}
-            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send an app, device, drive or service" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
+            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send an app, mesh, device, drive or service" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
           {/if}
           {#if current && !editing && !(full && !current.viaFleet && inbox.encryptedChat)}
             <button class="icon attach resource" aria-label="Share app in Chat" title="Share an app" disabled={busy} onclick={()=>chatApp("share",key)}><Icon name="apps" size={19}/></button>
+            <button class="icon attach resource" aria-label="Share mesh in Chat" title="Share a mesh" disabled={busy} onclick={()=>offering=true}><Icon name="mesh" size={19}/></button>
           {/if}
           {#if canAttach}
             <button class="icon attach" aria-label="Attach files" title="Attach files from this device" disabled={busy||!!preparing} onclick={pick}>
@@ -814,7 +820,7 @@
             <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
               {jump} {startCall} {callLabel} {inviting}/>
           {:else if offering}
-            <ChatOffer shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
+            <ChatOffer simple={!(full && !current.viaFleet && inbox.encryptedChat)} shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
           {/if}
         {/key}
       {/if}

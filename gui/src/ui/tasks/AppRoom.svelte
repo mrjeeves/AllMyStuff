@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { modeNames, type Installation } from "../../fleet-apps";
-  import type { connectRoom, Action, RoomState } from "../../app-room";
+  import InviteCode from "./InviteCode.svelte";
+  import RoomOptions from "./RoomOptions.svelte";
+  import type { connectRoom, Action, RoomState, RoomRoute } from "../../app-room";
   import type { AppSurface } from "../../app-host";
   let { record, startRoom }: { record: Installation; startRoom: Extract<AppSurface, { kind: "room" }>["start"] } =
     $props();
@@ -12,7 +14,7 @@
     error = $state("");
   let active = $state.raw<Installation>();
   const config = $derived(active ?? record);
-  function start(action: Action, nearby = false) {
+  function start(action: Action, nearby: RoomRoute = false) {
     error = "";
     active = record;
     try {
@@ -58,7 +60,12 @@
     />
     <button class="btn" disabled={!/^\d{9}$/.test(code)}>Join</button>
   </form>
+  <RoomOptions {record} join={n=>{code=n;start("join");}} match={route=>start("match",route)}/>
 {:else}
+  {#if room.qr}
+    <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>
+  {/if}
+  {#if room.code}<InviteCode value={"ams://app/"+record.app.id+"/join/"+room.code}/>{/if}
   {#if room.code}<h2>Connection number <strong>{room.code}</strong></h2>{/if}
   {#if room.review}
     <p>Allow this peer to join the conversation and establish a direct connection?</p>

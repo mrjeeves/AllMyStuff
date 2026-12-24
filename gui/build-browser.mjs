@@ -48,15 +48,17 @@ execFileSync(bindgen, [join(chat, "target", target, "release", "browser_chat_v2.
 // A web-only fix can ship under the same desktop version. Stamp the small
 // launch page itself so the updater checks the build that will actually load.
 const digest = createHash("sha256");
-for (const file of readdirSync(dist, { recursive: true }).sort()) {
-  if (!/\.(html|js|css|wasm|webmanifest)$/.test(file)) continue;
+// Only files shipped with this build are eligible for offline use. Include
+// icons, illustrations, release data and lazy imports as well as both WASMs.
+const shipped = readdirSync(dist, { recursive: true }).sort().filter(file =>
+  /\.(html|js|css|wasm|webmanifest|png|svg|webp|json|woff2?|txt)$/.test(file));
+for (const file of shipped) {
   digest.update(file.replaceAll("\\", "/")).update("\0").update(readFileSync(join(dist, file)));
 }
 const { version } = JSON.parse(readFileSync(join(gui, "package.json"), "utf8"));
 const id = version + "+" + digest.digest("hex").slice(0, 16);
-const shell = ["/app/", "/app/manifest.webmanifest", "/app/icon-192.png", "/app/icon-512.png",
-  ...readdirSync(output).filter(file => /\.(js|wasm|css)$/.test(file)).map(file => "/app/runtime/" + file),
-  ...readdirSync(join(dist, "assets")).filter(file => /\.(js|css)$/.test(file)).map(file => "/assets/" + file)];
+const shell = ["/app/", ...shipped.map(file => "/" + file.replaceAll("\\", "/"))
+  .filter(file => file !== "/app/notifications-sw.js" && file !== "/app/index.html")];
 const worker = join(dist, "app", "notifications-sw.js");
 writeFileSync(worker, readFileSync(worker, "utf8").replace("/*__AMS_SHELL__*/[]", JSON.stringify(shell)));
 for (const path of ["app/index.html", "assets/browser-app.js", "app/notifications-sw.js"]) {

@@ -20,8 +20,8 @@ function enabledMeshes(history) {
   return history.enabled ?? (history.active ? [history.active] : []);
 }
 
-export async function saveBrowserMeshSelection({ mesh, relay, iceServers, relays }, active) {
-  const selected = { mesh, relay, iceServers, relays };
+export async function saveBrowserMeshSelection({ mesh, relay, iceServers, relays, publicFallback, denylist }, active) {
+  const selected = { mesh, relay, iceServers, relays, publicFallback, denylist };
   const legacy = await loadBrowserMeshHistory();
   let history;
   await useIdentityStore("readwrite", store => {

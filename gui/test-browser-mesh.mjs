@@ -1473,3 +1473,76 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   assert.ok(await button("Media").isVisible());
   assert.deepEqual(errors,[]);
 });
+
+test("Chat mesh cards opt into custom venues and activate only the chosen mesh", async t=>{
+  const {page,button} = await homeScreen(t);
+  page.setDefaultTimeout(6000);
+  await seedTestFleet(page,true);
+  const chat = async()=>{
+    await page.locator(".app-title").getByRole("button",{name:"Back"}).tap();
+    await button("Chat").tap();
+    await page.locator(".chat .person").first().tap();
+  };
+  const networking = async()=>{
+    const back=page.locator(".app-title").getByRole("button",{name:"Back"});
+    // Chat thread → conversation list → Home.
+    for(let i=0; i<2 && await back.count(); i++) await back.tap();
+    await button("Networking").tap();
+    await button("Manage Networking").tap();
+  };
+  const join = async key=>{
+    await page.getByRole("textbox",{name:"Mesh name or invite"}).fill(key);
+    await button("Join mesh").click();
+    await page.getByRole("switch",{name:key+" mesh"}).first().waitFor();
+  };
+  const composer=page.getByRole("dialog",{name:"Send an AllMyStuff resource"});
+  const send = async(key,include,warning)=>{
+    await button("Send an AllMyStuff resource").tap();
+    await button("Mesh").tap();
+    await composer.getByLabel("Mesh to share").selectOption(key);
+    const option=composer.getByLabel("Include venue settings");
+    assert.equal(await option.isChecked(),false);
+    if (include) await option.check();
+    assert.equal(await composer.getByRole("alert").count(),warning ? 1 : 0);
+    assert.equal(await composer.getByText(/private TURN/).count(),0);
+    await button("Send card ↑").click();
+    await composer.waitFor({state:"hidden"});
+    await page.getByRole("button",{name:new RegExp("Mesh invitation "+key+" .*Active on this device")}).first().waitFor();
+  };
+  const switches = key=>page.getByRole("switch",{name:key+" mesh"});
+  await networking();
+  await join("public-lab");
+  await join("unrelated");
+  await button("+ Add venue").click();
+  await page.getByLabel("Venue name").fill("Studio");
+  await page.getByLabel("Signaling relay").fill("wss://studio.example");
+  await button("Add venue").click();
+  await join("studio-lab");
+  await chat();
+  await send("public-lab",true,false);
+  await send("studio-lab",false,false);
+  await send("studio-lab",true,true);
+  await networking();
+  await switches("public-lab").first().click();
+  await switches("unrelated").first().click();
+  await button("Edit meshes").click();
+  await button("Remove studio-lab mesh").click();
+  await button("Remove mesh").click();
+  await button("Remove studio-lab mesh").waitFor({state:"hidden"});
+  await button("Edit venues").click();
+  await button("Remove Studio venue").click();
+  await button("Remove venue").click();
+  await button("Remove Studio venue").waitFor({state:"hidden"});
+  await chat();
+  const activate=page.getByRole("button",{name:/Mesh invitation public-lab .*Activate mesh/});
+  await activate.click();
+  await activate.waitFor({state:"hidden"});
+  const card=page.getByRole("button",{name:/Mesh invitation studio-lab .*studio.example.*Join mesh/});
+  await card.click();
+  await card.waitFor({state:"hidden"});
+  await networking();
+  assert.equal(await switches("unrelated").first().getAttribute("aria-checked"),"false");
+  assert.equal(await switches("public-lab").first().getAttribute("aria-checked"),"true");
+  assert.equal(await switches("studio-lab").count(),2);
+  await page.getByRole("button",{name:"Sync Lock for studio-lab at Studio"}).waitFor();
+});

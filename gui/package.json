@@ -11,7 +11,7 @@
     "build": "vite build",
     "test:apps": "node test-apps.mjs --standalone",
     "build:browser": "node build-browser.mjs",
-    "test:browser": "node --experimental-strip-types --test test-browser.mjs test-ecosystem.mjs test-local.mjs",
+    "test:browser": "node --experimental-strip-types --test test-browser.mjs test-ecosystem.mjs test-local.mjs && node --experimental-strip-types --test test-independent.mjs",
     "test": "node --test --experimental-strip-types \"src/*.test.mjs\" \"src/browser/*.test.mjs\"",
     "preview": "vite preview",
     "tauri": "tauri",

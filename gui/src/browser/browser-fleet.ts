@@ -56,7 +56,8 @@ function addressFor(network: string, rawVenue?: string) {
       urls: server.urls, username: server.username ?? undefined, credential: server.credential ?? undefined,
     })),
   ];
-  return { ...config, relays: relays.length ? relays : [config.relay], iceServers: venue?.stun_servers || venue?.turn_servers ? ice : config.iceServers };
+  return { ...config, publicFallback: venue?.signaling?.public_fallback, denylist: venue?.signaling?.denylist,
+    relays: relays.length ? relays : [config.relay], iceServers: venue?.stun_servers || venue?.turn_servers ? ice : config.iceServers };
 }
 
 export async function createBrowserFleet(identity: Identity, protocol: FleetBindings, events: {

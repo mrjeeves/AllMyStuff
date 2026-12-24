@@ -6,7 +6,7 @@ import { app, canonicalNodeId } from "./store.svelte";
 import type { AppLibrary, Entry } from "./app-library.svelte";
 import type { Item } from "./ui/tasks/catalog";
 import { usesServer, type Installation } from "./fleet-apps";
-import { connectRoom, type Action, type RoomState } from "./app-room";
+import { connectRoom, type Action, type RoomState, type RoomRoute } from "./app-room";
 
 export function appServers(resources: Item[]) {
   return resources.filter(
@@ -118,7 +118,7 @@ export function appSurface(
     };
   if (def.page) return {
     kind: "page" as const,
-    start(action: Action, code: string, changed: (state: RoomState) => void, received: (peer:string, value:unknown)=>void, nearby = false) {
+    start(action: Action, code: string, changed: (state: RoomState) => void, received: (peer:string, value:unknown)=>void, nearby: RoomRoute = false) {
       check();
       if (!def.page?.multiplayer || !["join","host","match"].includes(action) ||
           (action==="join" && !/^\d{9}$/.test(code))) throw Error("Invalid app room.");
@@ -128,7 +128,7 @@ export function appSurface(
   if (def.view === "room")
     return {
       kind: "room" as const,
-      start(action: Action, code: string, changed: (state: RoomState) => void, nearby = false) {
+      start(action: Action, code: string, changed: (state: RoomState) => void, nearby: RoomRoute = false) {
         check();
         if (!["join", "match", "host"].includes(action) || (action === "join" && !/^\d{9}$/.test(code))) {
           throw Error("Invalid room request.");

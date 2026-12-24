@@ -1,0 +1,259 @@
+// Run serially AFTER the native fixture has exited. Every browser is a fresh
+// process. The only test services are a static file server and an ordinary
+// NIP-01 relay double. No AMS node, special room support, or external traffic.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { readFile } from "node:fs/promises";
+import { serveBundle } from "./test-web-fixture.mjs";
+
+function relay() {
+  const sockets = new Set(), presence = new Map();
+  let online = true;
+  return {
+    connect(socket) {
+      if (!online || new URL(socket.url()).hostname !== "nos.lol") return socket.close();
+      const filters = new Map();
+      const deliver = event => {
+        for (const [id,filter] of filters) {
+          if (filter.kinds && !filter.kinds.includes(event.kind)) continue;
+          if (Object.entries(filter).some(([key,values])=> key.startsWith("#") &&
+            !event.tags.some(([tag,val])=>tag === key.slice(1) && values.includes(val)))) continue;
+          socket.send(JSON.stringify(["EVENT",id,event]));
+        }
+      };
+      const member = {socket,deliver};
+      sockets.add(member);
+      socket.onClose(()=>sockets.delete(member));
+      socket.onMessage(raw=>{
+        const [op,data,filter] = JSON.parse(raw);
+        if (op === "REQ") {
+          filters.set(data,filter);
+          if (data.endsWith("presence")) for (const e of presence.values()) deliver(e);
+          socket.send(JSON.stringify(["EOSE",data]));
+        } else if (op === "EVENT") {
+          if (JSON.parse(data.content).kind === "announce") presence.set(data.pubkey,data);
+          for (const peer of sockets) if (peer !== member) peer.deliver(data);
+        }
+      });
+    },
+    async down() {
+      online = false;
+      await Promise.all([...sockets].map(s=>s.socket.close()));
+    }
+  };
+}
+async function fresh(t,url,relay) {
+  const browser = await chromium.launch({channel:process.env.AMS_TEST_BROWSER || "chrome",
+    args:["--no-proxy-server","--host-resolver-rules=MAP myownmesh.com ~NOTFOUND, MAP *.myownmesh.com ~NOTFOUND, MAP ams.local ~NOTFOUND"]});
+  t.after(()=>browser.close());
+  const context = await browser.newContext();
+  context.setDefaultTimeout(25000);
+  await context.addInitScript(()=>{
+    window.rtc=[];
+    window.RTCPeerConnection = class extends RTCPeerConnection{
+      constructor(config){
+        super(config);
+        window.rtc.push(this);
+      }
+    }
+  });
+  const attempts = [];
+  await context.routeWebSocket("**/*",socket=>{
+    attempts.push(new URL(socket.url()).hostname);
+    return relay.connect(socket);
+  });
+  context.on("page",p=>p.on("pageerror",e=>console.log("pageerror",e.message)));
+  const page = await context.newPage();
+  await page.goto(url);
+  const button = name=>page.getByRole("button",{name,exact:true}).first();
+  await button("Skip").click();
+  await page.waitForFunction(()=>navigator.serviceWorker.controller && document.documentElement.dataset.amsOffline==="ready");
+  return {page,context,attempts,button,hand:page.frameLocator('iframe[title="High Tide"]')};
+}
+async function install({page,button}) {
+  const source = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
+  const game = JSON.parse(await source("high-tide.json"));
+  game.page.html = await source("high-tide.html");
+  for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
+  await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
+  for (const label of ["Review invitation","Install & open","Game room"]) await button(label).click();
+}
+async function play(a,b) {
+  await a.hand.locator("#hand button").last().click();
+  await b.hand.locator("#hand button").first().click();
+  await a.hand.getByText("Your point!").waitFor();
+}
+
+test("two fresh browsers match without myownmesh.com or a native node and keep playing after all relays drop",async t=>{
+  const url = await serveBundle(t);
+  const pool = relay();
+  const players = await Promise.all([fresh(t,url,pool),fresh(t,url,pool)]);
+  await Promise.all(players.map(async p=>{
+    await install(p);
+    p.attempts.length=0;
+    await p.button("Find a match").click();
+    await p.button("Accept").click();
+    await p.hand.getByText("Paired!").waitFor().catch(async e=>{await diagnose(p); throw e;});
+    assert.ok(p.attempts.includes("myownmesh.com") && p.attempts.includes("nos.lol"),JSON.stringify(p.attempts));
+    assert.equal(await p.page.evaluate(()=>JSON.parse(localStorage.getItem("ams.signal.last-good.v1")).url),"wss://nos.lol/");
+  }));
+  await pool.down();
+  await play(...players);
+});
+
+// Supply the real rendered QR pixels as a camera stream. Exercise the shipped
+// jsQR lazy import and the RTC handshake instead of reading component state.
+async function diagnose({page,attempts}){
+  console.log(attempts,await page.evaluate(()=>[document.querySelector("#game-room")?.innerText,window.rtc.map(pc=>[pc.connectionState,pc.iceConnectionState,pc.signalingState,pc.localDescription?.sdp.match(/a=candidate:/g)?.length,pc.remoteDescription?.sdp.match(/a=candidate:/g)?.length])]));
+}
+async function scan(sender,receiver,label) {
+  const img = sender.page.getByAltText("Invitation QR code");
+  await img.waitFor().catch(async e=>{await diagnose(sender);throw e;});
+  await receiver.page.evaluate(async src=>{
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = image.width;
+    canvas.getContext("2d").drawImage(image,0,0);
+    navigator.mediaDevices.getUserMedia = async ()=>{
+      const stream=canvas.captureStream(8);
+      const id=setInterval(()=>canvas.getContext("2d").drawImage(image,0,0),130);
+      const track = stream.getTracks()[0];
+      const stop = track.stop.bind(track);
+      track.stop = () => { clearInterval(id); stop(); };
+      return stream;
+    };
+  },await img.getAttribute("src"));
+  await receiver.button(label).click();
+}
+test("two cold offline PWAs pair by QR, using cached assets and real data channels",async t=>{
+  const url = await serveBundle(t), pool = relay();
+  await pool.down();
+  const [a,b] = await Promise.all([0,1].map(async()=>{
+    const p = await fresh(t,url,pool);
+    const {page,context} = p;
+    await install(p);
+    // Simulate partial eviction. An online launch must repair the missing
+    // object before marking the installation ready again.
+    await page.evaluate(async()=>{
+      const name=(await caches.keys()).find(n=>n.startsWith("ams-shell-"));
+      const cache=await caches.open(name);
+      if (!await cache.delete("/app/icon-512.png")) throw Error("Icon missing");
+      window.dispatchEvent(new Event("online"));
+    });
+    await page.waitForFunction(()=>document.documentElement.dataset.amsOffline==="ready");
+    const names=await page.evaluate(async()=>{
+      const name=(await caches.keys()).find(n=>n.startsWith("ams-shell-"));
+      return (await (await caches.open(name)).keys()).map(r=>new URL(r.url).pathname);
+    });
+    for (const path of ["/assets/releases.json","/app/icon-512.png","/app/runtime/ams-chat-v2_bg.wasm","/app/runtime/ams-browser-core_bg.wasm"])
+      assert.ok(names.includes(path),path);
+    await (await context.newCDPSession(page)).send("Network.clearBrowserCache");
+    await page.close();
+    await context.setOffline(true);
+    const next=await context.newPage();
+    await next.goto(url);
+    const button=name=>next.getByRole("button",{name,exact:true}).first();
+    await next.waitForFunction(()=>document.documentElement.dataset.amsOffline==="ready");
+    // Chromium's offline switch also blocks local ICE. Restore LAN packets
+    // only after cold launch. All network requests and relays still fail.
+    await context.route("**/*",route=>route.abort());
+    await context.setOffline(false);
+    await button("High Tide").click();
+    await button("Game room").click();
+    await next.getByText("Play on the same network").click();
+    p.attempts.length=0;
+    return {...p,page:next,button,hand:next.frameLocator('iframe[title="High Tide"]')};
+  }));
+  await a.button("Create offline QR").click();
+  await b.button("Join offline").click();
+  await scan(a,b,"Scan invitation");
+  await scan(b,a,"Scan reply");
+  for (const {hand,attempts} of [a,b]) {
+    await hand.getByText("Paired!").waitFor().catch(async e=>{await diagnose(a);await diagnose(b);throw e;});
+    assert.ok(!attempts.includes("ams.local"));
+    const game = hand === a.hand ? a : b;
+    assert.deepEqual(await game.page.evaluate(()=>rtc.map(pc=>pc.getConfiguration().iceServers)),[[]]);
+  }
+  await play(a,b);
+});
+
+test("default discovery mesh exchanges data via ordinary relay fallback and survives signaling loss",async t=>{
+  const url=await serveBundle(t), pool=relay();
+  const players = await Promise.all(["Ash","Casey"].map(async name=>{
+    const p=await fresh(t,url,pool);
+    await p.page.evaluate(async name=>{
+      const sdk=await import("/app/runtime/ams-browser.js");
+      const key=await sdk.createBrowserIdentity(name);
+      const identity={...key,...await sdk.describeBrowserIdentity(key)};
+      window.log={peers:[],received:[],status:[]};
+      window.mesh=sdk.joinBrowserMesh(sdk.browserMeshConfig("test-mesh","wss://myownmesh.com"),identity,{
+        onDevices(peers){log.peers=peers.map(peer=>peer.id);},
+        onStatus(state){log.status.push(state);},
+        onChannel(_,channel,data){if(channel==="probe")log.received.push(data);}
+      });
+    },name);
+    return p;
+  }));
+  const [a,b]=players;
+  await Promise.all(players.map(async p=>{
+    await p.page.waitForFunction(()=>log.peers.length===1);
+    assert.ok(p.attempts.includes("myownmesh.com") && p.attempts.includes("nos.lol"));
+  }));
+  await pool.down();
+  await a.page.evaluate(()=>mesh.sendChannel(log.peers[0],"probe","still here"));
+  await b.page.waitForFunction(()=>log.received[0]==="still here");
+});
+test("Support QR fills the number and the recipient must still approve over fallback",async t=>{
+  const url=await serveBundle(t), pool=relay();
+  const [a,b] = await Promise.all([fresh(t,url,pool),fresh(t,url,pool)]);
+  for (const p of [a,b]) {
+    await p.button("Support").click();
+    await p.page.getByText("Ready for requests",{exact:true}).first().waitFor();
+  }
+  await a.button("Show QR").click();
+  await b.page.getByRole("button",{name:/Edit support name/i}).first().click();
+  await b.page.getByPlaceholder("Your name").first().fill("Casey");
+  await b.button("Save").click();
+  await scan(a,b,"Scan Connect Number");
+  await b.page.waitForFunction(()=>/^\d{9}$/.test(document.querySelector('[aria-label="Connect Number"]')?.value));
+  assert.equal(await a.button("Approve once").count(),0);
+  await b.button("Connect").click();
+  await a.button("Approve once").waitFor();
+  await a.button("Approve once").click();
+  await a.button("End session").waitFor();
+});
+
+test("same-address matching works without the LAN bridge and requires both approvals",async t=>{
+  const url=await serveBundle(t), pool=relay();
+  const players=await Promise.all([0,1].map(async()=>{
+    const p=await fresh(t,url,pool);
+    await install(p);
+    await p.page.evaluate(()=>{
+      // Substitute only the address probe. All game peer connections use
+      // the unmodified browser RTC implementation and host candidates.
+      window.RTCPeerConnection=class extends RTCPeerConnection {
+        constructor(config) {
+          if (config?.iceServers?.[0]?.urls==="stun:stun.cloudflare.com:3478") return {
+            createDataChannel(){}, async createOffer(){}, close(){},
+            async setLocalDescription(){
+              this.onicecandidate({candidate:{type:"srflx",address:"192.0.2.10"}});
+            }
+          };
+          super(config);
+        }
+      };
+    });
+    await p.page.getByText("Play on the same network").click();
+    await p.button("Find on same Wi-Fi").click();
+    await p.button("Accept").waitFor();
+    return p;
+  }));
+  await players[0].button("Accept").click();
+  assert.equal(await players[0].hand.getByText("Paired!").count(),0);
+  await players[1].button("Accept").click();
+  for (const p of players) await p.hand.getByText("Paired!").waitFor();
+  await play(...players);
+});

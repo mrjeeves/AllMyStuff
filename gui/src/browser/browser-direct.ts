@@ -472,7 +472,7 @@ export function connectChat(
       throw Error("Enter the other device’s nine-digit Connect Number.");
     const local = localSide(),
       scope = space;
-    const peer = await discoverNumber(identity, protocol, digits, AbortSignal.timeout(12000));
+    const peer = await discoverNumber(identity, protocol, digits, AbortSignal.timeout(38000));
     if (scope !== space || !same(local, localSide()) || suspended)
       throw Error("Your fleet changed. Please try again.");
     if (peerKnown(peer)) throw Error("You’re already connected to this device.");

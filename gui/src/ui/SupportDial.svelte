@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InviteCode, {connectDigits} from "./tasks/InviteCode.svelte";
   import Icon from "./tasks/Icon.svelte";
   import { tick } from "svelte";
   import { app } from "../store.svelte";
@@ -72,6 +73,11 @@
     </button>
   {/if}
 </form>
+{#if !editing}
+  <InviteCode scan="Scan Connect Number" accept={text=>{
+    app.cecNumberDraft = connectDigits(text);
+  }}/>
+{/if}
 
 <style>
   form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem; }

@@ -47,6 +47,7 @@ export function readShortcut(text: string): AppShortcut | undefined {
 }
 
 export function shortcutPreview(text: string) {
+  if (text.startsWith("AMS mesh · ")) return text.split("\n",1)[0].slice(0,80);
   const shortcut = readShortcut(text);
   return shortcut && shortcutTitle(shortcut);
 }

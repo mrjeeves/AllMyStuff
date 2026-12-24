@@ -36,6 +36,8 @@ export interface BrowserMeshAddress {
   mesh: string;
   relay: string;
   relays?: string[];
+  publicFallback?: boolean;
+  denylist?: string[];
   iceServers?: RTCIceServer[];
 }
 export interface MeshHistory {

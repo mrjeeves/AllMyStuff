@@ -6,6 +6,7 @@
   import DeviceDetails from "./DeviceDetails.svelte";
   import LocalToolboxCard from "./LocalToolboxCard.svelte";
   import HelpTab from "./HelpTab.svelte";
+  import InviteCode from "./tasks/InviteCode.svelte";
   import SupportNumberTile from "./SupportNumberTile.svelte";
 
   let { directoryOpen = false }: { directoryOpen?: boolean } = $props();
@@ -50,6 +51,7 @@
         <p>Share this number with the person helping you.</p>
         {#if number}
           <SupportNumberTile big copy {number} ready={receiving.online} onclick={() => void copyNumber()} />
+          {#if supportNumber}<InviteCode value={"ams://connect/"+supportNumber}/>{/if}
           {#if receiving.starting}<p role="status">Connecting to Support…</p>{/if}
         {/if}
         {#if !app.identity}
@@ -109,6 +111,7 @@
   <section class="column" aria-label="Receive support">
     {#if number}
       <SupportNumberTile big copy {number} ready onclick={() => void copyNumber()} />
+      {#if supportNumber}<InviteCode value={"ams://connect/"+supportNumber}/>{/if}
     {:else}
       <div class="support-card">
         <h2>Your Connect Number</h2>

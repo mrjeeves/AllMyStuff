@@ -9083,12 +9083,12 @@ class AppStore {
   meshCardAction(card: MeshCard) {
     const row = this.meshRows.find(m => m.key === card.mesh);
     if (row?.fleet || row?.local || this.fleetNetworkId === card.mesh) return "Private mesh";
-    if (!row) return "Join mesh";
+    if (!row) return "Join Mesh";
     const current = this.meshVenuesForRow(row);
     const off = this.switchesFor(row).off;
     return row.on && card.venues.every(v => current.some(item =>
       this.isVenueActive(item.id) && !off.includes(item.id) &&
-        (v === "public" ? item.builtin : sameVenue(item, v)))) ? "Active" : "Activate mesh";
+        (v === "public" ? item.builtin : sameVenue(item, v)))) ? "Active" : "Activate Mesh";
   }
 
   private joiningCards = new Set<string>();

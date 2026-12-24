@@ -63,9 +63,9 @@ For a two-player game without an AMS computer or internet, open the same game on
 
 Choose **Mesh** in Chat’s share menu and pick a discovery mesh. **Include venue settings** starts off. The card uses locally saved venues, or Public for a new mesh. When enabled, the built-in Public venue travels as a reference. Custom venues show a warning and send a snapshot of the server addresses. They omit authenticated TURN servers unless you explicitly include the logins. Everyone in the conversation can read the included settings.
 
-**Join mesh** or **Activate mesh** affects the device opening the card. It reuses matching venues and retains other mesh selections. Fleet membership, claiming and resource permissions are separate. Fleet and system meshes cannot be shared this way.
+**Join Mesh** or **Activate Mesh** affects the device opening the card. It reuses matching venues and retains other mesh selections. Fleet membership, claiming and resource permissions are separate. Fleet and system meshes cannot be shared this way.
 
-Choose **Download mesh** on any card to save a `.network-settings.json` file without joining or activating the mesh. The export contains only the shared settings. A name-only card stays name-only even on a device with private venues. Public uses the built-in login on the importing device. A file with explicitly shared private TURN logins contains those credentials, so keep it private. Use **Settings → Networking → Import from file** to add the mesh on another device.
+Choose **Export Mesh** on any card to save a `.network-settings.json` file without joining or activating the mesh. The export contains only the shared settings. A name-only card stays name-only even on a device with private venues. Public uses the built-in login on the importing device. A file with explicitly shared private TURN logins contains those credentials, so keep it private. Use **Settings → Networking → Import from file** to add the mesh on another device.
 
 ## Online fallback
 

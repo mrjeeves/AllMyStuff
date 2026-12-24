@@ -307,7 +307,11 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await button("Settings").click();
   const sections = page.getByRole("navigation", { name: "Settings sections" });
   await button("Settings menu").click();
-  assert.equal(await sections.getByRole("button").count(), 9);
+  const tabs = await sections.getByRole("button").evaluateAll(items => items.map(tab => tab.getAttribute("aria-label")));
+  assert.deepEqual(tabs, [
+    "This Device", "Fleet", "Networking", "Apps", "Devices", "Files",
+    "Notifications", "Font Size", "Updates", "Danger Zone",
+  ]);
   await sections.getByRole("button", { name: "Danger Zone" }).click();
   await page.getByText("Purge Apps tombstones", {exact:true}).waitFor();
   assert.equal(await page.getByText("Factory reset",{exact:true}).count(),0);

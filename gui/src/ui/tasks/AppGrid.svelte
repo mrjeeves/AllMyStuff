@@ -1221,7 +1221,7 @@
             {@render folderArt(card)}
           {:else}
             <AppIcon id={card.icon} size={58} />
-            {#if !active && card.sharing?.kind}
+            {#if card.sharing?.kind}
               <AppBadge kind={card.sharing.kind} caption={card.sharing.caption} corner />
             {/if}
           {/if}
@@ -1362,7 +1362,7 @@
           <span class="tile-face">
             <span class="art"
               ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}
-              {#if !arranging && tile.sharing?.kind}
+              {#if tile.sharing?.kind}
                 <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={22} />
               {/if}</span
             ><strong>{tile.title}</strong>

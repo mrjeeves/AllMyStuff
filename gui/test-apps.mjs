@@ -1659,7 +1659,17 @@ async function checkAppDelivery() {
   await badge.click();
   await p.locator(".app-frame iframe").waitFor();
   await p.evaluate(() => window.preview.app.openTask("home"));
-  await badge.click({delay:550});
+  // A long press hides the arrow. Its touchend still needs to reach the launcher.
+  await badge.click({trial:true});
+  const touch = await p.context().newCDPSession(p);
+  const box = await badge.boundingBox();
+  await touch.send("Emulation.setTouchEmulationEnabled", {enabled:true});
+  await touch.send("Input.dispatchTouchEvent", {
+    type:"touchStart", touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}]
+  });
+  await p.locator(".launcher.arranging").waitFor();
+  await touch.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+  await touch.detach();
   await p.getByRole("menuitem", {name:"Share app", exact:true}).waitFor();
   await p.keyboard.press("Escape");
   await badge.click({button:"right"});

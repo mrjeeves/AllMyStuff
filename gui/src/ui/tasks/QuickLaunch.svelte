@@ -88,7 +88,7 @@
       >
         <span class="image">
           <AppIcon id={tile.icon} size={42} />
-          {#if !editing && tile.sharing?.kind}
+          {#if tile.sharing?.kind}
             <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={18} />
           {/if}
           {#if editing && (!selected || canPin)}<b><Icon name={canPin ? "pin" : "edit"} size={11} /></b>

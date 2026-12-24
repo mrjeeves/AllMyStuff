@@ -26,6 +26,8 @@
     position:absolute; right:-5px; bottom:-4px; z-index:1;
     outline:2px solid var(--surface);
   }
+  /* Keep the original touch target mounted through touchend on a long press. */
+  :global(.arranging) .corner { visibility:hidden; }
   .badge[data-app-sharing=inc] { background:linear-gradient(150deg,#43c8ff,#0964ee); }
   .badge[data-app-sharing=out] { background:linear-gradient(150deg,#cd8aff,#702cfa); }
   .badge[data-app-sharing=both] { background:linear-gradient(150deg,#20d69e,#008e76); }

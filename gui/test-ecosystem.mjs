@@ -120,6 +120,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await tile.click({button:"right"});
     await owner.getByText("Make Widget",{exact:true}).first().click();
     await owner.getByRole("group",{name:"Widget size"}).waitFor();
+    assert.ok(await owner.getByRole("switch",{name:/Automatically update snapshot/}).isChecked());
     await owner.keyboard.press("Escape");
     assert.equal((await run(owner,"widget",{id,...dry})).pin.key,"app:"+id);
     const widgets = async ()=>(await run(owner,"library")).find(item=>item.id===id).widgets;
@@ -444,6 +445,109 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }
   }
   const frame=p=>p.frameLocator('iframe[title="High Tide"]');
+  async function snapshotTime(p,id){
+    return p.evaluate(async id=>{
+      const {readSnapshot}=await import("/src/widget-snapshot.ts");
+      return (await readSnapshot(window.testLibrary.installed.find(r=>r.app.id===id)))?.at;
+    },id);
+  }
+  async function waitForSnapshot(p,id,after=0){
+    const deadline=Date.now()+7500;
+    while(Date.now()<deadline){
+      if(await snapshotTime(p,id)>after) return;
+      await delay(80);
+    }
+    assert.fail("Missing snapshot for "+id);
+  }
+  await t.test("A web app widget keeps only a local snapshot and respects Cancel, Save and CLI choices",async()=>{
+    const p=await device();
+    try {
+      await run(p,"create",file);
+      const exported=await run(p,"export",{id});
+      const widget=await run(p,"widget",{id,size:"large"});
+      const setting=async()=>(await run(p,"library")).find(x=>x.id===id).widgets[0].snapshot;
+      assert.equal(await setting(),"on");
+      assert.equal(await snapshotTime(p,id),undefined);
+      await run(p,"launch",{id});
+      await frame(p).locator("#hand button").first().waitFor();
+      await waitForSnapshot(p,id);
+      const first=await snapshotTime(p,id);
+      await frame(p).locator("#hand button").first().click();
+      await p.evaluate(()=>window.dispatchEvent(new Event("focus")));
+      await waitForSnapshot(p,id,first);
+      await p.getByRole("button",{name:"Back",exact:true}).first().click();
+      const tile=p.locator('[data-home-widget="'+widget.id+'"]');
+      const image=tile.getByRole("img",{name:/Snapshot from/});
+      await image.waitFor();
+      assert.ok(await image.evaluate(async img=>{
+        await img.decode();
+        return img.src.startsWith("data:image/jpeg;base64,") && img.naturalWidth<=480 && img.naturalWidth>0;
+      }));
+      assert.deepEqual(await run(p,"export",{id}),exported);
+      assert.ok(!JSON.stringify(await run(p,"library")).includes("data:image/jpeg"));
+      await run(p,"widget",{id,snapshot:"off",...dry});
+      assert.equal(await setting(),"on");
+      const dialog=p.getByRole("dialog",{name:"Edit widget"});
+      const toggle=dialog.getByRole("switch",{name:/Automatically update snapshot/});
+      for(const action of ["Cancel","Save"]){
+        await tile.click({button:"right"});
+        await p.getByText("Edit widget",{exact:true}).filter({visible:true}).first().click();
+        await toggle.waitFor();
+        assert.equal(await toggle.isChecked(),true);
+        await toggle.click();
+        await dialog.locator(".snapshot img").waitFor({state:"hidden"});
+        await dialog.getByRole("button",{name:action,exact:true}).click();
+        if(action==="Cancel") assert.ok(await snapshotTime(p,id));
+      }
+      await image.waitFor({state:"hidden"});
+      assert.equal(await setting(),"off");
+      assert.equal(await snapshotTime(p,id),undefined);
+      await run(p,"launch",{id});
+      await frame(p).locator("#hand button").first().waitFor();
+      await delay(1350);
+      assert.equal(await snapshotTime(p,id),undefined);
+      await run(p,"widget",{id,snapshot:"on"});
+      assert.equal(await setting(),"on");
+      await assert.rejects(run(p,"widget",{id,snapshot:"bad"}),/--snapshot/);
+      await assert.rejects(run(p,"widget",{id:"builtin:devices",snapshot:"on"}),/web app/);
+    } finally { await p.close(); }
+  });
+  await t.test("A hosted widget requests pixels only from the open site",async()=>{
+    const p=await device();
+    const url="https://studio.example.org/start";
+    const id="studio.widget", app={format:"ams.app/v1",id,name:"Studio",visibility:"public",
+      view:"connection",client:{kind:"browser",server:false,url}};
+    try {
+      let visits=0;
+      await p.route(url,route=>{
+        visits++;
+        return route.fulfill({contentType:"text/html",body:`<canvas width="220" height="120"></canvas>
+          <script>
+            addEventListener("message",async e=>{
+              if(e.source!==parent||e.data?.kind!=="ams.widget-snapshot/v1") return;
+              const canvas=document.querySelector("canvas"),ctx=canvas.getContext("2d");
+              ctx.fillStyle="teal";ctx.fillRect(0,0,220,120);
+              const pixels=await createImageBitmap(canvas);
+              e.ports[0].postMessage(pixels,[pixels]);
+            });
+          </script>`});
+      });
+      await run(p,"create",{package:JSON.stringify(app)});
+      const widget=await run(p,"widget",{id});
+      const tile=p.locator('[data-home-widget="'+widget.id+'"]');
+      assert.equal(visits,0);
+      await run(p,"launch",{id});
+      const site=p.frameLocator('iframe[title="Studio"]');
+      await site.locator("canvas").waitFor();
+      await waitForSnapshot(p,id);
+      await p.getByRole("button",{name:"Back",exact:true}).first().click();
+      await tile.locator(".snapshot img").waitFor();
+      assert.equal(visits,1);
+      await run(p,"widget",{id,snapshot:"off"});
+      assert.equal(await snapshotTime(p,id),undefined);
+      await tile.locator(".snapshot img").waitFor({state:"hidden"});
+    } finally { await p.close(); }
+  });
   await t.test("Only an original Chat card addressed to this fleet installs",async()=>{
     await b.evaluate(async game=>{
       const {inbox}=await import("/src/chat.svelte.ts");

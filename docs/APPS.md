@@ -777,7 +777,41 @@ For a single file use `--html game.html` in place of `--dir ./game`.
 Keep the output outside the source folder. Install the original with
 `apps create game.amsapp` or open a received file in **Install app**.
 Use **Make Widget** on the Home icon to choose a size and placement.
-The CLI equivalent is `apps widget ID --size small`.
+The CLI equivalent is `apps widget ID --size small`. For a web app, add
+`--snapshot off` to keep the icon or `--snapshot on` to resume automatic
+updates. `apps library --json` shows the preference on each eligible widget.
+
+### Web app snapshots
+
+Web app widgets show a recent image when one is available. The camera
+symbol marks a still image. Open the widget to use the app. The preview
+can include private information visible in the app. In **Add widget** or
+**Edit widget**, turn off **Automatically update snapshot** and save to
+clear the image for all widgets of this app on this device. The setting
+and image stay here, even when you sync a layout or send the app in Chat.
+
+Snapshots are on by default. AMS takes one after the app opens and updates
+it periodically while the app is visible. Home never opens a hidden page
+to update the picture. Self-contained pages can render a preview inside
+their sandbox. Windows can also capture the embedded page directly.
+External browsers and unsupported sites keep the usual icon.
+
+A hosted web app can provide its own preview where direct capture is
+unavailable. For example, a game can return its board without player
+names. Only send content suitable for display on Home. Verify the
+embedding origin against your deployment’s trusted AMS origin first.
+
+```js
+window.addEventListener("message", async event => {
+  if (event.source !== parent || event.origin !== trustedAmsOrigin ||
+      event.data?.kind !== "ams.widget-snapshot/v1" || !event.ports[0]) return;
+  const board = await createImageBitmap(document.querySelector("#board"));
+  event.ports[0].postMessage(board, [board]);
+});
+```
+
+AMS accepts an ImageBitmap through this one-time channel and stores
+a small JPEG. Sites cannot supply a URL for the widget to fetch.
 
 Home syncs a small description with a SHA-256 digest. **App Library → App
 storage** shows local usage and unused versions. The default 1024 MiB

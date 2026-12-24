@@ -76,6 +76,8 @@ mod site_mapping;
 mod traffic_capture;
 #[cfg(windows)]
 mod webview_memory;
+#[cfg(windows)]
+mod widget_snapshot;
 mod window_behavior;
 mod window_frame;
 mod window_routes;
@@ -6516,6 +6518,8 @@ fn main() {
             launch_app_view,
             set_app_window_icon,
             app_client::local_client,
+            #[cfg(windows)]
+            widget_snapshot::widget_snapshot,
             app_venue::app_room_codec,
             app_venue::app_launch_hint,
             resize_performance_window,

@@ -10,7 +10,11 @@
   import { app } from "../../store.svelte";
   import { deviceLock } from "../../device-lock.svelte";
 
-  let { record, surface, back, link }: {
+  import type { AppLibrary } from "../../app-library.svelte";
+  import { watchWidget } from "../../widget-snapshot";
+  import snapshot from "../../page-snapshot.js?raw";
+  let { library, record, surface, back, link }: {
+    library: AppLibrary;
     record: Installation; surface: Extract<AppSurface,{kind:"page"}>; back?: () => void; link?:string
   } = $props();
   import {openBundle} from "../../bundle-cache";
@@ -189,9 +193,9 @@
     {#await contents}
       <p>Opening package… {received ? bytesLabel(received) : ""}</p>
     {:then files}
-    <iframe title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
+    <iframe use:watchWidget={{record,library}} title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
       allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-      srcdoc={pageDocument(page.html, storage.read(),files ? loader : "")} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
+      srcdoc={pageDocument(page.html, storage.read(),files ? loader : "", snapshot)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
     {:catch reason}
       <p role="alert">{String(reason)}</p>
       <button class="btn" onclick={()=>{received=0;retry++;}}>Retry download</button>

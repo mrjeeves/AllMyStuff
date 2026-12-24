@@ -10,6 +10,7 @@ import type { AppLibrary } from "./app-library.svelte";
 import { preparation } from "./app-preparation";
 import { appReadiness } from "./app-readiness";
 import { launchUserApp, mapKey, programKey } from "./user-app-launch";
+import { canPreview, setSnapshot, snapshotEnabled, snapshotKey } from "./widget-snapshot";
 import { starterKeys } from "./quick-access";
 import type { Widget } from "./widget-grid";
 import { cachedBundle, checkSpace, storageReport, setQuota, importPackage, getBundle } from "./bundle-cache";
@@ -32,7 +33,7 @@ import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 
 type Request = RoomRequest & {
-  bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string;
+  bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
   service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string; "clear-folder"?: boolean;
   fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean;
@@ -260,9 +261,11 @@ export async function appCommand(library: AppLibrary, req: Request) {
       item.source === "builtin" ? builtInKey(item.key) : appKey(item.id);
     const describeTile = (tile: (typeof items)[number]) => {
       const { key, ...item } = tile;
+      const record = library.installed.find(r => r.app.id === item.id);
+      const snapshot = record && canPreview(record) ? (snapshotEnabled(record) ? "on" : "off") : undefined;
       const widgets = (library.widgets ?? [])
         .filter((w) => w.pin.key === pinKey(tile))
-        .map(({ id, size, page, column, row }) => ({ id, size, page, column, row }));
+        .map(({ id, size, page, column, row }) => ({ id, size, page, column, row, ...(snapshot ? {snapshot} : {}) }));
       return { ...item, hidden: library.hidden.has(key), quickLaunch: library.shortcuts.includes(key), widgets };
     };
     if (op === "library") return items.map(describeTile);
@@ -270,6 +273,11 @@ export async function appCommand(library: AppLibrary, req: Request) {
     if (!item) throw Error("Unknown app. Use an ID from apps library.");
     if (op === "widget") {
       const key = pinKey(item);
+      const record = library.installed.find(r => r.app.id === item.id);
+      if (req.snapshot !== undefined) {
+        if (req.snapshot !== "on" && req.snapshot !== "off") throw Error("Use --snapshot on or off.");
+        if (!record || !canPreview(record)) throw Error("Snapshots require a web app widget.");
+      }
       const starters = starterKeys.map(
         (key, i): Widget => ({
           id: "slot-" + i,
@@ -296,8 +304,12 @@ export async function appCommand(library: AppLibrary, req: Request) {
         await library.saveWidgets([widget, ...pins.filter((w) => w !== prior)], starters);
         if (!active() || !describeTile(item).widgets.some((w) => w.id === widget.id && w.size === size))
           throw Error("Widget changed. Check apps library before retrying.");
+        if (record && req.snapshot !== undefined) {
+          if (!library.installed.includes(record)) throw Error("App changed. Check apps library before retrying.");
+          await setSnapshot(snapshotKey(record), req.snapshot === "on");
+        }
       }
-      return widget;
+      return req.snapshot === undefined ? widget : { ...widget, snapshot: req.snapshot };
     }
     const before = describeTile(item),
       hide = op === "hide";

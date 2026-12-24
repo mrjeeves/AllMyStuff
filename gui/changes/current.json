@@ -1,53 +1,32 @@
 {
-  "version": "0.6.8",
-  "date": "2026-12-23",
+  "version": "0.6.9",
+  "date": "2026-12-24",
   "items": [
     {
       "icon": "apps",
-      "title": "Connect an installed program or share a self-contained app",
-      "detail": "Set up a desktop client and its connections once, or bring an HTML page to Home. Play High Tide solo, invite a friend or find a match. The CLI can build, receive, update and launch apps."
+      "title": "Take an app from your computer to your phone",
+      "detail": "Ask your agent to package an HTML file or a folder with images, styles and scripts. Open the app on another device while the source is online to keep a local copy, or send it to a friend in Chat."
     },
     {
-      "icon": "apps",
-      "title": "Manage your apps in App Library",
-      "detail": "Find and restore hidden icons, edit your own apps and independent copies, or uninstall an app from the fleet. Removing an icon from Home keeps the app installed."
+      "icon": "home",
+      "title": "Turn a Home icon into a widget",
+      "detail": "Right-click an app on Home and choose Make Widget. Pick a size and place it on the page. Your agent can also add or resize widgets."
     },
     {
-      "icon": "apps",
-      "title": "Share larger games and send updates in Chat",
-      "detail": "Bring a self-contained HTML file up to 1 MiB. Send a newer version to the same friends so they can update their copy in place and keep their icon and local game saves."
+      "icon": "sites",
+      "title": "Refresh the page inside a browser app",
+      "detail": "Use Refresh in the window header to check AMS connections and reload the address you opened, including a destination from Chat. Fleet pages get a fresh copy from the host."
     },
     {
-      "icon": "sharing",
-      "title": "Review fleet sharing from your browser",
-      "detail": "See outgoing shares reported by online devices in the same list and map as desktop. Owners and managers can also review who manages their fleet and which fleets they manage.",
-      "platform": "web"
-    },
-    {
-      "icon": "files",
-      "platform": "desktop",
-      "title": "Open online-only files through a mapped drive",
-      "detail": "When an app reads a file, the Windows host can fetch its contents from a compatible Cloud Files provider. The other computer only needs the existing AMS drive mapping."
-    },
-    {
-      "icon": "apps",
-      "title": "Refresh without leaving a mobile app",
-      "detail": "Tap Refresh at the top right of Devices, Settings or another app to check connections and refresh the current view. You can stay on the screen you’re using."
-    },
-    {
-      "icon": "sharing",
-      "title": "See your Sharing map on a phone",
-      "detail": "Switch between List and Map to see who shares what with whom. Tap a fleet on the map for its devices, shared items and warnings. Files you share from a browser tab now appear with the receiving fleet."
+      "icon": "home",
+      "title": "See more of Home and your games on a phone",
+      "detail": "Turn your phone sideways to fit a second row of icons when there’s room. Self-contained apps open without extra headers. Drag the floating Back button out of the way."
     },
     {
       "icon": "rooms",
-      "title": "Save pictures from Chat",
-      "detail": "Right-click a picture to see download and save options. On desktop you can also reveal an existing download in its folder."
-    },
-    {
-      "icon": "shield",
-      "title": "Clearer Fleet PIN settings",
-      "detail": "See feedback when you download a recovery file. Saving settings with a missing current PIN no longer locks the app or reports a failed unlock."
+      "title": "Keep Chat in view on iPhone",
+      "detail": "The message box stays near the keyboard when you start typing or return to a conversation in the web app.",
+      "platform": "web"
     }
   ]
 }

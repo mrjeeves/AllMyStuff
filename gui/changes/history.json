@@ -1,5 +1,58 @@
 [
   {
+    "version": "0.6.8",
+    "date": "2026-12-23",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Connect an installed program or share a self-contained app",
+        "detail": "Set up a desktop client and its connections once, or bring an HTML page to Home. Play High Tide solo, invite a friend or find a match. The CLI can build, receive, update and launch apps."
+      },
+      {
+        "icon": "apps",
+        "title": "Manage your apps in App Library",
+        "detail": "Find and restore hidden icons, edit your own apps and independent copies, or uninstall an app from the fleet. Removing an icon from Home keeps the app installed."
+      },
+      {
+        "icon": "apps",
+        "title": "Share larger games and send updates in Chat",
+        "detail": "Bring a self-contained HTML file up to 1 MiB. Send a newer version to the same friends so they can update their copy in place and keep their icon and local game saves."
+      },
+      {
+        "icon": "sharing",
+        "title": "Review fleet sharing from your browser",
+        "detail": "See outgoing shares reported by online devices in the same list and map as desktop. Owners and managers can also review who manages their fleet and which fleets they manage.",
+        "platform": "web"
+      },
+      {
+        "icon": "files",
+        "platform": "desktop",
+        "title": "Open online-only files through a mapped drive",
+        "detail": "When an app reads a file, the Windows host can fetch its contents from a compatible Cloud Files provider. The other computer only needs the existing AMS drive mapping."
+      },
+      {
+        "icon": "apps",
+        "title": "Refresh without leaving a mobile app",
+        "detail": "Tap Refresh at the top right of Devices, Settings or another app to check connections and refresh the current view. You can stay on the screen you’re using."
+      },
+      {
+        "icon": "sharing",
+        "title": "See your Sharing map on a phone",
+        "detail": "Switch between List and Map to see who shares what with whom. Tap a fleet on the map for its devices, shared items and warnings. Files you share from a browser tab now appear with the receiving fleet."
+      },
+      {
+        "icon": "rooms",
+        "title": "Save pictures from Chat",
+        "detail": "Right-click a picture to see download and save options. On desktop you can also reveal an existing download in its folder."
+      },
+      {
+        "icon": "shield",
+        "title": "Clearer Fleet PIN settings",
+        "detail": "See feedback when you download a recovery file. Saving settings with a missing current PIN no longer locks the app or reports a failed unlock."
+      }
+    ]
+  },
+  {
     "version": "0.6.7",
     "date": "2026-12-23",
     "items": [

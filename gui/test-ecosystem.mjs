@@ -462,7 +462,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   await t.test("A web app widget keeps only a local snapshot and respects Cancel, Save and CLI choices",async()=>{
     const p=await device();
     try {
-      await run(p,"create",file);
+      // A separator in a license comment is valid HTML but breaks an XML image.
+      const page={...game.page,html:"<!-- Cards -- practice -->"+game.page.html};
+      await run(p,"create",{package:JSON.stringify({...game,page})});
       const exported=await run(p,"export",{id});
       const widget=await run(p,"widget",{id,size:"large"});
       const setting=async()=>(await run(p,"library")).find(x=>x.id===id).widgets[0].snapshot;

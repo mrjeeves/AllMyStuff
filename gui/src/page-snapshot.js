@@ -12,6 +12,9 @@ addEventListener("message", async event => {
       el.removeAttribute("value");
       el.textContent = "";
     });
+    // HTML permits "--" in comments. The SVG decoder treats it as invalid XML.
+    const comments = document.createNodeIterator(root, NodeFilter.SHOW_COMMENT);
+    for (let comment; (comment = comments.nextNode());) comment.remove();
     root.style.minHeight = "100%";
     const links = document.querySelectorAll("link");
     root.querySelectorAll("link").forEach((link, i) => {

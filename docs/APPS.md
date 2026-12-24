@@ -679,6 +679,11 @@ after following links inside it. **App controls** holds the service,
 Files, settings and Chat actions. A desktop app can still request a
 separate AMS window.
 
+**Refresh** in the window header refreshes AMS and reloads the embedded
+app at the address AMS opened, including any Chat link. Links followed
+inside the sandbox and unsaved page changes may be lost. For a page
+delivered through a fleet service, AMS requests a fresh copy from the host.
+
 AMS embeds the page in a sandboxed frame with scripts enabled and no
 AMS bridge, same-origin access, form submission, popups or top navigation.
 A website can still make its own network requests. Sites that refuse

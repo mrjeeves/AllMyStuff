@@ -2,7 +2,8 @@
   import RefreshButton from "../RefreshButton.svelte";
   import { acceptsServicePage, appIcon, mayShare } from "../../fleet-apps";
   import type { Snippet } from "svelte";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
+  import { onAmsRefresh } from "../../window-refresh";
   import { localClient, openExternal, isTauri, type AppProgram } from "../../tauri";
   import { app } from "../../store.svelte";
   import { mapKey, externalBrowser, prefersNative, webAddress } from "../../user-app-launch";
@@ -89,16 +90,18 @@
   let remotePage = $state(""),
     pageProblem = $state(""),
     attempt = $state(0);
+  let pageRead: Promise<void> | undefined;
   $effect(() => {
     const host = pageHost;
     void attempt;
+    pageRead = undefined;
     remotePage = pageProblem = "";
     if (!host) return;
     const controller = new AbortController();
     untrack(() => {
       const target = resolveAppService(record, resources);
       if (!target?.site || !app.webSites) return;
-      void app.webSites
+      pageRead = app.webSites
         .read(host, target.site, "home", controller.signal, def.id)
         .then((result) => {
           if (
@@ -126,6 +129,21 @@
           : undefined
       : undefined
   );
+  let reload = $state(0);
+  onAmsRefresh(async () => {
+    if (app.settingsOpen) return;
+    if (pageHost) {
+      // Fetch a fresh service response, even if the last read failed.
+      attempt++;
+      await tick();
+      await pageRead;
+      if (pageProblem) throw new Error(pageProblem);
+    } else if (frame) {
+      // The sandbox prevents location.reload(). Recreate only the frame so
+      // the approved URL (including any Chat fragment) loads again.
+      reload++;
+    }
+  });
   // Settings uses the workspace overlay. Leave the top layer before it opens.
   let controls = $state<HTMLElement>();
   $effect(() => {
@@ -253,7 +271,7 @@
     </div>
   {:else if frame || pageHost}
     {#if frame}
-      {#key frame}
+      {#key reload + ":" + frame}
         <iframe
           title={def.name}
           sandbox="allow-scripts"

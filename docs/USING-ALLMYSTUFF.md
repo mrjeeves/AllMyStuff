@@ -223,11 +223,15 @@ The second links your phone to your fleet and should stay private.
    tab can have a separate identity.
 3. **On the PC**, choose **I opened the app**. If prompted, name the PC
    and choose **Show PC code**.
-4. **In AllMyStuff on the phone**, tap **Scan PC code**, allow camera access
-   and scan the private code on your PC.
-5. **On the PC**, enter the six digits shown on the phone and choose
-   **Add this phone**. Check **Devices** on the phone for your PC.
-6. To receive Chat and call invitations when the app is closed, tap
+4. Link the phone using one of these options.
+   - **Nearby** on a trusted network. If prompted, tap **Find nearby** on the
+     phone and allow local access. Choose **Make claimable**, then **Review**
+     beside the phone on your PC. Verify the name and select **Claim**.
+     Anyone on this network can claim the phone during the five-minute offer.
+   - **Private code** on any network. On the phone, tap **Scan PC code**,
+     allow camera access and scan the private code. On the PC, enter the
+     six digits shown on the phone and choose **Add this phone**.
+5. To receive Chat and call invitations when the app is closed, tap
    **Turn on notifications**, then **Allow**. Check which
    [Always On computer will send alerts](#chat-alerts-for-a-closed-browser).
 
@@ -240,9 +244,16 @@ or [Sharing](#connect-two-fleets) and cannot pair your phone.
 ### Use a browser as a device
 
 The [web app](https://allmystuff.works/app/) can start, join and manage a
-fleet without a local installation. Use a [remote claim ID or a shared
-mesh](#claim-a-remote-computer) to find another computer. The web app
-can’t scan your Wi-Fi network for nearby computers.
+fleet without a local installation. With an AMS computer running on your
+network, the web app can find nearby devices through `ams.local`. It checks
+for permission when it opens. Once allowed, devices appear in **Devices**
+and active offers appear in **Add device**. Discovery alone doesn’t make
+this browser claimable.
+
+Choose **Find nearby** if prompted. **Not now** pauses for this visit.
+**Don’t ask again** also skips future checks in this browser. To turn
+discovery back on, choose **Settings → Networking → Local network → Find nearby**.
+If the browser blocked access, allow local network access in its site settings.
 
 Return using the same browser profile or Home Screen icon. The site stores
 this device’s identity, saved meshes and roster locally. **Clearing site
@@ -268,8 +279,8 @@ Open **Set up the other device** for the download link and illustrated steps.
    name and destination fleet, then choose **Claim**. You can also start the
    review from **Notifications → Needs attention**.
 
-If you’re claiming from a browser, Wi-Fi alone won’t show nearby computers.
-Use a [shared mesh or remote claim ID](#claim-a-remote-computer).
+If you’re claiming from a browser, allow [nearby discovery](#use-a-browser-as-a-device)
+or use a [shared mesh or remote claim ID](#claim-a-remote-computer).
 
 The computer stops offering after a successful claim. Claim mode also
 ends on restart. Once claimed, the computer can leave the local network
@@ -277,7 +288,7 @@ and stay in your fleet.
 
 If a device is missing, expand **Don’t see the device you’re looking for?**
 at the bottom of the window. Check Local on both computers or join the same
-mesh at the same venue. A browser needs a shared mesh or a remote claim ID.
+mesh at the same venue. In a browser, check **Settings → Networking**.
 
 ### Ask an owner or manager to add a nearby device
 
@@ -316,7 +327,7 @@ invitations and remote claim IDs, use an Owner or Manager device directly.
 **To use a private ID**
 
 1. On the new computer, choose **Settings → Fleet → Create private ID**.
-   On a browser, choose **Make claimable** or **Use a remote ID**.
+   In a browser, choose **Use a remote ID**.
 2. Keep the ID private. Anyone who knows it can take control of the device.
    The offer expires after one claim or five minutes. Use **Stop offering**
    to cancel it early.
@@ -1599,7 +1610,7 @@ permissions still apply. Seeing a device in the list only confirms discovery.
 | What you see | Try first |
 | --- | --- |
 | The phone pairing code expired | Choose **New code** on the PC. Scan it from inside the [Home Screen app](#connect-a-phone). |
-| The browser can’t see a nearby PC | Use a [remote claim ID or shared mesh](#claim-a-remote-computer). Wi-Fi alone won't list nearby computers in the browser. |
+| The browser can’t see a nearby PC | Check [local network access](#use-a-browser-as-a-device) and keep AMS running on the PC. If the network isolates devices, use a [remote claim ID or shared mesh](#claim-a-remote-computer). |
 | The web app looks out of date | Use the toolbar refresh to check for a new build and choose **Reload & update** when offered. On a phone, pull down on the app name or title bar, even partway down a list. Release when you see **Release to refresh**. You can also pull from the top of the page. Avoid clearing site data, which can erase the browser identity. |
 | A monitor stopped updating | Wait for the computer to come back online or click the active monitor again to reconnect its video. |
 | No alerts with the phone locked | Check [closed-app alerts](#chat-alerts-for-a-closed-browser) for a paired PC that's online. |

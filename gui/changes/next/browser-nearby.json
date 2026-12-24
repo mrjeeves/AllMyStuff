@@ -1,0 +1,6 @@
+{
+  "icon": "devices",
+  "platform": "web",
+  "title": "Find nearby devices when you open AMS",
+  "detail": "Allow local network access to find nearby devices in Add device. On the device you want to add, choose Make claimable. You can manage discovery in Settings → Networking."
+}

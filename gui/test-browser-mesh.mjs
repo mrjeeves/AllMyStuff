@@ -77,6 +77,95 @@ async function homeScreen(t, { skipSetup = true, desktop = false, roomRelay } = 
   return { page, origin, assets, server, button };
 }
 
+test("nearby permission is checked on open unless this browser explicitly opts out", async t => {
+  const {page,button} = await homeScreen(t, {skipSetup:false});
+  page.setDefaultTimeout(7000);
+  await page.addInitScript(()=>{
+    const query = navigator.permissions.query.bind(navigator.permissions);
+    window.localChecks=0;
+    window.permission=Object.assign(new EventTarget(),{state:"prompt"});
+    navigator.permissions.query=async d=>{
+      if(d.name!=="local-network")return query(d);
+      window.localChecks++;
+      return window.permission;
+    };
+  });
+  let connections=0;
+  await page.routeWebSocket("ws://ams.local:47837/**",ws=>{
+    connections++;
+    ws.send(JSON.stringify({challenge:"a".repeat(52)}));
+    ws.onMessage(()=>ws.send(JSON.stringify({ready:"allmystuff-local-claim-v1"})));
+  });
+  await page.reload();
+  await button("Find nearby").waitFor();
+  assert.equal(connections,0);
+  await button("Not now").tap();
+  await button("Find nearby").waitFor({state:"hidden"});
+  await page.reload();
+  await button("Don’t ask again").tap();
+  await page.reload();
+  await button("Skip").tap();
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  assert.equal(await page.evaluate(()=>window.localChecks),0);
+  assert.equal(await button("Find nearby").count(),0);
+  assert.equal(connections,0);
+
+  await button("Settings").tap();
+  await button("Settings menu").tap();
+  await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Networking"}).tap();
+  const lan=page.getByRole("region",{name:"Local network"});
+  await lan.getByText(/Automatic discovery is off/).waitFor();
+  await lan.getByRole("button",{name:"Find nearby"}).tap();
+  await lan.getByText(/ams\.local · 0 devices nearby/).waitFor();
+  assert.equal(connections,1);
+
+  const permission=state=>page.evaluate(value=>{
+    window.permission.state=value;
+    window.permission.dispatchEvent(new Event("change"));
+  },state);
+  await permission("granted");
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  assert.equal(connections,1);
+  await permission("denied");
+  await lan.getByText(/Allow local network access/).waitFor();
+  await permission("granted");
+  await lan.getByRole("button",{name:"Stop discovery"}).tap();
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  await lan.getByText(/Paused until/).waitFor();
+  assert.equal(connections,2);
+});
+
+test("a browser without a permission query needs one tap, then reconnects on the next open", async t => {
+  const {page,button}=await homeScreen(t);
+  page.setDefaultTimeout(7000);
+  await page.addInitScript(()=>{
+    const query=navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query=async d=>{
+      if(d.name==="local-network")throw new TypeError("No local network query");
+      return query(d);
+    };
+  });
+  let attempts=0;
+  await page.routeWebSocket("ws://ams.local:47837/**",ws=>{
+    attempts++;
+    ws.send(JSON.stringify({challenge:"a".repeat(52)}));
+    ws.onMessage(()=>ws.send(JSON.stringify({ready:"allmystuff-local-claim-v1"})));
+  });
+  await page.reload();
+  await button("Find nearby").waitFor();
+  assert.equal(attempts,0);
+  await button("Add device").tap();
+  const picker=page.getByRole("dialog",{name:"Add device"});
+  await picker.getByRole("button",{name:"Find nearby"}).tap();
+  await picker.getByText("Looking nearby…").waitFor();
+  assert.equal(attempts,1);
+  await page.reload();
+  await button("Add device").tap();
+  await picker.getByText("Looking nearby…").waitFor();
+  assert.equal(attempts,2);
+  assert.equal(await button("Find nearby").count(),0);
+});
+
 test("The website history matches the bundled releases and excludes pending notes", async () => {
   const read = async path => JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
   const published = await read("./dist-browser/assets/releases.json");
@@ -570,7 +659,7 @@ test("desktop Add device offers a first fleet and keeps discovery open for an ex
   async function open() {
     await button("Add device").click();
     await page.getByRole("button", { name:/Other device/ }).click();
-    await guide.getByText(/Looking for devices to claim|Choose a mesh or use an ID/).waitFor();
+    await guide.getByText(/Looking for devices to claim|^Nearby devices$/).waitFor();
     assert.equal(await page.locator("#fleet-owner-name").count(), 0);
   }
   await open();

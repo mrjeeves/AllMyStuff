@@ -5,31 +5,32 @@
   import { displayName } from "../../types";
   import FleetMesh from "./FleetMesh.svelte";
   import ComputerSteps from "./ComputerSteps.svelte";
-  import BrowserLan from "../settings/BrowserLan.svelte";
   import RemoteClaimForm from "../settings/RemoteClaimForm.svelte";
 
-  let { review, canReview = !app.nearbyClaimBlockReason, offersOnly = false, stepsOpen = false, onclaimed, beforeList, afterList, refreshMeshes = true }: {
+  let { review, canReview = !app.nearbyClaimBlockReason, compact = false, stepsOpen = false, onclaimed, beforeList, afterList, refreshMeshes = true, showNearbyAction = true }: {
     review: (id: string) => void;
     canReview?: boolean;
-    offersOnly?: boolean;
+    compact?: boolean;
     stepsOpen?: boolean;
     onclaimed?: () => void;
     beforeList?: Snippet;
     afterList?: Snippet;
     refreshMeshes?: boolean;
+    showNearbyAction?: boolean;
   } = $props();
   const nearby = $derived(app.nearbyClaimables);
   let remote = $state(false);
   let help = $state(false);
+  const nearbyAccess = $derived(app.browserWorkspace?.nearby);
   const local = $derived(app.browserWorkspace ? app.browserLan.phase === "joined" : app.discoveryMeshes.some(mesh => mesh.local && mesh.on));
   const shared = $derived(app.canRequestLocalClaim ? [] : app.discoveryMeshes.filter(mesh => !mesh.local && mesh.on));
 
   $effect(() => {
-    if (!offersOnly && refreshMeshes && app.backendConnected) untrack(() => void app.refreshNetworkLists());
+    if (!compact && refreshMeshes && app.backendConnected) untrack(() => void app.refreshNetworkLists());
   });
 </script>
 
-{#if !offersOnly}
+{#if !compact}
 {#each app.incomingClaims as ticket (ticket.id)}
   <button class="choice" onclick={() => app.claimReview = ticket.id}>
     <span class="symbol"><Icon name="claim" size={20}/></span>
@@ -42,7 +43,9 @@
 {:else if app.canRequestLocalClaim}
   <p>Ask a fleet owner or manager to approve a device on this local network. Keep both devices online until they join.</p>
 {/if}
-<div class="discovery" class:found={nearby.length > 0} role="status">
+{/if}
+{#if !compact || !nearby.length}
+<div class="discovery" class:compact class:found={nearby.length > 0} role="status">
   <span class="signal" class:looking={!nearby.length && (local || shared.length > 0)}>
     <Icon name={nearby.length ? "claim" : "search"} size={22}/>
   </span>
@@ -50,23 +53,47 @@
     <strong>
       {#if nearby.length}
         Ready to claim
-      {:else if local || shared.length}
+      {:else if compact && local}
+        Looking nearby…
+      {:else if local || shared.length || (nearbyAccess && app.browserLan.phase === "connecting")}
         Looking for devices to <span class="ending">claim<span class="dots" aria-hidden="true">...</span></span>
+      {:else if nearbyAccess && !nearbyAccess.off}
+        Nearby devices
       {:else}
         {app.canRequestLocalClaim ? "Turn on Local discovery" : "Choose a mesh or use an ID"}
       {/if}
     </strong>
     {#if nearby.length}
       <small>Review the device name before you claim it.</small>
+    {:else if compact && local}
+      <small>Choose <strong>Make claimable</strong> on the other device to see it here.</small>
     {:else if local || shared.length}
       <small>{[...(local ? ["Local network"] : []), ...shared.map(mesh => mesh.label)].join(" · ")}</small>
     {:else}
-      <small>{app.browserWorkspace ? "Choose Find nearby to look on this network." : "Local discovery is off. See the connection options below."}</small>
+      {#if !nearbyAccess}
+        <small>Local discovery is off. See the connection options below.</small>
+      {:else if app.browserLan.phase === "connecting"}
+        <small>Checking this network…</small>
+      {:else if !showNearbyAction}
+        <small>Check Local network above or use a remote ID.</small>
+      {:else if nearbyAccess.off}
+        <small>Nearby discovery is off in Settings → Networking.</small>
+      {:else if nearbyAccess.blocked}
+        <small>Allow local network access in your browser’s site settings.</small>
+      {:else if app.browserLan.error}
+        <small>Keep an AMS computer on this network, or use a remote ID.</small>
+      {:else}
+        <small>Find devices on this network. They can see this browser too.</small>
+      {/if}
+    {/if}
+    {#if showNearbyAction && nearbyAccess && !nearbyAccess.off && !nearby.length && app.browserLan.phase === "idle"}
+      <button class="btn small" onclick={nearbyAccess.start}>{app.browserLan.error || nearbyAccess.blocked ? "Try nearby again" : "Find nearby"}</button>
     {/if}
   </div>
 </div>
 {@render beforeList?.()}
 {/if}
+{#snippet choices()}
 {#each nearby as device (device.id)}
   <button class="choice" disabled={!canReview || app.isSendingClaim(device.id)} onclick={() => review(device.id)}>
     <span class="symbol"><Icon name="remote" size={20}/></span>
@@ -74,9 +101,18 @@
     <b>{app.isSendingClaim(device.id) ? "Sending…" : "Review"} <Icon name="next" size={14}/></b>
   </button>
 {:else}
-  {#if !offersOnly}<p>On the new computer, choose <strong>Join my fleet</strong>, give it a name and select <strong>Make claimable</strong>. Keep it open.</p>{/if}
+  {#if !compact}<p>On the new computer, choose <strong>Join my fleet</strong>, give it a name and select <strong>Make claimable</strong>. Keep it open.</p>{/if}
 {/each}
-{#if !offersOnly}
+{/snippet}
+{#if compact && nearby.length}
+  <section class="ready-claims" aria-label="Ready to claim">
+    <h3><Icon name="claim" size={17}/> Ready to claim <span>{nearby.length}</span></h3>
+    <div class="claim-list">{@render choices()}</div>
+  </section>
+{:else}
+  {@render choices()}
+{/if}
+{#if !compact}
 {@render afterList?.()}
 <details open={stepsOpen}>
   <summary>Set up the other device</summary>
@@ -93,9 +129,6 @@
     {#if !app.browserWorkspace}<RemoteClaimForm {onclaimed} />{/if}
   {/if}
 </details>
-{#if app.browserWorkspace}
-  <BrowserLan />
-{/if}
 {/if}
 <details bind:open={help}>
   <summary>Don’t see the device you’re looking for?</summary>
@@ -104,7 +137,8 @@
       <strong>On the same network</strong>
       <p>Turn on Local on both computers, then choose <strong>Make claimable</strong> on the new one. A device already in a fleet can’t be claimed again.</p>
     {:else}
-      <p>Browsers need a shared mesh or a remote claim ID. Being on the same Wi-Fi isn’t enough.</p>
+      <p>Keep an AMS computer on the same network and allow local network access in your browser.
+        Check <strong>Settings → Networking</strong> for discovery status. You can also use a shared mesh or remote ID.</p>
     {/if}
     {#if !app.canRequestLocalClaim}
     <h3>Connect to the same mesh</h3>
@@ -134,6 +168,15 @@
   }
   .discovery { display:flex; align-items:center; gap:1.1em; padding:1.2em; border:1px solid var(--line); border-radius:1em;
     background:linear-gradient(115deg,var(--accent-soft),var(--surface-2)); overflow-wrap:anywhere; }
+  .ready-claims { padding:.8em; border-radius:1em; border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line));
+    background:linear-gradient(115deg,var(--accent-soft),var(--surface)); }
+  .ready-claims h3 { display:flex; align-items:center; gap:.45em; font-size:1em; margin:0; }
+  .ready-claims h3 :global(svg) { color:var(--accent-ink); }
+  .ready-claims h3 span { margin-left:auto; font-size:.92em; color:var(--ink-soft); }
+  .claim-list { max-height:max(8em,32dvh); overflow:auto; scrollbar-width:thin; }
+  .claim-list button.choice { margin-top:.55em; padding:.65em; gap:.55em; background:var(--bg); }
+  .discovery.compact { gap:.75em; padding:.75em; font-size:.9em; }
+  .discovery button { margin-top:.5em; }
   .signal { flex:none; display:grid; place-items:center; width:2.8em; height:2.8em; border-radius:50%;
     color:var(--accent-ink); background:var(--surface); position:relative; }
   .found .signal { color:var(--ok); }

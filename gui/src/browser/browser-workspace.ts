@@ -35,7 +35,7 @@ export interface BrowserWorkspace {
   restartSetup(): void;
   setSetup(next: BrowserSetup): void;
   readonly suggestedName: string;
-  discoverLocal(mode: "nearby" | null): void;
+  readonly nearby: ReturnType<typeof import("./browser-nearby.svelte").nearbyDiscovery>;
   downloadUrl: string;
   addToHomeScreen?: () => void;
   observeTraffic: typeof import("./browser-traffic").observeTraffic;

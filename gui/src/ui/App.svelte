@@ -52,6 +52,7 @@
   import { appIcon } from "../fleet-apps";
   import { builtInKey } from "../app-options.svelte";
   import {AppLibrary} from "../app-library.svelte";
+  import BrowserLan from "./settings/BrowserLan.svelte";
   import NetworkingButton from "./NetworkingButton.svelte";
   import { isHome } from "../task-navigation";
   import ClaimSheet from "./ClaimSheet.svelte";
@@ -564,6 +565,9 @@
   </header>
   {/if}
 
+  {#if app.browserWorkspace?.nearby?.asking && isHome(taskPage) && !app.settingsOpen && !appTarget}
+    <BrowserLan nearby={app.browserWorkspace.nearby} prompt />
+  {/if}
   <main class="stage">
     <TasksWorkspace {library} bind:this={taskWorkspace} storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
       {performanceMonitor} {peerProfiles}>

@@ -47,13 +47,19 @@ For allmystuff.works, replace the generated `app/runtime/` directory as a unit a
 
 ## Browser boundaries
 
-Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use **Find nearby** on the same LAN, a shared mesh or a remote claim ID.
+Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use **Add device** to find a device on the same LAN or a shared mesh. You can also use a remote claim ID.
 
 Direct remote control, terminal and files use the target's existing permissions. Incoming Support uses chat and a user-selected screen. Browser storage and drive shortcuts stay within this origin. A tab cannot provide OS mounts, unattended access or system-wide input injection. Chat uses the same call routes as desktop, subject to media permissions and codec availability. Closed-app alerts require supported Web Push, permission and a trusted Always On sender.
 
 ### Local network
 
-Open **Settings → Networking**, use the Networking shortcut in the top bar, or open device claiming and choose **Find nearby**. Allow local network access if your browser asks. Keep at least one AMS computer running on the same private IPv4 network. The browser uses `ams.local` for discovery and WebRTC negotiation. It advertises this browser's device identity until **Stop discovery** or tab close. Existing fleet, claim and sharing rules still apply. Nearby games use a separate session identity and work without device discovery.
+Keep an AMS computer running on the same private IPv4 network. The web app checks local network permission when it opens. If access is already granted, discovery starts automatically. If AMS asks, choose **Find nearby** on Home or in **Add device** and allow access when prompted. Browsers without a permission query remember your choice and try again on the next open.
+
+Nearby devices appear alongside other connections. To add a browser to a fleet, choose **Make claimable** during setup or in **Settings → Fleet**. On the owner device, open **Add device** and review the offer. Anyone on that LAN can claim the browser for five minutes, so only do this on a trusted network. Discovery alone never offers the device for claiming.
+
+**Not now** and **Stop discovery** pause discovery for this visit. **Don’t ask again** skips automatic permission checks and discovery on this browser until you choose **Find nearby** in **Settings → Networking → Local network**. If the browser blocks access, allow it in the site settings.
+
+Discovery uses `ams.local` for WebRTC negotiation and makes the browser’s device identity visible to other participants. Existing fleet and sharing rules still apply. Nearby games use a separate session identity and work with discovery off.
 
 Open the web app online once in the browser or installed Home Screen app you'll use offline. AMS checks the build's public interface, icons, lazy imports and both WebAssembly modules. Look for **Ready offline on this device** in the installation guide. The standalone app offers a retry from Home if setup fails. Each launch checks for missing files and repairs the cache when online. Install any games and their assets on both devices before disconnecting. Browsers can evict site storage. A hosted site still needs its server.
 

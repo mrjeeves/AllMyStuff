@@ -86,7 +86,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     },
     localStatus(value) {
       app.browserLan = value;
-      if (value.phase === "idle") app.browserFleet?.localDisconnected();
+      if (value.phase === "idle" || value.error) app.browserFleet?.localDisconnected();
     },
     active: address => app.isVenueActive(venueFor(address)),
     changed() { direct?.meshesChanged(); showNetworkLists(); updateCatalog(); },

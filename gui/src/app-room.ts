@@ -21,12 +21,14 @@ export function connectRoom(
   action: Action,
   code: string,
   changed: (state: RoomState) => void,
-  received?: (from:string, data:unknown) => void
+  received?: (from:string, data:unknown) => void,
+  nearby = false
 ) {
   const page = !!record.app.page?.multiplayer;
   const limit = action === "match" ? 2 : record.app.page?.players ?? 8;
   const label = page ? "ams-page-v1" : "text";
-  const endpoint = record.app.signal ? new URL(record.app.signal) : undefined;
+  if (nearby && action !== "match") throw Error("Nearby requires matching.");
+  const endpoint = !nearby && record.app.signal ? new URL(record.app.signal) : undefined;
   if (
     endpoint &&
     endpoint.protocol !== "wss:" &&
@@ -34,7 +36,7 @@ export function connectRoom(
   ) {
     throw Error("Loopback rooms are only available in local development.");
   }
-  const ws = endpoint ? new WebSocket(endpoint, "ams-room-v1") : publicRoom(record, action, code);
+  const ws = endpoint ? new WebSocket(endpoint, "ams-room-v1") : publicRoom(record, action, code, nearby);
   const state: RoomState = { status: "Connecting…", connected: 0, members: 0, lines: [], ended: false };
   const links = new Map<string, Link>(),
     seen = new Set<string>();
@@ -84,7 +86,11 @@ export function connectRoom(
   function attach(peer: string, link: Link, channel: RTCDataChannel) {
     if (link.channel || channel.label !== label) return channel.close();
     link.channel = channel;
-    channel.onopen = channel.onclose = update;
+    channel.onopen = update;
+    channel.onclose = () => {
+      if (nearby && !state.ended) close("The other participant left.");
+      else update();
+    };
     channel.onmessage = (event) => {
       if (typeof event.data !== "string" || event.data.length > 4096) return;
       if (state.ended || links.get(peer) !== link) return;
@@ -129,7 +135,7 @@ export function connectRoom(
     for (const peer of wanted) {
       if (links.has(peer)) continue;
       const pc = new RTCPeerConnection({
-        iceServers: !endpoint
+        iceServers: nearby ? [] : !endpoint
           ? [
               { urls: MYOWNMESH_STUN },
               { urls: MYOWNMESH_TURN_URL, username: MYOWNMESH_TURN_USER, credential: MYOWNMESH_TURN_PASS },
@@ -156,8 +162,13 @@ export function connectRoom(
   ws.onopen = () =>
     signal({ type: action, app: record.app.id, mode: record.mode, code: action === "join" ? code : undefined,
       ...(page ? { page: record.app.version, players: record.app.page?.players ?? 8 } : {}) });
-  ws.onclose = () => close("Session ended or unavailable. Check the app, mode and number.");
-  ws.onerror = () => close("Could not reach the signaling server.");
+  const offline = () => {
+    // Local matchmaking always has exactly two participants. After admission,
+    // the open data channel can outlive the elected bridge.
+    if (!state.connected) close("Can't reach ams.local. Check local network access and try again.");
+  };
+  ws.onclose = nearby ? offline : () => close("Session ended or unavailable. Check the app, mode and number.");
+  ws.onerror = nearby ? offline : () => close("Could not reach the signaling server.");
   ws.onmessage = async (event: { data: unknown }) => {
     if (state.ended) return;
     try {
@@ -168,7 +179,7 @@ export function connectRoom(
         state.review = msg.id;
         state.status = msg.match ? "Match found" : "Join request";
         accepted = false;
-      } else if (msg.type === "waiting") state.status = "Looking for a match…";
+      } else if (msg.type === "waiting") state.status = nearby ? "Looking for a nearby player…" : "Looking for a match…";
       else if (msg.type === "cancelled") {
         state.review = undefined;
         accepted = false;

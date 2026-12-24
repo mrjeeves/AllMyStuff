@@ -85,5 +85,5 @@ export function joinBrowserMesh(
     onChannel(peer: string, channel: string, message: unknown): void;
     onMeshFrame?(peer: string, frame: { kind: string; [key: string]: unknown }): void;
   },
-  options?: { directPeers?: string[]; local?: "here" | "nearby"; targetPeer?: string; mode?: "announce" | "answer"; allowPeer?: (peer: string) => boolean; denial?: (peer: string) => object | undefined },
+  options?: { directPeers?: string[]; local?: "nearby"; targetPeer?: string; mode?: "announce" | "answer"; allowPeer?: (peer: string) => boolean; denial?: (peer: string) => object | undefined },
 ): BrowserMeshSession;

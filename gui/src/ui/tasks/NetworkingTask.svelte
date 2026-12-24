@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { app } from "../../store.svelte";
-  import { isTauri } from "../../tauri";
+  import { isTauri, lanBridgeStatus } from "../../tauri";
+  import BrowserLan from "../settings/BrowserLan.svelte";
   import { newVenueId, PUBLIC_VENUE_ID, type Venue } from "../../venues";
   import JoinVenues from "./JoinVenues.svelte";
   import FleetVenueReview from "../settings/FleetVenueReview.svelte";
@@ -42,6 +43,21 @@
   // Invalidate the review if the owner, fleet, venue or selection changes.
   const fleetVersion = $derived(JSON.stringify([app.localId, fleet?.mesh.key, app.isFleetOwner, fleetVenues]));
   let importInput = $state<HTMLInputElement>();
+  let bridge = $state<Awaited<ReturnType<typeof lanBridgeStatus>>>();
+  $effect(() => {
+    if (!isTauri() || app.browserWorkspace || !app.backendConnected) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const current = await lanBridgeStatus();
+        if (alive) bridge = current;
+      } catch { return; } // Older hosts have no bridge.
+      if (alive) timer = setTimeout(refresh, 30_000);
+    }
+    void refresh();
+    return () => {alive=false; clearTimeout(timer);};
+  });
   // Until the roster arrives, a fleet mesh could look like an ordinary mesh.
   const ready = $derived(app.browserWorkspace ? !!app.identity : !isTauri() || (app.backendConnected && !!app.ownedFleet));
 
@@ -271,6 +287,20 @@
         newVenue = newVenue ? null : { id:newVenueId(), label:"", signaling:[""], stun:[], turn:[] };
       }}>{newVenue ? "Cancel" : "+ Add venue"}</button>
     </header>
+    {#if app.browserWorkspace && !canShowClaim}
+      <BrowserLan />
+    {:else if bridge && app.backendConnected}
+      <details class="lan-status">
+        <summary>Local network · {bridge.disabled ? "Off" : bridge.links.some(link=>link.host) ? "Hosting ams.local" :
+          bridge.links.length ? "Standby" : "Looking for a private network"}</summary>
+        {#each bridge.links as link}
+          <p>{link.ip} · {link.host ? "This device" : "Bridge " + link.leader}
+            {#if link.host} · {link.browsers} {link.browsers === 1 ? "browser" : "browsers"}{/if}
+            · Next review in {Math.ceil(link.next/60)} min</p>
+        {/each}
+        <p>Nearby devices can find each other. Access still requires approval or existing permissions.</p>
+      </details>
+    {/if}
     <div class="tools">
       {@render manageButton("venue")}
       {@render manageButton("mesh")}
@@ -349,6 +379,8 @@
 </div>
 
 <style>
+  .lan-status { margin:.7em 0; padding:.75em; border:1px solid var(--line); border-radius:.85em; }
+  .lan-status summary { cursor:pointer; font-weight:650; }
   .review-area { padding:0 .75em .2em; }
   .review-area>strong { display:block; line-height:1.5; font-size:.9em; margin:.4em 0; color:var(--c-venue-ink); }
   .review-area>button { margin-bottom:.55em; }

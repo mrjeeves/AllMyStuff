@@ -54,7 +54,12 @@ for (const file of readdirSync(dist, { recursive: true }).sort()) {
 }
 const { version } = JSON.parse(readFileSync(join(gui, "package.json"), "utf8"));
 const id = version + "+" + digest.digest("hex").slice(0, 16);
-for (const path of ["app/index.html", "assets/browser-app.js"]) {
+const shell = ["/app/", "/app/manifest.webmanifest", "/app/icon-192.png", "/app/icon-512.png",
+  ...readdirSync(output).filter(file => /\.(js|wasm|css)$/.test(file)).map(file => "/app/runtime/" + file),
+  ...readdirSync(join(dist, "assets")).filter(file => /\.(js|css)$/.test(file)).map(file => "/assets/" + file)];
+const worker = join(dist, "app", "notifications-sw.js");
+writeFileSync(worker, readFileSync(worker, "utf8").replace("/*__AMS_SHELL__*/[]", JSON.stringify(shell)));
+for (const path of ["app/index.html", "assets/browser-app.js", "app/notifications-sw.js"]) {
   const file = join(dist, path);
   writeFileSync(file, readFileSync(file, "utf8").replaceAll("__AMS_BUILD__", id));
 }

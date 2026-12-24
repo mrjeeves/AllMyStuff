@@ -12,14 +12,14 @@
     error = $state("");
   let active = $state.raw<Installation>();
   const config = $derived(active ?? record);
-  function start(action: Action) {
+  function start(action: Action, nearby = false) {
     error = "";
     active = record;
     try {
       session = startRoom(action, code, (s) => {
         room = s;
         if (s.ended) active = undefined;
-      });
+      }, nearby);
     } catch (err) {
       active = undefined;
       error = String(err);
@@ -38,6 +38,7 @@
 {#if !room || room.ended}
   <div>
     <button class="btn" onclick={() => start("host")}>Create room</button>
+    <button class="btn" onclick={() => start("match", true)}>Find nearby</button>
     <button class="btn" onclick={() => start("match")}>Find a match</button>
   </div>
   <form

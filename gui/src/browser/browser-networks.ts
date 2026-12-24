@@ -70,7 +70,7 @@ export function createBrowserNetworks(options: {
     options.changed();
   }
 
-  function discoverLocal(mode: "here" | "nearby" | null) {
+  function discoverLocal(mode: "nearby" | null) {
     if (local || !mode) stopLocal();
     if (!mode) return;
     const config = { mesh: LOCAL_CLAIM_NETWORK_ID, relay: "local", iceServers: [] };
@@ -82,8 +82,13 @@ export function createBrowserNetworks(options: {
           if (link !== local) return;
           if (phase === "idle") { stopLocal(detail); return; }
           link.connected = phase === "joined";
-          options.localStatus({ phase, count: 0 });
+          options.localStatus({ phase, count: link.peers.length });
           options.changed();
+        },
+        onRetry(detail) {
+          if (link !== local) return;
+          // Keep healthy channels usable. A pending claim must be offered again.
+          options.localStatus({ phase: "joined", count: link.peers.length, error: detail });
         },
         onLatency: options.latency,
         onDevices(peers) {

@@ -2,6 +2,11 @@ import { enablePullRefresh } from "./pull-refresh.js?build=__AMS_BUILD__";
 import { addToHomeScreen, canInstall } from "./home-screen.js?build=__AMS_BUILD__";
 
 async function start() {
+  // Use the same app-scope worker as notifications even without a push grant.
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    void navigator.serviceWorker.register(new URL("../app/notifications-sw.js", import.meta.url),
+      { scope: new URL("../app/", import.meta.url).href }).catch(() => {});
+  }
   // An installed app may still have a pre-updater HTML page cached. Match
   // the WASM and version display to the loader that actually ran.
   document.documentElement.dataset.amsBuild = "__AMS_BUILD__";

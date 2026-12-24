@@ -47,9 +47,21 @@ For allmystuff.works, replace the generated `app/runtime/` directory as a unit a
 
 ## Browser boundaries
 
-Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use a shared mesh or a remote claim ID. The optional Local discovery adapter requires a compatible LAN bridge. This build does not ship a bridge or provide native mDNS discovery.
+Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use **Find nearby** on the same LAN, a shared mesh or a remote claim ID.
 
 Direct remote control, terminal and files use the target's existing permissions. Incoming Support uses chat and a user-selected screen. Browser storage and drive shortcuts stay within this origin. A tab cannot provide OS mounts, unattended access or system-wide input injection. Chat uses the same call routes as desktop, subject to media permissions and codec availability. Closed-app alerts require supported Web Push, permission and a trusted Always On sender.
+
+### Local network
+
+Open Networking or device claiming on the web and choose **Find nearby**. Allow local network access if your browser asks. Keep at least one AMS computer running on the same private IPv4 network. The browser uses `ams.local` for discovery and WebRTC negotiation. It advertises this browser's device identity until **Stop discovery** or tab close. Existing fleet, claim and sharing rules still apply. Nearby games use a separate session identity and work without device discovery.
+
+On supported browsers, visiting the web app online once installs an offline copy of its public interface. After the worker finishes installing, open the regular app URL or Home Screen icon even without internet. Apps and assets must already be available locally. Nearby sessions use no public signaling or ICE servers. Separately configured meshes and other online features keep their normal behavior.
+
+A browser may block local WebSockets from an HTTPS page. Client isolation, filtered multicast, a conflicting local name or a host firewall may also prevent discovery. Check **Networking → Local network** on the computer, browser permissions, mDNS and TCP 47837. Use a trusted LAN. Another participant can see discovery identifiers and signaling metadata. The bridge has no management API and cannot authorize a connection.
+
+After building the browser bundle, run `node --test gui/test-local.mjs` from the repository root for an isolated check. This is also part of `pnpm --dir gui run test:browser`. Cargo runs the election and protocol tests, then a loopback fixture accepts connections from disposable Chromium profiles. The tests map `ams.local` inside those profiles and exercise WebRTC, reconnect, a two-player High Tide match and an offline restart. Set `AMS_TEST_BROWSER=msedge` to use Edge.
+
+For a physical check, run two native computers on one LAN. Confirm one hosts and the other shows its address. Disconnect the host, then verify the standby takes over and two phones can find one another again. Repeat with internet disconnected, using previously loaded web apps. Check a denied local network permission and a guest Wi-Fi network with client isolation.
 
 ## Command inventory
 
@@ -88,6 +100,7 @@ against both Tauri and the node dispatcher.
 | Native | Window PIN status | Native windows ask the local node at startup. Browser tabs read the PIN policy from their own fleet records. | `app_pin_status` |
 | Adapted | Chat picture menu | Download saves the original. Save as and Copy image appear when the browser provides a file picker or image clipboard. | `save_chat_image` |
 | Native | Reveal a downloaded picture | Browsers cannot check a download path or select the file in Finder or File Explorer. | `chat_download_exists` |
+| Native | Local bridge status | Computers report host and standby roles. Browsers show their own discovery state and peer count. | `lan_bridge_status` |
 | Native | App window icon | The browser owns its taskbar identity. | `set_app_window_icon` |
 | Adapted | Call views | Open the shared call panel and chat in the tab. | `open_room_window`, `open_chat_window` |
 | Connected | Remote Toolbox | Authorized peer requests with matching request, identity and active session checks. The remote peer executes tools. | `toolbox` |

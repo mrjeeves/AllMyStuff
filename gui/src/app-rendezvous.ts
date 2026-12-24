@@ -56,7 +56,7 @@ export interface RoomSocket {
 }
 // Host admission and pair matching live at the edges. A directed invitation
 // and mutual acceptance must precede any exchange of WebRTC descriptions.
-export function publicRoom(record: Installation, action: Action, number: string): RoomSocket {
+export function publicRoom(record: Installation, action: Action, number: string, nearby = false): RoomSocket {
   const me = crypto.randomUUID(),
     matching = action === "match";
   const code =
@@ -251,7 +251,7 @@ export function publicRoom(record: Installation, action: Action, number: string)
       return;
     }
     codec = transport;
-    const ws = (socket = new WebSocket(MYOWNMESH_SIGNALING));
+    const ws = (socket = new WebSocket(nearby ? "ws://ams.local:47837/ams/rooms/v1/" + mesh : MYOWNMESH_SIGNALING));
     ws.onopen = () => {
       for (const sub of transport.subscriptions) ws.send(sub);
       api.readyState = 1;
@@ -271,17 +271,20 @@ export function publicRoom(record: Installation, action: Action, number: string)
           if (closed || !msg || !valid(msg.from) || msg.peer_id !== msg.from) return;
           const signer = frame[2]?.pubkey;
           if (!signer || (signers.has(msg.from) && signers.get(msg.from) !== signer)) return;
-          if (!signers.has(msg.from) && signers.size >= 128) return;
+          const firstSeen = !signers.has(msg.from);
+          if (firstSeen && signers.size >= 128) return;
           signers.set(msg.from, signer);
           if (
             msg.kind === "announce" &&
             !members.length &&
             !pending &&
-            !ignored.has(msg.from) &&
-            (action === "join" || (matching && me > msg.from))
-          )
-            transmit(msg.from, { type: "knock" });
-          else if (msg.kind === "offer" && msg.offer_id === "ams-app-room-v1" && msg.sdp) {
+            !ignored.has(msg.from)
+          ) {
+            if (action === "join" || (matching && me > msg.from)) transmit(msg.from, { type: "knock" });
+            // The bridge keeps no presence history. A later arrival may
+            // need our announcement to initiate instead of waiting 12s.
+            else if (nearby && matching && firstSeen) transmit();
+          } else if (msg.kind === "offer" && msg.offer_id === "ams-app-room-v1" && msg.sdp) {
             try {
               receive(msg.from, JSON.parse(msg.sdp));
             } catch {

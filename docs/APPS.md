@@ -938,6 +938,14 @@ membership and Support. Matching uses the same app and mode. Both people
 accept a match. For a numbered room the host admits guests. Closing the
 host ends the room.
 
+For a local game, both players can instead choose **Play nearby**. Text
+rooms call this **Find nearby**. The same app and mode must be open on
+both devices. For a packaged game, match the version and player limit too.
+Keep an AMS computer running on the same LAN. Both players accept before
+the session begins. Nearby matching uses `ams.local` and direct WebRTC.
+It needs no room number, account, fleet membership or public relay. If
+the browser blocks local access, the app reports a connection failure.
+
 Signaling still needs connectivity. WebRTC data channels carry text.
 In sparse topologies, peers forward messages. Participants can read
 everything and may learn network addresses. A number helps people meet without verifying their identities. No history, media, terminal or Support access is

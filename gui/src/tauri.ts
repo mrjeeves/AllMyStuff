@@ -628,6 +628,13 @@ export interface FleetServiceProfile {
   failures: number;
 }
 
+export function lanBridgeStatus(): Promise<{
+  disabled: boolean;
+  links: {ip:string; host:boolean; leader:string; browsers:number|null; next:number}[];
+}> {
+  return requiredInvoke("lan_bridge_status");
+}
+
 export function fleetServiceProfiles(): Promise<{
   profiles: FleetServiceProfile[];
   disconnectHours?: Record<string, number[]>;

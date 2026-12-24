@@ -152,7 +152,8 @@ LAN claim mode and temporary offers. Claim mode is transient.
 A device that already belongs to a fleet cannot offer itself for adoption.
 
 - Local discovery uses mDNS on `allmystuff-local-claim-v1`. The claiming
-  computer prefers that route when available.
+  computer prefers that route when available. A browser can opt into
+  this same network through the [LAN bridge](#lan-bridge).
 - `Mesh::offer_public_once` limits the offer to reviewed, joined meshes
   for up to five minutes. The node checks the deadline when advertising
   and processing claims. A successful claim consumes the offer.
@@ -215,6 +216,29 @@ Everything AllMyStuff puts on a wire, with no dependency heavier than
   device briefly think a co-member was "in another fleet." Keys are
   per-device identities (no shared secrets); see MyOwnMesh
   `docs/NETWORK-TYPES.md` for the governance contract.
+
+### LAN bridge
+
+On each eligible private IPv4 interface, native hosts bind TCP 47837 and
+advertise a candidate via `_ams-elect._tcp.local.` across fleets. The
+node's five-minute runtime sampler refreshes the score every sixth sample.
+The score uses seven days of observed uptime in two-point bands, with
+reduced confidence for the first day. Ties favor Always On, then a
+recognized wired interface, then a random identifier fixed for that run. The winner
+advertises `ams.local.` via `_ams-local._tcp.local.`. Standbys verify the
+winner every 12 seconds. Withdrawal and interface changes trigger a new
+decision independently of the score refresh. Set `AMS_LAN_BRIDGE=off`
+on the node to opt out.
+
+`node/lan` treats DNS and signaling as untrusted. A browser proves device
+key possession for a fresh challenge before the bridge represents it on
+the MyOwnMesh local claim network. The bridge exchanges scoped signaling
+with browsers and discovered native peers using the pinned wire codec.
+It has no fleet secrets, durable roster or arbitrary forwarding endpoint.
+Nearby app rooms use a separate, short-lived signed signaling stream.
+They never register a device. Participants approve matches at the edges.
+Healthy data channels can outlive the bridge connection. See
+[the browser guide](gui/BROWSER.md#local-network) for limits and checks.
 
 ### allmystuff-bridge
 

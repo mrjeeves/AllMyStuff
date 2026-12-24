@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Desktop fetches a daemon release. The browser and mobile workspaces
-# compile Rust from the same tag and must resolve the same commit.
+# Desktop fetches a daemon release. Native, browser and mobile builds
+# compile protocol code from the same tag and must resolve the same commit.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,7 +40,7 @@ sync_workspace() {
     tmp="${manifest}.tmp.$$"
     trap 'rm -f "$tmp"' EXIT
     awk -v pin="$PIN" '
-      /^(myownmesh(-core|-protocol)?|interceptor|turn|webrtc-mdns|webrtc-util) = .*tag = "/ {
+      /^(myownmesh(-core|-protocol|-signaling)?|interceptor|turn|webrtc-mdns|webrtc-util) = .*tag = "/ {
         sub(/tag = "[^"]+"/, "tag = \"" pin "\"")
       }
       { print }
@@ -72,6 +72,10 @@ sync_workspace() {
   done
 }
 
+sync_workspace "$ROOT/node/lan/Cargo.toml" "$ROOT/node/Cargo.lock" \
+  myownmesh-signaling myownmesh-protocol
+sync_workspace "$ROOT/gui/src-tauri/Cargo.toml" "$ROOT/gui/src-tauri/Cargo.lock" \
+  myownmesh-protocol
 sync_workspace "$ROOT/gui/mobile/Cargo.toml" "$ROOT/gui/mobile/Cargo.lock" \
   myownmesh myownmesh-core interceptor turn webrtc-mdns webrtc-util
 sync_workspace "$ROOT/crates/allmystuff-browser-core/Cargo.toml" "$ROOT/Cargo.lock" \
@@ -79,4 +83,8 @@ sync_workspace "$ROOT/crates/allmystuff-browser-core/Cargo.toml" "$ROOT/Cargo.lo
 [[ "$(locked_source "$ROOT/Cargo.lock")" == "$(locked_source "$ROOT/gui/mobile/Cargo.lock")" ]] \
   || fail "browser and mobile resolve different MyOwnMesh commits for $PIN"
 
+[[ "$(locked_source "$ROOT/Cargo.lock")" == "$(locked_source "$ROOT/node/Cargo.lock")" ]] \
+  || fail "browser and LAN bridge resolve different MyOwnMesh commits for $PIN"
+[[ "$(locked_source "$ROOT/Cargo.lock")" == "$(locked_source "$ROOT/gui/src-tauri/Cargo.lock")" ]] \
+  || fail "browser and desktop resolve different MyOwnMesh commits for $PIN"
 echo "pinned Cargo locks agree with MyOwnMesh $PIN"

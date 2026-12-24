@@ -84,14 +84,44 @@ impl Mesh {
     pub(super) fn spawn_runtime_sampler(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         crate::spawn(async move {
+            #[cfg(all(feature = "host", not(test)))]
+            let mut bridge =
+                (std::env::var("AMS_LAN_BRIDGE").as_deref() != Ok("off")).then(|| (0, None));
             while let Some(mesh) = weak.upgrade() {
                 if let Err(e) = mesh.service_profiles.sample_runtime() {
                     tracing::debug!("sample local AMS runtime: {e}");
+                }
+                #[cfg(all(feature = "host", not(test)))]
+                if let Some((samples, sender)) = &mut bridge {
+                    if *samples == 0 {
+                        let evidence = mesh.lan_evidence();
+                        let tx = sender.get_or_insert_with(|| {
+                            let (tx, rx) = tokio::sync::watch::channel(evidence);
+                            crate::spawn(allmystuff_lan::run(rx, mesh.lan_status.clone()));
+                            tx
+                        });
+                        tx.send_replace(evidence);
+                    }
+                    *samples = (*samples + 1) % (1800 / availability::SAMPLE_SECONDS);
                 }
                 drop(mesh);
                 tokio::time::sleep(Duration::from_secs(availability::SAMPLE_SECONDS)).await;
             }
         });
+    }
+
+    #[cfg(all(feature = "host", not(test)))]
+    fn lan_evidence(&self) -> allmystuff_lan::Evidence {
+        // Runtime history is per installation. Its label is only for display.
+        // The bridge can start before the daemon has established its identity.
+        let profile = self.service_profiles.local_runtime("local");
+        allmystuff_lan::Evidence {
+            hours: profile.as_ref().map_or(0., |p| p.observed_hours),
+            availability: profile.as_ref().map_or(0., |p| p.availability),
+            always_on: std::env::args()
+                .any(|a| matches!(a.as_str(), "--session-agent" | "--supervised" | "--service"))
+                || std::env::var_os("INVOCATION_ID").is_some(),
+        }
     }
 
     pub(super) async fn handle_hub_observation(

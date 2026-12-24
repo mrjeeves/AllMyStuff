@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MeshCardSummary from "./MeshCardSummary.svelte";
   import { meshCardText } from "../../mesh-card";
   import { app } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
@@ -59,21 +60,18 @@
   </div>
   {#if mesh}
     {#if selected}
-      <label>Mesh
+      <label class="mesh-picker">
+        <MeshCardSummary mesh={selected.key} venues={included.map(v=>v.builtin ? "public" as const : v)}/>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 7 5 5 5-5"/></svg>
         <select aria-label="Mesh to share" value={selected.key} onchange={e=>{item=e.currentTarget.value;includeVenues=includeLogin=false;error="";}}>
           {#each meshes as row}<option value={row.key}>{row.label}{row.label !== row.key ? " · "+row.key : ""}</option>{/each}
         </select>
       </label>
       <label><input type="checkbox" bind:checked={includeVenues} onchange={()=>includeLogin=false}/> Include venue settings</label>
-      {#if !includeVenues}
-        <p>Uses the recipient’s saved venues for this mesh, or Public if it’s new.</p>
-      {:else}
-        <p>{included.map(v=>v.label).join(", ")}</p>
-        {#if custom.length}
-          <p class="warning" role="alert">Everyone in this chat will get the custom server addresses for {custom.map(v=>v.label).join(", ")}.</p>
-          {#if custom.some(v=>v.turn.some(t=>t.username || t.credential))}
-            <label><input type="checkbox" bind:checked={includeLogin}/> Include private TURN logins for everyone in this chat</label>
-          {/if}
+      {#if custom.length}
+        <p class="warning" role="alert">Everyone in this chat will get the custom server addresses for {custom.map(v=>v.label).join(", ")}.</p>
+        {#if custom.some(v=>v.turn.some(t=>t.username || t.credential))}
+          <label><input type="checkbox" bind:checked={includeLogin}/> Include private TURN logins for everyone in this chat</label>
         {/if}
       {/if}
     {:else}
@@ -114,6 +112,11 @@
   .choices button{display:flex;align-items:center;gap:.55em;padding:.85em .65em;font:inherit;color:var(--ink);background:var(--surface-2);border:1px solid transparent;border-radius:.8em;text-align:left;cursor:pointer}
   .choices button:hover,.choices button[aria-pressed=true]{border-color:var(--accent-ink);color:var(--accent-ink);background:#fc41a219}
   select{width:100%;margin:.4em 0;padding:.6em}
+  .mesh-picker {display:grid;position:relative;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.55em;
+    background:var(--surface-2);border:1px solid var(--line-strong);border-radius:1em;padding:.9em;font-size:1em}
+  .mesh-picker:focus-within,.mesh-picker:hover {border-color:var(--accent-ink)}
+  .mesh-picker select {position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;font-size:1rem}
+  .mesh-picker ~ label {display:flex;align-items:center;gap:.45em;margin:.65em 0 1em}
   p,label{font-size:.92em;line-height:1.5;color:var(--muted)}
   p[role=alert]{color:var(--accent-ink)}
   p.warning{color:var(--warn, #ffc35e)}

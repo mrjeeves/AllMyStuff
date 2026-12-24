@@ -480,10 +480,16 @@ fn profile_from(peer: String, live: Option<bool>, aggregate: Aggregate) -> Servi
         aggregate.successes as f64 / operations as f64
     }
     .clamp(0.0, 1.0);
-    let average_latency_ms = (aggregate.latency_samples > 0)
-        .then(|| aggregate.latency_sum_ms as f64 / aggregate.latency_samples as f64);
-    let throughput_mbps = (aggregate.transfer_ms > 0)
-        .then(|| aggregate.transfer_bytes as f64 * 8.0 / aggregate.transfer_ms as f64 / 1_000.0);
+    let average_latency_ms = if aggregate.latency_samples > 0 {
+        Some(aggregate.latency_sum_ms as f64 / aggregate.latency_samples as f64)
+    } else {
+        None
+    };
+    let throughput_mbps = if aggregate.transfer_ms > 0 {
+        Some(aggregate.transfer_bytes as f64 * 8.0 / aggregate.transfer_ms as f64 / 1_000.0)
+    } else {
+        None
+    };
     let observed_confidence =
         (aggregate.observed_ms as f64 / (RETAIN_BUCKETS * BUCKET_MS) as f64).clamp(0.0, 1.0);
     let operation_confidence = (operations as f64 / 20.0).clamp(0.0, 1.0);

@@ -2455,3 +2455,33 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     assert.deepEqual(errors, []);
   });
 });
+
+test("desktop Chat lists Mesh with AMS resources and shares a name-only card by default", async t => {
+  const {page,errors} = await desktopDemo(t);
+  page.setDefaultTimeout(7500);
+  const button=name=>page.getByRole("button",{name,exact:true}).first();
+  await button("Chat").click();
+  await page.locator(".chat .person").first().click();
+  await page.evaluate(async()=>{
+    // The desktop preview normally simulates a node without encrypted Chat.
+    const {inbox}=await import("/src/chat.svelte.ts");
+    inbox.encryptedChat=true;
+    inbox.supportsChanges=true;
+  });
+  await button("Send an AllMyStuff resource").click();
+  const menu=page.getByRole("dialog",{name:"Send an AllMyStuff resource"});
+  await menu.getByRole("button",{name:"Mesh",exact:true}).click();
+  await menu.getByLabel("Mesh to share").selectOption("home-7f3a91c2x");
+  assert.equal(await menu.getByLabel("Include venue settings").isChecked(),false);
+  const preview=menu.locator(".mesh-picker");
+  await preview.getByText("Saved venues or Public").waitFor();
+  const settings=menu.getByLabel("Include venue settings");
+  await settings.check();
+  await preview.getByText("Public · myownmesh.com").waitFor();
+  assert.equal(await menu.getByRole("alert").count(),0);
+  await settings.uncheck();
+  await button("Send card ↑").click();
+  const card=page.getByRole("button",{name:/Mesh invitation home-7f3a91c2x/});
+  await card.getByText("Saved venues or Public").waitFor();
+  assert.deepEqual(errors, []);
+});

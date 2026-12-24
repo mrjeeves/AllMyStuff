@@ -1,5 +1,37 @@
 [
   {
+    "version": "0.6.9",
+    "date": "2026-12-24",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Take an app from your computer to your phone",
+        "detail": "Ask your agent to package an HTML file or a folder with images, styles and scripts. Open the app on another device while the source is online to keep a local copy, or send it to a friend in Chat."
+      },
+      {
+        "icon": "home",
+        "title": "Turn a Home icon into a widget",
+        "detail": "Right-click an app on Home and choose Make Widget. Pick a size and place it on the page. Your agent can also add or resize widgets."
+      },
+      {
+        "icon": "sites",
+        "title": "Refresh the page inside a browser app",
+        "detail": "Use Refresh in the window header to check AMS connections and reload the address you opened, including a destination from Chat. Fleet pages get a fresh copy from the host."
+      },
+      {
+        "icon": "home",
+        "title": "See more of Home and your games on a phone",
+        "detail": "Turn your phone sideways to fit a second row of icons when there’s room. Self-contained apps open without extra headers. Drag the floating Back button out of the way."
+      },
+      {
+        "icon": "rooms",
+        "title": "Keep Chat in view on iPhone",
+        "detail": "The message box stays near the keyboard when you start typing or return to a conversation in the web app.",
+        "platform": "web"
+      }
+    ]
+  },
+  {
     "version": "0.6.8",
     "date": "2026-12-23",
     "items": [

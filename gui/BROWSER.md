@@ -47,9 +47,41 @@ For allmystuff.works, replace the generated `app/runtime/` directory as a unit a
 
 ## Browser boundaries
 
-Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use a shared mesh or a remote claim ID. The optional Local discovery adapter requires a compatible LAN bridge. This build does not ship a bridge or provide native mDNS discovery.
+Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use **Find nearby** on the same LAN, a shared mesh or a remote claim ID.
 
 Direct remote control, terminal and files use the target's existing permissions. Incoming Support uses chat and a user-selected screen. Browser storage and drive shortcuts stay within this origin. A tab cannot provide OS mounts, unattended access or system-wide input injection. Chat uses the same call routes as desktop, subject to media permissions and codec availability. Closed-app alerts require supported Web Push, permission and a trusted Always On sender.
+
+### Local network
+
+Open **Settings → Networking**, use the Networking shortcut in the top bar, or open device claiming and choose **Find nearby**. Allow local network access if your browser asks. Keep at least one AMS computer running on the same private IPv4 network. The browser uses `ams.local` for discovery and WebRTC negotiation. It advertises this browser's device identity until **Stop discovery** or tab close. Existing fleet, claim and sharing rules still apply. Nearby games use a separate session identity and work without device discovery.
+
+Open the web app online once in the browser or installed Home Screen app you'll use offline. AMS checks the build's public interface, icons, lazy imports and both WebAssembly modules. Look for **Ready offline on this device** in the installation guide. The standalone app offers a retry from Home if setup fails. Each launch checks for missing files and repairs the cache when online. Install any games and their assets on both devices before disconnecting. Browsers can evict site storage. A hosted site still needs its server.
+
+For a two-player game without an AMS computer or internet, open the same game on both devices. Under **Game room → Play on the same network**, choose **Create offline QR** on one device and **Join offline** on the other. Scan the invitation and then the reply. Keep both codes private. The network must allow direct connections.
+
+## Chat mesh cards
+
+Choose **Mesh** in Chat’s share menu and pick a discovery mesh. **Include venue settings** starts off. The card uses locally saved venues, or Public for a new mesh. When enabled, the built-in Public venue travels as a reference. Custom venues show a warning and send a snapshot of the server addresses. They omit authenticated TURN servers unless you explicitly include the logins. Everyone in the conversation can read the included settings.
+
+**Join Mesh** or **Activate Mesh** affects the device opening the card. It reuses matching venues and retains other mesh selections. Fleet membership, claiming and resource permissions are separate. Fleet and system meshes cannot be shared this way.
+
+Choose **Export Mesh** on any card to save a `.network-settings.json` file without joining or activating the mesh. The export contains only the shared settings. A name-only card stays name-only even on a device with private venues. Public uses the built-in login on the importing device. A file with explicitly shared private TURN logins contains those credentials, so keep it private. Use **Settings → Networking → Import from file** to add the mesh on another device.
+
+## Online fallback
+
+When the standard venue is unavailable, the browser can use ordinary public Nostr relays. Foreground lookups and games start fallback after four seconds. Saved meshes allow twenty seconds. Custom servers stay private by default. The browser honors the fallback opt-out and relay exclusions. Relays can observe connection addresses and signaling metadata. An established WebRTC channel stays open while signaling reconnects. **Find nearby** and offline QR pairing never change to public matchmaking.
+
+In Support or **Connect a fleet**, show your Connect Number as a QR or scan theirs to fill the number. Sending and accepting the request are separate actions.
+
+## Testing local and offline connections
+
+A browser may block local WebSockets from an HTTPS page. Client isolation, filtered multicast, a conflicting local name or a host firewall may also prevent discovery. Check **Networking → Local network** on the computer, browser permissions, mDNS and TCP 47837. Use a trusted LAN. Another participant can see discovery identifiers and signaling metadata. The bridge has no management API and cannot authorize a connection.
+
+After building the browser bundle, run `node --test gui/test-local.mjs` from the repository root for an isolated check. This is also part of `pnpm --dir gui run test:browser`. Cargo runs the election and protocol tests, then a loopback fixture accepts connections from disposable Chromium profiles. The tests map `ams.local` inside those profiles and exercise WebRTC, reconnect, a two-player High Tide match and an offline restart. Set `AMS_TEST_BROWSER=msedge` to use Edge.
+
+Run `node --test gui/test-independent.mjs` for the separate browser-only check. It launches two fresh browsers, blocks the primary service and local bridge, and uses an ordinary relay fixture for online tests. The offline case reloads from Cache Storage after clearing the HTTP cache, permits LAN traffic while blocking the site and relays, and passes rendered invitation codes to the camera decoder. The address test substitutes a fixed STUN result.
+
+For a physical check, run two native computers on one LAN. Confirm one hosts and the other shows its address. Disconnect the host, then verify the standby takes over and two phones can find one another again. Repeat with internet disconnected, using previously loaded web apps. Check a denied local network permission and a guest Wi-Fi network with client isolation.
 
 ## Command inventory
 
@@ -88,6 +120,7 @@ against both Tauri and the node dispatcher.
 | Native | Window PIN status | Native windows ask the local node at startup. Browser tabs read the PIN policy from their own fleet records. | `app_pin_status` |
 | Adapted | Chat picture menu | Download saves the original. Save as and Copy image appear when the browser provides a file picker or image clipboard. | `save_chat_image` |
 | Native | Reveal a downloaded picture | Browsers cannot check a download path or select the file in Finder or File Explorer. | `chat_download_exists` |
+| Native | Local bridge status | Computers report host and standby roles. Browsers show their own discovery state and peer count. | `lan_bridge_status` |
 | Native | App window icon | The browser owns its taskbar identity. | `set_app_window_icon` |
 | Adapted | Call views | Open the shared call panel and chat in the tab. | `open_room_window`, `open_chat_window` |
 | Connected | Remote Toolbox | Authorized peer requests with matching request, identity and active session checks. The remote peer executes tools. | `toolbox` |

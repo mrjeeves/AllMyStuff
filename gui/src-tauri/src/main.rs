@@ -3432,6 +3432,15 @@ async fn fleet_storage_set_device_role(
         .map_err(|error| error.to_string())
 }
 #[tauri::command]
+async fn lan_bridge_status(state: State<'_, AppState>) -> Result<Value, String> {
+    state
+        .node
+        .request("lan_bridge_status", json!({}))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn fleet_service_profiles(state: State<'_, AppState>) -> Result<Value, String> {
     state
         .node
@@ -6555,6 +6564,7 @@ fn main() {
             set_application_window_size,
             term_send,
             term_watch,
+            lan_bridge_status,
             fleet_service_profiles,
             fleet_storage_local_volumes,
             term_poll,

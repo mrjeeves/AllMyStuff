@@ -21,7 +21,7 @@ const boot = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
 
 export function browserMeshConfig(name, venue) {
   const mesh = name.trim().toLowerCase();
-  if (mesh === LOCAL_CLAIM_NETWORK_ID) throw new Error("Use Find local devices to join the Local mesh.");
+  if (mesh === LOCAL_CLAIM_NETWORK_ID) throw new Error("Use Find nearby to join the Local mesh.");
   if (!/^[a-z0-9_-]{3,64}$/.test(mesh)) {
     throw new Error("Use 3 to 64 letters, numbers, hyphens, or underscores for the mesh name.");
   }
@@ -131,7 +131,13 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     core = bindings;
     if (controller.signal.aborted) return;
     if (local) return openLocalDiscovery({
-      identity, nearby: local === "nearby", signal: controller.signal, onMessage, onClose: close,
+      identity, signal: controller.signal, onMessage, onAdmitted: admitted,
+      onRetry(detail) {
+        joined = false;
+        clearInterval(announces);
+        announces = undefined;
+        onRetry?.(detail);
+      },
     });
     return openBrowserVenue({
       ...config, deviceId: identity.id, signal: controller.signal, onMessage, onClose: close,

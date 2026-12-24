@@ -71,3 +71,22 @@
 }
 #home-screen summary { color: var(--accent-ink); cursor: pointer; }
 #home-screen button { min-height: 42px; padding-inline: 1.2rem; }
+
+body:not(:has(#app .launcher)) #offline-notice,
+body:has(dialog[open], input:focus, textarea:focus) #offline-notice { display:none; }
+#offline-notice:not([hidden]) {
+  position: fixed;
+  z-index: 1200;
+  bottom: calc(5rem + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90vw;
+  padding: .6rem 1rem;
+  border-radius: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  font: inherit;
+  font-size: .8rem;
+}

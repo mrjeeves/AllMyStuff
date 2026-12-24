@@ -21,7 +21,8 @@
 import { buildNetworkConfig } from "./tauri";
 import type { NetworkConfigFull } from "./types";
 import { exportVenue, isVenueExport, venueFromExport, type VenueExport } from "./venue-settings";
-import type { Venue } from "./venues";
+import { publicVenue, unionServers, type Venue } from "./venues";
+import type { MeshCard } from "./mesh-card";
 
 export const NETWORK_SETTINGS_KIND = "allmystuff.network-settings";
 export const NETWORK_SETTINGS_VERSION = 1;
@@ -53,6 +54,8 @@ export interface NetworkSettingsExport {
    *  older AllMyStuff / MyOwnMesh files still import. Optional; older builds
    *  ignore it. */
   venues?: VenueExport[];
+  /** Use the importing device's built-in Public login. */
+  public_venue?: true;
 }
 
 /** Flatten a daemon `NetworkConfigFull` into the shareable envelope —
@@ -72,6 +75,25 @@ export function exportNetworkSettings(cfg: NetworkConfigFull, venues: Venue[] = 
     })),
     ...(venues.length ? { venues: venues.map(exportVenue) } : {}),
   };
+}
+
+/** Export exactly the invitation. Never look up a matching local mesh, which
+ * could have private servers or credentials the sender chose to omit. */
+export function exportMeshCard(card: MeshCard): NetworkSettingsExport {
+  const custom: Venue[] = [];
+  const venues = card.venues.map(v => {
+    if (v === "public") return {...publicVenue(),turn:[]};
+    // Pick fields explicitly. An extension in a Chat payload cannot turn a
+    // static snapshot into a remote configuration URL on a later import.
+    const {label,signaling,stun,turn} = v;
+    const snapshot = {id:"",label,signaling,stun,turn};
+    custom.push(snapshot);
+    return snapshot;
+  });
+  const cfg = buildNetworkConfig({networkId:card.mesh,...unionServers(venues)});
+  const env = exportNetworkSettings(cfg,custom);
+  if (card.venues.includes("public")) env.public_venue = true;
+  return env;
 }
 
 /** Recreate the venues an imported mesh brought with it — remote ones come
@@ -119,6 +141,7 @@ function coerce(raw: NetworkSettingsExport): NetworkSettingsExport {
     kind: NETWORK_SETTINGS_KIND,
     version: NETWORK_SETTINGS_VERSION,
     network_id: String(raw.network_id ?? ""),
+    ...(raw.public_venue === true ? {public_venue:true} : {}),
     ...(typeof raw.label === "string" && raw.label ? { label: raw.label } : {}),
     signaling_servers: strings(raw.signaling_servers),
     stun_servers: strings(raw.stun_servers),
@@ -134,11 +157,16 @@ export function networkAddPayloadFromEnvelope(
   env: NetworkSettingsExport,
   label?: string,
 ): ReturnType<typeof buildNetworkConfig> {
+  const identity = { networkId: env.network_id, label: label ?? env.label };
+  // A name-only invitation has no destination-specific settings. A new
+  // browser needs explicit defaults just as it does for a typed mesh name.
+  if (!env.signaling_servers.length && !env.stun_servers.length && !env.turn_servers.length)
+    return buildNetworkConfig(identity);
+  const defaults = env.public_venue ? publicVenue() : undefined;
   return buildNetworkConfig({
-    networkId: env.network_id,
-    label: label ?? env.label,
+    ...identity,
     signaling: env.signaling_servers,
     stun: env.stun_servers,
-    turn: env.turn_servers,
+    turn: [...env.turn_servers,...(defaults?.turn.filter(t=>!env.turn_servers.some(entry=>entry.url===t.url)) ?? [])],
   });
 }

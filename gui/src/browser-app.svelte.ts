@@ -53,7 +53,7 @@ function appConfig(address: BrowserMeshAddress): NetworkConfigFull {
     id: browserMeshKey(address),
     network_id: address.mesh,
     label: address.mesh,
-    signaling: { servers: address.relays ?? [address.relay] },
+    signaling: { servers: address.relays ?? [address.relay], public_fallback: address.publicFallback, denylist: address.denylist },
     stun_servers: ice.filter(item => item.urls.some(url => /^stuns?:/.test(url))).map(({ urls }) => ({ urls })),
     turn_servers: ice.filter(item => item.urls.some(url => /^turns?:/.test(url)))
       .map(({ urls, username, credential }) => ({ urls, username, credential })),
@@ -86,7 +86,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     },
     localStatus(value) {
       app.browserLan = value;
-      if (value.phase === "idle") app.browserFleet?.localDisconnected();
+      if (value.phase === "idle" || value.error) app.browserFleet?.localDisconnected();
     },
     active: address => app.isVenueActive(venueFor(address)),
     changed() { direct?.meshesChanged(); showNetworkLists(); updateCatalog(); },

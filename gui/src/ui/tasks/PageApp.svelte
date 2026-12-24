@@ -5,7 +5,9 @@
   import SendApp from "./SendApp.svelte";
   import { canEmbedWebApp } from "../../user-app-launch";
   import type { AppSurface } from "../../app-host";
-  import type { connectRoom, RoomState } from "../../app-room";
+  import InviteCode from "./InviteCode.svelte";
+  import RoomOptions from "./RoomOptions.svelte";
+  import type { connectRoom, RoomState, RoomRoute } from "../../app-room";
   import { pageDocument, pageStorage, roomAction, registerRoom, type RoomRequest } from "../../page-app";
   import { app } from "../../store.svelte";
   import { deviceLock } from "../../device-lock.svelte";
@@ -67,14 +69,14 @@
     if(files) frame.contentWindow?.postMessage({kind:"ams.assets/v1",...files},"*");
     sync();
   }
-  function control(req: RoomRequest, preview = false) {
+  function control(req: RoomRequest, preview = false, nearby: RoomRoute = false) {
     const action = roomAction(req,room);
     if (blocked && action!=="status" && action!=="leave") throw Error("Room connections are blocked on this device.");
     if (!preview) {
       if (action==="host" || action==="match" || action==="join") {
         copied=false;
         session = surface.start(action, req.code ?? "", state=>{room=state; sync();},
-          (from,data)=>post("message",{from,data}));
+          (from,data)=>post("message",{from,data}),nearby);
       } else if (action==="leave") session?.leave();
       else if (action==="accept" || action==="decline") session?.answer(action==="accept");
       else if (action==="send" && !session?.broadcast(req.data)) throw Error("Room busy. Try again.");
@@ -83,9 +85,9 @@
       request:room?.review, code:active ? room?.code : undefined,
       link:active && room?.code ? appLink(record.app,"join",room.code) : undefined};
   }
-  function run(req:RoomRequest) {
+  function run(req:RoomRequest, nearby: RoomRoute = false) {
     error="";
-    try { control(req); } catch(e) { error=String(e); }
+    try { control(req, false, nearby); } catch(e) { error=String(e); }
   }
   // A page can put a control anywhere. Let players slide either tab out of the way.
   function movable(button: HTMLButtonElement) {
@@ -147,6 +149,7 @@
         {#if active}
           {#if room?.code}
             {@const number = room.code}
+            <InviteCode value={appLink(record.app,"join",number)}/>
             {#if mayShare(record) && room.members < (page.players ?? 8)}
               <button class="btn primary" onclick={()=>{inviting=true;picker?.showModal();}}>Invite</button>
               <dialog bind:this={picker} aria-label="Invite a player" onclose={()=>inviting=false}>
@@ -164,16 +167,21 @@
               catch { error="Share the number with your guest."; }
             }}>{copied ? "Copied" : "Copy link"} · {number}</button>
           {/if}
+          {#if room?.qr}
+            <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>
+          {/if}
           <button class="btn" onclick={()=>run({action:"leave"})}>Leave</button>
         {:else if blocked}
           <span>Room connections are off</span>
         {:else}
           <button class="btn" onclick={()=>run({action:"host"})}>Host</button>
+          <button class="btn" onclick={()=>run({action:"match"},true)}>Play nearby</button>
           <button class="btn" onclick={()=>run({action:"match"})}>Find a match</button>
           <form onsubmit={e=>{e.preventDefault();run({action:"join",code});}}>
             <input aria-label="Room number" placeholder="Room number" maxlength="9" inputmode="numeric" bind:value={code} />
             <button class="btn" disabled={!/^\d{9}$/.test(code)} type="submit">Join</button>
           </form>
+          <RoomOptions {record} join={code=>run({action:"join",code})} match={route=>run({action:"match"},route)}/>
         {/if}
       </div>
       {#if room || record.app.signal}

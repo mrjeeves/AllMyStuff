@@ -1,7 +1,70 @@
-// Notification delivery only. Each sender has a subscription under its own
+// Each sender has a subscription under its own
 // scope, but launch URLs, icons and preferences belong to the app itself.
 const appRoot = new URL("./",self.location.href);
-self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+// The build fills this exact list. Never intercept a file, a hosted app,
+// a user response, a build check, or anything outside this static bundle.
+if (self.registration.scope === appRoot.href) {
+  const build = "__AMS_BUILD__";
+  const files = /*__AMS_SHELL__*/[];
+  const urls = new Set(files.map(file => new URL(file,appRoot).href));
+  const prefix = "ams-shell-v1-";
+  const cacheName = prefix + build;
+  let filling;
+  async function fill() {
+    const cache = await self.caches.open(cacheName);
+    const saved = new Set((await cache.keys()).map(req => req.url));
+    const missing = [...urls].filter(url => !saved.has(url));
+    if (missing.length) {
+      await cache.addAll(missing.map(url => new Request(url, {cache:"reload", credentials:"omit", redirect:"error"})));
+      const page = await cache.match(appRoot.href);
+      if (!page || !(await page.text()).includes('name="ams-build" content="' + build + '"')) {
+        await self.caches.delete(cacheName);
+        throw Error("Incomplete AMS deployment");
+      }
+    }
+  }
+  function prepare() {
+    filling ??= fill().finally(()=>{filling=undefined;});
+    return filling;
+  }
+  self.addEventListener("install", event => event.waitUntil(prepare().then(()=>self.skipWaiting())));
+  self.addEventListener("message", event => {
+    if (event.data !== "ams-check-offline" || !event.ports[0]) return;
+    event.waitUntil(prepare().then(()=>event.ports[0].postMessage({build, ready:true}),
+      ()=>event.ports[0].postMessage({build, ready:false})));
+  });
+  self.addEventListener("activate", event => event.waitUntil((async () => {
+    for (const name of await self.caches.keys()) {
+      if (name.startsWith(prefix) && name !== cacheName) await self.caches.delete(name);
+    }
+    await self.clients.claim();
+  })()));
+  self.addEventListener("fetch", event => {
+    const req = event.request;
+    if (req.method !== "GET" || req.cache === "no-store" || req.headers.has("Range")) return;
+    const url = new URL(req.url);
+    const page = req.mode === "navigate" && (url.href.split("?")[0] === appRoot.href ||
+      url.href.split("?")[0] === new URL("index.html",appRoot).href);
+    if (!page && url.search && url.search !== "?build=" + build) return;
+    const refresh = url.searchParams.has("ams-refresh");
+    url.search = "";
+    const key = page ? appRoot.href : url.href;
+    if (!urls.has(key)) return;
+    event.respondWith((async () => {
+      // Offline launches should not wait for a dead network. Only the public,
+      // versioned files in this build can be returned from Cache Storage.
+      const saved = await (await self.caches.open(cacheName)).match(key);
+      if (saved && (!page || self.navigator?.onLine === false) && !refresh) return saved;
+      try {
+        const reply = await fetch(req);
+        return !reply.ok && saved ? saved : reply;
+      } catch (error) {
+        if (!saved) throw error;
+        return saved;
+      }
+    })());
+  });
+}
 
 // A push is only a hint. Do not render arbitrary payloads, actions or URLs.
 self.addEventListener("push", event => {

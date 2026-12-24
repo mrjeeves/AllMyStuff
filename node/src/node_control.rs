@@ -1491,6 +1491,8 @@ pub async fn dispatch(
             let id: String = try_arg!(arg(a, "id"));
             DispatchOut::Json(Value::Bool(mesh.file_operation_dismiss(&id)))
         }
+        #[cfg(feature = "host")]
+        "lan_bridge_status" => DispatchOut::Json(mesh.lan_status.snapshot()),
         "fleet_service_profiles" => DispatchOut::Json(mesh.fleet_service_profiles().await),
         "fleet_storage_status" => DispatchOut::Json(mesh.fleet_storage_status()),
         "fleetfiles_logical_list" => {

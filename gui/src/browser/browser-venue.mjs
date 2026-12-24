@@ -1,3 +1,4 @@
+import { publicRelays, rememberRelay, standby } from "../relay-policy";
 import { subscribeRoom } from "./browser-relay.mjs";
 import { recordSignal } from "./browser-traffic";
 import { loadBrowserCore } from "./browser-presence";
@@ -8,7 +9,7 @@ const seconds = () => Math.floor(Date.now() / 1000);
 // subscription. Repair it in place, without recreating any RTC channels.
 export async function openBrowserVenue({
   mesh, relay, relays, deviceId, signal, onMessage, onClose, discoveryOnly = false,
-  onAdmitted, onRetry, hasPeers = () => false,
+  onAdmitted, onRetry, hasPeers = () => false, publicFallback, denylist,
 }) {
   const { BrowserVenue, BrowserRelayRetry } = await loadBrowserCore();
   signal.throwIfAborted();
@@ -18,12 +19,15 @@ export async function openBrowserVenue({
   const codec = new BrowserVenue(mesh, deviceId);
   const sockets = new Set();
   const pending = new Set();
+  const backup = publicRelays(addresses, publicFallback, denylist);
+  let failover;
   let opened = false;
   let stopped = false;
 
   function stop() {
     if (stopped) return;
     stopped = true;
+    failover?.stop();
     for (const cancel of pending) cancel();
     pending.clear();
     sockets.clear();
@@ -48,11 +52,23 @@ export async function openBrowserVenue({
       reject(signal.reason);
     }, { once: true });
 
-    for (const url of addresses) {
+    // Short foreground lookups and the receiving side of a support
+    // request must have time to meet. Saved meshes use MoM's normal grace.
+    failover = standby(backup, url => attach(url, true), onRetry ? 20_000 : 4_000);
+    for (const url of addresses) attach(url, false);
+
+    function attach(url, alternate) {
+      const scope = new AbortController();
+      let cancelled = false;
       let socket, timer, admitted, refusal;
       let attempted = false, checking = false;
       const retry = new BrowserRelayRetry(mesh, deviceId, url);
       const cancel = () => {
+        if (cancelled) return;
+        cancelled = true;
+        scope.abort();
+        pending.delete(cancel);
+        sockets.delete(socket);
         clearTimeout(timer);
         socket?.close();
         retry.free();
@@ -60,30 +76,31 @@ export async function openBrowserVenue({
       pending.add(cancel);
 
       function lost() {
-        if (stopped) return;
+        if (stopped || cancelled) return;
+        if (!alternate) failover.lost(url);
         clearTimeout(timer);
         sockets.delete(socket);
         socket = undefined;
-        if (!attempted) { attempted = true; initial--; }
+        if (!alternate && !attempted) { attempted = true; initial--; }
         if (!initial && !sockets.size && !hasPeers()) {
           const reason = refusal || (opened ? "The venue disconnected." :
             "Couldn't open the venue. Check its address and TLS certificate.");
           // A saved mesh owns this retry state for its entire lifetime, even
           // before its first peer arrives. One-shot lookups still fail fast.
-          if (!onRetry) {
+          if (!onRetry && !backup.length) {
             stop();
             if (!opened) reject(new Error(reason));
             else onClose(reason);
             return;
           }
-          onRetry(reason);
+          onRetry?.(reason);
           if (stopped) return;
         }
         const elapsed = admitted === undefined ? 0 : performance.now() - admitted;
         timer = setTimeout(connect, retry.retry_ms(elapsed));
       }
       function connect() {
-        if (stopped) return;
+        if (stopped || cancelled) return;
         admitted = undefined;
         checking = false;
         refusal = undefined;
@@ -93,7 +110,7 @@ export async function openBrowserVenue({
             subscriptions: () => codec.subscriptions(seconds(), discoveryOnly),
             opened(current) {
               if (stopped || socket !== current) return;
-              if (!attempted) { attempted = true; initial--; }
+              if (!alternate && !attempted) { attempted = true; initial--; }
               sockets.add(current);
               // Presence replay may require a reply before EOSE.
               if (!opened) { opened = true; resolve(channel); }
@@ -106,12 +123,13 @@ export async function openBrowserVenue({
       }
 
       function message(frame) {
-        if (stopped || !socket) return;
+        if (stopped || cancelled || !socket) return;
         const [kind, sub] = frame;
         if (kind === "EOSE" && sub === "presence" && (admitted === undefined || checking)) {
           clearTimeout(timer);
           checking = false;
           admitted ??= performance.now();
+          if (!alternate) failover.available(url);
           onAdmitted?.();
         } else if (kind === "CLOSED") {
           refusal = "The venue refused the mesh subscription.";
@@ -125,6 +143,7 @@ export async function openBrowserVenue({
           if (!raw) return;
           const received = JSON.parse(raw);
           if (discoveryOnly && received.kind !== "announce") return;
+          if (alternate && received.from !== deviceId) rememberRelay(url);
           recordSignal(mesh, received.kind === "announce", "received");
           onMessage(received);
         }
@@ -141,10 +160,11 @@ export async function openBrowserVenue({
           timer = setTimeout(() => socket?.close(), 10_000);
           socket.subscribe();
         };
-        document.addEventListener("visibilitychange", resume, { signal });
-        window.addEventListener("online", resume, { signal });
+        document.addEventListener("visibilitychange", resume, { signal: scope.signal });
+        window.addEventListener("online", resume, { signal: scope.signal });
       }
       connect();
+      return cancel;
     }
   });
 }

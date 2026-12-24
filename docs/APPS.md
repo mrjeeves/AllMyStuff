@@ -938,7 +938,37 @@ membership and Support. Matching uses the same app and mode. Both people
 accept a match. For a numbered room the host admits guests. Closing the
 host ends the room.
 
-Signaling still needs connectivity. WebRTC data channels carry text.
+For a local game, both players can instead choose **Play nearby**. Text
+rooms call this **Find nearby**. The same app and mode must be open on
+both devices. For a packaged game, match the version and player limit too.
+Keep an AMS computer running on the same LAN. Both players accept before
+the session begins. Nearby matching uses `ams.local` and direct WebRTC.
+It needs no room number, account, fleet membership or public relay. If
+the browser blocks local access, the app reports a connection failure.
+
+Two players without an AMS computer can open **Play on the same network**.
+Choose **Create offline QR** on one device and **Join offline** on the
+other. The guest scans the invitation, then the host scans the reply.
+The codes carry the information needed for a direct WebRTC connection.
+Keep them private. Both devices need camera access and a network that
+allows direct traffic. This works with the internet disconnected if both
+devices have already installed the app.
+
+**Find on same Wi-Fi** is an optional online search. Cloudflare STUN
+reports the address visible from the internet. AMS uses that address and
+the hour to scope the app's matching group. People on separate networks
+can share an address, and people on one network can have different
+addresses. Both players approve a match. The search stays in that group.
+Use QR if no match appears.
+
+For an online numbered room, show the QR beside the room number and
+choose **Scan room QR** on the other device. A guest can also choose
+**Reconnect** in the same tab for up to an hour after connecting.
+Host approval still applies. Built-in online rooms can switch to public
+relays if the primary venue goes away. An open data channel can continue
+to carry game traffic during an outage.
+
+WebRTC data channels carry text.
 In sparse topologies, peers forward messages. Participants can read
 everything and may learn network addresses. A number helps people meet without verifying their identities. No history, media, terminal or Support access is
 provided. Only join a room when you trust the participants.

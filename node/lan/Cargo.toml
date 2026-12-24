@@ -1,0 +1,22 @@
+[package]
+name = "allmystuff-lan"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[dependencies]
+allmystuff-protocol = { path = "../../crates/allmystuff-protocol" }
+myownmesh-signaling = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.11" }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.11" }
+anyhow = "1"
+data-encoding = "2"
+ed25519-dalek = "2"
+futures-util = "0.3"
+if-addrs = "0.15"
+mdns-sd = "0.20"
+rand = "0.9"
+serde_json = "1"
+tokio = { version = "1", features = ["net", "sync", "macros", "io-util", "time", "rt"] }
+tokio-tungstenite = "0.30"
+tracing = "0.1"

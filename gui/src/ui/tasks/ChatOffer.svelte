@@ -1,10 +1,19 @@
 <script lang="ts">
+  import MeshCardSummary from "./MeshCardSummary.svelte";
+  import { meshCardText } from "../../mesh-card";
   import { app } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import { address, resourceKinds, type ResourceKind, type Conversation } from "../../chat";
   import { useSupportNumber } from "../../support-number.svelte";
   import Icon from "./Icon.svelte";
-  let { conversation, close, shareApp }:{conversation:Conversation;shareApp:()=>void;close:()=>void}=$props();
+  let { conversation, close, shareApp, simple=false }:{conversation:Conversation;shareApp:()=>void;close:()=>void;simple?:boolean}=$props();
+  let showMesh = $state(false), includeVenues = $state(false), includeLogin = $state(false);
+  const mesh = $derived(simple || showMesh);
+  const meshes = $derived(app.shareableMeshes);
+  const selected = $derived(meshes.find(v=>v.key===item) ?? meshes[0]);
+  const venues = $derived(mesh && selected ? app.meshCardVenues(selected) : []);
+  const included = $derived(includeVenues ? venues : []);
+  const custom = $derived(included.filter(v=>!v.builtin));
   let kind=$state<ResourceKind>("device");
   let item=$state("");
   let recipient=$state("");
@@ -22,9 +31,14 @@
   const title=$derived(kind==="support"?support.formatted:selection?.label??local);
   const ready=$derived(kind==="support"?!!support.raw:kind==="site"||kind==="folder"?!!selection:true);
   async function send(){
-    if(!ready || busy)return;
+    if((mesh ? !selected || !venues.length : !ready) || busy)return;
     busy=true;
     try{
+      if (mesh) {
+        await inbox.send(address(conversation),meshCardText(selected.key,included,includeLogin));
+        close();
+        return;
+      }
       const card={kind,device:inbox.me,item:kind==="support"?support.raw:selection?.id??"",title};
       await inbox.send({...address(conversation),card},spec.title+" · "+title);
       close();
@@ -37,10 +51,33 @@
   <p>From {local}</p>
   <div class="choices">
     <button onclick={()=>{close();shareApp();}}><Icon name="apps"/>App</button>
+    <button aria-pressed={mesh} onclick={()=>{showMesh=true;includeVenues=includeLogin=false;item=error="";}}><Icon name="mesh"/>Mesh</button>
+    {#if !simple}
     {#each Object.entries(resourceKinds).filter(([id])=>!app.browserWorkspace || ["device","screen","support"].includes(id)) as [id,entry]}
-      <button aria-pressed={id===kind} onclick={()=>{kind=id as ResourceKind;item=error="";}}><Icon name={entry.icon}/>{entry.title}</button>
+      <button aria-pressed={!mesh && id===kind} onclick={()=>{showMesh=false;kind=id as ResourceKind;item=error="";}}><Icon name={entry.icon}/>{entry.title}</button>
     {/each}
+    {/if}
   </div>
+  {#if mesh}
+    {#if selected}
+      <label class="mesh-picker">
+        <MeshCardSummary mesh={selected.key} venues={included.map(v=>v.builtin ? "public" as const : v)}/>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 7 5 5 5-5"/></svg>
+        <select aria-label="Mesh to share" value={selected.key} onchange={e=>{item=e.currentTarget.value;includeVenues=includeLogin=false;error="";}}>
+          {#each meshes as row}<option value={row.key}>{row.label}{row.label !== row.key ? " · "+row.key : ""}</option>{/each}
+        </select>
+      </label>
+      <label><input type="checkbox" bind:checked={includeVenues} onchange={()=>includeLogin=false}/> Include venue settings</label>
+      {#if custom.length}
+        <p class="warning" role="alert">Everyone in this chat will get the custom server addresses for {custom.map(v=>v.label).join(", ")}.</p>
+        {#if custom.some(v=>v.turn.some(t=>t.username || t.credential))}
+          <label><input type="checkbox" bind:checked={includeLogin}/> Include private TURN logins for everyone in this chat</label>
+        {/if}
+      {/if}
+    {:else}
+      <p>Join a discovery mesh in Networking first. Private fleet and device links stay private.</p>
+    {/if}
+  {:else}
   {#if peers.length>1 && spec.cap}
     <label>Review access for
       <select value={target} onchange={e=>{recipient=e.currentTarget.value;item="";}}>
@@ -58,13 +95,14 @@
   {:else if kind==="support"}<strong>{support.formatted || support.error || "Getting your Connect Number…"}</strong>
   {/if}
   <p>{kind==="support"?"Everyone in this chat will see your Connect Number. You still approve each session.":"Everyone in this chat will see the card. Sending it leaves access permissions unchanged."}</p>
+  {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <div class="row">
-    {#if target && spec.cap}
+    {#if !mesh && target && spec.cap}
       <button class="btn small" onclick={()=>target && app.reviewShare({peer:target,source:app.localId,direction:"out",
         choice:selection ? (kind==="site"?"site:":"folder:")+selection.id : spec.cap ?? undefined})}>Review sharing</button>
     {/if}
-    <button class="btn primary" disabled={!ready||busy} onclick={send}>Send card ↑</button>
+    <button class="btn primary" disabled={busy || (mesh ? !selected || !venues.length : !ready)} onclick={send}>Send card ↑</button>
   </div>
 </div>
 <style>
@@ -74,6 +112,12 @@
   .choices button{display:flex;align-items:center;gap:.55em;padding:.85em .65em;font:inherit;color:var(--ink);background:var(--surface-2);border:1px solid transparent;border-radius:.8em;text-align:left;cursor:pointer}
   .choices button:hover,.choices button[aria-pressed=true]{border-color:var(--accent-ink);color:var(--accent-ink);background:#fc41a219}
   select{width:100%;margin:.4em 0;padding:.6em}
+  .mesh-picker {display:grid;position:relative;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.55em;
+    background:var(--surface-2);border:1px solid var(--line-strong);border-radius:1em;padding:.9em;font-size:1em}
+  .mesh-picker:focus-within,.mesh-picker:hover {border-color:var(--accent-ink)}
+  .mesh-picker select {position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;font-size:1rem}
+  .mesh-picker ~ label {display:flex;align-items:center;gap:.45em;margin:.65em 0 1em}
   p,label{font-size:.92em;line-height:1.5;color:var(--muted)}
   p[role=alert]{color:var(--accent-ink)}
+  p.warning{color:var(--warn, #ffc35e)}
 </style>

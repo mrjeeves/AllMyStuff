@@ -5,10 +5,11 @@
 # — `allmystuff serve` on a headless box — while the GUI links the very same
 # code and supplies a Tauri-backed [`UiSink`] for its front-end events.
 #
-# Its own Cargo workspace (an empty `[workspace]` table) keeps the heavy
+# Its own Cargo workspace, including the LAN bridge, keeps the heavy
 # media stack (xcap / cpal / openh264 / nokhwa / opus / …) out of the root
 # library workspace, exactly like `gui/` — see the root `Cargo.toml`.
 [workspace]
+members = ["lan"]
 
 [package]
 name = "allmystuff-node"
@@ -72,6 +73,7 @@ field-telemetry = []
 # — they stay in every build; watching other machines is the whole point of
 # a capture-less node.
 host = [
+    "dep:allmystuff-lan",
     "audio-io",
     "dep:portable-pty",
     "dep:xcap",
@@ -96,6 +98,7 @@ host = [
 audio-io = ["dep:cpal"]
 
 [dependencies]
+allmystuff-lan = { path = "lan", optional = true }
 # Hardware H.264 (and later HEVC/AV1) encode across every vendor behind one
 # API — `h264_nvenc` is real NVENC, plus AMF/QSV/VideoToolbox/VA-API. Optional
 # so a software-only build needs no FFmpeg toolchain; see the `hwenc` feature.

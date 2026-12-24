@@ -269,7 +269,7 @@ LICENSE-APACHE: 87d9feb9238c6bd8e0024fc4733b06cff036f89f36d93b7df1c8a0549bbb7a5b
 LICENSE-MIT: 47dc9ff29128ddfb4d6a0435383c9f89120bc374dbcc1dd00b933a0b28aa7865
 
 ========================================================================
-libc 0.2.186
+libc 0.2.192
 SPDX: MIT OR Apache-2.0
 LICENSE-APACHE: 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a
 LICENSE-MIT: 123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e

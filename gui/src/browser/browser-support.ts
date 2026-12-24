@@ -68,7 +68,8 @@ export function isSupportRoute(channel: string, message: unknown) {
 export async function discoverNumber(identity: BrowserIdentityInfo, protocol: SupportProtocol, number: string, signal: AbortSignal) {
     const config = browserMeshConfig(protocol.directory, MYOWNMESH_SIGNALING);
     const controller = new AbortController();
-    const timeout = AbortSignal.timeout(12_000);
+    // Give a native peer time to join its fallback pool after a primary outage.
+    const timeout = AbortSignal.timeout(38_000);
     const search = AbortSignal.any([signal, timeout, controller.signal]);
     try {
       return await new Promise<string>((resolve, reject) => {

@@ -223,6 +223,8 @@ pub struct Mesh {
     /// Bounded, time-decayed observations from real fleet lifecycle and file
     /// operations. Scheduling evidence only; never a user-activity history.
     service_profiles: ServiceProfiles,
+    #[cfg(feature = "host")]
+    pub(crate) lan_status: allmystuff_lan::Status,
     hub_observations: hub_observations::Exchange,
     canvas: CanvasStore,
     apps: apps::Library,
@@ -2472,6 +2474,8 @@ impl Mesh {
             operations: OperationsStore::load(),
             namespace: NamespaceCatalog::load(),
             service_profiles: ServiceProfiles::load(),
+            #[cfg(feature = "host")]
+            lan_status: allmystuff_lan::Status::default(),
             hub_observations: hub_observations::Exchange::default(),
             storage_plan: StoragePlanStore::load(),
             storage_root_retries: Mutex::new(Default::default()),

@@ -396,7 +396,7 @@ function worker(windows = [], silent = false, suffix = "", cache) {
     },
     addEventListener(type,handler) { events.set(type,handler); },
   };
-  runInNewContext(workerCode,{self,URL,Response});
+  runInNewContext(workerCode,{self,URL,Request,Response,fetch:async()=>{throw Error("offline");}});
   async function emit(type,event) {
     let operation;
     events.get(type)({...event,waitUntil(p) { operation=p; }});
@@ -406,9 +406,28 @@ function worker(windows = [], silent = false, suffix = "", cache) {
   return {events,banners,opened,emit};
 }
 
+test("offline fallback is limited to the current app shell and skips update checks", async () => {
+  const seen=[];
+  const {events}=worker([],false,"",{match:async key=>{seen.push(key);return new Response("cached");}});
+  for(const path of ["/app/", "/app/runtime/ams-browser-core_bg.wasm", "/assets/browser-app.js"]){
+    const url="https://example.org"+path;
+    let answer;
+    events.get("fetch")({request:new Request(url),respondWith:v=>answer=v});
+    assert.equal(await (await answer).text(),"cached");
+    assert.equal(seen.at(-1),url);
+    events.get("fetch")({request:new Request(url,{cache:"no-store"}),respondWith:()=>assert.fail("live updates must bypass the cache")});
+  }
+});
+
 test("a closed browser gets a generic Chat notification, never peer-controlled content or a link", async () => {
   const {emit,events,banners,opened} = worker([],true);
-  assert.ok(!events.has("fetch"));
+  // The app worker only handles build assets. Push sender scopes never
+  // intercept requests, and Chat or private downloads always bypass caching.
+  assert.ok(!worker([],true,"push/a/").events.has("fetch"));
+  for (const path of ["/chat", "/files/private", "/app/?ams-refresh=123", "/app/runtime/no.js", "https://elsewhere.invalid/app/"]) {
+    events.get("fetch")({request:new Request(new URL(path,"https://example.org")),
+      respondWith:()=>assert.fail("unexpected worker response for "+path)});
+  }
   await emit("push",{data:{text:()=>"private message",json:()=>({url:"https://other.invalid/"})}});
   assert.equal(banners.length,1);
   assert.equal(banners[0].title,"AllMyStuff");

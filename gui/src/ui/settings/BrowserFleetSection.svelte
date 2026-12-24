@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrowserLan from "./BrowserLan.svelte";
   import { app } from "../../store.svelte";
   import { clipboardWrite } from "../../tauri";
 
@@ -56,6 +57,7 @@
     <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop claiming</button>
   {:else if !fleet?.in_fleet && app.browserFleet}
     <strong>Join an existing fleet</strong>
+    <BrowserLan />
     {#if app.browserLan.phase === "joined"}
       <p>For five minutes, anyone on this LAN can claim this browser. Only do this on a trusted network.</p>
       <div class="row">

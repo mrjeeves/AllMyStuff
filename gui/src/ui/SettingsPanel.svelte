@@ -10,6 +10,7 @@
   import AppsSection from "./settings/AppsSection.svelte";
   import { tick, type Snippet } from "svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
+  import NetworkingTask from "./tasks/NetworkingTask.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
   import Icon from "./tasks/Icon.svelte";
   import FilesSection from "./settings/FilesSection.svelte";
@@ -23,9 +24,11 @@
   const browser = !!app.browserWorkspace;
   let { addDevice, library, resources, back, device }: { resources: Item[]; device: Snippet; back: () => void; addDevice: () => void; library: AppLibrary } = $props();
   type Tab = { id: SettingsTab; label: string; icon: string };
+  const networking: Tab = { id: "networking", label: "Networking", icon: "sites" };
   const webTabs: Tab[] = [
     { id: "device", label: "This Device", icon: isMobile() ? "Phones" : "device" },
     { id: "fleet", label: "Fleet", icon: "mesh" },
+    networking,
     { id: "apps", label: "Apps", icon: "apps" },
     { id: "devices", label: "Devices", icon: "monitorPhone" },
     { id: "files", label: "Files", icon: "files" },
@@ -37,6 +40,7 @@
   const tabs = $derived<Tab[]>(browser ? webTabs : [
     { id: "device", label: "This Device", icon: isMobile() ? "Phones" : "device" },
     { id: "fleet", label: "Fleet", icon: "mesh" },
+    networking,
     { id: "apps", label: "Apps", icon: "apps" },
     { id: "font_size", label: "Font Size", icon: "type" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "files" }] : []),
@@ -165,7 +169,7 @@
     </nav>
     {/if}
     {#key app.settingsTab === "apps" ? "apps:" + target : app.settingsTab}
-    <section class="content" class:device={app.settingsTab === "device"}>
+    <section class="content" class:device={app.settingsTab === "device"} class:networking={app.settingsTab === "networking"}>
       {#if app.settingsTab === "device"}
         {@render device()}
       {:else if app.settingsTab === "font_size"}
@@ -174,6 +178,8 @@
         <AppsSection {library} {resources} {builtin} {record}/>
       {:else if app.settingsTab === "fleet"}
         <FleetSection {addDevice} />
+      {:else if app.settingsTab === "networking"}
+        <NetworkingTask />
       {:else if app.settingsTab === "files" && (!isMobile() || app.browserWorkspace)}
         <FilesSection />
       {:else if app.settingsTab === "devices"}
@@ -238,7 +244,8 @@
   nav .active { background:var(--selected); color:var(--accent-ink); border-color:color-mix(in srgb,var(--accent) 45%,transparent); }
   .content { overflow:auto; flex:1; min-width:0; padding:clamp(.8rem,3vw,2rem); overscroll-behavior:contain; }
   .content > :global(*) { max-width:58rem; margin-inline:auto; }
-  .content.device { container:tasks / inline-size; }
+  .content.device, .content.networking { container:tasks / inline-size; }
+  .content.networking > :global(*) { max-width:86em; }
   .content.device > :global(.device) { max-width:86em; }
   @media (max-width:480px) {
     header { padding-inline:.4rem; gap:.3rem; }

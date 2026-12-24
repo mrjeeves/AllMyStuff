@@ -21,7 +21,7 @@
   const nearby = $derived(app.nearbyClaimables);
   let remote = $state(false);
   let help = $state(false);
-  const local = $derived(!app.browserWorkspace && app.discoveryMeshes.some(mesh => mesh.local && mesh.on));
+  const local = $derived(app.browserWorkspace ? app.browserLan.phase === "joined" : app.discoveryMeshes.some(mesh => mesh.local && mesh.on));
   const shared = $derived(app.canRequestLocalClaim ? [] : app.discoveryMeshes.filter(mesh => !mesh.local && mesh.on));
 
   $effect(() => {
@@ -61,7 +61,7 @@
     {:else if local || shared.length}
       <small>{[...(local ? ["Local network"] : []), ...shared.map(mesh => mesh.label)].join(" · ")}</small>
     {:else}
-      <small>{app.browserWorkspace ? "Browsers can’t discover computers over Wi-Fi alone." : "Local discovery is off. See the connection options below."}</small>
+      <small>{app.browserWorkspace ? "Choose Find nearby to look on this network." : "Local discovery is off. See the connection options below."}</small>
     {/if}
   </div>
 </div>
@@ -94,10 +94,7 @@
   {/if}
 </details>
 {#if app.browserWorkspace}
-  <details open={app.browserLan.phase !== "idle"}>
-    <summary>Find devices on the local network</summary>
-    <BrowserLan />
-  </details>
+  <BrowserLan />
 {/if}
 {/if}
 <details bind:open={help}>

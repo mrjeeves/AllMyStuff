@@ -68,6 +68,7 @@ import {
   fetchVenueServers,
   venueFromExport,
 } from "./venue-settings";
+import { readMeshCard, sameVenue, shareableMesh, type MeshCard } from "./mesh-card";
 import { canonicalNetworkId, generateNetworkPhrase } from "./network-phrase";
 import {
   buildNetworkConfig,
@@ -341,6 +342,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
+  | "networking"
   | "apps"
   | "notifications"
   | "device"
@@ -9068,6 +9070,99 @@ class AppStore {
     return `${networkId}#${encodeInviteVenues(extra)}`;
   }
 
+  shareableMeshes = $derived(this.discoveryMeshes.filter(mesh => !mesh.local && shareableMesh(mesh.key)
+    && this.meshVenuesForRow(mesh).length > 0));
+
+  meshCardVenues(mesh: MeshRow) {
+    const venues = this.meshVenuesForRow(mesh);
+    const state = this.switchesFor(mesh);
+    const active = venues.filter(v => this.isVenueActive(v.id) && !state.off.includes(v.id));
+    return active.length ? active : venues;
+  }
+
+  meshCardAction(card: MeshCard) {
+    const row = this.meshRows.find(m => m.key === card.mesh);
+    if (row?.fleet || row?.local || this.fleetNetworkId === card.mesh) return "Private mesh";
+    if (!row) return "Join Mesh";
+    const current = this.meshVenuesForRow(row);
+    const off = this.switchesFor(row).off;
+    return row.on && card.venues.every(v => current.some(item =>
+      this.isVenueActive(item.id) && !off.includes(item.id) &&
+        (v === "public" ? item.builtin : sameVenue(item, v)))) ? "Active" : "Activate Mesh";
+  }
+
+  private joiningCards = new Set<string>();
+  async acceptMeshCard(text: string) {
+    const card = readMeshCard(text);
+    if (!card || this.joiningCards.has(card.mesh)) return;
+    const id = card.mesh;
+    this.joiningCards.add(id);
+    try {
+      if (isTauri() && (!this.backendConnected || !this.ownedFleet)) throw Error("Wait for this device to connect.");
+      const [refreshed] = await Promise.all([this.refreshNetworkLists(),this.loadNetworkConfigs()]);
+      if (refreshed === false) throw Error("Couldn’t check saved meshes. Reconnect and try again.");
+      const action = this.meshCardAction(card);
+      if (action === "Active") return;
+      if (action === "Private mesh") throw Error("A fleet mesh cannot be changed by a Chat card.");
+      const mesh = this.meshRows.find(row => row.key === id);
+      const additions: Venue[] = [];
+      const old = mesh ? this.meshVenuesForRow(mesh) : [];
+      if (mesh && !old.length) throw Error("Review the existing mesh in Networking before changing its servers.");
+      const requested = card.venues.map(v => {
+        if (v === "public") return this.venueById(PUBLIC_VENUE_ID)!;
+        const known = [...this.venues, ...additions].find(item => sameVenue(item,v));
+        if (known) return known;
+        const venue = {id:newVenueId(), label:v.label, signaling:v.signaling, stun:v.stun,
+          turn:v.turn.map(({url, username, credential}) => ({url, username, credential}))};
+        additions.push(venue);
+        return venue;
+      });
+      // A name-only card restores the local selection. Never add Public to
+      // an existing custom mesh merely because its venues are switched off.
+      if (!requested.length) {
+        const off = mesh ? this.switchesFor(mesh).off : [];
+        const enabled = old.filter(v => !off.includes(v.id) && this.isVenueActive(v.id));
+        if (enabled.length) requested.push(...enabled);
+        else requested.push(old.find(v => !off.includes(v.id)) ?? old[0] ?? this.venueById(PUBLIC_VENUE_ID)!);
+      }
+      const ids = new Set(requested.map(v => v.id));
+      const venues = [...new Set([...old, ...requested])];
+      const before = this.inactiveVenues;
+      // A card is scoped to this mesh. Keep other meshes off on previously
+      // disabled venues, even after the next restart.
+      const keepOff = this.discoveryMeshes.filter(m => m.key !== id).map(m => {
+        const saved = this.meshVenuesForRow(m);
+        return {m,saved,state:this.switchesFor(m),off:saved.map(v=>v.id).filter(key=>ids.has(key) && before.includes(key))};
+      }).filter(entry=>entry.off.length);
+      // Browser network events can arrive during meshNetworkAdd. Make the
+      // named venues visible first so they are not imported again by host.
+      this.venues = [...this.venues,...additions];
+      this.inactiveVenues = before.filter(key => !ids.has(key));
+      try {
+        if (mesh) {
+          const state = this.switchesFor(mesh);
+          const off = (state.paused ? old.map(v=>v.id) : state.off).filter(key => !ids.has(key));
+          if (!await this.applyMeshSwitches(mesh,venues,{...state, paused:false,off},true))
+            throw Error("Couldn't activate this mesh. Check Networking and try again.");
+        } else {
+          const config = buildNetworkConfig({networkId:id, ...unionServers(venues)});
+          await meshNetworkAdd(config);
+          this.rememberMesh(id,venues,{off:[],unlocked:[],paused:false});
+        }
+      } catch (error) {
+        this.inactiveVenues = before;
+        this.venues = this.venues.filter(v=>!additions.some(added=>v.id===added.id));
+        throw error;
+      }
+      if (additions.length) this.persistVenues();
+      for (const {m,saved,state,off} of keepOff)
+        this.rememberMesh(m.key,saved,{...state,off:[...new Set([...state.off,...off])]});
+      saveInactiveVenues(this.inactiveVenues);
+      await Promise.all([this.refreshNetworkLists(), this.loadNetworkConfigs()]);
+      this.toast("ok", id+" is active on this device.");
+    } finally { this.joiningCards.delete(id); }
+  }
+
   async joinNetwork(rawName: string, venueIds: string[] = this.venues.map(v => v.id)): Promise<boolean> {
     let typed = rawName.trim();
     // A compound invite carries the venue(s) the mesh calls out at: adopt
@@ -9195,27 +9290,36 @@ class AppStore {
       this.toast("warn", "That file isn't an AllMyStuff network-settings export");
       return;
     }
-    if (this.networks.some((n) => n.network_id === env.network_id)) {
-      this.toast("info", `Already on ${env.label || env.network_id}`);
+    if (this.meshRows.some(row=>row.key===env.network_id)) {
+      this.toast("info", `Already saved ${env.label || env.network_id}`);
       return;
     }
     try {
       const config = networkAddPayloadFromEnvelope(env);
-      await meshNetworkAdd(config);
-      // No toast — the imported mesh appears as a row in the Meshes list.
-      await this.refreshNetworks();
-      await this.loadNetworkConfigs();
-      // Recreate the venues the mesh travelled with, map the mesh to them, and
-      // refresh any remote ones from their host. The flat servers in the file
-      // already seeded the right config, so this is for future edits/updates.
-      const brought = venuesFromEnvelope(env);
-      if (brought.length) {
-        this.venues = [...this.venues, ...brought];
-        this.persistVenues();
-        this.networkVenues[env.network_id] = brought.map((v) => v.id);
-        this.persistNetworkVenues();
-        for (const v of brought) if (v.url) void this.refreshVenue(v.id);
+      // Register imported names before the browser publishes network events.
+      // Otherwise its relay discovery gives the same venue a second name.
+      const added: Venue[] = [];
+      const ids = new Set<string>();
+      if (env.public_venue) ids.add(PUBLIC_VENUE_ID);
+      for (const v of venuesFromEnvelope(env)) {
+        const known = [...this.venues,...added].find(item => v.url
+          ? v.url === item.url : !item.url && sameVenue(item,v) && sameVenue(v,item));
+        if (!known) added.push(v);
+        ids.add(known?.id ?? v.id);
       }
+      this.venues = [...this.venues, ...added];
+      try { await meshNetworkAdd(config); }
+      catch (error) {
+        this.venues = this.venues.filter(item=>!added.some(v=>v.id===item.id));
+        throw error;
+      }
+      if (added.length) this.persistVenues();
+      if (ids.size) {
+        this.networkVenues[env.network_id] = [...ids];
+        this.persistNetworkVenues();
+      }
+      await Promise.all([this.refreshNetworks(), this.loadNetworkConfigs()]);
+      for (const v of added) if (v.url) void this.refreshVenue(v.id);
     } catch (e) {
       this.toast("warn", `Couldn't import the network: ${errMsg(e)}`);
     }

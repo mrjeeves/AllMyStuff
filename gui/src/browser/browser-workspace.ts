@@ -35,7 +35,7 @@ export interface BrowserWorkspace {
   restartSetup(): void;
   setSetup(next: BrowserSetup): void;
   readonly suggestedName: string;
-  discoverLocal(mode: "here" | "nearby" | null): void;
+  discoverLocal(mode: "nearby" | null): void;
   downloadUrl: string;
   addToHomeScreen?: () => void;
   observeTraffic: typeof import("./browser-traffic").observeTraffic;

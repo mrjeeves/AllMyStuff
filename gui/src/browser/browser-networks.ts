@@ -18,6 +18,8 @@ export function meshAddress(config: NetworkConfigFull, previous?: BrowserMeshAdd
     // The original relay is part of legacy storage keys. Never move a roster
     // just because its venue assignment changed.
     relay: previous?.relay ?? relays[0], relays,
+    publicFallback: config.signaling?.public_fallback,
+    denylist: config.signaling?.denylist,
     iceServers: [
       ...(config.stun_servers ?? []).map(server => ({ urls: [...server.urls] })),
       ...(config.turn_servers ?? []).map(server => ({
@@ -70,7 +72,7 @@ export function createBrowserNetworks(options: {
     options.changed();
   }
 
-  function discoverLocal(mode: "here" | "nearby" | null) {
+  function discoverLocal(mode: "nearby" | null) {
     if (local || !mode) stopLocal();
     if (!mode) return;
     const config = { mesh: LOCAL_CLAIM_NETWORK_ID, relay: "local", iceServers: [] };
@@ -82,8 +84,13 @@ export function createBrowserNetworks(options: {
           if (link !== local) return;
           if (phase === "idle") { stopLocal(detail); return; }
           link.connected = phase === "joined";
-          options.localStatus({ phase, count: 0 });
+          options.localStatus({ phase, count: link.peers.length });
           options.changed();
+        },
+        onRetry(detail) {
+          if (link !== local) return;
+          // Keep healthy channels usable. A pending claim must be offered again.
+          options.localStatus({ phase: "joined", count: link.peers.length, error: detail });
         },
         onLatency: options.latency,
         onDevices(peers) {
@@ -127,7 +134,9 @@ export function createBrowserNetworks(options: {
     function dial() {
       if (!current()) return;
       const address = browserMeshConfig(config.mesh, relay);
-      link.session = joinBrowserMesh({ ...address, iceServers: config.iceServers ?? address.iceServers }, { ...options.identity(), ...publicProfile(config.mesh), claimable: advertised(config) }, {
+      link.session = joinBrowserMesh({ ...address,
+        publicFallback: (config.relays?.length ?? 1) > 1 ? false : config.publicFallback,
+        denylist: config.denylist, iceServers: config.iceServers ?? address.iceServers }, { ...options.identity(), ...publicProfile(config.mesh), claimable: advertised(config) }, {
         onRetry(detail) {
           if (!current()) return;
           link.connected = false;

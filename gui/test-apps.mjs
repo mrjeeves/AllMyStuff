@@ -1287,6 +1287,33 @@ async function previewState(page) {
     window.preview = { app, inbox, hostFolders };
   });
 }
+// Exercise the actual toolbar and refresh flow with local stand-ins for the
+// browser's network and update checks. Keep the app library and viewer live.
+async function refreshViewer(page, header) {
+  await page.evaluate(async () => {
+    const { app } = window.preview;
+    const { registerBrowserBackend } = await import("/src/browser/browser-backend.ts");
+    window.preview.reconnects = 0;
+    registerBrowserBackend({ network_reconnect: () => window.preview.reconnects++ });
+    window.preview.workspace = app.browserWorkspace;
+    app.browserWorkspace = {
+      refreshDevice() {},
+      refreshStorage() {},
+      refreshCatalog() {},
+      updates: { current: "fixture", check: () => ({ id: "fixture" }) },
+    };
+  });
+  await click(page.locator(header), "Refresh");
+  await page.locator(".refresh-panel.done, .refresh-panel.connecting").waitFor();
+  const reconnects = await page.evaluate(async () => {
+    const { registerBrowserBackend } = await import("/src/browser/browser-backend.ts");
+    registerBrowserBackend({});
+    window.preview.app.browserWorkspace = window.preview.workspace;
+    return window.preview.reconnects;
+  });
+  assert.equal(reconnects, 1);
+}
+
 async function deliveryFixture() {
   const p = await view(false);
   await previewState(p);
@@ -1762,6 +1789,7 @@ async function checkAppDelivery() {
       const { createSitesClient } = await import("/src/browser/browser-sites.ts");
       app.browserWorkspace = {};
       app.siteMappings = [];
+      window.preview.pageReads = 0;
       const client = createSitesClient(
         app.localId,
         (peer, channel, frame) => {
@@ -1771,6 +1799,7 @@ async function checkAppDelivery() {
             );
           } else if (frame.kind === "data") {
             if (!atob(frame.data).startsWith("GET / HTTP/1.1\r\nHost: 127.0.0.1:5173\r\n")) return false;
+            window.preview.pageReads++;
             const reply = { t: "site", route: frame.route, conn: 1 };
             queueMicrotask(() => {
               client.receive(peer, channel, { ...reply, kind: "data", data });
@@ -1793,6 +1822,11 @@ async function checkAppDelivery() {
   await click(clock, "Start");
   await button(clock, "Pause").waitFor();
   await screenshot(r, "phone-portless");
+  await refreshViewer(r, ".web-bar");
+  await button(clock, "Start").waitFor();
+  await checkBreak(r);
+  assert.equal(await r.evaluate(() => window.preview.pageReads), 2);
+  assert.equal(await r.evaluate(() => window.preview.app.siteMappings.length), 0);
   await click(r, "Back");
   await button(r, "Open destination").waitFor();
   await r.evaluate(() => {
@@ -1933,6 +1967,19 @@ async function checkClientKinds() {
     await p.locator(".app-frame").waitFor();
     if (kind === "Browser") await button(p, "Open in browser ↗").waitFor();
     else assert.equal(await button(p, "Launch program").count(), 0);
+    if (kind === "Browser" && !server) {
+      await previewState(p);
+      const site = p.frameLocator(".app-frame iframe");
+      await site.getByRole("heading", { name: "Studio" }).waitFor();
+      let reads = 0;
+      await p.route("https://studio.example.org/**", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<h1>Studio revision " + ++reads + "</h1>" })
+      );
+      await refreshViewer(p, ".topbar");
+      await site.getByRole("heading", { name: "Studio revision 1" }).waitFor();
+      assert.equal(reads, 1);
+      assert.equal(p.context().pages().length, 1);
+    }
     await click(p, "Back");
   }
   await open(p, "Chat");

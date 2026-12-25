@@ -209,6 +209,7 @@ pub fn run() {
             commands::refresh_node,
             commands::set_claimable,
             commands::set_public_claims,
+            commands::phone_pairing,
             commands::claim_via_code,
             commands::kvm_attach,
             commands::kvm_detach,

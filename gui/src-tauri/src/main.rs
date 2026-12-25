@@ -959,6 +959,23 @@ async fn set_public_claims(state: State<'_, AppState>, on: bool) -> Result<bool,
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn phone_pairing(
+    state: State<'_, AppState>,
+    action: String,
+    code: String,
+    peer: Option<String>,
+) -> Result<serde_json::Value, String> {
+    state
+        .node
+        .request(
+            "phone_pairing",
+            json!({"action": action, "code": code, "peer":peer}),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Claim a remote device by the claim code its operator read off it. Joins
 /// the code's randomized rendezvous, claims, and tears it down again.
 #[tauri::command]
@@ -6504,6 +6521,7 @@ fn main() {
             refresh_node,
             set_claimable,
             set_public_claims,
+            phone_pairing,
             claim_via_code,
             kvm_attach,
             kvm_detach,

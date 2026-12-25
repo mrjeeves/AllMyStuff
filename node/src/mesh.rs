@@ -102,6 +102,7 @@ mod fleetfiles_sync;
 mod hub_observations;
 mod inventory_cache;
 mod management;
+mod phone_pairing;
 mod viewers;
 pub(crate) fn managed_network(id: &str) -> bool {
     management::reserved(id)
@@ -350,7 +351,8 @@ pub struct Mesh {
     /// other ownership arms already apply. In-memory only: a claim interrupted
     /// by a restart simply needs re-issuing.
     pending_claims: Mutex<HashMap<String, PendingClaim>>,
-    code_claim: tokio::sync::Mutex<()>,
+    code_claim: Arc<tokio::sync::Mutex<()>>,
+    phone_pairing: Mutex<Option<phone_pairing::Window>>,
     management: management::Management,
     /// Latest passive clock-skew sample per peer (ms; positive = the peer's
     /// wall clock reads ahead of ours) with when it landed, from the
@@ -1333,6 +1335,7 @@ const ROUTE_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Limit a single adoption attempt to the same reply window as claim-by-code.
 const CLAIM_REPLY_TIMEOUT: Duration = Duration::from_secs(45);
+const CLAIM_POLL: Duration = Duration::from_millis(500);
 const CLAIM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(75);
 
 struct PendingClaim {
@@ -2535,6 +2538,7 @@ impl Mesh {
             fleet_auth_refresh: tokio::sync::Mutex::new(()),
             pending_claims: Mutex::new(HashMap::new()),
             code_claim: Default::default(),
+            phone_pairing: Default::default(),
             management: management::Management::default(),
             peer_clock_skew: Mutex::new(HashMap::new()),
             clock_skew_warned: std::sync::atomic::AtomicBool::new(false),
@@ -12038,9 +12042,14 @@ impl Mesh {
         // only while this device is actively offering remote adoption. The
         // owned payload is local IPC, so this makes the existing rendezvous ID
         // visible without advertising it to peers or adding it to a profile.
+        let approved_number = self
+            .ownership
+            .approved_peer()
+            .map(|id| allmystuff_cec_protocol::support_id_from_device(&id));
         let claim_code = self
             .ownership
             .active_claim_code()
+            .filter(|_| approved_number.is_none())
             .map(|code| format_claim_code(&code));
         // Not in a fleet at all → the empty, well-formed shape. Everything below
         // assumes membership, and the GUI keys solely on `in_fleet`.
@@ -12053,6 +12062,7 @@ impl Mesh {
                     "public_offer".into(),
                     Value::Bool(self.ownership.offering_publicly()),
                 );
+                o.insert("approved_number".into(), json!(approved_number));
                 o.insert(
                     "claim_code".into(),
                     claim_code.map(Value::String).unwrap_or(Value::Null),
@@ -12447,18 +12457,32 @@ impl Mesh {
         delegated: Option<management::IdClaim<'_>>,
     ) -> Result<(), String> {
         // Concurrent requests for the same ID could tear down each other's network.
-        let _guard = self
-            .code_claim
-            .try_lock()
-            .map_err(|_| "A remote claim is already in progress on this device")?;
+        let _guard = self.acquire_claim().await?;
         let fleet = self.ownership.fleet_display_id();
+        self.open_claim_network(&network).await;
+        let result = self
+            .claim_via_code_inner(&network, &fleet, delegated, None)
+            .await;
+        self.close_claim_network(&network).await;
+        result
+    }
+
+    // A closed QR still has to leave its temporary network. Allow that
+    // cleanup to finish before opening a replacement or using a private ID.
+    async fn acquire_claim(&self) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+        tokio::time::timeout(Duration::from_secs(3), self.code_claim.clone().lock_owned())
+            .await
+            .map_err(|_| "A remote claim is already in progress on this device".into())
+    }
+
+    async fn open_claim_network(self: &Arc<Self>, network: &str) {
         tracing::info!("remote claim: joining private rendezvous");
         let _ = self
             .client
             .request(&Request::NetworkAdd {
                 config: json!({
-                    "id": network.as_str(),
-                    "network_id": network.as_str(),
+                    "id": network,
+                    "network_id": network,
                     "label": "Remote claiming",
                     "kind": "open",
                     "auto_approve": true,
@@ -12467,20 +12491,19 @@ impl Mesh {
             })
             .await;
         self.sync_networks().await;
+    }
 
-        let result = self.claim_via_code_inner(&network, &fleet, delegated).await;
-
+    async fn close_claim_network(self: &Arc<Self>, network: &str) {
         // Rendezvous down again, success or not — it existed for this one
         // claim. `purge` drops its signed-state residue too.
         let _ = self
             .client
             .request(&Request::NetworkRemove {
-                network: network.clone(),
+                network: network.to_owned(),
                 purge: true,
             })
             .await;
         self.sync_networks().await;
-        result
     }
 
     async fn claim_via_code_inner(
@@ -12488,12 +12511,14 @@ impl Mesh {
         network: &str,
         fleet: &str,
         delegated: Option<management::IdClaim<'_>>,
+        expected: Option<&str>,
     ) -> Result<(), String> {
-        const POLL: std::time::Duration = std::time::Duration::from_millis(500);
-
         let discover_by = std::time::Instant::now() + CLAIM_DISCOVERY_TIMEOUT;
         let target = loop {
-            if let Some(node) = self.claimable_on_network(network) {
+            if let Some(node) = self.claimable_on_network(network)? {
+                if expected.is_some_and(|peer| peer != pubkey_part(&node)) {
+                    return Err("The responding device changed. Start a new request.".into());
+                }
                 break node;
             }
             if std::time::Instant::now() > discover_by {
@@ -12503,9 +12528,20 @@ impl Mesh {
                         .into(),
                 );
             }
-            tokio::time::sleep(POLL).await;
+            tokio::time::sleep(CLAIM_POLL).await;
         };
 
+        self.finish_code_claim(network, fleet, delegated, target)
+            .await
+    }
+
+    async fn finish_code_claim(
+        self: &Arc<Self>,
+        network: &str,
+        fleet: &str,
+        delegated: Option<management::IdClaim<'_>>,
+        target: String,
+    ) -> Result<(), String> {
         tracing::info!(
             "remote claim: found claimable device {} on the rendezvous",
             short_id(&target)
@@ -12541,23 +12577,26 @@ impl Mesh {
                         .into(),
                 );
             }
-            tokio::time::sleep(POLL).await;
+            tokio::time::sleep(CLAIM_POLL).await;
         }
     }
 
-    /// A node with an active claimable advert specifically on `network`, if any.
-    fn claimable_on_network(&self, network: &str) -> Option<String> {
+    /// Only a single active offer on this specific private invitation is valid.
+    fn claimable_on_network(&self, network: &str) -> Result<Option<String>, String> {
         let st = self.state.lock();
-        let session = st.session.as_ref()?;
-        let mut claimables = session
-            .peers()
-            .filter(|p| p.claimable)
-            .map(|p| p.node.to_string());
-        claimables.find(|id| {
+        let Some(session) = st.session.as_ref() else {
+            return Ok(None);
+        };
+        let mut candidates = session.peers().filter(|p| p.claimable).filter(|p| {
             st.peer_claimable_networks
-                .get(pubkey_part(id))
+                .get(pubkey_part(p.node.as_str()))
                 .is_some_and(|nets| nets.contains(network))
-        })
+        });
+        let first = candidates.next().map(|p| p.node.to_string());
+        if candidates.next().is_some() {
+            return Err("Multiple devices answered. Start a new invitation.".into());
+        }
+        Ok(first)
     }
 
     /// Front-end command: ask a fleet machine to update itself to the

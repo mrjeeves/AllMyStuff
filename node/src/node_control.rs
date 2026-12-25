@@ -1234,6 +1234,12 @@ pub async fn dispatch(
                 Ok(false)
             })
         }
+        "phone_pairing" => {
+            let action: String = try_arg!(arg(a, "action"));
+            let code: String = try_arg!(arg(a, "code"));
+            let peer = a.get("peer").and_then(Value::as_str).unwrap_or_default();
+            json_result(mesh.phone_pairing(&action, &code, peer).await)
+        }
         "claim_via_code" => {
             // Remote claim by the code shown on the claimee device.
             let code: String = try_arg!(arg(a, "code"));

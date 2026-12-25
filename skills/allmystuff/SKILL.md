@@ -57,7 +57,15 @@ allmystuff apps create game.amsapp --dry-run --json
 - **A folder** — Choose a static build with UTF-8 `index.html` at its root. Review every included file. Keep the manifest, outputs, credentials and personal files outside it. Remove links and hidden files. Bundle module imports into browser-ready scripts. Use relative script, style, image and media paths, `fetch("cards.json")` for packaged data and `window.amsAsset("sounds/deal.ogg")` for a local asset URL.
 - **Package format** — Use `--out` for an AMSAPP2 binary package and pass it by filename. Home syncs a small descriptor. The 6 KiB metadata budget excludes the compressed assets and custom icon. The 1 MiB HTML and 2.25 MiB serialized limits belong to legacy inline JSON. Use `-` for JSON input only. Keep file paths local to the account running the CLI.
 
-Review the preview's `installing` list, version and visibility. For an authorized original, run `apps create game.amsapp`, then `apps inspect ID` and `apps launch ID`. Verify the game actually renders and progress survives reopening. A page runs in isolation without direct network, filesystem or native program access. Its localStorage methods allow 256 KiB of saves per installation on this device. Exports and invitations exclude saves.
+Review the preview's `installing` list, version and visibility. For an authorized original, run `apps create game.amsapp`, then `apps inspect ID` and `apps launch ID`. Verify the game renders and progress survives reopening. A page runs in isolation without direct network, filesystem or native program access.
+
+### Continue on another device
+
+Have the app save and restore progress through `localStorage` (256 KiB per installation). AMS keeps it local by default. Sync copies **all** saved keys to devices in this fleet. Keep secrets out of page storage. Chat invitations, exports and multiplayer rooms exclude these saves.
+
+1. Close the app. Run `apps sync ID --json` on the source. Check `available`, `enabled`, `pending` and `conflict`. If the user wants fleet sync, preview `apps sync ID --mode on --dry-run` and apply with `apps sync ID --mode on --yes`.
+2. Open the same Home installation on the other device and choose the source save. You can also enable sync in **Settings → Apps → the app** or use the same CLI command there. Confirm the actual position after reopening. Fleet peers must connect for changes to arrive.
+3. If saves diverge, show the devices and times from `choices`. Confirm which save to keep before using `apps sync ID --mode on --use SAVE --dry-run` with its exact `id`, then replace `--dry-run` with `--yes`. To stop future syncing on this device use `apps sync ID --mode off --yes`. Existing copies remain.
 
 ### Add multiplayer only if needed
 

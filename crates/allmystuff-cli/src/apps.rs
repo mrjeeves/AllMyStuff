@@ -54,7 +54,14 @@ fn parse(args: &[String]) -> Result<Value, String> {
             "yes"
                 if matches!(
                     op,
-                    "remove" | "share" | "program" | "setup" | "receive" | "install" | "storage"
+                    "remove"
+                        | "share"
+                        | "program"
+                        | "setup"
+                        | "receive"
+                        | "install"
+                        | "storage"
+                        | "sync"
                 ) =>
             {
                 req[flag] = json!(true)
@@ -72,6 +79,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html" | "dir" | "icon")
                     | ("storage", "limit-mib")
+                    | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
                     | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
                     ("update" | "edit", "file") if file.is_none() => file = Some(value),
@@ -103,7 +111,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         "inspect" | "widget" | "cache" | "bind" | "launch" | "share" | "update" | "edit"
         | "hide" | "show" | "remove" | "program" | "template" | "setup" | "room" | "export"
-        | "receive" => {
+        | "receive" | "sync" => {
             let missing = match op {
                 "receive" => "Use a card key from apps inbox.",
                 "template" => "Supply a template name. See apps help template.",
@@ -175,6 +183,17 @@ fn parse(args: &[String]) -> Result<Value, String> {
     {
         return Err("Specify a trusted absolute local executable path with --file".into());
     }
+    let sync_change = op == "sync" && !req["mode"].is_null();
+    if op == "sync" {
+        if sync_change && !matches!(req["mode"].as_str(), Some("on" | "off")) {
+            return Err("Choose --mode on or off.".into());
+        }
+        if let Some(id) = req["use"].as_str() {
+            if req["mode"] != "on" || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Use --mode on with a save ID from apps sync ID.".into());
+            }
+        }
+    }
     if op == "room" {
         match req["action"].as_str() {
             Some("join")
@@ -195,7 +214,8 @@ fn parse(args: &[String]) -> Result<Value, String> {
     }
     if (matches!(op, "remove" | "program" | "setup" | "receive")
         || req["grant"] == true
-        || storage_change)
+        || storage_change
+        || sync_change)
         && req["yes"] != true
         && req["dry-run"] != true
     {
@@ -456,6 +476,25 @@ mod tests {
                 .map(String::from)
                 .collect::<Vec<_>>(),
         )
+    }
+    #[test]
+    fn sync_checks_scope_and_confirmation() {
+        assert!(command("sync cards").is_ok());
+        assert!(command("sync cards --mode on --dry-run").is_ok());
+        assert!(command("sync cards --mode off --yes").is_ok());
+        let id = "ab".repeat(32);
+        assert!(command(&format!("sync cards --mode on --use {id} --yes")).is_ok());
+        for args in [
+            "sync",
+            "sync cards --mode on",
+            "sync cards --mode off",
+            "sync cards --mode all --yes",
+            "sync cards --mode on --use stale --yes",
+            "sync cards --mode off --use stale --yes",
+            "sync cards --fleet other --yes",
+        ] {
+            assert!(command(args).is_err(), "{args}");
+        }
     }
     #[test]
     fn portable_examples_and_room_commands() {

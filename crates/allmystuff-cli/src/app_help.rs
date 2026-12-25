@@ -42,6 +42,7 @@ const SECTIONS: &[Section] = &[
         ("remove ID --yes", "Uninstall across the fleet. Data and resource grants remain."),
     ]),
     ("Home and local storage", &[
+        ("sync ID [--mode on|off] [--use SAVE]", "Check or change fleet progress sync for this self-contained app on this device."),
         ("widget ID [--size small|large] [--snapshot on|off]", "Make or resize a widget. Web app snapshots update on this device. Off clears the image."),
         ("hide ID", "Hide the icon in this layout and clear its Quick launch slot."),
         ("show ID", "Restore a hidden Home icon in this layout."),
@@ -69,6 +70,7 @@ fn guidance(name: &str) -> &'static str {
         "resources" | "bind" => "Confirm the host and resource before binding. A Files shortcut opens a folder. A drive slot makes it available to a native client. Sender-connected installations retain their bindings.",
         "program" | "setup" | "launch" => "Choose the executable by absolute local path on the device running the client. Review local setup before saving. A service or folder still needs existing access. Check the actual program and endpoint after launching.",
         "fleets" | "share" => "use-mine keeps the sender's connections. run-their-own sends an independent copy. join-me includes a live room. Without --dry-run this sends immediately. Only use-mine can add access with --grant --yes for the whole receiving fleet. If delivery fails, check Sharing and Chat before retrying.\n  allmystuff apps share ID --fleet KEY --mode run-their-own --dry-run --json",
+        "sync" => "Off by default. Sync shares this installation’s saved data across the fleet. Close the app before choosing progress. Preview --mode on or off with --dry-run, then confirm with --yes. For conflicts, choose --mode on --use SAVE from choices. Disabling preserves existing copies.",
         "room" => "Use join with a nine-digit --code. Get pending requests from status. Use accept or decline with --request ID. Use send with --data JSON up to 4096 bytes. Room membership grants no fleet access.",
         "edit" | "update" => "Keep the ID and increase the version. For a metadata edit, use record.app from inspect with the exact installed page.bundle. Repack changed files. For a received update, use receive or install. Compare previous with record before saving.",
         "export" => "Use a fresh filename. A portable export omits device settings, connections and saves. Validate the saved file. For editable metadata use record.app from inspect.",
@@ -179,7 +181,7 @@ mod tests {
     fn focused_help_and_discovery_agree() {
         let index = render(None).unwrap();
         let entries = index["commands"].as_object().unwrap();
-        assert_eq!(entries.len(), 27);
+        assert_eq!(entries.len(), 28);
         for (name, detail) in entries {
             let one = render(Some(name)).unwrap();
             assert_eq!(one["commands"][name], *detail);

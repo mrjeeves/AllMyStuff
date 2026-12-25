@@ -166,7 +166,7 @@
     {/if}
     {@render modes?.()}
     {#if shrink && (!privateApp || audience) && !outbound.error}
-      <small>{outbound.file?.blob ? "Includes the app and icon · " + Math.ceil(outbound.file.blob.size / 1024) + " KiB. Saved progress stays here." : outbound.text ? "Chat includes a compact copy of the artwork." : "Preparing app…"}</small>
+      <small>{outbound.file?.blob ? "Includes the app and icon · " + Math.ceil(outbound.file.blob.size / 1024) + " KiB. Saved progress is excluded." : outbound.text ? "Chat includes a compact copy of the artwork." : "Preparing app…"}</small>
     {/if}
   {#if privateApp && !audience}
     <small

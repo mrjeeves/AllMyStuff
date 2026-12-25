@@ -1,33 +1,7 @@
 import type { RoomState, Action } from "./app-room";
 import type { Installation } from "./fleet-apps";
 
-const saveLimit = 256 * 1024;
-function validSave(value: unknown): value is string {
-  if (typeof value !== "string" || value.length > saveLimit || new TextEncoder().encode(value).length > saveLimit) return false;
-  const rows = JSON.parse(value);
-  return Array.isArray(rows) && rows.every(pair => Array.isArray(pair) && pair.length === 2 &&
-    typeof pair[0] === "string" && typeof pair[1] === "string");
-}
-
-// The parent chooses the namespace. Never let a frame request a key in
-// the AMS origin, even if the installed app is later replaced.
-export function pageStorage(fleet: string | null, device: string, record: Installation) {
-  const key = "ams.page/v1:" + JSON.stringify([fleet, device, record.app.id, record.instance]);
-  return {
-    read() {
-      try {
-        const value = localStorage.getItem(key);
-        if (validSave(value)) return value;
-      } catch { /* Storage may be disabled in private browsing. */ }
-      return "[]";
-    },
-    write(value: unknown) {
-      if (!validSave(value)) throw Error("Invalid app save.");
-      if (value === "[]") localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-    },
-  };
-}
+import { saveLimit } from "./page-saves";
 
 // Keep the frame opaque. It gets a synchronous, app-only storage facade
 // and a message port, never the browser's Storage object or AMS APIs.
@@ -41,6 +15,10 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 (() => {
   const handlers = new Map();
   let port;
+  // Opaque frames cannot register workers. Make a normal feature check
+  // safe for games that also support installation as standalone PWAs.
+  try { void navigator.serviceWorker; }
+  catch { Object.defineProperty(navigator,"serviceWorker",{value:undefined}); }
   const values = new Map(JSON.parse(${initial}));
   let pending;
   function save(next) {

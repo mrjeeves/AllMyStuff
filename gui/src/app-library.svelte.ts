@@ -1,6 +1,8 @@
 import { policyId, failurePrefix, isPolicy, readIncident, type Policy, type Failure } from "./security";
 import { canPreview, clearSnapshot, snapshotKey } from "./widget-snapshot";
 import { windowRefresh } from "./window-refresh";
+import { canonicalNodeId } from "./device-presence";
+import { pageStorage, savePrefix } from "./page-saves";
 import {
   savedLayouts,
   projectHome,
@@ -219,6 +221,20 @@ export class AppLibrary {
     return row && (this.local || row.stamp.actor === source) ? readIncident(row.value, source) : null;
   }
   private source: CanvasRecord[] = [];
+  private saves = $state.raw<CanvasRecord[]>([]);
+  progress(record: Installation, fleet: string | null, device: string) {
+    const epoch = this.generation;
+    const current = () => !!fleet && this.scope === fleet && this.ready && !this.error &&
+      epoch === this.generation && this.installed.includes(record);
+    return pageStorage(fleet, device, record, current() ? {
+      actor: canonicalNodeId(device),
+      records: () => current() ? this.saves : [],
+      commit: changes => {
+        if (!current()) throw Error("App or fleet changed. Reopen the app.");
+        return this.commit(changes);
+      },
+    } : undefined);
+  }
   private choiceKey = "";
   layouts = $state.raw<ReturnType<typeof savedLayouts>>([]);
   selectLayout(id: string) {
@@ -277,6 +293,7 @@ export class AppLibrary {
       })
       .sort((a, b) => b.at - a.at);
     this.source = records;
+    this.saves = records.filter(r => r.id.startsWith(savePrefix) && !r.deleted);
     this.layouts = savedLayouts(records);
     const selected = readSelection(this.choiceKey, this.scope);
     this.activeLayout = this.layouts.some((l) => l.id === selected) ? selected : "";
@@ -290,7 +307,7 @@ export class AppLibrary {
     const widgets = fleetWidgets(records);
     if (JSON.stringify(widgets) !== JSON.stringify(this.widgets)) this.widgets = widgets;
     for (const record of records) {
-      if (record.kind !== "preference" || record.deleted) continue;
+      if (record.kind !== "preference" || record.deleted || record.id.startsWith(savePrefix)) continue;
       const key = record.id;
       if (key.startsWith(layoutPrefix)) {
         layout.set(key, record.value);
@@ -347,6 +364,7 @@ export class AppLibrary {
     const disconnectBundles=connectBundles(scope,localId,()=>this.installed,!!device);
     this.choiceKey = selectionKey(localId);
     this.source = [];
+    this.saves = [];
     this.layouts = [];
     this.activeLayout = "";
     this.previousFleets = [];

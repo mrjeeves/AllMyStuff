@@ -1,0 +1,176 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { pageStorage, saveLimit } from "./page-saves.ts";
+
+const app = {instance:crypto.randomUUID(), app:{id:"test.game", page:{html:"<canvas>"}}};
+const save = text => JSON.stringify([["table",text]]);
+function fleet(t) {
+  const data = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{
+    getItem:key=>data.get(key) ?? null, setItem:(key,value)=>data.set(key,value), removeItem:key=>data.delete(key),
+  }});
+  globalThis.window = new EventTarget();
+  t.after(()=>{
+    delete globalThis.window;
+    if (previous) Object.defineProperty(globalThis,"localStorage",previous);
+    else delete globalThis.localStorage;
+  });
+  const rows = new Map();
+  let counter = 0;
+  function device(actor,record=app,scope="home",records=()=>[...rows.values()]) {
+    return pageStorage(scope,actor,record,{
+      actor, records,
+      async commit(changes) {
+        assert.ok(changes.length<=512);
+        for (const change of changes) {
+          assert.ok(Buffer.byteLength(JSON.stringify(change.value))<=8192);
+          rows.set(change.id,{...change,stamp:{actor,counter:++counter}});
+        }
+      },
+    });
+  }
+  return { device, rows, data };
+}
+
+test("old local progress is private until enabled, and stays with the installation",async t=>{
+  const {device,rows,data}=fleet(t);
+  const key="ams.page/v1:"+JSON.stringify(["home","pc",app.app.id,app.instance]);
+  data.set(key,save("original"));
+  const pc=device("pc"),phone=device("phone");
+  assert.equal(pc.read(),save("original"));
+  await pc.open();
+  await pc.flush();
+  assert.equal(rows.size,0);
+  await pc.configure(true);
+  const [offer]=await phone.open();
+  assert.equal(offer.device,"pc");
+  assert.equal(phone.read(),"[]");
+  await phone.configure(false);
+  assert.deepEqual(await phone.open(),[]);
+  assert.equal(phone.read(),"[]");
+  assert.equal(device("phone",{...app,instance:crypto.randomUUID()}).status().choices.length,0);
+  assert.equal(device("phone",{...app,app:{...app.app,id:"other"}}).status().choices.length,0);
+  assert.equal(device("pc",app,"another",()=>[]).status().enabled,false);
+  await assert.rejects(device("pc",app,null).configure(true));
+  await assert.rejects(device("pc",{...app,instance:undefined}).configure(true));
+  await phone.configure(true,offer.id);
+  assert.equal(phone.read(),save("original"));
+  await phone.configure(false);
+  phone.write(save("private"));
+  await phone.flush();
+  assert.equal(device("pc",{...app,app:{...app.app,version:"2"}}).read(),save("original"));
+  assert.equal(device("other").status().choices.length,1);
+  assert.equal(device("other").status().choices[0].device,"pc");
+});
+
+test("one complete checkpoint survives chunks arriving out of order, shrinking and clearing",async t=>{
+  const {device,rows}=fleet(t);
+  const pc=device("pc"),phone=device("phone");
+  await pc.configure(true);
+  await phone.configure(true);
+  const full=save("🎴".repeat(Math.floor((saveLimit-save("").length)/4)));
+  pc.write(full);
+  assert.throws(()=>pc.write(save("🎴".repeat(saveLimit/4))));
+  for(const bad of ["x","{}","[1]",'[[1,2]]'])assert.throws(()=>pc.write(bad));
+  await pc.flush();
+  assert.ok(rows.size>32);
+  const [key,part]=[...rows][2];
+  rows.delete(key);
+  assert.deepEqual(await phone.open(),[]);
+  assert.equal(phone.read(),"[]");
+  rows.set(key,{...part,value:{data:"INVALID!!"}});
+  assert.deepEqual(await phone.open(),[]);
+  assert.equal(phone.read(),"[]");
+  rows.set(key,part);
+  await phone.open();
+  assert.equal(phone.read(),full);
+  pc.write(save("one"));
+  await pc.flush();
+  assert.equal([...rows.values()].filter(r=>!r.deleted).length,2);
+  assert.equal(phone.read(),full);
+  await phone.open();
+  assert.equal(phone.read(),save("one"));
+  phone.write("[]");
+  await phone.flush();
+  await pc.open();
+  assert.equal(pc.read(),"[]");
+  assert.equal(pc.status().conflict,false);
+});
+
+test("offline branches do not overwrite each other and a choice converges across devices",async t=>{
+  const {device}=fleet(t);
+  const pc=device("pc"),phone=device("phone"),tablet=device("tablet");
+  pc.write(save("start"));
+  await pc.configure(true);
+  await phone.configure(true);
+  await tablet.configure(true);
+  pc.write(save("branch a"));
+  await pc.flush();
+  phone.write(save("branch b"));
+  await phone.flush();
+  assert.equal(pc.read(),save("branch a"));
+  assert.equal(phone.read(),save("branch b"));
+  const choices=await pc.open();
+  assert.equal(choices.length,2);
+  assert.equal((await tablet.open()).length,2);
+  assert.equal((await phone.open()).length,2);
+  await assert.rejects(phone.configure(true,"stale"));
+  await pc.configure(true,choices.find(c=>c.device==="phone").id);
+  assert.equal(pc.read(),save("branch b"));
+  assert.deepEqual(await tablet.open(),[]);
+  assert.equal(tablet.read(),save("branch b"));
+  assert.deepEqual(await phone.open(),[]);
+  tablet.write(save("continued"));
+  await tablet.flush();
+  await pc.open();
+  assert.equal(pc.read(),save("continued"));
+});
+
+test("a failed commit or an unsent final move survives closing and retries on open",async t=>{
+  const {device}=fleet(t);
+  const offline=pageStorage("home","pc",app,{actor:"pc",records:()=>[],commit:async()=>{throw Error("offline");}});
+  await offline.configure(true);
+  offline.write(save("last move"));
+  await assert.rejects(offline.flush(),/offline/);
+  const reopened=device("pc");
+  assert.equal(reopened.status().pending,true);
+  await reopened.open();
+  assert.equal(reopened.status().pending,false);
+  const phone=device("phone");
+  await phone.configure(true);
+  assert.equal(phone.read(),save("last move"));
+});
+
+test("a late third branch invalidates an open choice, even if the selected save still exists",async t=>{
+  const {device}=fleet(t);
+  const pc=device("pc"),phone=device("phone"),tablet=device("tablet");
+  await Promise.all([pc.configure(true),phone.configure(true),tablet.configure(true)]);
+  pc.write(save("a"));
+  phone.write(save("b"));
+  await pc.flush();
+  await phone.flush();
+  const [local]=await pc.open();
+  tablet.write(save("c"));
+  await tablet.flush();
+  await assert.rejects(pc.configure(true,local.id),/changed/);
+  assert.equal((await pc.open()).length,3);
+  assert.equal(pc.read(),save("a"));
+});
+
+test("a small edit skips unchanged chunks and a clear cannot revive on a late reconnect",async t=>{
+  const {device,rows}=fleet(t);
+  const phone=device("phone"),pc=device("pc");
+  pc.write(save("x".repeat(15000)));
+  await pc.configure(true);
+  const original=new Set(rows.values());
+  pc.write(save("x".repeat(15000)+"!"));
+  await pc.flush();
+  assert.equal([...rows.values()].filter(r=>!original.has(r)).length,2);
+  await phone.configure(true);
+  pc.write("[]");
+  await pc.flush();
+  await phone.open();
+  assert.equal(phone.read(),"[]");
+  assert.equal(phone.status().conflict,false);
+});

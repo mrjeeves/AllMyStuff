@@ -99,6 +99,29 @@
   }
   let problem = $state(""),
     busy = $state(false);
+  const progress = $derived(record?.app.page && library.progress(record, app.fleetNetworkId, app.localId));
+  let revision = $state(0);
+  const sync = $derived.by(() => {
+    void revision;
+    return progress?.status();
+  });
+  $effect(() => {
+    const refresh = () => revision++;
+    window.addEventListener("ams-page-sync", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("ams-page-sync", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  });
+  async function syncProgress(on: boolean) {
+    if (busy || !progress) return;
+    busy = true;
+    problem = "";
+    try { await progress.configure(on); }
+    catch (e) { problem = String(e); }
+    finally { busy = false; revision++; }
+  }
   let editing = $state(false),
     confirming = $state(false);
   async function removeApp() {
@@ -269,9 +292,22 @@
     <PerformanceSection />
   {/if}
   {#if record}
-    <h3>Connections</h3>
+    <h3>{record.app.page ? "Saved progress" : "Connections"}</h3>
     <section>
-      {#if record.app.view === "room"}
+      {#if record.app.page && sync}
+        <label class="row">
+          <span>Sync progress with my fleet
+            <small>{!sync.available ? "Join a fleet to continue on other devices."
+              : sync.enabled && sync.conflict ? "Open the app to choose which save to keep."
+              : sync.enabled && sync.pending ? "Saved here. Sync pending."
+              : sync.enabled ? "Resume on your other devices. Turning this off leaves existing copies in your fleet."
+              : "Shares this app’s saved data with all devices in your fleet."}</small>
+          </span>
+          <input type="checkbox" role="switch" aria-label="Sync progress with my fleet"
+            checked={sync.enabled} disabled={busy || !sync.available}
+            onchange={e=>syncProgress(e.currentTarget.checked)} />
+        </label>
+      {:else if record.app.view === "room"}
         <label class="row"
           ><span>New rooms across the fleet</span>
           <select

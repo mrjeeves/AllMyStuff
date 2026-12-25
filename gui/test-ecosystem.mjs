@@ -31,7 +31,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.route("**/src/app-library.svelte.ts*",async route=>{
       const response=await route.fetch();
       const body=await response.text();
-      await route.fulfill({response,body:body+"\nconst testConnect=AppLibrary.prototype.connect;AppLibrary.prototype.connect=function(...args){window.testLibrary=this;return testConnect.apply(this,args);};"});
+      await route.fulfill({response,body:body+"\nconst testConnect=AppLibrary.prototype.connect;AppLibrary.prototype.connect=function(...args){window.testLibrary=this;if(args[0]==='progress')args[1]=true;return testConnect.apply(this,args);};"});
     });
     p.on("pageerror",e=>{errors.push(e.message);console.error(e.message);});
     await p.goto(server.resolvedUrls.local[0]);
@@ -51,6 +51,115 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
   const a=await device();
+  await t.test("Opt in to fleet progress, resume on a phone and bring a move back",async()=>{
+    const pc=await device(),phone=await device(true);
+    const id="test.progress";
+    const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
+      `<button id="deal">Deal</button><script>
+        let moves=Number(localStorage.getItem("moves") || 0);
+        deal.onclick=()=>{localStorage.setItem("moves",String(++moves));localStorage.setItem("spider-table-v1","cards "+moves);};
+      </script>`;
+    const game={format:"ams.app/v1",id,version:"1.0.0",name:"Spider Solitaire",icon:"game:lagoon",visibility:"public",view:"page",
+      desktop:"main-if-open",page:{html,multiplayer:false}};
+    // Real app transports and separate IndexedDBs. Only replace the peer link.
+    for (const [name,peer,p,target] of [["desk","phone",pc,phone],["phone","desk",phone,pc]]) {
+      await p.exposeFunction("relay",async(channel,message)=>{
+        if (!target.isClosed()) await target.evaluate(([from,channel,message])=>
+          window.transport.receive(from,channel,message),[name,channel,message]);
+      });
+      await p.evaluate(async([name,peer])=>{
+        const {createBrowserApps}=await import("/src/browser/browser-apps.ts");
+        const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+        window.transport=createBrowserApps(name,(target,channel,message)=>{
+          if (target!==peer) throw Error("Unexpected peer");
+          void window.relay(channel,message);
+          return true;
+        });
+        window.transport.reconcile("progress",[]);
+        registerBrowserBackend(window.transport.commands);
+        window.demo.localId=name;
+        window.demo.ownedFleet={...window.demo.ownedFleet,network_id:"progress"};
+        window.progress=()=>window.testLibrary.progress(window.testLibrary.installed[0],"progress",name).status();
+      },[name,peer]);
+      await p.waitForFunction(()=>window.testLibrary.securityScope==="progress" && window.testLibrary.ready);
+    }
+    await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
+    await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+    await run(pc,"create",{package:JSON.stringify(game)});
+    await phone.waitForFunction(id=>window.testLibrary.installed.some(i=>i.app.id===id),id);
+    const frame=p=>p.frameLocator('iframe[title="Spider Solitaire"]');
+    const table=p=>frame(p).locator("#deal").evaluate(()=>localStorage.getItem("spider-table-v1"));
+    const leave=async p=>{
+      await p.locator(".page-app").getByRole("button",{name:"Back",exact:true}).click();
+      await p.locator(".page-app").waitFor({state:"detached"});
+    };
+    await run(pc,"launch",{id});
+    await frame(pc).locator("#deal").click();
+    await pc.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:")&&localStorage[k].includes("spider-table-v1")));
+    const original=await table(pc);
+    await leave(pc);
+    assert.equal((await run(pc,"sync",{id,mode:"on",...dry})).enabled,false);
+    assert.equal((await run(phone,"sync",{id})).choices.length,0);
+    await assert.rejects(run(pc,"sync",{id,mode:"on"}),/confirm/);
+    await pc.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    await pc.getByRole("switch",{name:"Sync progress with my fleet"}).click();
+    await phone.waitForFunction(()=>window.progress().offer);
+    assert.equal((await run(phone,"sync",{id})).enabled,false);
+    await run(phone,"launch",{id});
+    await phone.getByRole("heading",{name:"Continue on this device?"}).waitFor();
+    if (process.env.AMS_RESUME_SHOT) await phone.screenshot({path:process.env.AMS_RESUME_SHOT});
+    assert.equal(await phone.locator("iframe").count(),0);
+    await phone.locator(".resume .choice").click();
+    assert.equal(await table(phone),original);
+    assert.equal((await run(phone,"sync",{id})).enabled,true);
+    await run(pc,"launch",{id});
+    assert.equal(await table(pc),original);
+    await frame(phone).locator("#deal").click();
+    await phone.waitForFunction(previous=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
+      new Map(JSON.parse(localStorage[k])).get("spider-table-v1")!==previous),original);
+    const continued=await table(phone);
+    assert.notEqual(continued,original);
+    await leave(phone);
+    await pc.waitForFunction(()=>window.progress().choices.some(c=>c.device==="phone"));
+    assert.equal(await table(pc),original,"an incoming save must not replace a running table");
+    await leave(pc);
+    await run(pc,"launch",{id});
+    assert.equal(await table(pc),continued);
+    // Make divergent offline edits, then reconnect and choose from the same
+    // branches through Home and the authenticated desktop command handler.
+    await run(phone,"launch",{id});
+    assert.equal(await table(phone),continued);
+    for (const [p,name] of [[pc,"desk"],[phone,"phone"]]) {
+      await p.evaluate(()=>window.transport.reconcile("progress",[]));
+      await frame(p).locator("#deal").evaluate((_,value)=>localStorage.setItem("offline",value),name);
+      await p.waitForFunction(value=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
+        new Map(JSON.parse(localStorage[k])).get("offline")===value),name);
+      await leave(p);
+      await p.waitForFunction(()=>!window.progress().pending);
+    }
+    await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
+    await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+    for (const p of [pc,phone]) await p.waitForFunction(()=>window.progress().conflict);
+    await run(phone,"launch",{id});
+    await phone.getByRole("heading",{name:"Which save do you want to keep?"}).waitFor();
+    if (process.env.AMS_CONFLICT_SHOT) await phone.screenshot({path:process.env.AMS_CONFLICT_SHOT});
+    await leave(phone);
+    const conflict=await run(pc,"sync",{id});
+    const pick={id,mode:"on",use:conflict.choices.find(c=>c.device==="phone").id};
+    assert.equal((await run(pc,"sync",{...pick,...dry})).conflict,true);
+    assert.equal((await run(pc,"sync",{...pick,yes:true})).conflict,false);
+    await phone.waitForFunction(()=>!window.progress().conflict);
+    for (const p of [pc,phone]) {
+      await run(p,"launch",{id});
+      assert.equal(await frame(p).locator("#deal").evaluate(()=>localStorage.getItem("offline")),"phone");
+      await leave(p);
+    }
+    assert.equal((await run(pc,"sync",{id,mode:"off",yes:true})).enabled,false);
+    const exported=await run(pc,"export",{id});
+    assert.equal(exported.page.html,html);
+    assert.equal(exported.page.sync,undefined);
+    await phone.close(); await pc.close();
+  });
   await t.test("Fetch only on demand from an online fleet replica and reuse offline",async()=>{
     const owner=await device(),client=await device(true);
     let chunks=0;

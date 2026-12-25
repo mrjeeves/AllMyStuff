@@ -36,7 +36,7 @@ type Request = RoomRequest & {
   bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
   service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string; "clear-folder"?: boolean;
-  fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean;
+  fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean; use?: string;
 };
 
 const resources = () => catalog([]);
@@ -365,6 +365,21 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const record = find(req.id);
   if (!record) throw Error("Unknown app ID. Run apps list.");
   const current = () => active() && find(req.id) === record;
+  if (op === "sync") {
+    if (!record.app.page) throw Error("Only self-contained apps can sync saved progress.");
+    const saves = library.progress(record,fleet,device);
+    const status = saves.status();
+    if (req.mode === undefined && req.use === undefined) return status;
+    if (!status.available) throw Error("Join a fleet before syncing progress.");
+    if (req.mode !== "on" && req.mode !== "off") throw Error("Choose --mode on or off.");
+    if (req.use !== undefined && (req.mode !== "on" || !status.choices.some(c => c.id === req.use)))
+      throw Error("Check available saves with apps sync ID before selecting one.");
+    if (preview) return {...status, requested:req.mode, use:req.use};
+    if (req.yes !== true) throw Error("Review sync with --dry-run and confirm with --yes.");
+    await saves.configure(req.mode === "on",req.use);
+    if (!current()) throw Error("App changed. Check sync status again.");
+    return saves.status();
+  }
   if (op === "cache") {
     const ref = record.app.page?.bundle;
     if (!record.app.page) throw Error("Only self-contained pages use the app cache.");

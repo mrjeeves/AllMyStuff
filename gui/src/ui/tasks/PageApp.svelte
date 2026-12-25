@@ -1,14 +1,16 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Icon from "./Icon.svelte";
-  import { appLink, readLink, mayShare, sharePackage, type Installation } from "../../fleet-apps";
+  import { appIcon, appLink, readLink, mayShare, sharePackage, type Installation } from "../../fleet-apps";
   import SendApp from "./SendApp.svelte";
   import { canEmbedWebApp } from "../../user-app-launch";
   import type { AppSurface } from "../../app-host";
   import InviteCode from "./InviteCode.svelte";
   import RoomOptions from "./RoomOptions.svelte";
   import type { connectRoom, RoomState, RoomRoute } from "../../app-room";
-  import { pageDocument, pageStorage, roomAction, registerRoom, type RoomRequest } from "../../page-app";
+  import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
+  import type { SaveChoice } from "../../page-saves";
+  import AppIcon from "./AppIcon.svelte";
   import { app } from "../../store.svelte";
   import { deviceLock } from "../../device-lock.svelte";
 
@@ -28,7 +30,35 @@
     return page.bundle && canEmbedWebApp() ? openBundle(page.bundle, n => received=n) : undefined;
   });
   const page = $derived(record.app.page!);
-  const storage = $derived(pageStorage(app.fleetNetworkId, app.localId, record));
+  // TasksWorkspace keys AppSession by device, fleet, installation and app.
+  // Pin the local checkpoint to this frame until the user closes it.
+  const storage = untrack(() => library.progress(record, app.fleetNetworkId, app.localId));
+  let checkpoint = "";
+  let initial = $state("");
+  let choices = $state.raw<SaveChoice[]>();
+  let saving = $state(false);
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let pending = Promise.resolve();
+  function flush() {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
+    pending = pending.then(() => storage.flush()).catch(() => {
+      error = "Saved on this device. Reopen the app to retry fleet sync.";
+    });
+  }
+  async function resume(use?: string) {
+    if (saving || deviceLock.locked) return;
+    saving = true;
+    error = "";
+    try {
+      await storage.configure(!!use,use);
+      initial = checkpoint = storage.read();
+      choices = [];
+    } catch (e) {
+      error = String(e);
+      choices = storage.status().choices;
+    } finally { saving = false; }
+  }
   const destination = $derived(link && readLink(link,record.app)?.path.split("/")[1]);
   let code = $state(""), error = $state(""), copied = $state(false);
   let room = $state.raw<RoomState>();
@@ -53,12 +83,20 @@
     if (loaded) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
     loaded = true;
     const channel = new MessageChannel();
-    const owner = storage;
     port = channel.port1;
     port.onmessage = ({data}) => {
-      if (owner !== storage || deviceLock.locked) return;
+      if (!library.installed.includes(record) || deviceLock.locked) return;
       if (typeof data?.save === "string") {
-        try { owner.write(data.save); }
+        if (storage.read() !== checkpoint) {
+          error = "Progress changed in another window. Reopen this app before saving.";
+          return;
+        }
+        try {
+          storage.write(data.save);
+          checkpoint = data.save;
+          // Coalesce bursts, but checkpoint even during continuous play.
+          flushTimer ??= setTimeout(flush, 1200);
+        }
         catch { error = "Couldn’t save progress on this device. Check available storage."; }
         return;
       }
@@ -148,7 +186,25 @@
     return page.multiplayer && canEmbedWebApp() ? registerRoom(record,control) : undefined;
   });
   onMount(()=>{
-    return ()=>{port?.close(); session?.leave();};
+    if (canEmbedWebApp()) void storage.open().then(options => {
+      initial = checkpoint = storage.read();
+      choices = options;
+    }).catch(() => {
+      error = "Couldn’t sync. Using the save on this device.";
+      initial = checkpoint = storage.read();
+      choices = [];
+    });
+    const finish = () => { if (flushTimer) flush(); };
+    const hidden = () => { if (document.hidden) finish(); };
+    document.addEventListener("visibilitychange",hidden);
+    window.addEventListener("pagehide",finish);
+    return ()=>{
+      document.removeEventListener("visibilitychange",hidden);
+      window.removeEventListener("pagehide",finish);
+      port?.close();
+      session?.leave();
+      finish();
+    };
   });
 </script>
 
@@ -158,7 +214,7 @@
       <span><Icon name="back" size={21} /></span>
     </button>
   {/if}
-  {#if page.multiplayer && canEmbedWebApp()}
+  {#if page.multiplayer && canEmbedWebApp() && choices?.length === 0}
     <button use:movable class="float room" class:active aria-label="Game room" title="Game room" popovertarget="game-room">
       <span><Icon name="users" size={19} /></span>
     </button>
@@ -215,22 +271,43 @@
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if canEmbedWebApp()}
+  {#if choices?.length}
+    <section class="resume" aria-label="Saved progress">
+      <AppIcon id={appIcon(record.app)} size={50} />
+      <h3>{choices.length > 1 ? "Which save do you want to keep?" : "Continue on this device?"}</h3>
+      <p>{record.app.name} · {choices.length > 1 ? "Your choice replaces the other progress." : "Resume where you left off."}
+        Future saves sync with your fleet.</p>
+      {#each choices as choice}
+        {@const name = choice.local || app.isMe(choice.device) ? "This device" : app.machineByAnyId(choice.device)?.label || "Another device"}
+        <button class="btn choice" disabled={saving} onclick={()=>resume(choice.id)}>
+          <Icon name="monitorPhone" size={22}/>
+          <span>{name}<small>{choice.cleared ? "Cleared save" : choice.at ? new Date(choice.at).toLocaleString() : "Local progress"}</small></span>
+          <Icon name="next" size={17}/>
+        </button>
+      {/each}
+      <button class="btn" disabled={saving} onclick={()=>resume()}>Play without sync</button>
+    </section>
+  {:else if canEmbedWebApp() && choices}
     {#await contents}
       <p>Opening package… {received ? bytesLabel(received) : ""}</p>
     {:then files}
     <iframe use:watchWidget={{record,library}} title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
       allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-      srcdoc={pageDocument(page.html, storage.read(),files ? loader : "", snapshot)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
+      srcdoc={pageDocument(page.html, initial,files ? loader : "", snapshot)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
     {:catch reason}
       <p role="alert">{String(reason)}</p>
       <button class="btn" onclick={()=>{received=0;retry++;}}>Retry download</button>
     {/await}
-  {:else}
+  {:else if !canEmbedWebApp()}
     <p>Open this app in the AMS web app on this device.</p>
   {/if}
 </section>
 <style>
+  .resume {display:grid; justify-items:center; gap:.8rem; margin:auto; padding:2.7rem 1.25rem; max-width:26rem; text-align:center;}
+  .resume p,.choice small {margin:0; color:var(--ink-soft); font-weight:400;}
+  .choice {width:100%; text-align:left; gap:.85rem; border-radius:1rem; padding:.85rem 1rem;}
+  .choice span {flex:1; min-width:0; overflow-wrap:anywhere;}
+  .choice small {display:block; margin-top:.15rem;}
   .page-app {
     position:relative; isolation:isolate; height:100%; min-height:0; overflow:auto;
     display:flex; flex-direction:column; flex:1;

@@ -1,0 +1,203 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import type { CanvasRecord } from "./files-canvas";
+import type { CanvasMutation } from "./tauri";
+import type { Installation } from "./fleet-apps";
+
+export const saveLimit = 256 * 1024;
+export const savePrefix = ":page-save/v1/";
+const chunk = 5550; // 7400 base64 characters within an 8 KiB app preference.
+const utf8 = new TextEncoder();
+const hash = (s: string) => bytesToHex(sha256(utf8.encode(s)));
+const writer = (device: string) => hash(device).slice(0, 24);
+
+function validSave(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > saveLimit || utf8.encode(value).length > saveLimit) return false;
+  try {
+    const rows = JSON.parse(value);
+    return Array.isArray(rows) && rows.every(pair => Array.isArray(pair) && pair.length === 2 &&
+      typeof pair[0] === "string" && typeof pair[1] === "string");
+  } catch { return false; }
+}
+
+// One bounded slot per writing device, independent of package version and Home
+// layout. Causal history, not wall time, decides whether play has diverged.
+type Clock = Record<string, number>;
+type Revision = { digest: string; clock: Clock; at: number };
+type Save = Revision & { value: string; actor: string };
+type Preference = { enabled?: boolean; base?: Revision };
+export type SaveChoice = { id: string; device: string; at: number; local: boolean; cleared: boolean };
+export type SaveHost = {
+  actor: string;
+  records: () => readonly CanvasRecord[];
+  commit: (changes: CanvasMutation[]) => Promise<void>;
+};
+
+function validRevision(r: Revision) {
+  return typeof r.digest === "string" && /^[a-f0-9]{64}$/.test(r.digest) &&
+    Number.isSafeInteger(r.at) && r.at > 0 && r.at <= 8640000000000000 &&
+    r.clock && typeof r.clock === "object" && !Array.isArray(r.clock) &&
+    Object.entries(r.clock).every(([id,n]) => /^[a-f0-9]{24}$/.test(id) && Number.isSafeInteger(n) && n > 0);
+}
+function covers(a: Clock, b: Clock) {
+  return Object.entries(b).every(([id,n]) => (a[id] ?? 0) >= n);
+}
+function merge(clocks: Clock[]) {
+  const result: Clock = {};
+  for (const clock of clocks) for (const [id,n] of Object.entries(clock))
+    result[id] = Math.max(result[id] ?? 0, n);
+  return result;
+}
+function heads(prefix: string, rows: readonly CanvasRecord[]) {
+  const parts = new Map(rows.filter(r => !r.deleted && r.kind === "preference" && r.id.startsWith(prefix))
+    .map(r => [r.id,r]));
+  const saves: Save[] = [];
+  for (const [key,row] of parts) {
+    if (key.slice(prefix.length).includes("/")) continue;
+    const actor = row.stamp.actor;
+    const meta = row.value as Revision & { count: number };
+    if (!meta || typeof meta !== "object" || key !== prefix + writer(actor) ||
+        !validRevision(meta) || !meta.clock[writer(actor)] ||
+        !Number.isInteger(meta.count) || meta.count < 1 || meta.count > Math.ceil(saveLimit / chunk)) continue;
+    try {
+      // A snapshot can arrive across several patches, in either order.
+      // Never expose a mixture of two revisions to an app.
+      const bytes = new Uint8Array(meta.count * chunk);
+      let size = 0;
+      for (let i = 0; i < meta.count; i++) {
+        const part = parts.get(key + "/" + i);
+        const data = (part?.value as {data?: unknown})?.data;
+        if (part?.stamp.actor !== actor || typeof data !== "string" || data.length > 7400) throw Error();
+        const raw = atob(data);
+        for (let j = 0; j < raw.length; j++) bytes[size++] = raw.charCodeAt(j);
+      }
+      const value = new TextDecoder("utf-8", {fatal:true}).decode(bytes.subarray(0,size));
+      if (validSave(value) && hash(value) === meta.digest)
+        saves.push({ value, actor, digest:meta.digest, clock:meta.clock, at:meta.at });
+    } catch { /* Incomplete or invalid. Leave the local checkpoint intact. */ }
+  }
+  return saves.filter(a => !saves.some(b => covers(b.clock,a.clock) && !covers(a.clock,b.clock)))
+    .sort((a,b) => b.at - a.at);
+}
+
+function encode(key: string, rev: Revision, value: string, rows: readonly CanvasRecord[]) {
+  const changes: CanvasMutation[] = [];
+  const bytes = utf8.encode(value);
+  const count = Math.ceil(bytes.length / chunk);
+  const header = { ...rev, count };
+  if (utf8.encode(JSON.stringify(header)).length > 8192) throw Error("Too many devices in this save.");
+  const previous = new Map(rows.filter(r => !r.deleted && r.id.startsWith(key + "/")).map(r => [r.id, r]));
+  for (let i = 0; i < count; i++) {
+    const id = key + "/" + i;
+    const data = btoa(String.fromCharCode(...bytes.subarray(i * chunk, (i + 1) * chunk)));
+    const old = previous.get(id);
+    previous.delete(id);
+    if (old && key.endsWith("/" + writer(old.stamp.actor)) && (old.value as {data?:unknown})?.data === data) continue;
+    changes.push({ id, kind:"preference", value:{data}, deleted:false });
+  }
+  for (const id of previous.keys()) changes.push({ id, kind:"preference", value:null, deleted:true });
+  changes.push({ id:key, kind:"preference", value:header, deleted:false });
+  return changes;
+}
+
+// The iframe sees only the existing Storage facade. Consent, device identity,
+// revision history and the fleet document stay in the parent window.
+export function pageStorage(fleet: string | null, device: string, record: Installation, host?: SaveHost) {
+  const scope = JSON.stringify([fleet, device, record.app.id, record.instance]);
+  const key = "ams.page/v1:" + scope;
+  const prefs = "ams.page-sync/v1:" + scope;
+  const prefix = savePrefix + record.app.id + "/" + record.instance + "/";
+  const eligible = !!(host && fleet && device && record.instance && record.app.page);
+  const me = host && writer(host.actor);
+  function read() {
+    try {
+      const value = localStorage.getItem(key);
+      if (validSave(value)) return value;
+    } catch { /* Local storage may be unavailable in private browsing. */ }
+    return "[]";
+  }
+  function write(value: unknown) {
+    if (!validSave(value)) throw Error("Invalid app save.");
+    if (value === "[]") localStorage.removeItem(key);
+    else localStorage.setItem(key,value);
+  }
+  function preference(): Preference {
+    if (eligible) try {
+      const p = JSON.parse(localStorage.getItem(prefs) ?? "{}");
+      if (typeof p.enabled === "boolean" && (!p.base || validRevision(p.base))) return p;
+    } catch { /* Default to local-only. */ }
+    return {};
+  }
+  function set(p: Preference) {
+    localStorage.setItem(prefs,JSON.stringify(p));
+    window.dispatchEvent(new Event("ams-page-sync"));
+  }
+  function plan() {
+    const { enabled, base } = preference();
+    const value = read(), digest = hash(value);
+    const dirty = base ? base.digest !== digest : value !== "[]";
+    const remote = eligible ? heads(prefix,host!.records()) : [];
+    const current = remote.filter(s => !base || !covers(base.clock,s.clock));
+    const options: Save[] = [];
+    if (dirty || (base && !current.some(s => covers(s.clock,base.clock))))
+      options.push({value, digest, actor:"", clock:base?.clock ?? {}, at:dirty ? 0 : base!.at});
+    for (const s of current) if (!options.some(o => o.digest === s.digest)) options.push(s);
+    // Bind a choice to the whole review. A late third branch must not be
+    // silently discarded by accepting a prompt that offered only two.
+    const review = current.map(s => JSON.stringify([s.digest,Object.entries(s.clock).sort()])).sort();
+    const choices = options.map((s): SaveChoice => ({
+      id:hash(JSON.stringify([s.digest,digest,review])),
+      device:s.actor, at:s.at, local:!s.actor, cleared:s.value === "[]",
+    }));
+    return {enabled, base, dirty, current, options, choices};
+  }
+  async function publish(clock: Clock, force = false) {
+    const p = preference();
+    if (!host || !eligible || !me || !p.enabled) return;
+    const value = read(), digest = hash(value);
+    if (!force && (p.base ? digest === p.base.digest : value === "[]")) return;
+    const next = merge([clock]);
+    next[me] = (next[me] ?? 0) + 1;
+    const base = {clock:next, digest, at:Date.now()};
+    await host.commit(encode(prefix + me,base,value,host.records()));
+    // An off switch or another window can win while a commit is in flight.
+    const latest = preference();
+    if (latest.enabled && JSON.stringify(latest.base) === JSON.stringify(p.base)) set({enabled:true,base});
+  }
+  function status() {
+    const {enabled, choices, current, dirty, base} = plan();
+    const offer = enabled === undefined && current.length > 0;
+    return {available:eligible, enabled:enabled === true, offer, choices,
+      conflict:choices.length > 1, pending:!!enabled && dirty, lastSaved:base?.at};
+  }
+  async function configure(on: boolean, use?: string) {
+    if (!eligible) throw Error("Join a fleet to sync this self-contained app.");
+    if (!on) { set({...preference(),enabled:false}); return; }
+    const {base, current, options, choices, dirty} = plan();
+    const pick = use ? options[choices.findIndex(o => o.id === use)] : options[0];
+    if (use && !pick) throw Error("Saves changed. Review the available saves again.");
+    if (!use && options.length > 1) {
+      set({enabled:true,base}); // Ask before opening the app or publishing either branch.
+      return;
+    }
+    if (pick?.actor) {
+      write(pick.value);
+      set({enabled:true,base:{digest:pick.digest,clock:pick.clock,at:pick.at}});
+    } else set({enabled:true,base});
+    if (options.length > 1 || current.length > 1 || (current.length && !pick?.actor))
+      await publish(merge([base?.clock ?? {}, ...current.map(s => s.clock)]),true);
+    else if (dirty && !pick?.actor) await publish(base?.clock ?? {});
+  }
+  // Only consult incoming saves before mounting the frame. A peer update
+  // during play must never reload the page or become a parent of an unseen edit.
+  async function open() {
+    if (eligible) {
+      const review = status();
+      if (review.offer || (review.enabled && review.conflict)) return review.choices;
+      if (review.enabled) await configure(true);
+    }
+    return [];
+  }
+  return { read, write, status, configure, open,
+    flush: () => publish(preference().base?.clock ?? {}) };
+}

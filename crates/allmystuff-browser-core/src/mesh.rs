@@ -7,18 +7,12 @@ use myownmesh_protocol::{
     identity::{display_suffix, normalize_device_id},
     liveness,
     protocol::{features::peer_supports, Feature, HelloMessage, MeshMessage},
+    recovery::{self, VenueKey, VenueRecovery},
     signing::handshake_payload,
     venue::Venue,
     PROTOCOL_VERSION,
 };
 use wasm_bindgen::prelude::*;
-
-// From mrjeeves/MyOwnMesh@2172e2039a15e144bb358d251c37c009530d1b45,
-// crates/myownmesh-protocol/src/recovery.rs. Verified in relay-policy.test.mjs.
-// On the first tag containing #158, import myownmesh_protocol::recovery
-// here and remove the snapshot and its temporary integrity test.
-mod recovery;
-use recovery::{VenueKey, VenueRecovery};
 
 #[wasm_bindgen]
 #[derive(Default)]

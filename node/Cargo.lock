@@ -3225,8 +3225,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-protocol"
-version = "0.4.11"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+version = "0.4.12"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -3242,8 +3242,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-signaling"
-version = "0.4.11"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+version = "0.4.12"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "async-trait",
  "bytes",

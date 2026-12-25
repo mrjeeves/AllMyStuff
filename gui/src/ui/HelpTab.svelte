@@ -1,9 +1,12 @@
 <script lang="ts">
-  // Connect by support number and revisit previously approved customers.
+  // Connect by Connect Number and revisit previously approved customers.
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import type { CecPeer } from "../tauri";
+  import { formatConnectNumber } from "../connect-number";
   import SupportDial from "./SupportDial.svelte";
+
+  let { yourNumber = "" }: { yourNumber?: string } = $props();
 
   // Keep the dialed customers' online dots live only while this sidebar is on
   // screen — refcounted in the store, so the poll stops the moment it's hidden.
@@ -11,12 +14,6 @@
     void app.loadCec();
     return app.watchCecPresence();
   });
-
-  /** "123 456 789" — the spaced support number a customer reads out. */
-  function groupNumber(n: string): string {
-    const d = (n || "").replace(/\D/g, "");
-    return d.length === 9 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : n || "Unknown";
-  }
 
   /** "just now" / "12m ago" / "3d ago" — how long since a machine was last used. */
   function lastUsedLabel(lastUsed: number): string {
@@ -85,7 +82,7 @@
 <div class="help">
   <section class="offer-support" aria-labelledby="offer-support-heading">
     <h2 id="offer-support-heading">Offer support</h2>
-    <SupportDial />
+    <SupportDial {yourNumber} />
     {#if app.cecDialingNumber}
       <div class="dial-status">
         <p class="notice" role="status">Looking up that Connect Number…</p>
@@ -131,7 +128,7 @@
                 <b class="name">{name}<span class="host">{hostTail(name, c.hostname)}</span></b>
               </button>
               <span class="sub">
-                <span class="num" title={`Connect Number ${groupNumber(c.number)}`}>#{groupNumber(c.number)}</span>
+                <span class="num" title={`Connect Number ${formatConnectNumber(c.number || "") || "Unknown"}`}>{formatConnectNumber(c.number || "") || "Unknown"}</span>
                 <span class="meta">· {lastUsedLabel(c.last_used)}</span>
               </span>
             {/if}

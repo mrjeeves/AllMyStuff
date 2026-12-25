@@ -15,7 +15,11 @@
   import { appearance, deviceArt, importAppearance } from "../device-appearance.svelte";
   import { systemLabel } from "../device-map";
   import FleetCards from "./FleetCards.svelte";
-  import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
+  import { deviceBands, fleetColor, fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
+  import { deviceMeshes, filterMeshes, meshArrangement, type MeshRegion } from "../device-mesh-filter";
+  import MeshFootprints from "./MeshFootprints.svelte";
+  import MeshRegionHeader from "./MeshRegionHeader.svelte";
+  import DeviceMeshFilter from "./DeviceMeshFilter.svelte";
   import FleetSection from "./FleetSection.svelte";
   import FleetBand from "./FleetBand.svelte";
   import DevicePicker from "./DevicePicker.svelte";
@@ -33,6 +37,7 @@
   // never marquees and never starts the drag-to-share gesture. Taps still
   // select (the device drawer opens from that). Everything below that touches
   // pointer behaviour is gated on this so desktop stays exactly as it was.
+  const graphId = $props.id();
   const mobile = isMobile();
   const coarsePointer = new MediaQuery("(pointer: coarse)");
   const menuOnly = $derived(mobile || coarsePointer.current);
@@ -93,15 +98,53 @@
   // offline peers remain available in Settings → Devices and mesh rosters. Ownership reads the same roster-authoritative
   // `standing()` as everything else, so an evicted device doesn't cling to
   // the graph on a stale advert.
-  const graphNodes = $derived(graphFleetDevices());
-  const totals = $derived(deviceTotals(graphNodes, app.backendConnected));
+  type ViewMode = "grid" | "list" | "venn";
+  // Remember the phone layout separately from the desktop default.
+  const VIEW_STORE_KEY = mobile ? "allmystuff.graphView.mobile.v1" : "allmystuff.graphView.v1";
+  let view = $state<ViewMode>(loadView());
+  const isVenn = $derived(view === "venn");
+  const devices = $derived(graphFleetDevices());
+  const sortedDevices = $derived([...devices].sort(compareFleetDevices));
+  const allFleets = $derived(groupFleetRows(sortedDevices, n => fleetGroupForDevice(n, devices)));
+  const meshOptions = $derived(deviceMeshes(allFleets, app.meshRows, app.inFleet, fleetColor));
+  let meshKeys = $state<string[]>([]);
+  let exact = $state<string[]>([]);
+  let highlight = $state("");
+  let mapHeight = $state(540);
+  const filter = $derived(filterMeshes(meshOptions, meshKeys, exact));
+  const filtered = $derived(filter.selected.length > 0);
+  const graphNodes = $derived(filtered ? devices.filter(n => filter.includes(n.id)) : devices);
+
+  function filterBy(keys: string[], region: string[] = []) {
+    meshKeys = keys;
+    exact = region;
+    highlight = "";
+    if (listScroll) listScroll.scrollTop = 0;
+    if (scroller) scroller.scrollTop = 0;
+  }
+  // Discard a vanished mesh instead of silently reapplying a stale selection
+  // if it later reappears. A filter is local to this Devices view.
   $effect(() => {
-    if (app.deviceStyles) for (const node of graphNodes) importAppearance(node);
+    if (filter.selected.length !== meshKeys.length) filterBy(filter.selected.map(m => m.key));
+    else if (exact.length && !filter.region) exact = [];
+  });
+  $effect(() => {
+    if (app.deviceStyles) for (const node of devices) importAppearance(node);
   });
 
   type DeviceFleet = FleetGroup<MeshNode>;
-  const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
-  const fleetGroups = $derived(groupFleetRows(orderedDevices, (node) => fleetGroupForDevice(node, graphNodes)));
+  const fleetGroups = $derived(!filtered ? allFleets : allFleets
+    .map(group => ({ ...group, rows: group.rows.filter(n => filter.includes(n.id)) }))
+    .filter(group => group.rows.length));
+  const orderedDevices = $derived(filtered ? sortedDevices.filter(n => filter.includes(n.id)) : sortedDevices);
+  // Venn can show every overlap without turning on any filter switches.
+  const memberships = $derived(isVenn && !filtered
+    ? filterMeshes(meshOptions, meshOptions.filter(m => m.devices.size).map(m => m.key))
+    : filter);
+  const diagram = $derived(meshArrangement(orderedDevices, memberships, !filtered));
+  function focusRegion(part: MeshRegion) {
+    filterBy(memberships.selected.map(m => m.key), filter.region ? [] : part.meshes.map(m => m.key));
+  }
   const kvmHosts = $derived(new Set(graphNodes.flatMap(n =>
     app.isKvm(n) && n.kvm?.attachedTo ? [canonicalNodeId(n.kvm.attachedTo)] : [])));
   const hasKvm = (n: MeshNode) => kvmHosts.has(canonicalNodeId(app.isMe(n.id) ? app.localId : n.id));
@@ -109,40 +152,32 @@
   const attachedTo = (n: MeshNode) => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined;
 
   // Remote roles label the roster. They never grant local fleet membership.
-  const controls = createControls("devices", () => fleetGroups.map(g => ({
+  const controls = createControls("devices", () => allFleets.map(g => ({
     key: g.key, ids: g.rows.map(n => canonicalNodeId(n.id)),
   })));
   const managed = $derived(controls());
   function roleFor(node: MeshNode): FleetRole | undefined {
     const standing = app.standingOf(node);
     if (standing.inFleet) return standing.role ?? "member";
-    return managed.get(fleetGroupForDevice(node, graphNodes).key)?.roles.get(canonicalNodeId(node.id));
+    return managed.get(fleetGroupForDevice(node, devices).key)?.roles.get(canonicalNodeId(node.id));
   }
 
-  // ---- views ------------------------------------------------------------
-  // Phones use the searchable list. Old ring preferences fall back to grid.
-  type ViewMode = "grid" | "list";
-  const VIEW_STORE_KEY = "allmystuff.graphView.v1";
-  let view = $state<ViewMode>(loadView());
   const nodeW = $derived(Math.max(136, Math.min(width - 56, Math.round(151 * cardScale))));
   const isList = $derived(view === "list");
   const nodeH = $derived(Math.ceil(104 * cardScale));
 
   function loadView(): ViewMode {
-    // Phones only ever get the list — it's the whole point of this view.
-    if (mobile) return "list";
     try {
       const stored = localStorage.getItem(VIEW_STORE_KEY);
-      return stored === "list" ? stored : "grid";
+      if (stored === "grid" || stored === "list" || stored === "venn") return stored;
     } catch {
-      return "grid";
+      /* Private browsing can disable storage. */
     }
+    return mobile ? "list" : "grid";
   }
 
   async function setView(v: ViewMode) {
-    // The phone has no toggle, so this only ever runs on desktop — but guard
-    // anyway so mobile can never be knocked off the list.
-    if (mobile) return;
+    highlight = "";
     view = v;
     zoom = 1;
     scrollLeft = 0;
@@ -190,16 +225,19 @@
   // original layout is ready when the drag ends.
   let nodeDrag = $state<{ id: string; pointer: number; sx: number; sy: number; moved: boolean } | null>(null);
   const sharing = $derived(!!nodeDrag?.moved);
-  function gridFor(collapsed: ReadonlySet<string>) {
-    return fleetGrid(fleetGroups, {
-      width, cardWidth: nodeW, minHeight: nodeH, heights: cardHeights,
-      top: GRID_MARGIN, headerHeight: Math.ceil(42 * cardScale),
-      isOwner: n => roleFor(n) === "owner",
+  const regionHead = $derived(Math.ceil(49 * cardScale));
+  function gridFor(collapsed: ReadonlySet<string>, byMesh = false) {
+    return fleetGrid(byMesh ? diagram.groups : fleetGroups, {
+      width, cardWidth: byMesh ? Math.min(nodeW, Math.ceil(144 * cardScale)) : nodeW, minHeight: nodeH, heights: cardHeights,
+      top: GRID_MARGIN, headerHeight: byMesh ? regionHead : Math.ceil(42 * cardScale),
+      isOwner: byMesh ? undefined : n => roleFor(n) === "owner",
+      regionRows: byMesh ? diagram.lines : undefined,
       attachedTo, collapsed, online: isOnline, hasKvm, expandedOffline, statusHeight,
     });
   }
 
-  const gridLayout = $derived(gridFor(folded));
+  // Dragging keeps the actual cards mounted but always targets real fleets.
+  const gridLayout = $derived(gridFor(folded, isVenn));
   const visibleGrid = $derived(sharing ? gridFor(new Set(fleetGroups.map(g => g.key))) : gridLayout);
   const layout = $derived(isList ? [] : gridLayout.placed);
   const sections = $derived(isList ? [] : visibleGrid.sections);
@@ -229,6 +267,7 @@
       n.summary?.os,
       n.summary?.cpu,
       ...(n.networks ?? []),
+      ...meshOptions.filter(m => m.devices.has(n.id)).map(m => m.label),
     ]
       .filter(Boolean)
       .join(" ")
@@ -245,7 +284,7 @@
       (n) =>
         app.standingOf(n).claimable
           ? { key: CLAIMABLE_KEY, label: "Ready to claim" }
-          : fleetGroupForDevice(n, graphNodes),
+          : fleetGroupForDevice(n, devices),
       (g) => (g.key === "mine" ? 0 : g.key === CLAIMABLE_KEY ? 1 : g.key === "unknown" ? 3 : 2),
     ),
   );
@@ -266,7 +305,9 @@
     return out;
   });
 
-  const listPalette = $derived(new Map(fleetGroups.map((g, i) => [g.key, i])));
+  const listDiagram = $derived(meshArrangement(filteredListGroups.flatMap(g => g.rows), filter));
+  const listPalette = $derived(new Map(allFleets.map((g, i) => [g.key, i])));
+  const totals = $derived(deviceTotals(isList && listQueryNorm ? filteredListGroups.flatMap(g => g.rows) : graphNodes, app.backendConnected));
   // A search opens all matches without changing the user's folded fleets.
   const listClosed = $derived(listQueryNorm ? new SvelteSet<string>() : folded);
 
@@ -445,7 +486,8 @@
     const req = app.focusRequest;
     if (!req || req.seq === lastFocusSeq) return;
     lastFocusSeq = req.seq;
-    const targetGroup = (isList ? listGroups : fleetGroups).find(g => g.rows.some(n => n.id === req.id));
+    if (!filter.includes(req.id) && devices.some(n => n.id === req.id)) filterBy([]);
+    const targetGroup = (isVenn || (isList && filtered) ? diagram.groups : isList ? listGroups : fleetGroups).find(g => g.rows.some(n => n.id === req.id));
     const target = targetGroup?.rows.find(n => n.id === req.id);
     if (target && targetGroup && !isOnline(target) && !hasKvm(target)) expandedOffline.add(targetGroup.key);
     if (isList) {
@@ -588,7 +630,7 @@
   function onPointerDown(e: PointerEvent) {
     // The list is plain scrolling DOM — no marquee, no pan, no drag-share. Its
     // rows select on click; empty space does nothing.
-    if (isList) return;
+    if (isList || mobile || e.pointerType === "touch") return;
     const target = e.target as Element | null;
     if (target?.closest(".band-toggle, .section-header, .arm-banner, .node")) return;
     if (app.dragFrom) {
@@ -735,10 +777,10 @@
   // active session (or an existing share) lets a click run the action.
   function deviceRoute(node: MeshNode) {
     if (app.isMe(node.id) || app.isFleetMember(node.id)) return;
-    const control = managed.get(fleetGroupForDevice(node, graphNodes).key);
+    const control = managed.get(fleetGroupForDevice(node, devices).key);
     if (control || !app.isKvm(node)) return control;
     const pc = app.kvmTargetNode(node);
-    return pc && managed.get(fleetGroupForDevice(pc, graphNodes).key);
+    return pc && managed.get(fleetGroupForDevice(pc, devices).key);
   }
 
   function managerFor(node: MeshNode, attached = false) {
@@ -929,11 +971,16 @@
   {@const art = deviceArt(n)}
   {@const st = bar.st}
   {@const role = roleFor(n)}
+  {@const match = memberships.byDevice.get(n.id)}
+  {@const lit = highlight && (match?.key === highlight || meshOptions.some(m => m.key === highlight && m.devices.has(n.id)))}
   {@const host = app.isKvm(n) ? app.kvmTargetNode(n) : undefined}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="node"
     class:list={!placed}
+    class:compactFace={!!match && !!placed && (placed.width ?? nodeW) < 180 * cardScale}
+    class:mesh-dim={!!highlight && !lit}
+    class:mesh-lit={!!lit}
     class:grid={!!placed}
     use:measureCard={n.id}
     class:self={st.self}
@@ -945,7 +992,7 @@
     class:selected={isSelected(n.id)}
     class:armed={armed && targetable(n)}
     class:tinted={!!art.color}
-    class:grabbable={app.isMyDevice(n.id) && !app.isKvm(n) && !isList}
+    class:grabbable={app.isMyDevice(n.id) && !app.isKvm(n) && !isList && !mobile}
     class:offline={!n.online}
     data-node-id={n.id}
     style:--tint={art.color}
@@ -974,6 +1021,7 @@
     role="button"
     tabindex="0"
     aria-label={displayName(n)}
+    aria-describedby={match ? graphId + "-meshes-" + n.id : undefined}
   >
     {#snippet rename()}
       {#if renamingSelf}
@@ -1023,6 +1071,15 @@
           onclick={e => menus?.openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
       {/if}
     </DeviceCardFace>
+    {#if match}
+      <div class="mesh-badges" class:many={match.meshes.length > 3} id={graphId + "-meshes-" + n.id} data-tip={match.meshes.map(m => m.label).join(" + ")}>
+        {#each match.meshes as m (m.key)}
+          <span class:highlighted={highlight === m.key} style:--tone={m.color}>
+            <i></i><span>{m.label}</span>
+          </span>
+        {/each}
+      </div>
+    {/if}
     {#if !menuOnly}
     <div class="node-consoles" aria-busy={menus?.busy(n.id)} data-bar={n.id} use:measureBar>
       {#each bar.visible as key (key)}
@@ -1105,60 +1162,103 @@
 {#if appearance.editing}
   <DevicePicker node={appearance.editing}/>
 {/if}
-<div class="device-map" use:instantTips>
+{#snippet regionTitle(key: string, count: number)}
+  {@const part = memberships.regions.get(key)}
+  {#if part}
+    <MeshRegionHeader filter={memberships} {part} {count} focus={focusRegion} highlight={key => highlight = key}/>
+  {:else}
+    <div class="unassigned">Other devices · {count}</div>
+  {/if}
+{/snippet}
+{#snippet viewPicker()}
+  <div class="zoombar" role="group" aria-label="Device views">
+    <button class="zbtn" class:active={view === "grid"} aria-pressed={view === "grid"}
+      aria-label="Grid view, grouped by fleet" data-tip="Grid view" onclick={() => setView("grid")}>
+      <Icon name="grid" size={19}/>
+    </button>
+    <button class="zbtn" class:active={isList} aria-pressed={isList}
+      aria-label={filtered ? "List view, grouped by mesh" : "List view, grouped by fleet"}
+      data-tip="List view" onclick={() => setView("list")}>
+      <Icon name="menu" size={21}/>
+    </button>
+    <button class="zbtn" class:active={isVenn} aria-pressed={isVenn}
+      aria-label="Venn diagram" data-tip="Venn diagram · Mesh overlaps" onclick={() => setView("venn")}>
+      <Icon name="venn" size={21}/>
+    </button>
+    {#if !isList && !mobile}
+      <span class="zsep"></span>
+      <button class="zbtn" title="Zoom out (Ctrl/⌘ −)" onclick={() => applyZoom(width / 2, height / 2, zoom / 1.2)}>−</button>
+      <button class="zbtn wide" title="Reset view (Ctrl/⌘ 0)" onclick={resetView}>{Math.round(zoom * 100)}%</button>
+      <button class="zbtn" title="Zoom in (Ctrl/⌘ +)" onclick={() => applyZoom(width / 2, height / 2, zoom * 1.2)}>+</button>
+    {/if}
+  </div>
+{/snippet}
+{#snippet meshPicker()}
+  <DeviceMeshFilter options={meshOptions} {filter} height={mapHeight} compact={mobile} besideSearch={mobile && isList}
+    change={filterBy} highlight={key => highlight = key} />
+{/snippet}
+<div class="device-map" use:instantTips bind:clientHeight={mapHeight}>
   {#if !mobile}
     <div class="map-head">
-      <strong>Devices</strong>
-      <span>{totals.online} of {totals.total} online</span>
-      <div class="zoombar">
-        <button
-          class="zbtn"
-          class:active={view === "grid"}
-          title="Grid view: grouped by fleet"
-          aria-label="Grid view, grouped by fleet"
-          onclick={() => setView("grid")}>⊞</button
-        >
-        <button
-          class="zbtn"
-          class:active={view === "list"}
-          title="List view: a searchable, fleet-grouped roster"
-          aria-label="List view, grouped by fleet"
-          onclick={() => setView("list")}>☰</button
-        >
-        {#if !isList}
-          <span class="zsep"></span>
-          <button class="zbtn" title="Zoom out (Ctrl/⌘ −)" onclick={() => applyZoom(width / 2, height / 2, zoom / 1.2)}>−</button>
-          <button class="zbtn wide" title="Reset view (Ctrl/⌘ 0)" onclick={resetView}>{Math.round(zoom * 100)}%</button>
-          <button class="zbtn" title="Zoom in (Ctrl/⌘ +)" onclick={() => applyZoom(width / 2, height / 2, zoom * 1.2)}>+</button>
-        {/if}
+      <div class="device-count">
+        <strong>Devices</strong>
+        <span>{totals.online} of {totals.total} online</span>
       </div>
+      {@render meshPicker()}
+      {@render viewPicker()}
     </div>
   {/if}
-  {#if isList}
-    <div class="list-search">
-      <div class="list-search-inner">
-        <svg class="list-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" /><path d="m20 20-3.2-3.2" />
-        </svg>
-        <input
-          class="list-search-field"
-          type="search"
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck="false"
-          placeholder="Search your stuff…"
-          aria-label="Search your stuff"
-          bind:value={listQuery}
-        />
-        {#if listQuery}
-          <button class="list-search-clear" aria-label="Clear search" onclick={() => (listQuery = "")}>✕</button>
-        {/if}
+  {#if isList || mobile}
+    <div class="list-search" class:phone={mobile}>
+      {#if isList}
+        <div class="list-search-inner">
+          <svg class="list-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.2-3.2" />
+          </svg>
+          <input
+            class="list-search-field"
+            type="search"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder={mobile ? "Search" : "Search your stuff…"}
+            aria-label="Search your stuff"
+            bind:value={listQuery}
+          />
+          {#if listQuery}
+            <button class="list-search-clear" aria-label="Clear search" onclick={() => (listQuery = "")}>✕</button>
+          {/if}
+        </div>
+      {/if}
+      {#if mobile}
+        {@render meshPicker()}
+        {@render viewPicker()}
+      {/if}
+    </div>
+  {/if}
+  {#if filtered}
+    <div class="mesh-legend" role="group" aria-label="Selected meshes">
+      <div class="mesh-keys">
+        {#each filter.selected as mesh (mesh.key)}
+          <button style:--tone={mesh.color} class:excluded={filter.region && !filter.region.meshes.includes(mesh)}
+            aria-label={"Remove " + mesh.label + " from filter"}
+            onpointerenter={() => highlight = mesh.key} onpointerleave={() => highlight = ""}
+            onfocus={() => highlight = mesh.key} onblur={() => highlight = ""}
+            onclick={() => filterBy(filter.selected.filter(m => m !== mesh).map(m => m.key))}>
+            <i></i>{mesh.label} <span>×</span>
+          </button>
+        {/each}
       </div>
+      {#if filter.region}
+        <button class="reset" onclick={() => filterBy(meshKeys)}>All matches</button>
+      {/if}
+      <button class="reset" aria-label="Clear filter" onclick={() => filterBy([])}>Clear<span>{" filter"}</span></button>
     </div>
   {/if}
   <div class="device-claiming">
     <FleetOption icon="claim" title="Device claiming" claiming bind:open={claimingOpen}
-      description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Find a nearby device or claim one by ID."}
+      description={app.browserWorkspace ? "Find devices on your meshes or use a Connect Number." :
+        app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Find a nearby device or use a Connect Number."}
       status={app.claimStatus} active={!!app.claimStatus}>
       {#if claimingOpen}
         {#if app.nearbyClaimBlockReason}<p>{app.nearbyClaimBlockReason}</p>
@@ -1172,7 +1272,7 @@
   class:marqueeing={gesture?.kind === "marquee"}
   class:armed
   bind:this={canvas}
-  style:touch-action={isList ? "pan-y" : null}
+  style:touch-action={isList ? "pan-y" : mobile || coarsePointer.current ? "pan-x pan-y" : null}
   onwheel={onWheel}
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
@@ -1206,6 +1306,9 @@
       <!-- edge layer -->
       <svg class="edges" width={stageW} height={stageH} aria-hidden="true">
         <g transform={layerTransformSvg}>
+      {#if isVenn && !sharing}
+        <MeshFootprints filter={memberships} {sections} {highlight}/>
+      {/if}
       {#each kvmTethers as tth (tth.id)}
         <!-- The physical KVM↔machine wiring: a quiet dashed tether under the
              live media wires, with a plug dot at the KVM end. -->
@@ -1256,7 +1359,17 @@
   <!-- node layer (HTML, shares the same transform) -->
   <div class="nodes" style="transform: {layerTransformCss};">
     {#each sections as s, i (s.key)}
-      <FleetSection fleet={s} index={i} placement={s} headerHeight={Math.ceil(42 * cardScale)-2}
+      {#if isVenn && !sharing}
+        <div class="mesh-region" data-region={s.label}
+          style:left={s.x + "px"} style:top={s.y + "px"} style:width={s.w + "px"} style:height={regionHead + "px"}>
+          {@render regionTitle(s.key, s.count)}
+          {#each s.bands as band (band.label)}
+            <FleetBand {band} top={band.top} height={statusHeight}
+              toggle={() => band.collapsed ? expandedOffline.add(s.key) : expandedOffline.delete(s.key)} />
+          {/each}
+        </div>
+      {:else}
+      <FleetSection fleet={s} index={listPalette.get(s.key) ?? i} placement={s} headerHeight={Math.ceil(42 * cardScale)-2}
         {sharing} dragover={s.key !== "mine" && dragOverSection === s.key}
         expanded={!sharing && !folded.has(s.key)}
         toggle={() => folded.has(s.key) ? folded.delete(s.key) : folded.add(s.key)}>
@@ -1266,6 +1379,7 @@
             toggle={() => band.collapsed ? expandedOffline.add(s.key) : expandedOffline.delete(s.key)} />
         {/each}
       </FleetSection>
+      {/if}
     {/each}
     {#each layout as p (p.node.id)}
       {@render deviceCard(p.node, p)}
@@ -1280,7 +1394,10 @@
       <div class="list-scroll" bind:this={listScroll}>
         {#if filteredListGroups.length === 0}
           <div class="list-noresults" aria-live="polite">
-            {#if graphNodes.length === 0}
+            {#if !graphNodes.length && filtered}
+              <div class="list-noresults-title">No devices on the selected meshes</div>
+              <button class="btn small" onclick={() => filterBy([])}>Show all devices</button>
+            {:else if graphNodes.length === 0}
               <div class="list-noresults-orb">🧦</div>
               <div class="list-noresults-title">Getting your stuff together…</div>
               <div class="list-noresults-sub">Scanning this machine and waiting for peers to appear.</div>
@@ -1290,6 +1407,28 @@
               <div class="list-noresults-sub">Try a device name, an OS, a chip, or a mesh.</div>
             {/if}
           </div>
+        {:else if filtered}
+          {#each listDiagram.groups as group (group.key)}
+            {@const part = filter.regions.get(group.key)!}
+            {@const colors = part.meshes.map(m => m.color)}
+            <section class="mesh-list" data-region={group.label} aria-label={group.label}
+              style:--tone={colors[0]} style:--last={colors[colors.length - 1]}
+              style:--stripe={"linear-gradient(90deg," + (colors.length === 1 ? [colors[0],colors[0]] : colors).join(",") + ")"}>
+              <div class="mesh-list-head">{@render regionTitle(group.key, group.rows.length)}</div>
+              {#each deviceBands(group.rows, { online:isOnline, hasKvm, attachedTo, expanded:expandedOffline.has(group.key), searching:!!listQueryNorm }) as band (band.label)}
+                {#if band.label !== "Online"}
+                  <FleetBand {band} toggle={() => band.collapsed ? expandedOffline.add(group.key) : expandedOffline.delete(group.key)}/>
+                {/if}
+                {#if !band.collapsed}
+                  <div class="region-cards">
+                    {#each band.hosts.flat() as n (n.id)}
+                      {@render deviceCard(n, null)}
+                    {/each}
+                  </div>
+                {/if}
+              {/each}
+            </section>
+          {/each}
         {:else}
           <FleetCards groups={filteredListGroups} palette={listPalette} closed={listClosed}
             {expandedOffline} searching={!!listQueryNorm} online={isOnline} {hasKvm} {attachedTo}
@@ -1325,9 +1464,14 @@
 
   {#if graphNodes.length === 0 && !isList}
     <div class="empty" aria-live="polite">
-      <div class="empty-orb">🧦</div>
-      <div class="empty-title">Getting your stuff together…</div>
-      <div class="empty-sub">Scanning this machine and waiting for peers to appear.</div>
+      {#if filtered}
+        <div class="empty-title">No devices on the selected meshes</div>
+        <button class="btn small" onclick={() => filterBy([])}>Show all devices</button>
+      {:else}
+        <div class="empty-orb">🧦</div>
+        <div class="empty-title">Getting your stuff together…</div>
+        <div class="empty-sub">Scanning this machine and waiting for peers to appear.</div>
+      {/if}
     </div>
   {/if}
 
@@ -1847,9 +1991,70 @@
     }
   }
   .device-map { display:flex; flex-direction:column; min-width:0; min-height:0; flex:1; container-type:inline-size; }
-  .map-head { display:flex; align-items:center; gap:10px; padding:14px 16px 0; flex-wrap:wrap; }
-  .map-head strong { font-size:calc(1.35 * var(--graph-font-unit, 1rem)); }
-  .map-head span { color:var(--ink-soft); font-size:.8rem; }
+  .map-head {
+    display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px;
+    padding:14px 16px 0; position:relative; z-index:11;
+  }
+  .device-count,.mesh-legend,.mesh-keys,.mesh-keys button,.mesh-badges,.mesh-badges > span {
+    display:flex; align-items:center;
+  }
+  .device-count { gap:.6rem; flex-wrap:wrap; row-gap:.12rem; }
+  .device-count strong { font-size:calc(1.35 * var(--graph-font-unit, 1rem)); }
+  .device-count span { color:var(--ink-soft); font-size:.8rem; white-space:nowrap; }
+  .list-search.phone { display:flex; align-items:center; gap:.45rem; position:relative; z-index:11; }
+  .phone .list-search-inner { flex:1; min-width:0; }
+  .empty button { pointer-events:auto; }
+  .mesh-legend { padding:.45rem 1rem 0; justify-content:center; gap:.6rem; font-size:.78rem; }
+  .mesh-keys { gap:.35rem; overflow:auto; scrollbar-width:thin; }
+  .mesh-legend button { font:inherit; font-weight:600; white-space:nowrap; color:var(--ink-soft); background:none; border:0; }
+  .mesh-keys button,.mesh-badges > span {
+    gap:.32em; padding:.28em .62em; color:var(--tone); border-radius:1rem;
+    background:color-mix(in srgb,var(--tone) 10%,var(--surface));
+  }
+  .mesh-keys button { border:1px solid color-mix(in srgb,var(--tone) 38%,transparent); }
+  .mesh-keys .excluded { opacity:.62; text-decoration:line-through; }
+  .mesh-keys button span { font-size:1.25em; line-height:1; }
+  .mesh-keys button:hover { border-color:var(--tone); }
+  .mesh-legend .reset { padding:.25rem; }
+  .mesh-legend .reset:hover { color:var(--ink); text-decoration:underline; }
+  .mesh-badges { flex-wrap:wrap; gap:.25em; font-size:.72em; font-weight:650; }
+  .mesh-badges > span { max-width:100%; }
+  .node.compactFace :global(.node-meta) { gap:4px; }
+  .node.compactFace :global(.node-meta .avatar) { width:clamp(30px,calc(1.9 * var(--ui-font-unit)),46px); }
+  .node.grid .mesh-badges { font-size:.68em; }
+  .node.grid .mesh-badges > span { min-width:1.6em; padding-inline:.45em; }
+  .node.grid .mesh-badges.many > span { padding:.15em; border-radius:50%; min-width:0; }
+  .node.grid .mesh-badges.many > span > span { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
+  .node.grid .mesh-badges.many i { width:1em; height:1em; }
+  .mesh-badges > span > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mesh-badges i,.mesh-keys i { width:.62em; height:.62em; flex:none; border-radius:50%; background:var(--tone); }
+  .mesh-region { position:absolute; padding:0 8px; }
+  .unassigned { display:grid; place-items:center; height:100%; font-weight:650; color:var(--ink-soft); }
+  .mesh-list {
+    padding:0 .7em .7em; margin-bottom:.8em; border-radius:1.2em;
+    background:linear-gradient(120deg,color-mix(in srgb,var(--tone) 10%,transparent),color-mix(in srgb,var(--last) 10%,transparent));
+    border:1px solid color-mix(in srgb,var(--tone) 45%,var(--line));
+    border-right-color:color-mix(in srgb,var(--last) 45%,var(--line));
+  }
+  .mesh-list::before { content:""; display:block; width:42%; height:3px; background:var(--stripe); border-radius:3px; margin:auto; }
+  .mesh-list-head { height:2.65em; }
+  .region-cards { display:grid; align-items:start; gap:.65em; grid-template-columns:repeat(auto-fill,minmax(min(100%,15.5em),1fr)); }
+  .mesh-list :global(.status-band) { margin-top:.35em; }
+  .node.mesh-lit { border-color:#83dbff; box-shadow:0 0 0 2px #83dbff40; }
+  .node.mesh-dim { opacity:.44; }
+  .mesh-badges .highlighted { box-shadow:inset 0 0 0 1px var(--tone); }
+  @container (max-width:700px) {
+    .map-head { grid-template-columns:auto minmax(0,1fr) auto; gap:.4rem; padding-inline:.6rem; }
+    .mesh-legend { padding-inline:.65rem; gap:.35rem; }
+  }
+  @container (max-width:480px) {
+    .mesh-legend .reset span { display:none; }
+    .mesh-legend button { min-height:2rem; }
+  }
+  @container (max-width:475px) {
+    .map-head { grid-template-columns:minmax(0,1fr) auto; }
+    .map-head .zoombar { grid-column:1/-1; margin:auto; }
+  }
   .device-claiming {
     flex:none; max-height:55%; overflow:auto; overscroll-behavior:contain;
     margin:.65rem 16px 0; border:1px solid var(--line); border-radius:1rem;
@@ -1857,12 +2062,13 @@
   }
   .device-claiming :global(summary.row) { padding:.58rem .85rem; }
   .device-claiming p { margin:0; font-size:.9em; color:var(--ink-soft); }
-  @container (max-width:460px) { .map-head > span {display:none} }
+  @container (max-width:610px) { .device-count span {display:none} }
   .zoombar {
     margin-left:auto; display:flex; align-items:center; gap:2px;
     background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:2px;
   }
   .zbtn {
+    display:grid; place-items:center; padding:0;
     border: none;
     background: transparent;
     color: var(--ink-soft);
@@ -1901,6 +2107,15 @@
       width: 3.4rem;
       font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     }
+  }
+
+  .list-search.phone { padding:.55rem .65rem; }
+  .phone .zoombar { flex:none; }
+  .phone .list-search-field { padding-inline:2rem 1.55rem; }
+  .phone .list-search-icon { left:.62rem; }
+  @container (max-width:350px) {
+    .phone .zbtn { width:2.1rem; }
+    .phone .list-search-field:placeholder-shown { padding-right:.25rem; }
   }
 
   /* ---- list view ----------------------------------------------------- */

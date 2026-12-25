@@ -1,9 +1,3 @@
-export type LocalDiscovery = {
-  phase: "idle" | "connecting" | "joined";
-  count: number;
-  error?: string;
-};
-
 export type BrowserSetup = { step: "install" | "name" | "link" | "alerts" | "done" };
 
 // Save only a step. A reload can resume the guide, never a live claim offer.
@@ -35,7 +29,6 @@ export interface BrowserWorkspace {
   restartSetup(): void;
   setSetup(next: BrowserSetup): void;
   readonly suggestedName: string;
-  readonly nearby: ReturnType<typeof import("./browser-nearby.svelte").nearbyDiscovery>;
   downloadUrl: string;
   addToHomeScreen?: () => void;
   observeTraffic: typeof import("./browser-traffic").observeTraffic;

@@ -11,6 +11,8 @@ use std::time::Duration;
 pub(super) const CHANNEL: &str = "allmystuff/direct/v1";
 #[path = "device_styles.rs"]
 mod device_styles;
+#[path = "enrollment.rs"]
+mod enrollment;
 #[path = "incoming.rs"]
 mod incoming;
 const TTL: u64 = 180;
@@ -202,6 +204,28 @@ impl Link {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Wire {
+    // A browser typed our Connect Number. This is only a request for
+    // an invitation, accepted while Add device is listening.
+    JoinRequest {
+        ticket: String,
+        device: String,
+        expires: u64,
+    },
+    DeviceRequest {
+        ticket: String,
+        name: String,
+        device: String,
+        expires: u64,
+    },
+    DeviceReady {
+        ticket: String,
+        code: String,
+    },
+    Contact {
+        ticket: String,
+        token: String,
+        device: String,
+    },
     Invite {
         ticket: String,
         name: String,
@@ -306,6 +330,7 @@ struct State {
     mesh_sources: HashMap<String, Vec<MeshSelection>>,
     saved: Saved,
     pending: Vec<Pending>,
+    introductions: enrollment::Introductions,
     notice: String,
     inventories: HashMap<String, HashMap<String, Vec<Grant>>>,
     edits: HashMap<(String, String, String), tokio::sync::oneshot::Sender<Result<(), String>>>,
@@ -583,7 +608,10 @@ impl Connections {
                 "number":support_id_from_device(&l.remote.anchor)})
             })
             .collect();
-        json!({"links":links,"requests":requests,"notice":st.notice,"meshSources":st.mesh_sources})
+        let (devices, requests): (Vec<_>, Vec<_>) = requests
+            .into_iter()
+            .partition(|p| p["preview"]["intent"].is_string());
+        json!({"links":links,"requests":requests,"deviceRequests":devices,"deviceNotice":st.introductions.notice,"contactExpires":st.introductions.expires(now),"notice":st.notice,"meshSources":st.mesh_sources})
     }
 
     fn take(&self, ticket: &str) -> Option<Pending> {
@@ -600,13 +628,18 @@ impl Connections {
                 .pending
                 .iter()
                 .any(|r| r.ticket == p.ticket || r.peer == p.peer)
-            || st.saved.links.iter().any(|l| l.remote.contains(&p.peer))
+            || (!p.preview["intent"].is_string()
+                && st.saved.links.iter().any(|l| l.remote.contains(&p.peer)))
         {
             return Err(
                 "A request or connection already exists, or the request list is full".into(),
             );
         }
-        st.notice.clear();
+        if p.preview["intent"].is_string() {
+            st.introductions.check(&p, crate::cec::now_secs())?;
+        } else {
+            st.notice.clear();
+        }
         st.pending.push(p);
         Ok(())
     }
@@ -724,7 +757,12 @@ impl Mesh {
             if let Some(mesh) = weak.upgrade() {
                 if let Some(p) = mesh.direct.take(&ticket) {
                     if !p.inbound {
-                        mesh.direct.inner.lock().notice = "No reply. Both computers need a version of AMS that supports direct connections.".into();
+                        if p.preview["intent"].is_string() {
+                            mesh.direct.inner.lock().introductions.notice =
+                                "No reply. Keep both devices open and check for updates.".into();
+                        } else {
+                            mesh.direct.inner.lock().notice = "No reply. Both computers need a version of AMS that supports direct connections.".into();
+                        }
                         mesh.release_intro(&p.peer).await;
                     }
                     mesh.emit_snapshot();
@@ -767,7 +805,12 @@ impl Mesh {
         self.sync_networks().await;
     }
 
-    async fn direct_invite(self: &Arc<Self>, number: &str) -> Result<(), String> {
+    async fn direct_invite(
+        self: &Arc<Self>,
+        number: &str,
+        claim: bool,
+        expected: Option<&str>,
+    ) -> Result<(), String> {
         let digits = crate::cec::number_digits(number);
         if digits.len() != 9 {
             return Err("Enter a nine-digit Connect Number.".into());
@@ -778,39 +821,61 @@ impl Mesh {
             return Err("Enter the other device’s Connect Number.".into());
         }
         self.cec_online().await?;
-        let area = allmystuff_cec_protocol::HELP_NETWORK_ID.to_string();
-        let response = self
-            .client
-            .request(&Request::PeersList { network: area })
-            .await
-            .map_err(|e| e.to_string())?;
-        let keys = directory_matches(response.data.as_ref(), &digits);
-        if keys.is_empty() {
-            return Err(
-                "Connect Number not found. Ask them to open Sharing and check their number.".into(),
-            );
-        }
-        if keys.len() != 1 {
-            return Err(
-                "More than one online device has that Connect Number. Try again later.".into(),
-            );
-        }
-        let peer = keys.into_iter().next().unwrap();
+        // A one-use introduction already provided the authenticated peer. Never
+        // substitute another device whose display number happens to match.
+        let peer = if let Some(id) = expected {
+            if !claim || support_id_from_device(id) != digits {
+                return Err("That contact no longer matches the selected number.".into());
+            }
+            id.to_owned()
+        } else {
+            let area = allmystuff_cec_protocol::HELP_NETWORK_ID.to_string();
+            let response = self
+                .client
+                .request(&Request::PeersList { network: area })
+                .await
+                .map_err(|e| e.to_string())?;
+            let keys = directory_matches(response.data.as_ref(), &digits);
+            if keys.is_empty() {
+                return Err(
+                    "Connect Number not found. Ask them to open Support and check their number."
+                        .into(),
+                );
+            }
+            if keys.len() != 1 {
+                return Err(
+                    "More than one online device has that Connect Number. Try again later.".into(),
+                );
+            }
+            keys.into_iter().next().unwrap()
+        };
         if local.contains(&peer) || self.sender_may_control(&peer) {
             return Err("That device is already in your fleet".into());
         }
-        if self.direct.by_peer(&peer).is_some() {
+        if !claim && self.direct.by_peer(&peer).is_some() {
             return Err("Already connected to this fleet".into());
         }
         let ticket = token()?;
-        let msg = Wire::Invite {
-            ticket: ticket.clone(),
-            name: local.name.clone(),
-            device: local.devices[0].label.clone(),
-            count: local.devices.len(),
-            fleet,
+        let msg = if claim {
+            Wire::DeviceRequest {
+                ticket: ticket.clone(),
+                name: local.name.clone(),
+                device: local.devices[0].label.clone(),
+                expires: crate::cec::now_secs() + TTL,
+            }
+        } else {
+            Wire::Invite {
+                ticket: ticket.clone(),
+                name: local.name.clone(),
+                device: local.devices[0].label.clone(),
+                count: local.devices.len(),
+                fleet,
+            }
         };
-        let preview = json!({"name":crate::cec::grouped_number(&digits), "fleet":fleet,"count":local.devices.len()});
+        let mut preview = json!({"name":crate::cec::grouped_number(&digits), "fleet":fleet,"count":local.devices.len()});
+        if claim {
+            preview["intent"] = json!("claim");
+        }
         self.direct.queue(Pending {
             peer: peer.clone(),
             ticket: ticket.clone(),
@@ -822,25 +887,7 @@ impl Mesh {
         })?;
         self.direct_expiry(ticket.clone());
         self.emit_snapshot();
-        let (network, config) = crate::cec::session_network_config(&digits);
-        let res = async {
-            self.cec_join_silent(&network, config).await?;
-            let r = self
-                .client
-                .request(&Request::NetworkConnectPeer {
-                    network: network.clone(),
-                    peer: peer.clone(),
-                    pin: false,
-                    wait_ms: 0,
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-            if !r.ok {
-                return Err(r.error.unwrap_or_else(|| "Connection unavailable".into()));
-            }
-            self.direct_send(&network, &peer, &msg).await
-        }
-        .await;
+        let res = self.send_intro(&digits, &peer, &msg).await;
         if res.is_err() {
             self.direct.take(&ticket);
             self.release_intro(&peer).await;
@@ -849,13 +896,50 @@ impl Mesh {
         res
     }
 
+    async fn send_intro(
+        self: &Arc<Self>,
+        digits: &str,
+        peer: &str,
+        msg: &Wire,
+    ) -> Result<(), String> {
+        let (network, config) = crate::cec::session_network_config(digits);
+
+        self.cec_join_silent(&network, config).await?;
+        let r = self
+            .client
+            .request(&Request::NetworkConnectPeer {
+                network: network.clone(),
+                peer: peer.to_owned(),
+                pin: false,
+                wait_ms: 0,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        if !r.ok {
+            return Err(r.error.unwrap_or_else(|| "Connection unavailable".into()));
+        }
+        self.direct_send(&network, peer, msg).await
+    }
+
     pub async fn direct_action(self: &Arc<Self>, args: &Value) -> Result<Value, String> {
         let action = args["action"].as_str().unwrap_or("");
         let ticket = args["ticket"].as_str().unwrap_or("");
         match action {
-            "invite" => {
-                self.direct_invite(args["number"].as_str().unwrap_or(""))
-                    .await?
+            "device_requests" => {
+                return Ok(self.direct.fleet_invitations(crate::cec::now_secs()));
+            }
+            "create_contact" => return self.create_contact().await,
+            "request_contact" => self.request_contact(&args["file"]).await?,
+            "cancel_contact" => self.direct.inner.lock().introductions.cancel(),
+            "join_device" => self.approve_device(ticket).await?,
+            "invite" | "request_claim" => {
+                let contact = self.direct.introduced_peer(args["contact"].as_str())?;
+                self.direct_invite(
+                    args["number"].as_str().unwrap_or(""),
+                    action == "request_claim",
+                    contact.as_deref(),
+                )
+                .await?
             }
             "accept" => {
                 let local = self.direct_side().await?;
@@ -868,6 +952,7 @@ impl Mesh {
                         .iter_mut()
                         .find(|p| {
                             p.ticket == ticket
+                                && !p.preview["intent"].is_string()
                                 && p.inbound
                                 && p.expires > crate::cec::now_secs()
                                 && p.accepting.is_none()
@@ -891,8 +976,20 @@ impl Mesh {
                     return Err(e);
                 }
             }
-            "decline" => {
-                let p = self.direct.take(ticket).ok_or("That request has expired")?;
+            "decline" | "decline_device" => {
+                let p = if action == "decline_device" {
+                    self.direct
+                        .take_device(ticket, "claim", None, crate::cec::now_secs())
+                } else {
+                    self.direct.take(ticket)
+                }
+                .ok_or("That request has expired")?;
+                if p.preview["intent"] == "contact" {
+                    // The headless sender has already closed the introduction.
+                    // Dismissing it only clears this coordinator's inbox.
+                    self.emit_snapshot();
+                    return Ok(self.direct.snapshot());
+                }
                 let network = if p.inbound {
                     room(&self.direct_me()?)
                 } else {
@@ -1634,6 +1731,72 @@ impl Mesh {
     ) -> Result<(), String> {
         let now = crate::cec::now_secs();
         match msg {
+            Wire::JoinRequest {
+                ticket,
+                device,
+                expires,
+            } if network == room(me)
+                && valid_id(&ticket)
+                && expires > now
+                && expires <= now + TTL + 30 =>
+            {
+                if self.phone_pairing.lock().is_some() && !self.ownership.claimable() {
+                    self.queue_device(
+                        peer,
+                        ticket,
+                        json!({"intent":"ask","name":label(&device),"device":label(&device)}),
+                        expires.min(now + TTL),
+                    );
+                } else {
+                    self.direct_background(
+                        network.to_owned(),
+                        peer.into(),
+                        Wire::Decline { ticket },
+                    );
+                }
+            }
+            Wire::DeviceRequest {
+                ticket,
+                name,
+                device,
+                expires,
+            } if network == room(me)
+                && valid_id(&ticket)
+                && expires > now
+                && expires <= now + TTL + 30 =>
+            {
+                if self.ownership.in_fleet() || self.ownership.claimable() {
+                    self.direct_background(
+                        network.to_owned(),
+                        peer.into(),
+                        Wire::Decline { ticket },
+                    );
+                } else {
+                    self.queue_device(
+                        peer,
+                        ticket,
+                        json!({"intent":"claim","name":label(&name),"device":label(&device)}),
+                        expires.min(now + TTL),
+                    );
+                }
+            }
+            Wire::Contact {
+                ticket,
+                token,
+                device,
+            } if network == room(me) && valid_id(&ticket) => {
+                if self.direct.inner.lock().introductions.consume(&token, now) {
+                    self.queue_device(
+                        peer,
+                        ticket,
+                        json!({"intent":"contact","name":label(&device),"device":label(&device)}),
+                        now + TTL,
+                    );
+                }
+            }
+            Wire::DeviceReady { ticket, code } if network == room(peer) => {
+                self.complete_device(peer, &ticket, code, now).await;
+            }
             Wire::Invite {
                 ticket,
                 name,
@@ -1694,7 +1857,12 @@ impl Mesh {
                 };
                 if let Some(p) = pending {
                     if !p.inbound {
-                        self.direct.inner.lock().notice = "Connection request declined.".into();
+                        if p.preview["intent"].is_string() {
+                            self.direct.inner.lock().introductions.notice =
+                                "The device declined or is unavailable.".into();
+                        } else {
+                            self.direct.inner.lock().notice = "Connection request declined.".into();
+                        }
                         self.release_intro(peer).await;
                     }
                     self.emit_snapshot();
@@ -1901,7 +2069,8 @@ impl Connections {
             .iter()
             .position(|p| p.matches(peer, ticket, inbound, now))?;
         let p = &st.pending[i];
-        if remote.anchor != peer
+        if p.preview["intent"].is_string()
+            || remote.anchor != peer
             || !valid_id(id)
             || (inbound
                 && (p.accepting.as_deref() != Some(id)
@@ -1968,6 +2137,40 @@ mod tests {
             inner: Mutex::default(),
             publish: Default::default(),
         }
+    }
+
+    #[test]
+    fn introductions_cannot_cross_into_ownership_or_sharing() {
+        let state = store();
+        let now = crate::cec::now_secs();
+        let p = |ticket: &str, intent: &str, inbound| Pending {
+            peer: "a".repeat(52),
+            ticket: ticket.into(),
+            inbound,
+            local: None,
+            expires: now + 30,
+            accepting: None,
+            preview: json!({"intent":intent}),
+        };
+        state.queue(p("one", "contact", true)).unwrap();
+        assert_eq!(state.snapshot()["requests"], json!([]));
+        assert!(state.take_device("one", "claim", None, now).is_none());
+        assert!(state.introduced_peer(Some("one")).unwrap().is_some());
+        assert!(state.introduced_peer(Some("one")).is_err());
+        state.queue(p("two", "claim", true)).unwrap();
+        assert!(state
+            .take_device("two", "claim", Some(&"a".repeat(52)), now)
+            .is_none());
+        assert!(state.take_device("two", "claim", None, now + 30).is_none());
+        assert!(state.take_device("two", "claim", None, now).is_some());
+        assert!(state.queue(p("spam", "claim", true)).is_err());
+        state.queue(p("three", "claim", false)).unwrap();
+        assert!(state
+            .take_device("three", "claim", Some("wrong"), now)
+            .is_none());
+        assert!(state
+            .take_device("three", "claim", Some(&"a".repeat(52)), now)
+            .is_some());
     }
 
     #[test]

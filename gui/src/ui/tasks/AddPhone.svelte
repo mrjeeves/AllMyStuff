@@ -1,14 +1,20 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import qrcode from "qrcode-generator";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { alwaysOnStatus } from "../../always-on";
-  import { claimFor, pairingDigits, phoneId, phoneInvite, readInvite, suggestedPhone } from "../../phone-setup";
+  import { connectInput, formatConnectNumber } from "../../connect-number";
+  import DeviceRequestPrompt from "../DeviceRequestPrompt.svelte";
+  import { reviewDesktopPhone, sharingConnection } from "../../tauri";
+  import { claimFor, phoneId, phoneInvite, readInvite, suggestedPhone, type PhoneReview, type PhoneRequest } from "../../phone-setup";
+  import NumberClaim from "../NumberClaim.svelte";
   import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import DeviceArt from "../DeviceArt.svelte";
   import Icon from "./Icon.svelte";
 
-  let { close, back, otherComputer }: {
+  let { close, back, otherComputer, quick, digits = $bindable("") }: {
+    digits?: string;
+    quick?: () => void;
     close: () => void;
     back?: () => void;
     otherComputer?: () => void;
@@ -42,20 +48,68 @@
   const steps = $derived(firstRun ? ["Install", "Name", "Link", "Alerts"] : ["Install", "Link", "Alerts"]);
   const stage = $derived(naming ? 1 : step === "install" ? 0 : steps.length - (step === "link" ? 2 : 1));
   let manual = $state(false);
+  const asks = $derived(app.direct.deviceRequests?.filter(r => r.inbound && r.preview.intent === "ask") ?? []);
+  const sending = $derived(app.direct.deviceRequests?.find(r => !r.inbound && r.preview.intent === "claim"));
+  let numberSession = $state("");
+  // Release the temporary QR claim before a number invitation takes over.
+  $effect(() => {
+    if (step !== "link" || manual || busy) return;
+    if (sending) {
+      numberSession = sending.number;
+      if (invite) stopReview();
+    } else if (numberSession && !app.direct.deviceNotice) {
+      void link();
+    }
+  });
   let text = $state("");
   let invite = $state("");
+  let invitingOwner = "";
   let expires = $state(0);
   let remaining = $state(0);
   let busy = $state(false);
   let error = $state("");
-  const value = $derived(manual ? phoneId(text) : text.replace(/\s/g, ""));
-  const valid = $derived(manual ? !!value : remaining > 0 && /^\d{6}$/.test(value));
-  const showOffers = $derived(available && !busy && !naming && !text && step !== "done" &&
+  let request = $state<PhoneRequest>();
+  let review = $state.raw<PhoneReview>();
+  let preparing = $state(false);
+  const valid = $derived(manual ? !!phoneId(text) : !!request && !!review && remaining > 0);
+  const landing = $derived(!!quick && step === "link" && !manual && !numberSession && !request && !busy);
+  const simpleHeader = $derived(landing || !!numberSession);
+  const backToAdd = $derived(!otherComputer && !naming && !numberSession &&
+    (step === "install" || (manual && step === "link")) ? (quick ? returnToCode : back) : undefined);
+  const showOffers = $derived(available && !numberSession && !busy && !naming && !text && (!invite || landing) && step !== "done" &&
     (!firstRun || step === "link") && !app.addDeviceBlockReason && app.nearbyClaimables.length > 0);
 
   onMount(() => {
     dialog.showModal();
-    return () => dialog.close();
+    if (quick && available && !app.addDeviceBlockReason) void link();
+    return () => { stopReview(); dialog.close(); };
+  });
+
+  function installHelp() {
+    stopReview();
+    step = "install";
+    expires = 0;
+    text = error = "";
+    if (quick) void focusHeader();
+  }
+
+  async function focusHeader() {
+    await tick();
+    if (!dialog?.open) return;
+    dialog.scrollTop = 0;
+    dialog.querySelector<HTMLButtonElement>(".bar button")?.focus({ preventScroll: true });
+  }
+
+  function returnToCode() {
+    if (!available || app.addDeviceBlockReason) return back?.();
+    void link();
+    void focusHeader();
+  }
+
+  $effect(() => {
+    if (invite && !busy && (!available || app.addDeviceBlockReason || invitingOwner !== owner)) {
+      stopReview();
+    }
   });
 
   function reviewOffer(id: string) {
@@ -64,17 +118,54 @@
     if (app.claimSheet) close();
   }
 
-  function link(useId = false) {
+  function stopReview() {
+    if (review) {
+      for (const r of asks) void sharingConnection({action:"decline",ticket:r.ticket}).catch(() => {});
+    }
+    invite = "";
+    review?.close();
+    request = review = undefined;
+    preparing = false;
+  }
+
+  async function link(useId = false) {
+    stopReview();
+    numberSession = "";
     manual = useId;
     step = "link";
     text = error = "";
-    invite = useId ? "" : phoneInvite(owner);
-    expires = useId ? 0 : readInvite(invite).until;
+    expires = 0;
+    if (manual) return;
+    invitingOwner = owner;
+    const current = invite = phoneInvite(owner);
+    expires = readInvite(current).until;
+    preparing = true;
+    function changed(phone?: PhoneRequest) {
+      if (invite === current) request = phone;
+    }
+    function failed(reason: string) {
+      if (invite !== current) return;
+      stopReview();
+      error = reason;
+    }
+    try {
+      const session = app.browserFleet
+        ? await app.browserFleet.reviewPhone(current, changed, failed)
+        : await reviewDesktopPhone(await claimFor(current), changed, failed);
+      if (invite !== current) return session.close();
+      review = session;
+      preparing = false;
+    } catch {
+      failed("Couldn’t open this invitation. Try again, update both devices or use a Connect Number.");
+    }
   }
 
   $effect(() => {
     if (!expires || step !== "link") return;
-    const update = () => remaining = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
+    const update = () => {
+      remaining = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
+      if (!remaining && !busy) stopReview();
+    };
     update();
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
@@ -93,33 +184,51 @@
     busy = true;
     error = "";
     try {
-      const id = manual ? value : await claimFor(invite, value);
-      if (!available || !app.canClaimDevice || (!manual && readInvite(invite).owner !== owner)) {
-        throw new Error("This PC changed. Start again.");
+      if (manual) await app.claimRemoteByCode(phoneId(text), true);
+      else {
+        if (!review || !request || readInvite(invite).owner !== owner) throw Error("Invitation changed.");
+        await review.approve(request.id);
+        stopReview();
       }
-      // Explicit one-time consent, using the normal owner-side claim command.
-      await app.claimRemoteByCode(id, true);
       step = "done";
       invite = text = "";
       if (!app.browserWorkspace) void app.loadAlwaysOn();
     } catch {
-      error = "Check the code and keep both apps online. Then try again.";
+      if (!manual) stopReview();
+      error = manual ? "Check the ID and keep both apps online. Then try again."
+        : "Couldn’t add this phone. Check both devices and scan a new code.";
     } finally {
       busy = false;
     }
   }
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="phone-title" aria-modal="true"
-  oncancel={e => { e.preventDefault(); if (!busy) close(); }}>
-  <div class="bar">
+{#snippet numberEntry()}
+  <div class="manual">
+    <NumberClaim phone bind:digits useId={() => { void link(true); if (quick) void focusHeader(); }}/>
+  </div>
+{/snippet}
+
+<dialog class:landing={simpleHeader} bind:this={dialog} aria-labelledby={simpleHeader ? "pair-title" : "phone-title"} aria-modal="true"
+  oncancel={e => { e.preventDefault(); if (!busy) (backToAdd ?? close)(); }}>
+  <div class="bar" class:subpage={!!backToAdd}>
+    {#if backToAdd}
+      <button type="button" class="back" disabled={busy} onclick={backToAdd}><Icon name="back" size={16}/> Back</button>
+      <strong>{step === "install" ? "Phone or tablet setup" : "Add device"}</strong>
+    {:else if simpleHeader}
+      <strong id="pair-title">Add device</strong>
+      {#if review && remaining}
+        <span class="timer" class:soon={remaining <= 30}><Icon name="recent" size={15}/>{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} left</span>
+      {/if}
+    {:else}
     <strong>{otherComputer ? "Start a fleet" : "Add phone"}</strong>
     {#each steps as label, i}
       <span class:active={i === stage} class:complete={i < stage} aria-current={i === stage ? "step" : undefined}>
         <b>{i < stage ? "✓" : i + 1}</b>{label}
       </span>
     {/each}
-    <button class="dismiss" aria-label="Close" disabled={busy} onclick={close}>×</button>
+    {/if}
+    <button class="dismiss" aria-label={landing ? "Cancel" : "Close"} disabled={busy} onclick={close}>×</button>
   </div>
   <div class="body">
     {#if showOffers}
@@ -155,11 +264,50 @@
         </div>
       {/if}
       <div class="buttons"><button class="btn primary" onclick={close}>Done</button></div>
+    {:else if numberSession}
+      {#if sending}
+        <h2 id="phone-title">Invitation sent</h2>
+        <NumberClaim phone/>
+      {:else}
+        <h2 id="phone-title">{formatConnectNumber(numberSession)}</h2>
+        <p role="status">{app.direct.deviceNotice}</p>
+        <div class="buttons">
+          <button type="button" class="link" disabled={!app.canClaimDevice} onclick={() => link()}>Back</button>
+          <button type="button" class="btn primary" onclick={close}>Done</button>
+        </div>
+      {/if}
     {:else if !busy && app.addDeviceBlockReason}
       <h2 id="phone-title">Adding devices is unavailable</h2>
       <p role="status">{app.addDeviceBlockReason}</p>
     {:else if !available}
       <h2 id="phone-title">Waiting for this PC to connect…</h2>
+    {:else if landing}
+      <div class="hero">
+        {#if preparing}
+          <p role="status">Preparing your QR code…</p>
+        {:else if review && remaining}
+          <div class="pair">
+            <div class="island">
+              <img alt="Private link code for the AllMyStuff scanner" src={qrUrl(invite)} />
+            </div>
+            <div class="instructions">
+              <h2>Scan in AMS</h2>
+              <div class="route"><span><DeviceArt art={{icon:"phone"}}/></span><Icon name="next" size={15}/><b><Icon name="scan" size={19}/> Scan PC QR code</b></div>
+              <p>Your Connect Number</p>
+              <strong class="number">{formatConnectNumber(review.number)}</strong>
+            </div>
+          </div>
+        {:else}
+          <h2>{remaining ? "Start a new invitation" : "Code expired"}</h2>
+          {#if error}<p role="alert">{error}</p>{/if}
+          <button class="btn primary" type="button" onclick={() => link()}><Icon name="refresh"/> New code</button>
+        {/if}
+      </div>
+      {@render numberEntry()}
+      <div class="paths">
+        <button type="button" onclick={installHelp}><Icon name="Phones"/> Phone or tablet setup</button>
+        <button type="button" onclick={quick}><Icon name="remote"/> Other device</button>
+      </div>
     {:else if step === "install"}
       <div class="platforms" role="group" aria-label="Phone type">
         <button aria-pressed={phone === "iphone"} onclick={() => phone = "iphone"}>
@@ -199,7 +347,7 @@
       <p class="tip"><Icon name="bell" size={21}/><span><strong>Link from the Home Screen icon</strong> for messages and call alerts.</span></p>
       <div class="buttons">
         <span class="url">Or visit <strong>allmystuff.works/app</strong></span>
-        <button class="btn primary" onclick={() => firstRun ? naming = true : link()}>I opened the app <Icon name="next" size={16} /></button>
+        <button class="btn primary" onclick={() => firstRun ? naming = true : quick ? returnToCode() : link()}>I opened the app <Icon name="next" size={16} /></button>
       </div>
       {#if otherComputer}
         <div class="alternatives">
@@ -217,66 +365,127 @@
         {:else if !manual && !remaining}
           <h2 id="phone-title">Code expired</h2>
           <p>Get a new code and scan it in AllMyStuff.</p>
+        {:else if preparing}
+          <h2 id="phone-title" role="status">Preparing your QR code…</h2>
+        {:else if !manual && !review}
+          <h2 id="phone-title">Start a new invitation</h2>
         {:else}
-          <div class="pair">
-            {#if !manual}
-              <img alt="Private link code for the AllMyStuff scanner" src={qrUrl(invite)} />
+          {#if manual}
+            <h2 id="phone-title">Use a private ID</h2>
+            <p>In the Home Screen app, tap <strong>Show my number → Use an ID instead</strong>.</p>
+            <label for="phone-id">Full ID from your phone</label>
+            <input id="phone-id" bind:value={text} autocomplete="off" spellcheck="false"
+              placeholder="xxxx-xxxx-…" oninput={() => error = ""} />
+            {#if text && !valid}
+              <p role="alert">{connectInput(text).length === 9 ? "That’s a Connect Number. Use the private ID from your phone or scan the PC code." : "Check all 26 letters and numbers."}</p>
             {/if}
-            <div>
-              <h2 id="phone-title">{manual ? "Use a private ID" : "Scan in AllMyStuff"}</h2>
-              <p>In the Home Screen app, tap <strong>{manual ? "Use an ID instead" : "Scan PC code"}</strong>.</p>
-              <label for="phone-id">{manual ? "Full ID from your phone" : "6 digits from your phone"}</label>
-              <input id="phone-id" value={text} class:digits={!manual} autocomplete="off" spellcheck="false"
-                inputmode={manual ? "text" : "numeric"} placeholder={manual ? "xxxx-xxxx-…" : "••• •••"}
-                oninput={({ currentTarget }) => {
-                  if (!manual) currentTarget.value = pairingDigits(currentTarget.value);
-                  text = currentTarget.value;
-                  error = "";
-                }} />
-              {#if !manual}
-                <div class="expiry" class:soon={remaining <= 30}>
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
-                  {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,"0")} left
-                </div>
-              {/if}
+          {:else if request}
+            <h2 id="phone-title" role="status"><bdi>{request.name}</bdi> wants to join your fleet</h2>
+            <p>Phone’s Connect Number</p>
+            <strong class="number">{formatConnectNumber(request.number)}</strong>
+            <p>Check the number on your phone.</p>
+          {:else if review}
+            <div class="pair">
+              <img alt="Private link code for the AllMyStuff scanner" src={qrUrl(invite)} />
+              <div>
+                <h2 id="phone-title">Scan with your phone</h2>
+                <p>Your Connect Number</p>
+                <strong class="number">{formatConnectNumber(review.number)}</strong>
+                <p>Tap <strong>Scan PC QR code</strong> in AMS.</p>
+              </div>
             </div>
-          </div>
-          {#if manual && text && !valid}
-            <p role="alert">Check all 26 letters and numbers.</p>
           {/if}
+          {#if !manual}
+            <div class="expiry" class:soon={remaining <= 30}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+              {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,"0")} left
+            </div>
+          {/if}
+          {#if manual || request}
           <p class="notice">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>
-            <span>Only add your own phone. It gets access to your devices.
+            <span>This phone will have access to your devices.
               {#if app.browserWorkspace && !app.inFleet}
                 This browser will own the fleet. Clearing site data removes its owner identity.
               {/if}
             </span>
           </p>
+          {/if}
         {/if}
         {#if error}<p role="alert">{error}</p>{/if}
         <div class="buttons">
           {#if !busy}
-            <button type="button" class="link" onclick={() => { step = "install"; expires = 0; invite = text = error = ""; }}>Back</button>
-          {/if}
-          <button type="button" class="link" disabled={busy} onclick={() => link(!manual)}>{manual ? "Use camera" : "Use an ID instead"}</button>
-          {#if !manual && !remaining && !busy}
-            <button type="button" class="btn primary" onclick={() => link()}>New code</button>
-          {:else}
-            <button class="btn primary" disabled={!valid || busy || !app.canClaimDevice}>{busy ? "Linking…" : "Add this phone"}</button>
+            {#if request}
+              <button type="button" class="btn" onclick={close}>Decline</button>
+            {:else if !backToAdd}
+              <button type="button" class="link" onclick={installHelp}>Back</button>
+              {#if manual}<button type="button" class="link" onclick={() => link()}>Back to QR code</button>{/if}
+            {/if}
+            {#if !manual && !preparing && (!remaining || !review)}
+              <button type="button" class="btn primary" onclick={() => link()}>New code</button>
+            {:else if manual || request}
+              <button class="btn primary" disabled={!valid || !app.canClaimDevice}>{manual ? "Add this phone" : "Approve phone"}</button>
+            {/if}
           {/if}
         </div>
       </form>
+      {#if !manual && !request && !busy}{@render numberEntry()}{/if}
     {/if}
   </div>
+  {#if review && !request && !busy && !sending && asks[0]}
+    {#key asks[0].ticket}<DeviceRequestPrompt request={asks[0]} />{/key}
+  {/if}
 </dialog>
 
 <style>
+  .landing {width:min(33rem,94vw)}
+  .landing .bar {justify-content:space-between;padding:.85em 1.4em}
+  .landing .bar strong {font-size:1.4em}
+  .landing .bar .timer {display:flex;font-variant-numeric:tabular-nums;font-size:.92em}
+  .landing .body {padding:1.05rem}
+  .hero {display:grid;gap:1rem;justify-items:center;padding:1.15rem .7rem;border:1px solid var(--line);border-radius:1rem;
+    background:radial-gradient(ellipse at 25% 40%,#9b67fb26,transparent 70%),linear-gradient(145deg,var(--accent-soft),var(--surface-2))}
+  .landing .body :global(.ready-claims) {margin-bottom:.75em}
+  .hero .pair {width:100%;justify-content:center;gap:1.3em}
+  .hero .pair .island {flex:none;position:relative;width:min(11.5rem,45%);padding:.3em;border-radius:1rem;background:#fff;box-shadow:0 .6rem 1.6rem #05041344}
+  .hero .island img {display:block;width:100%;height:auto;border-radius:.65rem}
+  .hero h2 {font-size:1.38em}
+  .hero p {font-size:.84em;margin-top:1em}
+  .hero .number {font-size:1.28em;letter-spacing:.04em}
+  .route,.route b,.paths button {display:flex;align-items:center;gap:.45em}
+  .route {margin-top:.6rem;color:var(--ink-soft)}
+  .route span {width:2.25rem;display:grid}
+  .route b {font-size:.86em;color:var(--ink)}
+  .paths {display:grid;grid-template-columns:1.2fr 1fr;gap:.48em;margin-top:.85em}
+  .paths button {padding:.6rem .4rem;min-height:2.8rem;justify-content:center;text-align:center;border-radius:.85em;font:inherit;font-size:.85em;
+    color:var(--ink-soft);background:transparent;border:1px solid transparent;cursor:pointer}
+  .paths button :global(svg) {flex:none;color:#85caff}
+  .paths button:hover,.paths button:focus-visible {background:var(--accent-soft);border-color:var(--accent)}
+  @media(max-width:520px){
+    .landing .bar strong {display:block}
+    .hero .pair .island {width:min(11.5rem,68%,31dvh);align-self:center}
+    .hero .pair {gap:.85em;text-align:center}
+    .landing .body {padding:.8em}
+    .landing .hero {padding:.85em .6em}
+    .hero .instructions {display:grid;justify-items:center}
+    .hero .instructions h2 {display:none}
+    .hero .instructions .route {margin-top:0}
+    .hero p {margin-top:.45em}
+    .paths button {flex-direction:column}
+  }
+
   dialog { box-sizing:border-box; width:min(36rem,94vw); max-height:92vh; margin:auto; padding:0;
     border-radius:1.25rem; background:var(--surface); color:var(--ink); border:1px solid var(--line); box-shadow:0 24px 90px #0007; }
   dialog::backdrop { background:#05040dcc; }
   .bar,.buttons,.pair { display:flex; align-items:center; gap:1em; }
   .bar { padding:1em 1.6em; border-bottom:1px solid var(--line); font-size:.89em; color:var(--ink-soft); flex-wrap:wrap; }
   .bar strong { margin-right:auto; font-size:1.15em; }
+  .bar.subpage { position:sticky; top:0; z-index:1; background:var(--surface); flex-wrap:nowrap; justify-content:space-between; }
+  .subpage strong { margin:0; text-align:center; }
+  .back { display:flex; align-items:center; flex:none; gap:.35em; padding:.25em; min-height:2.6rem; font:inherit;
+    color:var(--ink-soft); background:none; border:none; cursor:pointer; }
+  .back:hover { color:var(--ink); }
+  .back:focus-visible { outline:2px solid var(--accent-ink); border-radius:.35em; }
   .bar span,.notice,.expiry,li,.service { display:flex; align-items:center; gap:.55em; }
   .bar span { font-weight:650; gap:.4em; }
   .bar .active { color:var(--accent-ink); }
@@ -299,10 +508,11 @@
   .platforms button[aria-pressed=true] { background:var(--accent-soft); color:var(--ink); border-color:var(--accent); }
   .platforms button:focus-visible { outline:2px solid var(--accent-ink); }
   .platforms span { width:2.6em; height:2.6em; }
+  .manual {margin-top:.8em}
   .pair { gap:1.4em; }
   .pair > div { min-width:0; flex:1; }
   .pair img { flex:none; width:min(12rem,40%); aspect-ratio:1; border-radius:.75em; image-rendering:pixelated; }
-  h2 { margin:0; font-size:1.45em; line-height:1.15; }
+  h2 { overflow-wrap:anywhere; margin:0; font-size:1.45em; line-height:1.15; }
   p { color:var(--ink-soft); line-height:1.5; margin:.6em 0 0; }
   strong { color:var(--ink); }
   .ok { color:var(--ok); }
@@ -313,7 +523,7 @@
   .service p { margin-top:.25em; font-size:.92em; }
   label { display:block; font-weight:600; margin:1em 0 .4em; font-size:.95em; }
   input { width:100%; box-sizing:border-box; background:var(--bg); color:inherit; border:1px solid var(--line); border-radius:.5em; padding:.6em; font:inherit; }
-  input.digits { letter-spacing:.21em; font:700 1.4em monospace; padding:.48em; font-variant-numeric:tabular-nums; }
+  .number { font-weight:750; font-size:1.4em; color:var(--accent-ink); white-space:nowrap; font-variant-numeric:tabular-nums; }
   input:focus { outline:2px solid var(--accent); }
   .buttons { margin-top:1.4em; justify-content:flex-end; flex-wrap:wrap; }
   .dismiss,.link { background:none; border:none; color:var(--ink-soft); cursor:pointer; }

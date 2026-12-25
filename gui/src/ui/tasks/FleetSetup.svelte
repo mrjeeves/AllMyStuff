@@ -1,12 +1,15 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
+  import JoinByNumber from "../JoinByNumber.svelte";
   import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import AddPhone from "./AddPhone.svelte";
   import Icon from "./Icon.svelte";
 
   import { untrack } from "svelte";
 
-  let { close, initial = "welcome" }: { close: () => void; initial?: "welcome" | "phone" | "computer" } = $props();
+  let { close, back, initial = "welcome" }: {
+    close: () => void; back?: () => void; initial?: "welcome" | "phone" | "computer";
+  } = $props();
   type Page = "welcome" | "join" | "phone" | "computer" | "solo";
   const offering = $derived(!app.inFleet && !!(app.localNode?.claimable || app.publicOffer));
   const connected = $derived(app.backendConnected && (app.browserWorkspace ? app.canClaimDevice : !!app.localNode && !!app.ownedFleet));
@@ -14,6 +17,7 @@
   // An existing fleet is only a completion signal during first-time setup.
   const adding = untrack(() => initial === "computer" && app.inFleet);
   const guide = $derived(page === "computer" && (adding || !app.inFleet));
+  const backToAdd = $derived(guide ? back : undefined);
   const nearby = $derived(app.nearbyClaimables);
   const nameRequired = $derived(!app.inFleet && !app.browserWorkspace);
   let name = $derived(app.identity?.label || app.localNode?.label || "");
@@ -116,10 +120,13 @@
 {#if page === "phone"}
   <AddPhone {close} back={() => show("welcome")} otherComputer={() => show("computer")} />
 {:else if !app.claimSheet}
-  <dialog class:computer={guide} use:modal aria-labelledby="fleet-heading" oncancel={e => { e.preventDefault(); void exit(); }}>
+  <dialog class:computer={guide} use:modal aria-labelledby="fleet-heading"
+    oncancel={e => { e.preventDefault(); if (!busy) (backToAdd ?? exit)(); }}>
     <header>
-      {#if page !== "welcome" && !app.inFleet}
-        <button class="back" disabled={busy} onclick={() => (page === "join" || (page === "computer" && initial === "computer")) ? exit(true) : show(page === "solo" ? "computer" : "phone")}>
+      {#if backToAdd}
+        <button class="back" disabled={busy} onclick={backToAdd}><Icon name="back" size={16}/> Back</button>
+      {:else if page !== "welcome" && !app.inFleet && !(page === "computer" && initial === "computer")}
+        <button class="back" disabled={busy} onclick={() => page === "join" ? exit(true) : show(page === "solo" ? "computer" : "phone")}>
           <Icon name="back" size={16}/> Back
         </button>
       {:else if !guide}
@@ -150,7 +157,11 @@
         {#if offering}<p>This computer is claimable. Open <strong>Join my fleet</strong> to stop.</p>{/if}
         <button class="skip" onclick={() => exit()}>Skip for now</button>
       {:else if page === "join"}
-        {#if offering}
+        {#if app.ownedFleet?.approved_number}
+          <h2 id="fleet-heading">Joining the fleet…</h2>
+          <p>Keep both devices online.</p>
+          <button class="btn wide" disabled={busy} onclick={stopOffer}>Cancel</button>
+        {:else if offering}
           <div class="symbol success"><Icon name="claim" size={26}/></div>
           <h2 id="fleet-heading">Ready to claim</h2>
           <p>Finish on the computer that’s adding you.</p>
@@ -163,13 +174,15 @@
           <button class="btn wide" disabled={busy} onclick={stopOffer}>Stop offering</button>
         {:else}
           <h2 id="fleet-heading">Join my fleet</h2>
-          <p>Use the same network as your other computer.</p>
+          <JoinByNumber/>
+          <details><summary>Other ways to join</summary>
           <form onsubmit={e => { e.preventDefault(); void act("join"); }}>
             {@render deviceName()}
             <div class="note"><Icon name="claim" size={22}/><span>Other devices on this network can claim and control this computer. Only continue if you trust them.</span></div>
             <button class="btn primary wide" disabled={!canSave}>{busy ? "Getting ready…" : "Make claimable"}</button>
           </form>
           <button class="skip" disabled={!canSave} onclick={() => act("public")}>On different networks?</button>
+          </details>
         {/if}
       {:else if page === "computer"}
         {#if offering}
@@ -178,16 +191,16 @@
         {:else if app.nearbyClaimBlockReason && !app.browserFleetStatus.progress}
           <p role="status">{app.nearbyClaimBlockReason}</p>
         {:else}
-          <ClaimDiscovery {review} {canReview} stepsOpen={initial !== "computer"} onclaimed={close}>
+          <ClaimDiscovery {review} {canReview} onclaimed={close}>
             {#snippet beforeList()}
-              {#if !app.inFleet}
-                <p>Your first claim starts a fleet. {app.browserWorkspace ? "This browser will be its owner. Clearing site data removes that identity." : "You can also set one up before adding devices."}</p>
+              {#if !app.inFleet && nearby.length}
+                {#if app.browserWorkspace}<p>This browser will own the fleet. Clearing site data removes that identity.</p>{/if}
                 {#if nameRequired && nearby.length}{@render deviceName()}{/if}
               {/if}
             {/snippet}
             {#snippet afterList()}
               {#if !app.inFleet}
-                <button class="btn wide" disabled={busy || !connected} onclick={() => show("solo")}>Start with just this computer <Icon name="next" size={15}/></button>
+                <button class="solo" aria-label="Start with just this computer" disabled={busy || !connected} onclick={() => show("solo")}><Icon name="remote" size={16}/> Start a fleet</button>
               {/if}
             {/snippet}
           </ClaimDiscovery>
@@ -210,6 +223,7 @@
 {/if}
 
 <style>
+  .solo {display:flex;align-items:center;gap:.45em;padding:.6em .15em;cursor:pointer;color:var(--ink-soft);border:none;background:none;font:inherit;font-size:.87em}
   dialog { width:min(30rem,94vw); max-height:92vh; margin:auto; padding:0; color:var(--ink); background:var(--surface);
     border-radius:1.25rem; border:1px solid var(--line); box-shadow:0 24px 90px #0007; }
   dialog.computer { width:min(36rem,94vw); }
@@ -231,7 +245,7 @@
   .cross { font-size:1.5em; line-height:1; padding:.05em .2em; }
   .skip { display:block; margin:1em auto 0; font-size:.94em; }
   .skip:hover,.back:hover,.cross:hover { color:var(--ink); }
-  .back { gap:.35em; font-size:.94em; }
+  .back { gap:.35em; font-size:.94em; flex:none; min-height:2.6rem; }
   .choice { gap:.9em; border:1px solid var(--line); border-radius:1em; color:var(--ink-soft); text-align:left;
     width:100%; padding:1em; background:var(--surface-2); margin-top:1em; }
   .choice:not(:disabled):hover,.choice:focus-visible { border-color:var(--accent); background:var(--accent-soft); }

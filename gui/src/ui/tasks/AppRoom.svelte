@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { modeNames, type Installation } from "../../fleet-apps";
+  import { isTauri } from "../../tauri";
   import InviteCode from "./InviteCode.svelte";
   import RoomOptions from "./RoomOptions.svelte";
   import type { connectRoom, Action, RoomState, RoomRoute } from "../../app-room";
@@ -40,7 +41,7 @@
 {#if !room || room.ended}
   <div>
     <button class="btn" onclick={() => start("host")}>Create room</button>
-    <button class="btn" onclick={() => start("match", true)}>Find nearby</button>
+    {#if isTauri()}<button class="btn" onclick={() => start("match", true)}>Find nearby</button>{/if}
     <button class="btn" onclick={() => start("match")}>Find a match</button>
   </div>
   <form
@@ -50,9 +51,9 @@
     }}
   >
     <input
-      aria-label="Connection number"
+      aria-label="Room number"
       inputmode="numeric"
-      placeholder="Connection number"
+      placeholder="Room number"
       maxlength="9"
       pattern={"[0-9]{9}"}
       required
@@ -66,7 +67,7 @@
     <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>
   {/if}
   {#if room.code}<InviteCode value={"ams://app/"+record.app.id+"/join/"+room.code}/>{/if}
-  {#if room.code}<h2>Connection number <strong>{room.code}</strong></h2>{/if}
+  {#if room.code}<h2>Room number <strong>{room.code}</strong></h2>{/if}
   {#if room.review}
     <p>Allow this peer to join the conversation and establish a direct connection?</p>
     <div>

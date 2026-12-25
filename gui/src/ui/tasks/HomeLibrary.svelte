@@ -33,16 +33,35 @@
   let error = $state("");
   let notice = $state("");
   let expanded = $state("");
+  function toggleManage(key:string) {
+    expanded = expanded === key ? "" : key;
+    notice = error = "";
+  }
   type Target = { key: string; title: string; group?: AppGroup };
   let target = $state.raw<Target>();
   let uninstall = $state.raw<Installation>();
   const location = (key: string) => library.hidden.has(key) ? "Hidden" : library.shortcuts.includes(key) ? "Quick launch" : "On Home";
   const source = (r?: Installation) => !r ? "Built-in" : r.source === "own" ? "Yours" : "Received";
+  function subtitle(tile: AppTile) {
+    if (!tile.sharing) return tile.detail;
+    const {record, caption} = tile.sharing;
+    return caption || record.app.description || (record.app.publisher && "By " + record.app.publisher)
+      || {own:"Your original", copy:"Your copy", client:"Shared client", hosted:"Hosted app"}[record.source];
+  }
+  const categories = [
+    {tab:"Yours", title:"Made by you"},
+    {tab:"Received", title:"Shared with you"},
+    {tab:"Built-in", title:"Built into AMS"}
+  ];
+  const term = $derived(query.trim().toLocaleLowerCase());
   const matches = $derived(tiles.filter(t => {
     const r = t.sharing?.record;
     if (filter !== "All" && filter !== source(r) && !(filter === "Hidden" && library.hidden.has(t.key))) return false;
-    return [t.title, r?.app.id, r?.app.publisher].some(s => s?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    return [t.title, r?.app.id, r?.app.publisher].some(s => s?.toLocaleLowerCase().includes(term));
   }).sort((a,b) => Number(!a.sharing) - Number(!b.sharing) || a.title.localeCompare(b.title)));
+  const shelves = $derived(categories.map(c => ({
+    ...c, apps:matches.filter(t => source(t.sharing?.record) === c.tab)
+  })).filter(s => s.apps.length));
 
   export async function show(card: Target, remove?: Installation) {
     if (busy) return;
@@ -82,21 +101,28 @@
 
 {#if page}
   <section class="library" aria-label="App Library">
-    <div class="tools">
-      <label class="search"><Icon name="search" size={18}/>
-        <input type="search" aria-label="Search App Library" placeholder="Search apps" bind:value={query}/>
-      </label>
-      <button class="btn" disabled={!library.ready} onclick={()=>open("Install app")}><Icon name="download" size={17}/>Install app</button>
-      <button class="btn primary" disabled={!library.ready} onclick={()=>open("Create app")}><Icon name="add" size={17}/>Create app</button>
+    <label class="search"><Icon name="search" size={19}/>
+      <input type="search" aria-label="Search App Library" placeholder="Search apps and creators" bind:value={query}
+        oninput={()=>{expanded=notice=error="";}}/>
+    </label>
+    <div class="features" class:compact={!!term || filter!=="All"}>
+      <button class="feature create" aria-label="Create app" disabled={!library.ready} onclick={()=>open("Create app")}>
+        <span class="art" aria-hidden="true">
+          <span class="rear"><AppIcon id="rooms" size={68}/></span>
+          <span class="front"><AppIcon id="agents" size={78}/></span>
+        </span>
+        <span class="feature-title"><Icon name="add" size={21}/>Create app</span>
+        <span class="caption">Make a tool or game to share.</span>
+      </button>
+      <button class="feature install" aria-label="Install app" disabled={!library.ready} onclick={()=>open("Install app")}>
+        <span class="art" aria-hidden="true">
+          <span class="rear"><AppIcon id="library" size={68}/></span>
+          <span class="front"><AppIcon id="files" size={78}/></span>
+        </span>
+        <span class="feature-title"><Icon name="download" size={20}/>Install app</span>
+        <span class="caption">Open an .amsapp file.</span>
+      </button>
     </div>
-    <details class="space" ontoggle={e=>{if(e.currentTarget.open)void space();}}>
-      <summary>App storage</summary>
-      <p aria-live="polite">{usage}</p>
-      <label>Device limit in MiB <input type="number" min="1" step="1" bind:value={limit}/></label>
-      <button class="btn small" onclick={()=>space("set")}>Save limit</button>
-      <button class="btn small" onclick={()=>space("clean")}>Clear unused packages</button>
-      <p>Applies to compressed storage and each expanded app. Clearing unused versions keeps installed apps and saves.</p>
-    </details>
     <div class="filters" role="group" aria-label="Filter apps">
       {#each ["All","Yours","Received","Built-in","Hidden"] as tab}
         <button aria-pressed={filter===tab} onclick={()=>{filter=tab; expanded=notice="";}}>{tab}</button>
@@ -104,33 +130,43 @@
     </div>
     {#if notice}<p role="status">{notice}</p>{/if}
     {#if error && !target}<p role="alert">{error}</p>{/if}
-    <div class="list">
-      {#each matches as tile (tile.key)}
+    {#each shelves as shelf (shelf.tab)}
+    <section class="shelf" aria-label={shelf.title}>
+      <h2>{shelf.title}</h2>
+      <div class="list">
+      {#each shelf.apps as tile (tile.key)}
         {@const record = tile.sharing?.record}
         {@const hidden = library.hidden.has(tile.key)}
+        {@const self = tile.key === "library"}
         <div class="entry" class:expanded={expanded===tile.key}>
-          <button class="launch" aria-label={tile.title} disabled={busy} onclick={tile.run}>
-            <AppIcon id={tile.icon} size={44}/>
+          <button class="launch" aria-label={tile.title} disabled={busy} onclick={self ? () => toggleManage(tile.key) : tile.run}>
+            <AppIcon id={tile.icon} size={54}/>
             <span><strong>{tile.title}</strong>
-              <small>{source(record)}{record ? " · v"+record.app.version : ""} · <span class:hidden>{location(tile.key)}</span></small>
+              <small>{subtitle(tile)}</small>
+              {#if record || hidden || library.shortcuts.includes(tile.key)}
+                <small class="meta">{record ? "v"+record.app.version+" · " : ""}{location(tile.key)}</small>
+              {/if}
             </span>
           </button>
           <div class="actions">
             {#if hidden}
-              <button class="btn small" disabled={busy} aria-label={"Add " + tile.title + " to Home"}
+              <button class="pill restore" disabled={busy} aria-label={"Add " + tile.title + " to Home"}
                 onclick={() => apply(() => library.showOnHome(tile.key, true), tile.title + " added to Home.")}>Add to Home</button>
-            {:else if record && mayShare(record)}
-              <button class="btn small share" disabled={busy} aria-label={"Share " + tile.title} onclick={()=>shareApp(record.app.id)}>
-                <Icon name="sharing" size={16}/><span>Share</span>
-              </button>
+            {:else if !self}
+              {#if record && mayShare(record)}
+                <button class="share" disabled={busy} aria-label={"Share " + tile.title} title="Share app" onclick={()=>shareApp(record.app.id)}>
+                  <Icon name="sharing" size={18}/>
+                </button>
+              {/if}
+              <button class="pill" aria-label={"Open " + tile.title} disabled={busy} onclick={tile.run}>Open</button>
             {/if}
-            <button class="btn small manage" aria-label={"Manage "+tile.title} aria-expanded={expanded===tile.key}
-              onclick={()=>{expanded = expanded===tile.key ? "" : tile.key; notice=error="";}}>•••</button>
+            <button class={self && !hidden ? "pill" : "manage"} title="Manage app" aria-label={"Manage "+tile.title}
+              aria-expanded={expanded===tile.key} onclick={()=>toggleManage(tile.key)}>{self && !hidden ? "Manage" : "•••"}</button>
           </div>
           {#if expanded===tile.key}
             <div class="more">
               {#if record}
-                <small>{record.app.visibility==="public" ? "Public" : "Private"} · {record.app.id}</small>
+                <small>{record.app.publisher ? record.app.publisher+" · " : ""}{record.app.visibility==="public" ? "Public" : "Private"} · {record.app.id}</small>
                 {#if record.source==="own" || record.source==="copy"}
                   <button class="btn small" onclick={()=>editApp(record.app.id)}><Icon name="edit" size={16}/>Edit app</button>
                 {/if}
@@ -150,10 +186,20 @@
             </div>
           {/if}
         </div>
-      {:else}
-        <p>{!library.ready ? "Loading apps…" : query ? "No matching apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
       {/each}
-    </div>
+      </div>
+    </section>
+    {:else}
+      <p class="empty" role="status">{!library.ready ? "Loading apps…" : term ? "No matching apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
+    {/each}
+    <details class="space" ontoggle={e=>{if(e.currentTarget.open)void space();}}>
+      <summary>App storage</summary>
+      <p aria-live="polite">{usage}</p>
+      <label>Device limit in MiB <input type="number" min="1" step="1" bind:value={limit}/></label>
+      <button class="btn small" onclick={()=>space("set")}>Save limit</button>
+      <button class="btn small" onclick={()=>space("clean")}>Clear unused packages</button>
+      <p>Applies to compressed storage and each expanded app. Clearing unused versions keeps installed apps and saves.</p>
+    </details>
   </section>
 {/if}
 
@@ -182,45 +228,95 @@
 </dialog>
 
 <style>
-  .space {margin:.6rem 0;font-size:.86rem;color:var(--ink-soft)}
+  .library {max-width:68rem;margin:auto;padding:clamp(.9rem,3cqw,2rem);container-type:inline-size;
+    --link:#76baff; --fill:color-mix(in srgb,var(--ink) 9%,var(--surface));}
+  .search,.actions,.filters,.more,.launch,.entry,.feature-title {display:flex;align-items:center;gap:.64rem;}
+  .more,.entry {flex-wrap:wrap;}
+  .space {margin:1.15rem 0 1.5rem;border-top:1px solid var(--line);padding-top:1rem;font-size:.9rem;color:var(--ink-soft)}
   .space summary {cursor:pointer;width:fit-content}
   .space input {width:6.4rem}
   .space p,.space button {margin:.4rem .3rem .2rem 0}
-  .library {max-width:57rem;margin:auto;padding:clamp(.8rem,3cqw,1.65rem);container-type:inline-size;}
-  .tools,.search,.actions,.filters,.more,.launch,.entry {display:flex;align-items:center;gap:.6rem;}
-  .tools,.more,.entry {flex-wrap:wrap;}
-  .tools .btn,.actions .btn,.more .btn {display:inline-flex;align-items:center;gap:.42rem;min-height:2.3rem;}
-  .search {flex:1 1 14rem;min-width:0;background:var(--bg);border:1px solid var(--line-strong);border-radius:2rem;padding:0 .95rem;color:var(--ink-soft);}
-  .search:focus-within {border-color:var(--accent-ink);}
-  input {flex:1;min-width:0;color:var(--ink);padding:.75rem 0;border:0;outline:none;background:none;font:inherit;}
-  .filters {gap:.2rem;margin:1rem 0;flex-wrap:wrap;}
-  .filters button {font:inherit;font-weight:600;font-size:.89em;color:var(--ink-soft);border:0;border-radius:2rem;padding:.55em .86em;background:transparent;}
-  .filters button[aria-pressed=true] {color:var(--accent-ink);background:color-mix(in srgb,var(--accent-ink) 15%,transparent);}
-  .list {background:var(--surface);border:1px solid var(--line);border-radius:1.25rem;overflow:hidden;}
-  .list>p {text-align:center;padding:2rem 1rem;color:var(--ink-soft);}
-  .entry {justify-content:space-between;padding:.78rem 1rem;}
-  .entry+.entry {border-top:1px solid var(--line);}
-  .expanded {background:var(--surface-2);}
-  .launch {gap:.85rem;min-width:0;flex:1;background:none;border:0;text-align:start;color:inherit;font:inherit;padding:0;}
+  .search {min-width:0;background:var(--fill);border-radius:.84rem;padding:0 .85rem;color:var(--ink-soft)}
+  .search:focus-within {outline:2px solid var(--link)}
+  .search input {flex:1;min-width:0;color:var(--ink);padding:.66rem 0;min-height:44px;border:0;outline:none;background:none;font:inherit;font-size:max(1rem,16px);}
+  .search input::placeholder {color:var(--ink-soft)}
+  .features {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.15rem;margin:1.25rem 0}
+  .feature {isolation:isolate;position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;
+    justify-content:center;gap:.35rem;min-height:9.5rem;padding:1.45rem;color:#fff;text-align:left;
+    font:inherit;border-radius:1.32rem;border:0;box-shadow:inset 0 1px 1px #ffffff35,0 6px 18px #05051329;}
+  .create {background:radial-gradient(ellipse at 96% 110%,#ff89c6 0%,transparent 64%),linear-gradient(120deg,#422482,#823cd8 68%,#cd65ef)}
+  .install {background:radial-gradient(ellipse at 98% 110%,#59f1d8,transparent 64%),linear-gradient(120deg,#0d3379,#0668c7 66%,#3596f0)}
+  .art {position:absolute;top:50%;right:3%;width:37%;height:100%;z-index:-1;
+    display:grid;place-items:center;transform:translateY(-50%);pointer-events:none}
+  .art::before {content:"";position:absolute;aspect-ratio:1;width:116%;border-radius:50%;
+    border:1px solid #ffffff35;box-shadow:0 0 0 1.4rem #ffffff0a,0 0 0 2.9rem #ffffff0a}
+  .art span {position:absolute;display:grid;filter:drop-shadow(0 10px 12px #10082f42)}
+  .rear {transform:translate(-38%,-13%) rotate(-17deg)}
+  .front {transform:translate(26%,11%) rotate(13deg)}
+  .feature-title {font-size:clamp(1.15rem,2.6cqw,1.65rem);font-weight:750;letter-spacing:-.035em;line-height:1.12}
+  .caption {max-width:57%;font-size:.95em;line-height:1.35;color:#fffffff0}
+  .compact .feature {min-height:44px;align-items:center;padding:.75rem .3rem;border-radius:.9rem}
+  .compact .art,.compact .caption {display:none}
+  .compact .feature-title {font-size:1rem}
+  .filters {gap:.28rem;flex-wrap:wrap}
+  .filters button {font:inherit;font-weight:600;font-size:.93em;color:var(--ink-soft);border:0;border-radius:2rem;padding:.55em .96em;background:transparent;}
+  .filters button[aria-pressed=true] {color:var(--link);background:color-mix(in srgb,var(--link) 15%,var(--surface));}
+  .shelf {margin-top:1.15rem;padding-top:1.15rem;border-top:1px solid var(--line-strong)}
+  .shelf h2 {font-size:1.48rem;letter-spacing:-.035em;font-weight:760;margin-bottom:.45rem}
+  .list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:2.3rem;align-items:start}
+  .empty {text-align:center;padding:2rem 1rem;color:var(--ink-soft)}
+  .entry {position:relative;gap:.25rem;min-width:0;justify-content:space-between;padding:.83rem 0}
+  .entry::after {position:absolute;content:"";bottom:0;left:4.15rem;right:0;height:1px;background:var(--line)}
+  .launch {gap:.8rem;min-width:0;flex:1;background:none;border:0;text-align:left;color:inherit;font:inherit;padding:0;}
   .launch>span {min-width:0;overflow-wrap:anywhere;}
-  .launch strong,.launch small {display:block;}
-  small {margin-top:.25rem;color:var(--ink-soft);}
-  .launch:hover strong,.hidden {color:var(--accent-ink);}
-  .manage {letter-spacing:.1em;}
-  .more {width:100%;padding:.45rem 0 .25rem;}
+  .launch strong {display:block;font-size:1.04em;letter-spacing:-.015em;font-weight:650;}
+  small {display:block;margin-top:.19rem;color:var(--ink-soft);font-size:.85em;line-height:1.28}
+  .launch small {display:-webkit-box;line-clamp:2;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .meta {font-size:.75em}
+  .launch:hover strong {color:var(--link)}
+  .entry .actions {gap:.18rem}
+  .manage,.share,.pill {display:inline-flex;align-items:center;justify-content:center;color:var(--link);font:inherit;
+    font-weight:700;background:none;border:0;border-radius:2rem;min-width:2.35rem;min-height:2.5rem;padding:0 .2rem}
+  .manage {letter-spacing:.08em}
+  .pill {position:relative;background:var(--fill);font-size:.94em;min-height:2.1rem;padding:.3rem 1.05rem;}
+  .pill::after {content:"";position:absolute;inset:-.35rem 0}
+  .pill.restore {padding-inline:.75rem;font-size:.86rem}
+  .manage[aria-expanded=true],.manage:hover,.share:hover,.filters button:hover {background:var(--fill)}
+  .pill:hover {background:var(--link);color:var(--bg)}
+  .feature:hover {filter:brightness(1.09)}
+  .more {width:100%;padding:.8rem;border-radius:1rem;background:var(--surface);margin-top:.65rem}
   .more small {width:100%;overflow-wrap:anywhere;}
+  .more .btn {display:inline-flex;align-items:center;gap:.42rem;min-height:2.35rem}
   .danger {color:#ff9cae;border-color:#b45669;}
   dialog {margin:auto;width:min(30rem,94vw);padding:1.25rem;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:1.35rem;}
   dialog::backdrop {background:#060514ac;backdrop-filter:blur(7px);}
   h2 {margin:0;font-size:1.25rem;overflow-wrap:anywhere;}
   dialog .actions {justify-content:flex-end;flex-wrap:wrap;}
-  @container (max-width:34rem) {
-    .tools .btn {flex:1;justify-content:center;}
-    .search {flex-basis:100%;}
-    .entry {padding:.75rem;gap:.35rem;}
-    .actions {gap:.32rem;}
-    .launch {gap:.6rem;}
-    .share span {display:none;}
-    .filters {font-size:.92em;}
+  @container (max-width:51rem) {
+    .list {grid-template-columns:minmax(0,1fr)}
+    .feature {min-height:8.5rem;padding:1rem}
+    .features {gap:.75rem}
+    .art {scale:.8;transform-origin:50% 0}
+  }
+  @container (max-width:38rem) {
+    .features {gap:.65rem;margin:1rem 0}
+    .feature {padding:.85rem .45rem;min-height:8.7rem;justify-content:flex-end;align-items:center;border-radius:1.1rem}
+    .feature-title,.compact .feature-title {font-size:1.03rem;gap:.32rem}
+    .caption {display:none}
+    .art {right:auto;top:35%;width:7.5rem;scale:.75;}
+    .filters {justify-content:space-between;gap:.1rem;}
+    .filters button {font-size:.84rem;padding:.68rem .44rem}
+    .shelf h2 {font-size:1.35rem}
+    .launch {gap:.64rem}
+    .pill {padding-inline:.78rem}
+    .manage,.share {min-width:2.24rem}
+  }
+  @container (max-width:20rem) {
+    .filters {justify-content:flex-start}
+    .filters button {font-size:.78rem;padding-inline:.35rem}
+    .entry .actions {gap:0}
+    .feature-title :global(svg) {display:none}
+    .pill.restore {max-width:5.5rem;line-height:1.1}
+    .launch {gap:.46rem}
   }
 </style>

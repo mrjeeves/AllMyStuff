@@ -2,6 +2,7 @@
   import { fleetManagement } from "../tauri";
   import { systemLabel } from "../device-map";
   import DeviceArt from "./DeviceArt.svelte";
+  import JoinByNumber from "./JoinByNumber.svelte";
   import Icon from "./tasks/Icon.svelte";
   import KvmControls from "./KvmControls.svelte";
   import { deviceArt, appearance, canStyle } from "../device-appearance.svelte";
@@ -567,15 +568,17 @@
                 : "Leave to release this device and offer it for adoption again."}
             </p>
             <button class="btn small danger leave" onclick={() => app.leaveFleet()}>Leave the fleet</button>
+          {:else if app.ownedFleet?.approved_number}
+            <p class="hint" role="status">Joining the approved fleet… Keep both devices open.</p>
+            <button class="btn small" onclick={() => app.setLocalClaimable(false)}>Cancel</button>
           {:else}
-            <p class="hint">
-              Not in a fleet yet. Offer this device for adoption, then claim it
-              from another of your machines to link them under one fleet.
-            </p>
+            {#if !st.offering && !app.publicOffer}
+              <JoinByNumber/>
+            {/if}
             <button
               class="btn small claim-toggle"
               class:on={st.offering}
-              title="Offer this device so another of mine can adopt it"
+              title={st.offering ? "Stop offering this device" : "Allow claiming from a nearby device"}
               onclick={() => app.setLocalClaimable(!st.offering)}
             >
               {st.offering ? "🔓 Stop offering" : "🔒 Make claimable"}

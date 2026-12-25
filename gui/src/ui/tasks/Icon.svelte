@@ -1,6 +1,8 @@
 <script lang="ts">
   let { name, size = 18 }: { name: string; size?: number } = $props();
   const paths: Record<string, string> = {
+    info: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 7v.1M10.5 11H12v6M10 17h4",
+    scan: "M2 7V4q0-2 2-2h3M17 2h3q2 0 2 2v3M22 17v3q0 2-2 2h-3M7 22H4q-2 0-2-2v-3M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h1v2h3v2M14 18h.1M18 14h.1",
     film: "M3 9h18v10q0 2-2 2H5q-2 0-2-2z M3 9 2 5l18-3 1 4L3 9 M7 4l3 4m3-5 3 4 M10 12l5 3-5 3z",
     music: "M9 17V5l12-3v12M9 9l12-3 M9 18a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0 M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0",
     brush: "M9 14 19 3q2-2 3 1L12 17M3 21q3-1 2-4c0-4 7-4 7 0 0 3-4 5-9 4z",
@@ -48,6 +50,7 @@
     recent: "M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6M12 7v5l3.5 2",
     refresh: "M20 10a8 8 0 1 0-.8 6 M20 4v6h-6",
     popout: "M13 4h7v7m0-7-9 9m-2-8H4v15h15v-5",
+    grid: "M3 3h18v18H3z M12 3v18 M3 12h18",
     list: "M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13",
     download: "M12 2v12m-5-5 5 5 5-5M4 16v5h16v-5",
     transfer: "M6 19V4m-4 4 4-4 4 4m8-3v15m-4-4 4 4 4-4",
@@ -84,7 +87,13 @@
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === "keypad" ? 3.6 : 1.8}
   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none">
-  {#if name === "people"}
+  {#if name === "venn"}
+    <g fill="currentColor" fill-opacity=".09" stroke-width="1.65">
+      <circle cx="12" cy="8" r="6.3"/>
+      <circle cx="7.8" cy="15.3" r="6.3"/>
+      <circle cx="16.2" cy="15.3" r="6.3"/>
+    </g>
+  {:else if name === "people"}
     <g fill="currentColor" stroke="none">
       <g opacity=".65">
         <circle cx="16" cy="6.8" r="3.7" />

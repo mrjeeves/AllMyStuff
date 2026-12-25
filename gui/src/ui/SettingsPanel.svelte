@@ -5,7 +5,10 @@
   import type { Item } from "./tasks/catalog";
   import type { AppLibrary } from "../app-library.svelte";
   import { builtInKey } from "../app-options.svelte";
-  import { appKey } from "../fleet-apps";
+  import { appKey, appIcon } from "../fleet-apps";
+  import AppIcon from "./tasks/AppIcon.svelte";
+  import DeviceArt from "./DeviceArt.svelte";
+  import { deviceArt } from "../device-appearance.svelte";
   import { appIds, pages } from "../task-navigation";
   import AppsSection from "./settings/AppsSection.svelte";
   import { tick, type Snippet } from "svelte";
@@ -23,61 +26,57 @@
 
   const browser = !!app.browserWorkspace;
   let { addDevice, library, resources, back, device }: { resources: Item[]; device: Snippet; back: () => void; addDevice: () => void; library: AppLibrary } = $props();
-  type Tab = { id: SettingsTab; label: string; icon: string };
-  const networking: Tab = { id: "networking", label: "Networking", icon: "sites" };
-  const webTabs: Tab[] = [
-    { id: "device", label: "This Device", icon: isMobile() ? "Phones" : "device" },
-    { id: "fleet", label: "Fleet", icon: "mesh" },
-    networking,
-    { id: "apps", label: "Apps", icon: "apps" },
-    { id: "devices", label: "Devices", icon: "monitorPhone" },
-    { id: "files", label: "Files", icon: "files" },
-    { id: "notifications", label: "Notifications", icon: "bell" },
-    { id: "font_size", label: "Font Size", icon: "type" },
-    { id: "updates", label: "Updates", icon: "refresh" },
-    { id: "danger", label: "Danger Zone", icon: "alert" },
-  ];
-  const tabs = $derived<Tab[]>(browser ? webTabs : [
-    { id: "device", label: "This Device", icon: isMobile() ? "Phones" : "device" },
-    { id: "fleet", label: "Fleet", icon: "mesh" },
-    networking,
-    { id: "apps", label: "Apps", icon: "apps" },
-    { id: "font_size", label: "Font Size", icon: "type" },
-    ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "files" }] : []),
-    { id: "devices", label: "Devices", icon: "monitorPhone" },
-    { id: "notifications", label: "Notifications", icon: "bell" },
-    // "Always On" is desktop-only: it manages an OS background service
-    // (systemd / launchd / the Windows SCM) and window/tray behaviour, none of
-    // which exist on the phone/tablet - where the backend doesn't even register
-    // those commands. Until there's a mobile background service to offer, drop
-    // the whole tab there rather than show controls that can never answer.
-    ...(isMobile()
-      ? []
-      : [
-        { id: "always_on" as SettingsTab, label: "Always On", icon: "always" },
-      ]),
-    // On the phone/tablet the App Store owns updates, so the pane is a plain
-    // "About" (see UpdatesSection) - the nav entry matches.
-    { id: "updates", label: isMobile() ? "About" : "Updates", icon: isMobile() ? "alert" : "refresh" },
-    { id: "danger", label: "Danger Zone", icon: "alert" },
-    ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "terminal" }] : []),
+  type Tab = { id: SettingsTab; label: string; icon: string; color:string; keywords?:string; hidden?:boolean };
+  const nativePhone = !browser && isMobile();
+  const desktop = !browser && !isMobile();
+  const groups = $derived<Tab[][]>([
+    [{ id:"device", label:"This Device", icon:"device", color:"#687d99", keywords:"name appearance" }],
+    [
+      { id:"fleet", label:"Fleet", icon:"mesh", color:"#7750dc", keywords:"manager claim owner add device" },
+      { id:"networking", label:"Networking", icon:"sites", color:"#167be9", keywords:"mesh venue connection pairing" },
+      { id:"devices", label:"Devices", icon:"monitorPhone", color:"#04a7b0" }
+    ],
+    [
+      { id:"notifications", label:"Notifications", icon:"bell", color:"#ed384c", keywords:"alerts sounds" },
+      { id:"font_size", label:"Font Size", icon:"type", color:"#53758e", keywords:"display text size" },
+      { id:"apps", label:"Apps", icon:"apps", color:"#4164ee" },
+      { id:"files", label:"Files", icon:"files", color:"#1785ee", keywords:"drive folder storage", hidden:nativePhone }
+    ],
+    [
+      { id:"always_on", label:"Always On", icon:"always", color:"#179960", keywords:"background service startup", hidden:!desktop },
+      { id:"updates", label:nativePhone ? "About" : "Updates", icon:nativePhone ? "info" : "refresh", color:"#73798b", keywords:"version release" },
+      { id:"dev_tools", label:"Dev Tools", icon:"terminal", color:"#42465d", hidden:!desktop || !app.devMode }
+    ],
+    [{ id:"danger", label:"Danger Zone", icon:"alert", color:"#da3548" }]
   ]);
+  const tabs = $derived(groups.flat().filter(t => !t.hidden));
 
   const target = $derived(app.settingsTab === "apps" ? app.appSettingsTarget : "");
   const builtin = $derived(target ? appIds.find(id => builtInKey(id) === target) : undefined);
   const record = $derived(target && !builtin ? library.installed.find(r => appKey(r.app.id) === target) : undefined);
   const detail = $derived(builtin === "settings" ? "Settings App" : builtin ? pages[builtin] : record?.app.name);
-  const menuId = $props.id();
-  let expanded = $state(false);
+  let query = $state("");
+  const term = $derived(query.trim().toLocaleLowerCase());
+  const deviceName = $derived(app.identity?.label || app.localNode?.label || "");
+  const sections = $derived(groups.map(group => group.filter(tab => {
+    const search = [tab.label, tab.keywords, tab.id === "device" ? deviceName : ""].join(" ");
+    return !tab.hidden && search.toLocaleLowerCase().includes(term);
+  })).filter(items => items.length));
+  const results = $derived(!term ? [] : [
+    ...appIds.map(id => ({ key:builtInKey(id), label:pages[id], icon:id, hint:id === "security" ? "fleet pin recovery" : "" })),
+    ...library.installed.map(({app:a}) => ({key:appKey(a.id), label:a.name, icon:appIcon(a), hint:a.publisher || ""}))
+  ].filter(item => (item.label + " " + item.hint).toLocaleLowerCase().includes(term)));
   let sidebar = $state(false);
+  let fromIndex = $state(false);
+  let searchTarget = $state("");
+  const index = $derived(!sidebar && app.settingsIndex);
   // Leave space for both a full column of labels and a usable settings form.
   // Observe the heading too so changing AMS font size can switch layouts.
   function fitSidebar(panel: HTMLElement) {
     if (isMobile()) return;
     const fit = () => {
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      sidebar = panel.clientWidth >= (13 + 37) * rem;
-      if (sidebar) expanded = false;
+      sidebar = panel.clientWidth >= (18 + 35) * rem;
     };
     const observer = new ResizeObserver(fit);
     observer.observe(panel);
@@ -85,28 +84,22 @@
     fit();
     return { destroy: () => observer.disconnect() };
   }
-  let header: HTMLElement;
-  let sections = $state<HTMLElement>();
-  let trigger: HTMLButtonElement;
-  async function toggle(event: MouseEvent) {
-    trigger = event.currentTarget as HTMLButtonElement;
-    expanded = !expanded;
-    if (expanded) {
-      await tick();
-      sections?.querySelector<HTMLButtonElement>("[aria-current]")?.focus();
+  let nav = $state<HTMLElement>();
+  let backButton: HTMLButtonElement;
+  let scroll = 0;
+  async function showIndex() {
+    app.settingsIndex = true;
+    await tick();
+    if (nav) {
+      nav.scrollTop = scroll;
+      nav.querySelector<HTMLButtonElement>("[aria-current]")?.focus({preventScroll:true});
     }
   }
-  function outside(event: Event) {
-    if (expanded && !event.composedPath().includes(header) &&
-        !sections?.contains(event.target as Node)) expanded = false;
-  }
-  function closeMenu() {
-    expanded = false;
-    trigger?.focus({ preventScroll: true });
-  }
   export function backWithinSettings() {
-    if (expanded) closeMenu();
+    if (index) return false;
+    if (!sidebar && target && target === searchTarget) void showIndex();
     else if (detail) select("apps");
+    else if (!sidebar && fromIndex) void showIndex();
     else return false;
     return true;
   }
@@ -116,26 +109,36 @@
   function escape(event: KeyboardEvent) {
     if (event.key !== "Escape" || event.defaultPrevented || app.netMenuOpen ||
         document.querySelector("dialog[open],.scrim,.flyout")) return;
-    goBack();
+    if (query && (index || sidebar)) query = "";
+    else goBack();
   }
-  function select(tab: SettingsTab) {
-    if (expanded) closeMenu();
-    app.appSettingsTarget = "";
+  function select(tab: SettingsTab, id = "") {
+    searchTarget = index ? id : "";
+    if (index) {
+      fromIndex = true;
+      scroll = nav?.scrollTop ?? 0;
+      backButton.focus({preventScroll:true});
+    }
+    app.settingsIndex = false;
+    app.appSettingsTarget = id;
     app.deviceSettingsTarget = "";
+    app.fleetSettingsTarget = undefined;
     app.settingsTab = tab;
     if (tab === "updates") void app.loadUpdateStatus();
   }
 </script>
 
-<svelte:window onkeydown={escape} onpointerdown={outside} onfocusin={outside} />
+<svelte:window onkeydown={escape} />
 
 <section class="panel" use:fitSidebar aria-label="Settings">
-  <header bind:this={header}>
-    <button class="btn small back" aria-label="Back" onclick={goBack}><Icon name="back" size={16}/> <span>Back</span></button>
+  <header class:index data-pull-refresh>
+    <button class="btn small back" aria-label="Back" bind:this={backButton} onclick={goBack}><Icon name="back" size={16}/> <span>Back</span></button>
+    {#if index}
+      <h1>Settings</h1>
+    {:else}
     <div class="trail">
       <div class="path">
-        <h1>{#if sidebar}Settings{:else}<button class="crumb" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined}
-          onclick={toggle}>Settings</button>{/if}</h1>
+        <h1>{#if sidebar}Settings{:else}<button class="crumb" onclick={showIndex}>Settings</button>{/if}</h1>
         <Icon name="next" size={14}/>
         {#if detail}
           <button class="crumb parent" onclick={() => select("apps")}>Apps</button>
@@ -147,27 +150,52 @@
         <div class="path"><Icon name="next" size={14}/><strong aria-current="page" title={detail}>{detail}</strong></div>
       {/if}
     </div>
-    {#if !sidebar}
-    <button class="btn toggle" aria-label="Settings menu" title="Settings menu"
-      class:available={browser && !!app.browserUpdate} aria-expanded={expanded}
-      aria-controls={expanded ? menuId : undefined} onclick={toggle}>
-      <Icon name="menu" size={19} />
-    </button>
     {/if}
     <RefreshButton mobileOnly />
   </header>
   <div class="workspace">
-    {#if sidebar || expanded}
-    <nav class:sidebar id={menuId} bind:this={sections} aria-label="Settings sections">
-      {#each tabs as t (t.id)}
-        <button class="tab" class:active={app.settingsTab === t.id} aria-current={app.settingsTab === t.id ? "page" : undefined}
-          class:available={browser && t.id === "updates" && !!app.browserUpdate} title={t.label} aria-label={t.label} onclick={() => select(t.id)}>
-          <Icon name={t.icon} size={18} />
-          <span>{t.label}</span>
-        </button>
+    {#if sidebar || index}
+    <nav class:sidebar bind:this={nav} aria-label="Settings sections">
+      <label class="search">
+        <Icon name="search" size={18}/>
+        <input type="search" aria-label="Search Settings" placeholder="Search" bind:value={query}/>
+      </label>
+      {#each sections as group}
+        <div class="group">
+          {#each group as t (t.id)}
+            {@const current = app.settingsTab === t.id && (sidebar || fromIndex)}
+            <button class="tab" class:active={current && sidebar} aria-current={current ? "page" : undefined}
+              aria-label={t.label} onclick={() => select(t.id)}>
+              {#if t.id === "device"}
+                <span class="portrait"><DeviceArt art={app.localNode ? deviceArt(app.localNode) : {icon:isMobile() ? "phone" : "desktop"}}/></span>
+                <span class="name"><strong>{deviceName || t.label}</strong><small>{deviceName ? t.label : browser ? "Browser" : "AllMyStuff"}</small></span>
+              {:else}
+                <span class="symbol" style:--swatch={t.color}><Icon name={t.icon} size={19}/></span>
+                <span class="name">{t.label}</span>
+              {/if}
+              {#if browser && t.id === "updates" && app.browserUpdate}<span class="badge">1</span>{/if}
+              <Icon name="next" size={15}/>
+            </button>
+          {/each}
+        </div>
       {/each}
+      {#if results.length}
+        <h2>App settings</h2>
+        <div class="group">
+          {#each results as result (result.key)}
+            <button class="tab" class:active={sidebar && target === result.key}
+              aria-current={target === result.key ? "page" : undefined} onclick={() => select("apps", result.key)}>
+              <AppIcon id={result.icon} size={30}/><span class="name">{result.label}</span>
+              <Icon name="next" size={15}/>
+            </button>
+          {/each}
+        </div>
+      {:else if !sections.length}
+        <p role="status">No settings found</p>
+      {/if}
     </nav>
     {/if}
+    {#if !index}
     {#key app.settingsTab === "apps" ? "apps:" + target : app.settingsTab}
     <section class="content" class:device={app.settingsTab === "device"} class:networking={app.settingsTab === "networking"}>
       {#if app.settingsTab === "device"}
@@ -199,6 +227,7 @@
       {/if}
     </section>
     {/key}
+    {/if}
   </div>
 </section>
 <style>
@@ -219,29 +248,48 @@
   .crumb { color:inherit; font:inherit; background:none; border:0; padding:0 .15rem; }
   .crumb.parent { color:var(--accent-ink); font-weight:500; }
   .crumb.parent:hover { text-decoration:underline; text-underline-offset:.2em; }
-  .crumb:hover,.crumb[aria-expanded=true] { color:var(--accent-ink); }
-  .toggle { position:relative; margin-left:auto; width:44px; padding:0; justify-content:center; }
-  .toggle[aria-expanded=true] { border-color:var(--accent); }
+  .crumb:hover { color:var(--accent-ink); }
+  .index h1 {margin-right:auto;font-size:1.65rem;letter-spacing:-.04em}
   .workspace { display:flex; flex:1; min-height:0; position:relative; }
   nav {
-    padding:.4rem; overflow:auto; overscroll-behavior:contain;
-    display:flex; flex-direction:column; gap:.15rem; background:var(--surface);
+    flex:1; min-width:0; padding:1rem 1rem calc(1.5rem + env(safe-area-inset-bottom));
+    overflow:auto; overscroll-behavior:contain; background:var(--bg);
   }
-  nav.sidebar {
-    flex:none; min-width:13rem; width:max-content; border-right:1px solid var(--line);
+  nav.sidebar { flex:0 0 clamp(18rem,26%,21rem); border-right:1px solid var(--line); padding:.85rem; }
+  nav > * {max-width:36rem;margin-inline:auto}
+  .search {
+    display:flex; align-items:center; gap:.55rem; padding:0 .8rem; color:var(--ink-soft);
+    border-radius:.8rem; background:var(--surface-2);
   }
-  nav:not(.sidebar) {
-    position:absolute; z-index:2; top:.3rem; right:.55rem; width:min(16rem,calc(100% - 1.1rem));
-    max-height:calc(100% - .7rem - env(safe-area-inset-bottom)); border:1px solid var(--line-strong);
-    border-radius:1rem; box-shadow:0 .65rem 2rem #0005;
+  .search:focus-within {outline:2px solid var(--accent-ink)}
+  .search input {
+    background:none; border:0; padding:.58rem 0; min-width:0; width:100%; color:var(--ink);
+    font:inherit; font-size:max(16px,1rem); outline:none; min-height:44px;
   }
-  nav button {
-    display:flex; align-items:center; flex:none; gap:.75rem; padding:0 .78rem; min-height:44px;
-    white-space:nowrap; overflow:hidden; background:none; border:1px solid transparent;
-    border-radius:var(--r-sm); font-size:.9rem; font-weight:550; color:var(--ink-soft); position:relative;
+  .search input::placeholder {color:var(--ink-soft)}
+  .group { margin-top:1.25rem; border-radius:1.12rem; overflow:hidden; background:var(--surface); }
+  .sidebar .group { margin-top:.85rem; border-radius:.95rem; }
+  nav h2 { font-size:.9rem; margin:1.25rem 0 .5rem .75rem; color:var(--ink-soft); }
+  nav h2 + .group {margin-top:0}
+  nav p {text-align:center; color:var(--ink-soft)}
+  .tab {
+    display:flex; width:100%; align-items:center; gap:.78rem; padding:.57rem .85rem; min-height:48px;
+    color:var(--ink); background:none; border:0; cursor:pointer; position:relative; font:inherit; text-align:left;
   }
-  nav button:hover { background:var(--surface-2); }
-  nav .active { background:var(--selected); color:var(--accent-ink); border-color:color-mix(in srgb,var(--accent) 45%,transparent); }
+  .sidebar .tab {font-size:.94rem; padding:.47rem .68rem}
+  .tab + .tab::before {content:""; height:1px; background:var(--line); position:absolute; inset:0 0 auto 3.55rem;}
+  .tab:hover {background:var(--surface-2)}
+  .tab:focus-visible { outline:2px solid var(--accent-ink);outline-offset:-3px;border-radius:.9rem }
+  .tab.active {background:var(--selected); color:var(--accent-ink)}
+  .tab > :global(svg) { flex:none; color:var(--ink-soft); opacity:.72; }
+  .symbol { flex:none;display:grid;place-items:center;color:white;width:1.85rem;height:1.85rem;
+    border-radius:.48rem;background:linear-gradient(#ffffff22,transparent 80%),var(--swatch);box-shadow:inset 0 1px #ffffff30; }
+  .name {flex:1; min-width:0; overflow-wrap:anywhere}
+  .portrait {display:grid; place-items:center; width:3.35rem; height:3.35rem; background:var(--surface-2); border-radius:50%; padding:.38rem; flex:none}
+  .portrait + .name {padding:.3rem 0}
+  .name strong {font-size:1.12em; letter-spacing:-.02em}
+  .name small {display:block; margin-top:.16rem; color:var(--ink-soft); font-size:.85em}
+  .badge {display:grid; place-items:center; width:1.35em; height:1.35em; border-radius:50%; font-size:.86em; color:white; background:#d83248}
   .content { overflow:auto; flex:1; min-width:0; padding:clamp(.8rem,3vw,2rem); overscroll-behavior:contain; }
   .content > :global(*) { max-width:58rem; margin-inline:auto; }
   .content.device, .content.networking { container:tasks / inline-size; }
@@ -259,14 +307,4 @@
     :global(html.is-mobile) header .back span { display:none; }
   }
   @media (pointer:coarse) { header { padding-top:calc(.5rem + var(--safe-top)); } }
-  .available::after {
-    content: "";
-    position: absolute;
-    top: .45rem;
-    right: .5rem;
-    width: .45rem;
-    height: .45rem;
-    background: var(--accent);
-    border-radius: 50%;
-  }
 </style>

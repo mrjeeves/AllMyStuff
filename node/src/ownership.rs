@@ -86,6 +86,8 @@ struct Inner {
     claim_mode: bool,
     // Runtime only. The ordinary LAN offer, if any, resumes after expiry.
     public_offer: Option<(std::time::Instant, Vec<String>)>,
+    // An approved Connect Number request is only for this authenticated device.
+    approved_peer: Option<String>,
     fleet_key: Option<String>,
     /// True iff this device minted `fleet_key` (gates founding — see
     /// [`Ownership::is_fleet_founder`]).
@@ -186,6 +188,7 @@ impl Ownership {
             pending_revocation: false,
             claim_mode: persisted.owner.is_none() && env_claim_flag(),
             public_offer: None,
+            approved_peer: None,
             owner: persisted.owner,
             fleet_key: persisted.fleet_key,
             minted,
@@ -227,6 +230,7 @@ impl Ownership {
     pub fn set_claim_mode(&self, on: bool) {
         let mut i = self.inner.lock();
         i.public_offer = None;
+        i.approved_peer = None;
         i.claim_mode = on && i.owner.is_none() && i.fleet_key.is_none();
     }
 
@@ -236,6 +240,7 @@ impl Ownership {
         {
             return false;
         }
+        i.approved_peer = None;
         i.public_offer = Some((until, networks));
         true
     }
@@ -264,12 +269,17 @@ impl Ownership {
             return false;
         }
         i.public_offer = None;
+        i.approved_peer = None;
         true
     }
 
     /// The private rendezvous is a temporary offer confined to its
     /// own network. A LAN or shared-mesh offer never opens this path.
     pub(crate) fn offer_id(&self, until: std::time::Instant) -> bool {
+        self.offer_to(None, until)
+    }
+
+    pub(crate) fn offer_to(&self, peer: Option<String>, until: std::time::Instant) -> bool {
         let mut i = self.inner.lock();
         if i.owner.is_some()
             || i.fleet_key.is_some()
@@ -282,9 +292,39 @@ impl Ownership {
         let code = new_claim_code();
         let network = allmystuff_protocol::claim_code_network_id(&code);
         next.claim_mode = false;
+        next.approved_peer = peer;
         next.claim_code = Some(code);
         next.public_offer = Some((until, vec![network]));
         self.commit(&mut i, next)
+    }
+
+    pub(crate) fn cancel_approved_offer(&self, deadline: std::time::Instant) -> bool {
+        let mut i = self.inner.lock();
+        if i.approved_peer.is_none()
+            || !matches!(i.public_offer, Some((until,_)) if until == deadline)
+        {
+            return false;
+        }
+        i.public_offer = None;
+        i.approved_peer = None;
+        true
+    }
+
+    pub(crate) fn approved_peer(&self) -> Option<String> {
+        let i = self.inner.lock();
+        i.offer()?;
+        i.approved_peer.clone()
+    }
+
+    pub(crate) fn approved_code(&self, peer: &str, deadline: std::time::Instant) -> Option<String> {
+        let i = self.inner.lock();
+        if i.approved_peer.as_deref() != Some(peer)
+            || !matches!(i.public_offer, Some((until,_)) if until == deadline)
+        {
+            return None;
+        }
+        i.offer()?;
+        i.claim_code.clone()
     }
 
     pub(crate) fn active_claim_code(&self) -> Option<String> {
@@ -329,7 +369,13 @@ impl Ownership {
     /// ([`OwnershipControl::FleetKey`] → [`Ownership::adopt_fleet_key`]).
     pub fn try_accept_claim(&self, claimer: &str) -> Result<(), &'static str> {
         let mut current = self.inner.lock();
-        if current.owner.is_some() || (!current.claim_mode && current.offer().is_none()) {
+        if current.owner.is_some()
+            || (!current.claim_mode && current.offer().is_none())
+            || current
+                .approved_peer
+                .as_deref()
+                .is_some_and(|peer| current.fleet_key.is_some() || peer != pubkey_part(claimer))
+        {
             return Err("this device isn't in claim mode");
         }
         let mut next = current.without_fleet();
@@ -925,7 +971,23 @@ mod tests {
         assert!(legacy.claim_code.is_none());
     }
 
-    /// The claim code is stable until rotated, then re-mints fresh.
+    #[test]
+    fn number_approval_only_accepts_the_selected_peer_once() {
+        let o = Ownership::memory();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        assert!(o.offer_to(Some("alice".into()), until));
+        assert!(o.approved_code("alice", until).is_some());
+        assert!(o.approved_code("bob", until).is_none());
+        assert!(o
+            .approved_code("alice", std::time::Instant::now())
+            .is_none());
+        assert!(!o.offering_locally());
+        assert!(o.try_accept_claim("bob").is_err());
+        assert!(o.try_accept_claim("alice-ABCDE").is_ok());
+        assert!(o.try_accept_claim("alice").is_err());
+        assert!(!o.offer_to(Some("bob".into()), std::time::Instant::now()));
+    }
+
     #[test]
     fn claim_code_mints_persists_and_rotates() {
         let o = memory();

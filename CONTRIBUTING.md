@@ -90,6 +90,14 @@ Every pull request runs:
 The workflow definitions under `.github/workflows/` are the authority when
 this summary and CI ever disagree.
 
+The Windows and Linux x64 builders share a Windows host through WSL.
+CI and release builds use GitHub-hosted runners for both when the probe
+cannot confirm at least 24 GiB of available Windows commit. This measures
+how much more memory Windows can promise to processes, which can be low
+even with free RAM. The Mac is independent. Check the **builders / select**
+summary for the routing decision. To isolate a runner issue, run **CI**
+manually with **Use GitHub-hosted runners for every job** enabled.
+
 ## Run command-line tools from source
 
 ```sh

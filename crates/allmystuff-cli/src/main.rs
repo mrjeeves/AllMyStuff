@@ -45,6 +45,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "apps" => apps::run(&args[1..]),
+        "connect" => serve::run(&args),
         "serve" => serve::run(&args[1..]),
         "service" => run_service(&args[1..]),
         "scan" => {
@@ -378,6 +379,7 @@ COMMANDS:
     scan --json     Inventory as JSON
     capabilities    Capabilities this machine would expose on the mesh graph
     apps            Build, install, share and maintain apps (apps --help)
+    connect         Request an introduction or review local fleet requests (connect --help)
     update          Update to the latest release (check | apply | status | enable | disable)
     version         Print version
     help            Show this help",

@@ -78,7 +78,7 @@ export function createClaims(identity: Pick<BrowserIdentityInfo, "id">, actions:
     }
   }
 
-  function claim(source: string | ClaimTarget) {
+  function claim(source: string | ClaimTarget, expected?: string) {
     if (pending) throw new Error("There is already a claim in progress.");
     const network = typeof source === "string" ? actions.network(source) : "";
     if (typeof source === "string" && !/^amsclaim-[a-z2-7]{26}$/.test(network)) {
@@ -89,15 +89,15 @@ export function createClaims(identity: Pick<BrowserIdentityInfo, "id">, actions:
       pending = call;
       try {
         if (typeof source !== "string") return ask(call, source);
-        actions.progress("Looking for a device on that claim ID…");
-        arm(call, 75_000, "No claimable device answered. Check the ID and make sure the other device is still offering it.");
+        actions.progress(expected ? "Adding the approved device…" : "Looking for a device on that claim ID…");
+        arm(call, 75_000, expected ? "The approved device did not connect. Try a new request." : "No claimable device answered. Check the ID and make sure the other device is still offering it.");
         call.link = actions.connect(network, {
           onStatus(phase, detail) {
             if (phase === "idle" && !call.accepting) finish(call, new Error(detail || "The claim connection closed."));
           },
           onDevices(devices: BrowserDevice[]) {
             if (pending !== call || call.target) return;
-            const device = devices.find(peer => peer.id !== identity.id && peer.app && !peer.owner &&
+            const device = devices.find(peer => (!expected || peer.id === expected) && peer.id !== identity.id && peer.app && !peer.owner &&
               (peer.presence as { claimable?: boolean } | undefined)?.claimable === true);
             if (device) ask(call, { peer: device.id, label: device.name || "device",
               send: message => !!call.link?.sendChannel(device.id, ownershipChannel, message) });

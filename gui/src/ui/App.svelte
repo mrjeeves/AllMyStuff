@@ -52,12 +52,12 @@
   import { appIcon } from "../fleet-apps";
   import { builtInKey } from "../app-options.svelte";
   import {AppLibrary} from "../app-library.svelte";
-  import BrowserLan from "./settings/BrowserLan.svelte";
   import NetworkingButton from "./NetworkingButton.svelte";
   import { isHome } from "../task-navigation";
   import ClaimSheet from "./ClaimSheet.svelte";
   import ProxyClaimReview from "./ProxyClaimReview.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
+  import DeviceRequestPrompt from "./DeviceRequestPrompt.svelte";
   import CecApprovalPrompt from "./CecApprovalPrompt.svelte";
   import SupportModal from "./SupportModal.svelte";
   import KvmWifiModal from "./KvmWifiModal.svelte";
@@ -565,9 +565,6 @@
   </header>
   {/if}
 
-  {#if app.browserWorkspace?.nearby?.asking && isHome(taskPage) && !app.settingsOpen && !appTarget}
-    <BrowserLan nearby={app.browserWorkspace.nearby} prompt />
-  {/if}
   <main class="stage">
     <TasksWorkspace {library} bind:this={taskWorkspace} storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
       {performanceMonitor} {peerProfiles}>
@@ -667,6 +664,10 @@
   {/if}
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
+  {/if}
+  {#if mainWindow && app.direct.deviceRequests?.some(r => r.inbound && r.preview.intent !== "ask")}
+    {@const invite = app.direct.deviceRequests.find(r => r.inbound && r.preview.intent !== "ask")}
+    {#if invite}{#key invite.ticket}<DeviceRequestPrompt request={invite} />{/key}{/if}
   {/if}
   {#if mainWindow && (app.settingsOpen || taskPage !== "support")}
     <CecApprovalPrompt />

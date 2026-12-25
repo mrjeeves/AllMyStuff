@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatConnectNumber } from "../../connect-number";
   import { app } from "../../store.svelte";
   import { resourceKinds, type ResourceCard } from "../../chat";
   import Icon from "./Icon.svelte";
@@ -67,7 +68,7 @@
   <div class="symbol"><Icon name={spec.icon} size={21}/></div>
   <div>
     <small>{support ? "Connect Number" : spec.title} · {self?"This device":node?.label??"Device unavailable"}</small>
-    <strong>{support ? card.item.replace(/(\d{3})(?=\d)/g,"$1 ") : card.title}</strong>
+    <strong>{support ? formatConnectNumber(card.item) : card.title}</strong>
   </div>
   {#if error}<small role="alert">{error}</small>{/if}
   {#if action}

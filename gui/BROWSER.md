@@ -47,19 +47,21 @@ For allmystuff.works, replace the generated `app/runtime/` directory as a unit a
 
 ## Browser boundaries
 
-Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use **Add device** to find a device on the same LAN or a shared mesh. You can also use a remote claim ID.
+Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use **Add device** to send a Connect Number request or review an offer on a shared mesh.
 
 Direct remote control, terminal and files use the target's existing permissions. Incoming Support uses chat and a user-selected screen. Browser storage and drive shortcuts stay within this origin. A tab cannot provide OS mounts, unattended access or system-wide input injection. Chat uses the same call routes as desktop, subject to media permissions and codec availability. Closed-app alerts require supported Web Push, permission and a trusted Always On sender.
 
-### Local network
+### Find a device and pair a phone
 
-Keep an AMS computer running on the same private IPv4 network. The web app checks local network permission when it opens. If access is already granted, discovery starts automatically. If AMS asks, choose **Find nearby** on Home or in **Add device** and allow access when prompted. Browsers without a permission query remember your choice and try again on the next open.
+Use the same nine-digit **Connect Number** in Home, Support, Chat and Sharing. Scan a public number QR to fill the field or type the digits. Review the device and the requested action before approving. A fleet connection may also ask you to compare a temporary verification code.
 
-Nearby devices appear alongside other connections. To add a browser to a fleet, choose **Make claimable** during setup or in **Settings → Fleet**. On the owner device, open **Add device** and review the offer. Anyone on that LAN can claim the browser for five minutes, so only do this on a trusted network. Discovery alone never offers the device for claiming.
+**Add device** shows a private, five-minute QR beside the PC’s Connect Number. Scan it from the phone’s installed app. Compare the phone’s name and Connect Number on the PC and choose **Approve phone**. The private invitation opens the temporary network and the owner approves the authenticated phone. Typing a public number cannot admit a device. An older PC may request a pairing PIN. Without a camera, type the PC’s Connect Number below **Scan PC QR code** and tap **Ask to join**. Keep **Add device** open on the PC, compare the requesting device’s number, then choose **Send fleet invitation**. Alternatively, choose **Show my number** on the phone and enter it on the PC. The receiving device must select **Join fleet** before opening a short-lived offer for that authenticated sender. An ordinary Sharing request cannot authorize enrollment.
 
-**Not now** and **Stop discovery** pause discovery for this visit. **Don’t ask again** skips automatic permission checks and discovery on this browser until you choose **Find nearby** in **Settings → Networking → Local network**. If the browser blocks access, allow it in the site settings.
+A browser can issue one [headless contact file](../docs/USING-ALLMYSTUFF.md#contact-a-headless-device) at a time. The token lives in memory for up to ten minutes and is consumed by one introduction. The device must approve any subsequent fleet invitation separately.
 
-Discovery uses `ams.local` for WebRTC negotiation and makes the browser’s device identity visible to other participants. Existing fleet and sharing rules still apply. Nearby games use a separate session identity and work with discovery off.
+Browser pairing uses the configured signaling path and does not automatically contact `ams.local`, even after a previous LAN permission grant. Native computers still elect a LAN bridge. The [one-scan local experiment](prototypes/one-qr/README.md) tests a separate transport with temporary identities and requires a helper on the PC.
+
+### Offline use
 
 Open the web app online once in the browser or installed Home Screen app you'll use offline. AMS checks the build's public interface, icons, lazy imports and both WebAssembly modules. Look for **Ready offline on this device** in the installation guide. The standalone app offers a retry from Home if setup fails. Each launch checks for missing files and repairs the cache when online. Install any games and their assets on both devices before disconnecting. Browsers can evict site storage. A hosted site still needs its server.
 
@@ -75,19 +77,17 @@ Choose **Export Mesh** on any card to save a `.network-settings.json` file witho
 
 ## Online fallback
 
-When the standard venue is unavailable, the browser can use ordinary public Nostr relays. Foreground lookups and games start fallback after four seconds. Saved meshes allow twenty seconds. Custom servers stay private by default. The browser honors the fallback opt-out and relay exclusions. Relays can observe connection addresses and signaling metadata. An established WebRTC channel stays open while signaling reconnects. **Find nearby** and offline QR pairing never change to public matchmaking.
+When the standard venue is unavailable, the browser can use ordinary public Nostr relays. Foreground lookups and games start fallback after four seconds. Saved meshes allow twenty seconds. Custom servers stay private by default. The browser honors the fallback opt-out and relay exclusions. Relays can observe connection addresses and signaling metadata. An established WebRTC channel stays open while signaling reconnects. Offline game QR pairing never changes to public matchmaking.
 
 In Support or **Connect a fleet**, show your Connect Number as a QR or scan theirs to fill the number. Sending and accepting the request are separate actions.
 
 ## Testing local and offline connections
 
-A browser may block local WebSockets from an HTTPS page. Client isolation, filtered multicast, a conflicting local name or a host firewall may also prevent discovery. Check **Networking → Local network** on the computer, browser permissions, mDNS and TCP 47837. Use a trusted LAN. Another participant can see discovery identifiers and signaling metadata. The bridge has no management API and cannot authorize a connection.
-
-After building the browser bundle, run `node --test gui/test-local.mjs` from the repository root for an isolated check. This is also part of `pnpm --dir gui run test:browser`. Cargo runs the election and protocol tests, then a loopback fixture accepts connections from disposable Chromium profiles. The tests map `ams.local` inside those profiles and exercise WebRTC, reconnect, a two-player High Tide match and an offline restart. Set `AMS_TEST_BROWSER=msedge` to use Edge.
+After building the browser bundle, run `node --test gui/test-local.mjs` from the repository root. Two disposable profiles with a prior LAN grant pair by private ID and QR over a simulated secure venue. The test checks both approval and decline, and verifies that the browser never calls the LAN bridge during setup. A separate loopback fixture tests explicit bridge clients. Set `AMS_TEST_BROWSER=msedge` to use Edge.
 
 Run `node --test gui/test-independent.mjs` for the separate browser-only check. It launches two fresh browsers, blocks the primary service and local bridge, and uses an ordinary relay fixture for online tests. The offline case reloads from Cache Storage after clearing the HTTP cache, permits LAN traffic while blocking the site and relays, and passes rendered invitation codes to the camera decoder. The address test substitutes a fixed STUN result.
 
-For a physical check, run two native computers on one LAN. Confirm one hosts and the other shows its address. Disconnect the host, then verify the standby takes over and two phones can find one another again. Repeat with internet disconnected, using previously loaded web apps. Check a denied local network permission and a guest Wi-Fi network with client isolation.
+For a physical check, run two native computers on the same LAN. Disconnect the elected host and check that the standby takes over. Separately, use the installed phone app to scan the PC invitation, compare the Connect Number and try both declining and approving.
 
 ## Command inventory
 
@@ -112,6 +112,7 @@ against both Tauri and the node dispatcher.
 | Adapted | Transfers and drives | Browser uploads and downloads, folder bookmarks and browsing. These do not mount OS drives or use the desktop transfer queue. | `drive_map`, `drive_mappings`, `drive_unmap`, `file_download`, `file_download_cancel`, `file_transfer_start`, `file_transfer_cancel`, `folder_open`, `folder_open_on` |
 | Adapted | Performance | Browser transport counters and capture. The graph uses in-memory samples. No system CPU, GPU or temperatures. | `traffic_capture`, `performance_sample`, `performance_history` |
 | Adapted | Windows and logging | Shared views open in the page. Diagnostic messages go to the developer console. | `open_cec_window`, `open_console_window`, `open_files_window`, `open_files_workspace_window`, `open_terminal_window`, `client_log` |
+| Adapted | Phone pairing | The browser reviews the authenticated peer on the private QR invitation, displays its normal Connect Number, and waits for approval before sending a claim. | `phone_pairing` |
 | Connected | Fleet ownership | Start, rename, claim an authenticated peer on an active mesh or by remote claim ID, and remove members. The browser signs with its own stored identity. WASM verifies the signed changes. | `fleet_start`, `fleet_set_name`, `claim_node`, `claim_via_code`, `fleet_kick` |
 | Adapted | Public claims | Local offers stay on the LAN. Remote offers use a code unless explicitly shared on joined meshes. Offers expire after five minutes. | `set_public_claims`, `offer_claim_id` |
 | Connected | Fleet roles | The owner can sign a manager promotion or demotion. Every edit is verified against the preceding roster. | `fleet_grant_role`, `fleet_revoke_role` |

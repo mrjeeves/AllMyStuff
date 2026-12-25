@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Link } from "../../claim-destinations";
   import type { BridgeHost } from "../../bridge-readiness";
+  import ConnectEntry from "../ConnectEntry.svelte";
   import BridgeMove from "./BridgeMove.svelte";
   import Icon from "../tasks/Icon.svelte";
   let {link, busy, change, source, grant=false, targets=[], move}: {
@@ -37,10 +38,7 @@
     {/if}
   </div>
   {#if mode==="deleted"}
-    <div class="tools">
-      <input class="grow" type="text" inputmode="numeric" placeholder="Their Connect Number" aria-label="Linked device Connect Number" bind:value={number} maxlength={15}/>
-      <button disabled={busy || number.replace(/\D/g,"").length!==9} onclick={()=>apply("on")}>Restore bridge</button>
-    </div>
+    <ConnectEntry bind:digits={number} {busy} submit="Restore bridge" send={() => apply("on")} />
   {:else if choosing && move && source && mode==="on"}
     <BridgeMove {source} {grant} {link} {targets} {move} {busy} cancel={()=>choosing=false}/>
   {:else if confirm}
@@ -55,7 +53,7 @@
   .grow{min-width:0;flex:1 1 145px}
   strong,small{display:block}
   small{color:var(--ink-dim,#c6bed6);font-size:.92em;line-height:1.45}
-  button,input{font:inherit;border:1px solid var(--line-strong);border-radius:9px;padding:6px 10px;background:var(--surface-2);color:inherit}
+  button{font:inherit;border:1px solid var(--line-strong);border-radius:9px;padding:6px 10px;background:var(--surface-2);color:inherit}
   button{cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:6px}
   .move{border-color:#984077;color:var(--accent-ink);background:var(--accent-soft)}
   button:hover{border-color:var(--accent)}

@@ -774,6 +774,7 @@ class AppStore {
   dragFrom = $state<string | null>(null);
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
+  settingsIndex = $state(false);
   whatsChangedOpen = $state(false);
   settingsTab = $state<SettingsTab>("device");
   deviceSettingsTarget = $state("");
@@ -905,7 +906,6 @@ class AppStore {
   >({});
   backendConnected = $state(false);
   browserWorkspace: import("./browser/browser-workspace").BrowserWorkspace | undefined;
-  browserLan = $state<import("./browser/browser-workspace").LocalDiscovery>({ phase: "idle", count: 0 });
   browserFleet = $state.raw<import("./browser/browser-fleet").BrowserFleet>();
   browserFleetStatus = $state<import("./browser/browser-fleet").BrowserFleetStatus>({ joining: false });
   browserSupport: import("./browser/browser-support").BrowserSupport | undefined;
@@ -2239,9 +2239,11 @@ class AppStore {
     // names), so the graph can show that you're on several networks and a
     // device may share only some of them.
     const deviceNets = new Map<string, Set<string>>();
-    const addNet = (deviceId: string, name: string) => {
+    const deviceMeshIds = new Map<string, Set<string>>();
+    const addNet = (deviceId: string, name: string, meshId?: string) => {
       const k = canonicalNodeId(deviceId);
       (deviceNets.get(k) ?? deviceNets.set(k, new Set()).get(k)!).add(name);
+      if (meshId) (deviceMeshIds.get(k) ?? deviceMeshIds.set(k, new Set()).get(k)!).add(meshId);
     };
     const nets = Array.isArray(this.networks) ? this.networks : [];
     // A machine can appear in several networks' peer lists with independent
@@ -2268,6 +2270,7 @@ class AppStore {
       if (this.isManagerMesh(net) && net.network_id?.startsWith("ams-mgr-")) continue;
       const cecArea = this.isManagedCecMesh(net);
       const direct = net.network_id?.startsWith("ams-direct-");
+      const meshId = cecArea || direct || this.isManagerMesh(net) ? undefined : net.network_id || net.config_id;
       let peers: PeerInfo[] = [];
       let roster: RosterPeer[] = [];
       try {
@@ -2309,7 +2312,7 @@ class AppStore {
         const provenanceCanon = canonicalNodeId(p.device_id);
         if (cecArea) cecCanons.add(provenanceCanon);
         else ordinaryCanons.add(provenanceCanon);
-        addNet(p.device_id, direct ? "Direct connection" : netName);
+        addNet(p.device_id, direct ? "Direct connection" : netName, meshId);
         const e = live.get(p.device_id) ?? { app: false, features: [] };
         const label = friendlyDeviceLabel(p.device_id, p.label);
         e.label ??= label;
@@ -2351,7 +2354,7 @@ class AppStore {
       }
       for (const r of roster) {
         ordinaryCanons.add(canonicalNodeId(r.device_id));
-        addNet(r.device_id, netName);
+        addNet(r.device_id, netName, meshId);
       }
       rosterAll.push(...roster);
     }
@@ -2438,6 +2441,7 @@ class AppStore {
       // bare-pubkey twin that reads as "not on AllMyStuff".
       const canon = canonicalNodeId(id);
       const nodeNets = [...(deviceNets.get(canon) ?? [])].sort();
+      const networkIds = [...(deviceMeshIds.get(canon) ?? [])].sort();
       const node = nodesById.get(id) ?? nodesByCanon.get(canon);
       // A connecting peer can be only an ID. Keep the cached or roster
       // name until a connected peer or a full device profile names it.
@@ -2460,7 +2464,7 @@ class AppStore {
           features: info.features,
           version: info.version,
           summary: info.summary,
-          networks: nodeNets,
+          networks: nodeNets, networkIds,
           needsTurn: info.needsTurn ?? false,
         });
         indexNode(this.catalog.nodes[this.catalog.nodes.length - 1]);
@@ -2469,6 +2473,7 @@ class AppStore {
         node.online = online;
         node.recentlyConnected = recentlyConnected;
         if (!sameMeshSnapshot(node.networks, nodeNets)) node.networks = nodeNets;
+        if (!sameMeshSnapshot(node.networkIds, networkIds)) node.networkIds = networkIds;
         // Refreshed every sweep (not only widened) so the chip clears once
         // the daemon's watchdog stands down after the link recovers.
         node.needsTurn = info.needsTurn ?? false;
@@ -2513,10 +2518,9 @@ class AppStore {
     // "CEC Support" chip — there it says something.)
     const me = this.node(this.localId) ?? this.catalog.nodes.find((n) => n.kind === "this");
     if (me) {
-      const localNets = nets
-        .filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-") && !this.isManagerMesh(n))
-        .map((n) => this.meshLabel(n))
-        .sort();
+      const localNets = this.normalNetworks.map(n => this.meshLabel(n)).sort();
+      const networkIds = this.normalNetworks.map(n => n.network_id || n.config_id).sort();
+      if (!sameMeshSnapshot(me.networkIds, networkIds)) me.networkIds = networkIds;
       if (!sameMeshSnapshot(me.networks, localNets)) me.networks = localNets;
     }
     // A machine that's no longer in any roster/peer set has dropped offline.
@@ -2947,6 +2951,7 @@ class AppStore {
       this.taskLocation = settings || location.page === "userApp" || (!this.browserWorkspace && windowApp(location.page))
         ? { page: "home" } : location;
       if (settings) {
+        this.settingsIndex = location.page === "settings";
         this.settingsTab = "device";
         this.settingsOpen = true;
       }
@@ -2962,7 +2967,7 @@ class AppStore {
   }
 
   openTask(task: TaskDestination, filter?: string, selected?: string, inline = false) {
-    if (task === "settings" || task === "device") return this.openSettings("device", undefined, selected);
+    if (task === "settings" || task === "device") return this.openSettings(task === "device" || selected ? "device" : undefined, undefined, selected);
     const next = taskLocation(task, filter, selected);
     this.netMenuOpen = false;
     const sameView = next.page === this.taskLocation.page &&
@@ -2991,7 +2996,7 @@ class AppStore {
     if (this.appWindow && this.appWindow !== next.page) return;
     if (this.appWindow && current.page === next.page && !next.selected &&
         (!next.filter || next.filter === "All")) return;
-    if (next.page === "settings" || next.page === "device") return this.openSettings("device", undefined, next.selected);
+    if (next.page === "settings" || next.page === "device") return this.openSettings(next.page === "device" || next.selected ? "device" : undefined, undefined, next.selected);
     this.settingsOpen = false;
     if (!this.appWindow && !isHome(next.page) && current.page !== next.page) {
       this.taskHistory = [...this.taskHistory.slice(-31), {
@@ -7530,7 +7535,10 @@ class AppStore {
       garage: ["Home"],
       alex: ["Work"],
     };
-    for (const n of this.catalog.nodes) if (assign[n.id]) n.networks = assign[n.id];
+    for (const n of this.catalog.nodes) if (assign[n.id]) {
+      n.networks = assign[n.id];
+      n.networkIds = this.networks.filter(net => assign[n.id].includes(this.meshLabel(net))).map(net => net.network_id);
+    }
   }
 
   /** This device's claims-over-the-public-mesh setting, straight from the
@@ -7655,9 +7663,7 @@ class AppStore {
   async setLocalClaimable(on: boolean, publicMeshes?: string[], privateId = false) {
     if (this.browserWorkspace) {
       if (on) {
-        // When Local is available, let the user choose the five-minute offer
-        // or a remote ID in Fleet before starting either one.
-        if (privateId || this.browserLan.phase !== "joined" || this.browserLan.error) this.browserFleet?.startClaim();
+        this.browserFleet?.startClaim();
         if (this.browserFleet) this.openSettings("fleet");
         else this.openTask("device");
       } else {
@@ -9933,8 +9939,10 @@ class AppStore {
 
   // ---- settings · approvals · fleet · updates ---------------------
 
-  openSettings(tab: SettingsTab = "device", section?: "connections" | "managers", target = "") {
+  openSettings(tab?: SettingsTab, section?: "connections" | "managers", target = "") {
     this.netMenuOpen = false;
+    this.settingsIndex = tab === undefined;
+    tab ??= "device";
     this.deviceSettingsTarget = tab === "device" ? target : "";
     this.fleetSettingsTarget = tab === "fleet" ? section : undefined;
     if (this.browserWorkspace && tab === "always_on") {

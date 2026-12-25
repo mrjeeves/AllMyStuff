@@ -1,6 +1,4 @@
-import { LOCAL_CLAIM_NETWORK_ID } from "../types";
 import { ordinaryMesh } from "./browser-visible";
-import type { LocalDiscovery } from "./browser-workspace";
 import {
   browserMeshConfig, browserMeshKey, forgetBrowserPeer, joinBrowserMesh, loadBrowserRoster, mergeBrowserRoster,
   rememberBrowserPeers, type BrowserDevice, type BrowserIdentity, type BrowserIdentityInfo,
@@ -46,7 +44,6 @@ export function createBrowserNetworks(options: {
   active(address: BrowserMeshAddress): boolean;
   changed(): void;
   latency(peer: string, ms: number): void;
-  localStatus(value: LocalDiscovery): void;
   receive(peer: string, channel: string, payload: unknown, reply: (message: unknown) => boolean, source: ClaimSource, link: BrowserMeshSession): void;
   error(reason: unknown): void;
 }) {
@@ -58,60 +55,6 @@ export function createBrowserNetworks(options: {
   const publicProfile = (id:string) => ({...fleet, chatFleet:ordinaryMesh(id,home)?chatFleet:undefined});
   let claimScope: boolean | string = false;
   const advertised = (config: BrowserMeshAddress) => claimScope === true || claimScope === browserMeshKey(config);
-  // Local is a transient transport. Never put its endpoint into a venue,
-  // ordinary mesh history, or the public claim preference.
-  let local: Link | undefined;
-  let localClaimable = false;
-
-  function stopLocal(error?: string) {
-    const link = local;
-    local = undefined;
-    localClaimable = false;
-    link?.session?.close();
-    options.localStatus({ phase: "idle", count: 0, error });
-    options.changed();
-  }
-
-  function discoverLocal(mode: "nearby" | null) {
-    if (local || !mode) stopLocal();
-    if (!mode) return;
-    const config = { mesh: LOCAL_CLAIM_NETWORK_ID, relay: "local", iceServers: [] };
-    const link: Link = { config, connected: false, peers: [] };
-    local = link;
-    try {
-      link.session = joinBrowserMesh(config, { ...options.identity(), ...fleet }, {
-        onStatus(phase, detail) {
-          if (link !== local) return;
-          if (phase === "idle") { stopLocal(detail); return; }
-          link.connected = phase === "joined";
-          options.localStatus({ phase, count: link.peers.length });
-          options.changed();
-        },
-        onRetry(detail) {
-          if (link !== local) return;
-          // Keep healthy channels usable. A pending claim must be offered again.
-          options.localStatus({ phase: "joined", count: link.peers.length, error: detail });
-        },
-        onLatency: options.latency,
-        onDevices(peers) {
-          if (link !== local) return;
-          link.peers = peers;
-          options.localStatus({ phase: "joined", count: peers.length });
-          options.changed();
-        },
-        onChannel(peer, channel, payload) {
-          const session = link.session;
-          if (link === local && session) options.receive(peer, channel, payload,
-            message => session.sendChannel(peer, ownershipChannel, message), "local", session);
-        },
-      }, { local: mode });
-    } catch (reason) { stopLocal(String(reason)); }
-  }
-
-  function *routes() {
-    if (local?.connected) yield local;
-    yield* links.values();
-  }
   const rosters = new Map<string, Map<string, BrowserDevice>>();
   const key = (config: BrowserMeshAddress, relay: string) => JSON.stringify([browserMeshKey(config), relay]);
 
@@ -208,20 +151,13 @@ export function createBrowserNetworks(options: {
   }
 
   return {
-    load, stop, discoverLocal,
-    localPeers: () => local?.peers ?? [],
+    load, stop,
     chatLinks: () => [...links.values()],
     setFleetProfile({chatFleet:proof,...profile}:typeof fleet & Pick<BrowserIdentity,"chatFleet">, network?:string) {
       fleet = profile;
       home = network;
       chatFleet = proof;
-      local?.session?.setProfile(profile);
       for (const link of links.values()) link.session?.setProfile(publicProfile(link.config.mesh));
-    },
-    offerLocalClaim(on: boolean) {
-      if (!local?.connected || localClaimable === on) return;
-      localClaimable = on;
-      local.session?.setProfile({ claimable: on });
     },
     offerClaim(scope: boolean | string) {
       if (scope === claimScope) return;
@@ -242,12 +178,12 @@ export function createBrowserNetworks(options: {
     // Send on the link that advertised the offer, never a stored profile or
     // a different mesh on which that device also happens to be reachable.
     claimTarget(peer: string): ClaimTarget | undefined {
-      for (const link of routes()) {
+      for (const link of links.values()) {
         const device = link.peers.find(item => item.id === peer);
         const session = link.session;
         if (session && device?.app && !device.owner &&
             (device.presence as { claimable?: boolean } | undefined)?.claimable === true) {
-          return { local: link === local, peer, label: device.name || peer.slice(0, 12),
+          return { local: false, peer, label: device.name || peer.slice(0, 12),
             send: message => session.sendChannel(peer, ownershipChannel, message) };
         }
       }
@@ -255,25 +191,25 @@ export function createBrowserNetworks(options: {
     },
     reconnectPeer(peer:string, network?:string) {
       let restarted = false;
-      for (const link of routes()) {
+      for (const link of links.values()) {
         if (network && browserMeshKey(link.config) !== network && link.config.mesh !== network) continue;
         if (link.session?.reconnectPeer(peer)) restarted = true;
       }
       return restarted;
     },
     probe(peer: string) {
-      for (const link of routes()) {
+      for (const link of links.values()) {
         if (link.session && link.peers.some(item => item.id === peer)) return link.session.probe(peer);
       }
       return Promise.reject(new Error("Device offline"));
     },
-    rename(name: string) { for (const link of routes()) link.session?.rename(name); },
+    rename(name: string) { for (const link of links.values()) link.session?.rename(name); },
     mediaSession(peer: string) {
-      for (const link of routes()) if (link.session?.hasPeer(peer)) return link.session;
+      for (const link of links.values()) if (link.session?.hasPeer(peer)) return link.session;
       return undefined;
     },
     send(peer: string, channel: string, payload: unknown) {
-      for (const link of routes()) if (link.session?.sendChannel(peer, channel, payload)) return true;
+      for (const link of links.values()) if (link.session?.sendChannel(peer, channel, payload)) return true;
       return false;
     },
     async open(config: BrowserMeshAddress) {

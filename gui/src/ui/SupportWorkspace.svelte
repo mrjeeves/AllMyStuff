@@ -1,4 +1,5 @@
 <script lang="ts">
+  import VerificationCode from "./VerificationCode.svelte";
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { clipboardWrite, isMobile, isTauri, type CecScope } from "../tauri";
@@ -89,7 +90,8 @@
         {:else if receiving.pending}
           <div class="access-row">
             <strong>{receiving.pending.agent_name || "A technician"}</strong>
-            <p>Confirm this code with them before approving · {receiving.pending.verification_code}</p>
+            <p>Compare this code with the person helping you before approving.</p>
+            <VerificationCode code={receiving.pending.verification_code} />
             <div class="actions">
               <button class="btn primary small" onclick={() => app.browserSupportReceiver?.approve()}>Approve once</button>
               <button class="btn small" onclick={() => app.browserSupportReceiver?.decline()}>Decline</button>
@@ -106,7 +108,7 @@
         {/key}
       {/if}
     </section>
-    {#if !directoryOpen}<div class="support-card"><HelpTab /></div>{/if}
+    {#if !directoryOpen}<div class="support-card"><HelpTab yourNumber={supportNumber} /></div>{/if}
   {:else}
   <section class="column" aria-label="Receive support">
     {#if number}
@@ -130,7 +132,8 @@
       {#each app.cecRequests as request (request.session_id)}
         <div class="access-row">
           <strong>{request.agent_name || "Someone"}</strong>
-          <p>{request.want_control ? "Wants to view and control" : "Wants to view"} · Code {request.verification_code}</p>
+          <p>{request.want_control ? "Wants to view and control" : "Wants to view"}</p>
+          <VerificationCode code={request.verification_code} />
           <div class="actions">
             <button class="btn primary small" onclick={() => void app.approveCecRequest(request, "three_hours")}>Approve for 3 hours</button>
             <button class="btn small" onclick={() => void app.approveCecRequest(request, "once")}>Approve once</button>
@@ -159,7 +162,7 @@
     <DeviceDetails />
   </section>
   {#if directoryOpen}
-    <section class="support-card offer" aria-label="Offer support"><HelpTab /></section>
+    <section class="support-card offer" aria-label="Offer support"><HelpTab yourNumber={supportNumber} /></section>
   {/if}
   {/if}
 </div>

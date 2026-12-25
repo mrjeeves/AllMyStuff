@@ -111,7 +111,7 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   });
   await fleet.getByText("5 of 5 online").waitFor();
   const region = name => page.getByRole("region", {name,exact:true});
-  await region("Device claiming").getByText("Use a remote claim ID").waitFor();
+  await region("Device claiming").getByText("More options").waitFor();
   const bridges = region("Fleet manager bridges");
   const summary = bridges.locator("summary");
   await summary.getByText("1 / 3 online").waitFor();
@@ -614,6 +614,9 @@ test("Fleet settings keep the overview light and expose only the current role's 
   assert.equal(await settings.locator(".restricted").count(),0);
   await option("Device claiming").click();
   assert.equal(await settings.locator("#public-claiming").count(), 0);
+  await settings.getByRole("textbox", {name:"Their Connect Number"}).waitFor();
+  assert.equal(await settings.getByLabel("Remote claim ID").isVisible(),false);
+  await settings.getByRole("button",{name:"More options"}).click();
   await settings.getByText("Use a remote claim ID").click();
   const id = settings.getByLabel("Remote claim ID");
   await id.fill("test-claim");
@@ -820,6 +823,9 @@ test("Add device waits for an offer on desktop and reviews only the selected dev
   await page.emulateMedia({reducedMotion:"reduce"});
   assert.equal(await dots.evaluate(el => getComputedStyle(el).clipPath), "none");
   assert.equal(await page.locator("#fleet-owner-name").count(), 0);
+  await guide.getByRole("textbox", {name:"Their Connect Number"}).waitFor();
+  assert.equal(await guide.getByLabel("Remote claim ID").isVisible(),false);
+  await guide.getByRole("button",{name:"More options"}).click();
   await guide.getByText("Use a remote claim ID").click();
   await guide.getByRole("textbox", {name:"Remote claim ID"}).waitFor();
   await page.evaluate(async () => {
@@ -1615,7 +1621,10 @@ test("Sharing and Devices review persistent access twice and leave routine edits
   await button(panel,"Find a fleet").waitFor();
   await snapshot("sharing-first-use");
   await button(panel,"Find a fleet").click();
-  await page.getByText("Connect by number", {exact:true}).waitFor();
+  const finder = page.getByRole("dialog",{name:"Find a fleet"});
+  await finder.getByRole("button",{name:"Scan QR code"}).waitFor();
+  await finder.getByLabel("Their Connect Number").waitFor();
+  await finder.getByRole("button",{name:"Send request"}).waitFor();
   assert.deepEqual(errors,[]);
 });
 
@@ -2414,10 +2423,10 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     await view.locator("#ams-inline-sharing .bar").getByRole("button", { name: "Connect a fleet" }).click();
     const dialog = view.locator("dialog[open]");
     const choices = await dialog.locator(".choice strong").allTextContents();
-    assert.deepEqual(choices, ["Connect by number", "Turn on or join a mesh"]);
-    await dialog.getByText("Connect by number").click();
+    assert.deepEqual(choices, ["Turn on or join a mesh"]);
+    await dialog.getByRole("button", { name: "Scan QR code" }).waitFor();
     await dialog.getByLabel("Their Connect Number").waitFor();
-    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByRole("button", { name: "Send request" }).waitFor();
     await dialog.getByText("Turn on or join a mesh").click();
     await dialog.getByText("Work", { exact: true }).click();
     await dialog.getByRole("button", { name: "Show fleet" }).click();
@@ -2428,6 +2437,8 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     await view.getByRole("button", { name: "Chat options" }).click();
     await view.locator(".options").getByRole("button", { name: "Connect a fleet" }).click();
     assert.deepEqual(await dialog.locator(".choice strong").allTextContents(), choices);
+    await dialog.getByLabel("Their Connect Number").waitFor();
+    await dialog.getByRole("button", { name: "Scan QR code" }).waitFor();
     assert.deepEqual(errors, []);
   });
 

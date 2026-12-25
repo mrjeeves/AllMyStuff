@@ -132,7 +132,7 @@
       {/if}
       <span>Devices in the same fleet trust each other for screen, files and control.</span>
       {#if choice?.ready && claimables.some(n => !visibleToSigner(n.id))}
-        <p>The signing device can only claim offers it can see. For a remote device, use its ID in Settings → Fleet.</p>
+        <p>The signing device can only claim offers it can see. For a remote device, ask an owner or manager to enter its Connect Number in Add device.</p>
       {/if}
       {#if error}<p role="alert">{error}</p>{/if}
     </div>

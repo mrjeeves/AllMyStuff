@@ -209,6 +209,22 @@ pub async fn set_public_claims(
 }
 
 #[tauri::command]
+pub async fn phone_pairing(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    action: String,
+    code: String,
+    peer: Option<String>,
+) -> Result<serde_json::Value, String> {
+    state
+        .engine()?
+        .request(
+            "phone_pairing",
+            json!({ "action": action, "code": code, "peer": peer }),
+        )
+        .await
+}
+
+#[tauri::command]
 pub async fn claim_via_code(
     state: tauri::State<'_, crate::engine::EngineState>,
     code: String,

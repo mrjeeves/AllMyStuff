@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Try local pairing · AllMyStuff</title>
+  <style>
+    :root{font:16px/1.45 system-ui,sans-serif;background:#0b0b17;color:#f5f3ff;color-scheme:dark}
+    body{margin:0 auto;padding:24px 18px;max-width:1030px}
+    header{display:flex;align-items:center;gap:15px;justify-content:space-between;margin-bottom:18px}
+    h1{margin:0;font-size:25px;letter-spacing:-.5px}
+    p{margin:5px 0 0;color:#bcb8d1;font-size:15px}
+    button{font:inherit;font-weight:600;border:1px solid #3c3a51;background:#1e1c30;border-radius:3em;min-width:112px;padding:10px;color:white;cursor:pointer}
+    button:hover{background:#32203a}
+    main{display:grid;grid-template-columns:1.6fr 1fr;gap:24px}
+    h2{font-size:15px;color:#e0daef;margin:0 0 9px 6px}
+    section{min-width:0}
+    iframe{display:block;box-sizing:border-box;width:100%;height:660px;border:1px solid #42324a;border-radius:24px}
+    #phone{border-radius:36px}
+    @media(max-width:740px){main{grid-template-columns:1fr}iframe{height:620px}header{align-items:flex-start}}
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Pair with one scan</h1>
+      <p>Show the PC code, then scan it on the phone. This preview feeds the QR image to the scanner in place of a camera.</p>
+    </div>
+    <button onclick="location.reload()">Start over</button>
+  </header>
+  <main>
+    <section><h2>PC</h2><iframe id="pc" title="PC" src="/?desktop" allow="camera 'none'"></iframe></section>
+    <section><h2>Phone</h2><iframe id="phone" title="Phone" src="/" allow="camera 'none'"></iframe></section>
+  </main>
+  <script>
+    const phone = document.getElementById("phone");
+    const pc = document.getElementById("pc");
+    function simulateCamera() {
+      const devices = phone.contentWindow.navigator.mediaDevices;
+      if (!devices) return;
+      devices.getUserMedia = async () => {
+        // Only the pixels cross between the two browser windows.
+        const display = document.createElement("canvas");
+        display.width = display.height = 640;
+        const ctx = display.getContext("2d");
+        const frame = () => {
+          ctx.fillStyle = "#0c0c1d";
+          ctx.fillRect(0,0,640,640);
+          const img = pc.contentDocument.querySelector("#qr");
+          if (img && !img.hidden && img.naturalWidth) ctx.drawImage(img,0,0,640,640);
+        };
+        frame();
+        const stream = display.captureStream(8);
+        const refresh = setInterval(()=>stream.active ? frame() : clearInterval(refresh),125);
+        return stream;
+      };
+    }
+    phone.addEventListener("load",simulateCamera);
+  </script>
+</body>
+</html>

@@ -64,25 +64,47 @@ function pauseSupport() {
   };
 }
 
-test("permitted browsers discover each other on open, then claim only after an explicit offer and review",async t=>{
+async function feedQr(target,code) {
+    await target.evaluate(async src=>{
+      // Feed the other device’s real QR into the scanner without opening a camera.
+      const image=new Image();
+      image.src=src;
+      await image.decode();
+      const canvas=document.createElement("canvas");
+      canvas.width=canvas.height=image.width;
+      const draw=()=>canvas.getContext("2d").drawImage(image,0,0);
+      draw();
+      navigator.mediaDevices.getUserMedia=async ()=>{
+        const stream=canvas.captureStream(8);
+        const timer=setInterval(draw,125);
+        stream.addEventListener("inactive",()=>clearInterval(timer));
+        return stream;
+      };
+    },await code.getAttribute("src"));
+}
+
+for (const method of ["Connect Number from phone","Connect Number from phone (declined)","Connect Number from phone (cancelled)","Connect Number from phone (closed)","Connect Number","Connect Number scan","Connect Number (declined)","private ID","QR","QR (declined)"]) test("HTTPS browsers with previous LAN grants pair by "+method+" without contacting the bridge",async t=>{
   const browser=await launch();
   t.after(()=>browser.close());
-  // The local offer uses the Rust bridge. After approval the private fleet
-  // exchanges its signed roster over a separate, simulated venue.
+  // Keep the Rust bridge up and permission granted throughout. The only
+  // signaling for this flow should be through the simulated secure venue.
   const fleetRelay=relay("myownmesh.com");
-  let approved=false;
+  const manual=method.startsWith("Connect Number");
+  let offering=manual;
   const pages=await Promise.all([0,1].map(async()=>{
     const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,
       userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"});
     p.setDefaultTimeout(15000);
     await grantLocal(p);
-    await p.addInitScript(pauseSupport);
+    if (manual) p.on("pageerror",e=>console.log(e.message));
+    if (!manual) await p.addInitScript(pauseSupport);
     await p.routeWebSocket("wss://**/*",socket=>{
-      assert.ok(approved,"Nearby discovery must stay on the LAN");
+      assert.ok(offering,"Pairing should wait for a private offer");
       return fleetRelay.connect(socket);
     });
     await p.addInitScript(()=>{
       Object.defineProperty(navigator,"standalone",{value:true});
+      localStorage.setItem("allmystuff.nearby.v1","on");
       const query=navigator.permissions.query.bind(navigator.permissions);
       navigator.permissions.query=d=>d.name==="local-network"
         ? Promise.resolve(Object.assign(new EventTarget(),{state:"granted"})) : query(d);
@@ -93,9 +115,11 @@ test("permitted browsers discover each other on open, then claim only after an e
       window.lanConnections=0;
       window.WebSocket=class extends Socket {
         constructor(url,...args) {
-          if(!String(url).startsWith("wss://") && url!=="ws://ams.local:47837/ams/local/v1") throw Error("Unexpected venue");
+          if(!String(url).startsWith("wss://")) {
+            window.lanConnections++;
+            throw Error("Unexpected insecure venue");
+          }
           super(url,...args);
-          if(String(url).startsWith("ws://"))window.lanConnections++;
         }
       };
     });
@@ -113,35 +137,139 @@ test("permitted browsers discover each other on open, then claim only after an e
   await tap(owner,"Skip");
   await phone.getByRole("textbox",{name:"Device name"}).fill("Kitchen phone");
   await tap(phone,"Next · Link to PC");
-  await phone.getByRole("button",{name:"Make claimable",exact:true}).waitFor();
-  await tap(owner,"Settings");
-  await tap(owner,"Settings menu");
-  await owner.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Networking"}).tap();
-  await owner.getByText(/ams\.local · 1 device nearby/).waitFor();
-  await tap(owner,"Back");
+  await phone.getByRole("button",{name:"Scan PC QR code",exact:true}).waitFor();
+  offering=true;
   await tap(owner,"Add device");
   const picker=owner.getByRole("dialog",{name:"Add device"});
-  assert.equal(await picker.getByText(/Ready to claim/).count(),0);
-  await tap(phone,"Make claimable");
-  const offer=picker.getByRole("button",{name:/Kitchen phone.*Review/});
-  await offer.waitFor();
-  assert.equal(await offer.count(),1);
-  await tap(phone,"Stop claiming");
-  await offer.waitFor({state:"hidden"});
-  await picker.getByRole("button",{name:/Phone or tablet/}).tap();
-  await tap(phone,"Make claimable");
-  const addPhone=owner.getByRole("dialog",{name:"Add your phone"});
-  await addPhone.getByRole("button",{name:/Kitchen phone.*Review/}).tap();
-  const review=owner.getByRole("dialog",{name:"Devices ready to claim"});
-  await review.getByText("Kitchen phone",{exact:true}).waitFor();
-  approved=true;
-  await review.getByRole("button",{name:"Claim",exact:true}).tap();
-  await review.waitFor({state:"hidden"});
-  await phone.locator("[aria-current=step]").filter({hasText:"Alerts"}).waitFor();
-  for(const page of pages) assert.equal(await page.evaluate(()=>window.lanConnections),1);
+  await picker.getByAltText("Private link code for the AllMyStuff scanner").waitFor();
+  const homeNumber=await owner.locator(".number-block strong").first().textContent();
+  // Scanning works straight from Add device.
+  const qrNumber=owner.locator("dialog[open] .pair .number");
+  assert.equal(await qrNumber.textContent(),homeNumber);
+  if (method === "QR") {
+    // Back must reopen a working invitation, not a picture of the old one.
+    for (const path of ["Phone or tablet setup", "Other device"]) {
+      const image = picker.getByAltText("Private link code for the AllMyStuff scanner");
+      const previous = await image.getAttribute("src");
+      await tap(owner, path);
+      await tap(owner, "Back");
+      await image.waitFor();
+      assert.notEqual(await image.getAttribute("src"), previous);
+      assert.equal(await qrNumber.textContent(), homeNumber);
+    }
+  }
+  const fromPhone=method.includes("from phone");
+  if (!fromPhone && (manual || method==="private ID")) await tap(phone,"Show my number");
+  if (fromPhone) {
+    const field=phone.getByLabel("PC’s Connect Number");
+    const submit=phone.getByRole("button",{name:"Ask to join"});
+    assert.ok(await submit.isDisabled());
+    await field.fill(homeNumber+"0");
+    assert.ok(await submit.isDisabled());
+    await field.fill(homeNumber.replaceAll(" ","-"));
+    assert.equal(await field.inputValue(),homeNumber);
+    assert.equal(await owner.getByRole("button",{name:"Send fleet invitation"}).count(),0);
+    if (method.endsWith("(closed)")) {
+      await tap(owner,"Cancel");
+      await picker.waitFor({state:"hidden"});
+      await submit.tap();
+      await phone.getByText(/Request declined/).waitFor();
+      assert.equal(await owner.getByRole("button",{name:"Send fleet invitation"}).count(),0);
+      return;
+    }
+    await submit.tap();
+    const review=owner.getByRole("dialog",{name:/Invite Kitchen phone/});
+    await review.waitFor({timeout:30000}).catch(async e=>{
+      for (const p of pages) console.log((await p.locator("body").innerText()).slice(0,580)); throw e;
+    });
+    assert.equal(await review.locator(".number strong").textContent(),await phone.locator(".setup .phone-number").textContent());
+    assert.equal(await phone.getByRole("button",{name:"Join fleet"}).count(),0);
+    if (method.endsWith("(declined)")) {
+      await review.getByRole("button",{name:"Decline"}).tap();
+      await phone.getByText(/Request declined/).waitFor();
+      await field.waitFor();
+      return;
+    }
+    if (method.endsWith("(cancelled)")) {
+      await tap(phone,"Cancel request");
+      await review.waitFor({state:"hidden"});
+      await field.waitFor();
+      return;
+    }
+    await review.getByRole("button",{name:"Send fleet invitation"}).tap();
+    const prompt=phone.getByRole("dialog",{name:/^Join .+\?$/});
+    await prompt.waitFor({timeout:31000});
+    assert.equal(await prompt.locator(".number strong").textContent(),homeNumber);
+    await owner.getByText(/Waiting for approval on/).waitFor();
+    assert.equal(await phone.getByText("Joining the fleet…").count(),0);
+    await prompt.getByRole("button",{name:"Join fleet"}).tap();
+    await owner.getByText("Device added to your fleet.").waitFor();
+    assert.equal(await owner.getByRole("button",{name:"New code"}).count(),0);
+  } else if (manual) {
+    const number=await phone.locator(".join-number strong").textContent();
+    assert.match(number,/^\d{3} \d{3} \d{3}$/);
+    assert.equal(await owner.locator("#phone-id").count(),0);
+    const entry=owner.getByLabel("Their Connect Number",{exact:true});
+    const connectQr=phone.locator(".join-number img");
+    await connectQr.waitFor();
+    if (method==="Connect Number scan") {
+      await feedQr(owner,connectQr);
+      await tap(owner,"Scan QR code");
+      await owner.waitForFunction(value=>document.querySelector('dialog[open] input[inputmode="numeric"]')?.value===value,number);
+      assert.equal(await phone.getByRole("button",{name:"Join fleet"}).count(),0);
+    } else await entry.fill(number);
+    await tap(owner,"Send request");
+    const prompt=phone.getByRole("dialog",{name:/^Join .+\?$/});
+    await prompt.waitFor({timeout:31000}).catch(async e=>{
+      console.log("owner", (await owner.locator("dialog[open]").last().innerText()).slice(0,430));
+      console.log("phone", (await phone.locator("body").innerText()).slice(0,360)); throw e;
+    });
+    assert.equal(await prompt.locator(".number strong").textContent(),homeNumber);
+    await owner.getByText(/Waiting for approval on/).waitFor();
+    assert.equal(await phone.getByText("Joining the fleet…").count(),0);
+    if (method.endsWith("(declined)")) {
+      await prompt.getByRole("button",{name:"Decline"}).tap();
+      await owner.getByText(/declined/i).first().waitFor();
+      await phone.locator(".join-number").waitFor();
+      return;
+    }
+    await prompt.getByRole("button",{name:"Join fleet"}).tap();
+  } else if (method==="private ID") {
+    await tap(owner,"Use an ID instead");
+    await tap(phone,"Use an ID instead");
+    const answer=await phone.locator(".setup .secret").textContent();
+    await owner.locator("#phone-id").fill(homeNumber);
+    await owner.getByText(/That’s a Connect Number/).waitFor();
+    assert.equal(await owner.getByRole("button",{name:"Add this phone",exact:true}).isDisabled(),true);
+    await owner.locator("#phone-id").fill(answer.replace(/\s/g,""));
+    await tap(owner,"Add this phone");
+  } else {
+    const code=owner.getByAltText("Private link code for the AllMyStuff scanner");
+    await feedQr(phone,code);
+    await tap(phone,"Scan PC QR code");
+    const number=await phone.locator(".setup .phone-number").textContent();
+    assert.match(number,/^\d{3} \d{3} \d{3}$/);
+    await owner.getByRole("status").filter({hasText:"Kitchen phone wants to join your fleet"}).waitFor();
+    assert.equal(await owner.locator("dialog[open] strong.number").textContent(),number);
+    assert.equal(await owner.locator("#phone-id").count(),0);
+    assert.equal(await phone.locator(".setup .secret").count(),0);
+    if (method === "QR (declined)") {
+      await tap(owner,"Decline");
+      await phone.getByText(/PC closed the invitation/).waitFor();
+      await phone.getByRole("button",{name:"Scan PC QR code",exact:true}).waitFor();
+      assert.equal(await phone.locator(".setup .phone-number").count(),0);
+      return;
+    }
+    await tap(owner,"Approve phone");
+  }
+  await phone.locator("[aria-current=step]").filter({hasText:"Alerts"}).waitFor().catch(async err => {
+    if (manual) for(const page of pages)console.log("after approval", (await page.locator("body").innerText()).slice(-820));
+    throw err;
+  });
+  for(const page of pages) assert.equal(await page.evaluate(()=>window.lanConnections),0);
 });
 
-test("two PWAs join ams.local, signal again after a drop and keep their direct channel", async t=>{
+test("explicit bridge protocol clients signal again after a drop and keep their direct channel", async t=>{
   const browser=await launch();
   t.after(()=>browser.close());
   const pages=await Promise.all(["A","B"].map(async name=>{
@@ -209,62 +337,113 @@ test("cold-start the installed shell without network after the first visit", asy
   assert.ok(await next.evaluate(()=>!!document.documentElement.dataset.amsBuild));
 });
 
-test("Play nearby pairs two High Tide games through the Rust bridge with no public signaling", async t=>{
+test("HTTPS games offer offline QR instead of calling the insecure LAN room endpoint",async t=>{
   const browser=await launch();
   t.after(()=>browser.close());
   const source=file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
   const game=JSON.parse(await source("high-tide.json"));
   game.page.html=await source("high-tide.html");
-  const player=async()=>{
-    const page=await browser.newPage({serviceWorkers:"block"});
-    await grantLocal(page);
-    await page.addInitScript(pauseSupport);
-    page.setDefaultTimeout(25000);
-    await page.route("**/*",route=>{
-      const url=new URL(route.request().url());
-      if(url.origin!==origin || !/^\/(app|assets)\//.test(url.pathname))return route.abort();
-      const path=url.pathname==="/app/"?"/app/index.html":url.pathname;
-      return route.fulfill({path:fileURLToPath(new URL("./dist-browser"+path,import.meta.url))});
-    });
+  const page=await browser.newPage({serviceWorkers:"block"});
+  await grantLocal(page);
+  await page.addInitScript(pauseSupport);
+  page.setDefaultTimeout(12000);
+  await page.route("**/*",route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==origin || !/^\/(app|assets)\//.test(url.pathname))return route.abort();
+    const path=url.pathname==="/app/"?"/app/index.html":url.pathname;
+    return route.fulfill({path:fileURLToPath(new URL("./dist-browser"+path,import.meta.url))});
+  });
+  await page.addInitScript(()=>{
+    window.attempts=[];
+    window.WebSocket=class extends WebSocket{
+      constructor(url){
+        window.attempts.push(String(url));
+        throw Error("Unexpected venue");
+      }
+    };
+  });
+  const button=name=>page.getByRole("button",{name,exact:true}).first();
+  await page.goto(origin+"/app/");
+  for(const label of ["Skip","Launcher menu","Apps","Install app"])await button(label).click();
+  await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
+  for(const label of ["Review invitation","Install & open","Game room"])await button(label).click();
+  await page.getByText(/Play on the same network/).click();
+  await button("Create offline QR").waitFor();
+  await button("Join offline").waitFor();
+  assert.equal(await button("Play nearby").count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.attempts),[]);
+});
+
+test("a downloaded contact file introduces one device and never enrolls it",async t=>{
+  const browser=await launch();
+  t.after(()=>browser.close());
+  const pool=relay("myownmesh.com");
+  const site=await serveBundle(t);
+  const owner=await browser.newPage();
+  const client=await browser.newPage();
+  for(const page of [owner,client]){
+    page.setDefaultTimeout(14000);
+    await page.routeWebSocket("**/*",s=>pool.connect(s));
     await page.addInitScript(()=>{
-      // A player who opts out of device discovery can still join a game directly.
-      localStorage.setItem("allmystuff.nearby.v1","off");
-      window.attempts=[];
-      window.WebSocket=class extends WebSocket{
-        constructor(url){
-          window.attempts.push(String(url));
-          if(!String(url).startsWith("ws://ams.local:47837/ams/rooms/v1/"))throw Error("Unexpected venue");
-          super(url);
-          window.matchSocket=this;
-        }
-      };
-      window.RTCPeerConnection=class extends RTCPeerConnection {
-        constructor(config){
-          if(config?.iceServers?.length)throw Error("Unexpected ICE server");
-          super(config);
-        }
-      };
+      window.RTCPeerConnection=class extends RTCPeerConnection{constructor(){super({iceServers:[]})}};
     });
-    const button=name=>page.getByRole("button",{name,exact:true}).first();
-    await page.goto(origin+"/app/");
-    for(const label of ["Skip","Launcher menu","Apps","Install app"])await button(label).click();
-    await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
-    for(const label of ["Review invitation","Install & open","Game room"])await button(label).click();
-    assert.deepEqual(await page.evaluate(()=>window.attempts),[]);
-    await button("Play nearby").click();
-    return {page,button,hand:page.frameLocator('iframe[title="High Tide"]')};
-  };
-  const [a,b]=await Promise.all([player(),player()]);
-  await Promise.all([a.button("Accept").click(),b.button("Accept").click()]);
-  for(const {hand,page} of [a,b]){
-    await hand.getByText(/Paired!/).waitFor();
-    const urls=await page.evaluate(()=>window.attempts);
-    assert.equal(urls.length,1,JSON.stringify(urls));
-    assert.match(urls[0],/^ws:\/\/ams\.local:47837\/ams\/rooms\/v1\/amsapp-[a-f0-9]{48}$/);
+    await page.goto(site);
   }
-  // An admitted session should also survive the signaling host going away.
-  await Promise.all([a,b].map(({page})=>page.evaluate(()=>window.matchSocket.close())));
-  await a.hand.locator("#hand button").last().click();
-  await b.hand.locator("#hand button").first().click();
-  await a.hand.getByText("Your point!").waitFor();
+  await owner.getByRole("button",{name:"Skip",exact:true}).first().click();
+  const number=(await owner.locator(".number-block strong").first().textContent()).replace(/\s/g,"");
+  await owner.getByRole("button",{name:"Add device",exact:true}).first().click();
+  await owner.getByRole("button",{name:/Other device/}).first().click();
+  const form=owner.getByRole("dialog",{name:"Link another computer"});
+  await form.getByRole("button",{name:"More options"}).click();
+  await form.getByText("Device without a screen?").click();
+  const [saved]=await Promise.all([owner.waitForEvent("download"),form.getByText("Download contact file").click()]);
+  const file=JSON.parse(await readFile(await saved.path(),"utf8"));
+  assert.deepEqual(Object.keys(file).sort(),["coordinator","expires","kind","token"]);
+  assert.equal(file.kind,"ams-contact-v1");
+  assert.match(file.token,/^[a-f0-9]{32}$/);
+  assert.ok(file.expires > Date.now()/1000 && file.expires <= Date.now()/1000 + 600);
+  await client.getByRole("button",{name:"Skip",exact:true}).first().click();
+  await client.locator(".number-block strong").first().waitFor();
+  await client.evaluate(async ({file,number})=>{
+    const sdk=await import("/app/runtime/ams-browser.js");
+    const key=await sdk.loadBrowserIdentity();
+    const identity={...key,...await sdk.describeBrowserIdentity(key)};
+    const config=sdk.browserMeshConfig("cec-"+number,"");
+    window.received=[];
+    window.hello=(ticket,token=file.token)=>window.link.sendChannel(file.coordinator,"allmystuff/direct/v1",
+      {type:"contact",ticket:ticket.repeat(32),token,device:"Headless test"});
+    window.link=sdk.joinBrowserMesh(config,identity,{
+      onDevices(peers){window.ready=peers.some(p=>p.id===file.coordinator);},
+      onStatus(){},onChannel(_,channel,payload){window.received.push([channel,payload.type]);}
+    },{targetPeer:file.coordinator});
+  },{file,number});
+  await client.waitForFunction(()=>window.ready);
+  await client.evaluate(()=>hello("a","0".repeat(32)));
+  await client.evaluate(()=>hello("b"));
+  const prompt=owner.getByRole("dialog",{name:/Headless test wants to connect/});
+  await prompt.waitFor();
+  assert.equal(await prompt.getByRole("button",{name:"Join fleet"}).count(),0);
+  await prompt.getByRole("button",{name:"Dismiss"}).click();
+  await prompt.waitFor({state:"hidden"});
+  await client.waitForFunction(()=>received.some(r=>r[1]==="decline"));
+  await client.evaluate(()=>hello("c"));
+  await owner.waitForTimeout(700);
+  assert.equal(await prompt.count(),0);
+  assert.deepEqual(await client.evaluate(()=>received),[["allmystuff/direct/v1","decline"]]);
+
+  // A fresh introduction still requires independent decisions at both ends.
+  await form.getByText("Download contact file").waitFor();
+  assert.equal(await form.getByText("Invalidate file").count(),0);
+  const [next]=await Promise.all([owner.waitForEvent("download"),form.getByText("Download contact file").click()]);
+  const replacement=JSON.parse(await readFile(await next.path(),"utf8"));
+  assert.notEqual(replacement.token,file.token);
+  await client.evaluate(token=>hello("d",token),replacement.token);
+  await prompt.waitFor();
+  const join=client.getByRole("dialog",{name:/^Join .+\?$/});
+  assert.equal(await join.count(),0);
+  await prompt.getByRole("button",{name:"Send fleet invitation"}).click();
+  await join.waitFor();
+  await form.getByText(/Waiting for approval on/).waitFor();
+  await join.getByRole("button",{name:"Decline"}).click();
+  await form.getByText(/declined/i).waitFor();
 });

@@ -1283,7 +1283,7 @@ impl Mesh {
             || self
                 .ownership
                 .any_fleet_member(|id| pubkey_part(id) == pubkey_part(target))
-            || self.claimable_on_network(network).as_deref() != Some(target)
+            || self.claimable_on_network(network)?.as_deref() != Some(target)
         {
             return Err("This device is already a member or its offer changed.".into());
         }

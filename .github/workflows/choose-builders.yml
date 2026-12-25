@@ -8,7 +8,7 @@ on:
         default: false
     outputs:
       available:
-        description: JSON list of local labels that answered the probe
+        description: JSON list of local labels with capacity to build
         value: ${{ jobs.select.outputs.available }}
   # Test routing without running the CI or release build.
   workflow_dispatch:
@@ -68,12 +68,24 @@ jobs:
           while (( SECONDS < deadline )); do
             sleep 2
             if ! jobs=$(api "runs/$id/jobs"); then continue; fi
-            ready=$(jq -c '[.jobs[] | select(.conclusion == "success") | .name]' <<<"$jobs")
+            # Both x64 labels run on one Windows host (Linux via WSL).
+            # Require positive capacity confirmation even if Linux answered
+            # first, Windows timed out, or main still has the older probe.
+            ready=$(jq -c '
+              [.jobs[] | select(.conclusion == "success")] |
+              any(.[]; .name == "ams-win-x64" and
+                any(.steps[]?; .name == "Ready for builds" and .conclusion == "success")
+              ) as $capacity |
+              [.[] | select(.name == "ams-mac-arm64" or $capacity) | .name]
+            ' <<<"$jobs")
             if jq -e '(.jobs | length) == 3 and all(.jobs[]; .status == "completed")' <<<"$jobs" >/dev/null; then
               trap - EXIT
               break
             fi
           done
+          if ! jq -e 'index("ams-win-x64")' <<<"$ready" >/dev/null; then
+            echo "Windows host capacity unconfirmed. Using hosted Windows and Linux runners." >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "available=$ready" >> "$GITHUB_OUTPUT"
       - name: Show routing decision
         env:

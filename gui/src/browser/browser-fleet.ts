@@ -1,5 +1,5 @@
 import { restoreBrowserFleet } from "./restore-fleet";
-import { claimFor, phonePin, readInvite } from "../phone-setup";
+import { claimFor, phoneId, phonePin, readInvite, type PhoneRequest, type PhoneReview } from "../phone-setup";
 import { createClaims, matchingOffer, ownershipChannel as control, type ClaimSource, type ClaimTarget, type MeshOffer } from "./browser-claims";
 import type { NetworkConfigFull, OwnedRoster } from "../types";
 import { MYOWNMESH_SIGNALING } from "../tauri";
@@ -19,6 +19,7 @@ export type Credential = { revision?: string; owner: string; key?: string; name?
 type RosterFrame = { kind: string; transitions?: unknown[]; member_log?: unknown[]; entries?: { device_id: string; label: string }[] };
 
 export interface FleetBindings {
+  connectNumber(device: string): string;
   chatProof(peer:string, key?:string): string;
   chatRelay(key:string, helper:string, signature:string): string;
   claimCode(bytes: Uint8Array): string | undefined;
@@ -35,11 +36,12 @@ export interface FleetBindings {
 export interface BrowserFleetStatus {
   code?: string;
   phonePin?: string;
+  phoneNumber?: string;
+  approvedNumber?: string;
   until?: number;
   joining: boolean;
   progress?: string;
   publicClaims?: boolean;
-  localOffer?: boolean;
   meshOffer?: MeshOffer;
   offering?: boolean;
   error?: string;
@@ -75,14 +77,13 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   let claimLink: BrowserMeshSession | undefined;
   // A LAN offer is scoped to a single discovery session. No remote ID
   // or public advertisement is created and a queued claim cannot reuse it.
-  let localOffer: symbol | undefined;
   // Setup publishes only on the chosen mesh. It doesn't create a claim-code link.
   let meshOffer: MeshOffer | undefined;
   let fleetLink: BrowserMeshSession | undefined;
   let currentAddress: BrowserMeshAddress | undefined;
   let peers: BrowserDevice[] = [];
   let claimCode: string | undefined;
-  let phone: { owner: string; pin: string; until: number } | undefined;
+  let phone: { owner: string; pin?: string; until: number; byNumber?: boolean } | undefined;
   // Public visibility is opt-in per offer. The code alone never exposes
   // this browser for adoption to every peer on all its ordinary meshes.
   let publicClaims = false;
@@ -211,7 +212,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   }
 
   function checkCanClaim() {
-    if (claimLink || localOffer || meshOffer) throw new Error("Stop offering this device before claiming another device.");
+    if (claimLink || meshOffer) throw new Error("Stop offering this device before claiming another device.");
     // Before the signed roster arrives, the saved claimer is only a bootstrap
     // peer. It cannot give this browser authority to admit a new device.
     if (credential && (!inFleet() || !isAuthority(identity.id))) {
@@ -312,11 +313,13 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   }
 
   function status(): BrowserFleetStatus {
-    return { error: storageWarning, offering: !credential && !!(claimCode || localOffer || meshOffer),
+    return { error: storageWarning, offering: !credential && !!(claimCode || meshOffer),
       meshOffer: !credential ? meshOffer : undefined, code: !credential && !phone ? claimCode : undefined,
+      approvedNumber: !credential && phone?.byNumber ? protocol.connectNumber(phone.owner) : undefined,
+      phoneNumber: !credential && phone && !phone.pin && !phone.byNumber ? protocol.connectNumber(identity.id) : undefined,
       phonePin: !credential ? phone?.pin : undefined, until: !credential && claimLink ? claimUntil : undefined,
       publicClaims: publicClaims && !credential,
-      localOffer: !!localOffer && !credential, progress, joining: !!credential && !inFleet() };
+      progress, joining: !!credential && !inFleet() };
   }
 
   // Only signed membership may populate ordinary and fleet presence.
@@ -360,7 +363,6 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     clearTimeout(claimTimer);
     claimCode = undefined;
     phone = undefined;
-    localOffer = undefined;
     meshOffer = undefined;
     publicClaims = false;
     const link = claimLink;
@@ -524,7 +526,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       claims.receive(peer, channel, value);
       return true;
     }
-    const currentOffer = () => matchingOffer(source, claimUntil, localOffer, claimLink, publicClaims, meshOffer);
+    const currentOffer = () => matchingOffer(source, claimUntil, undefined, claimLink, publicClaims, meshOffer);
     const offer = currentOffer();
     void serialize(async () => {
       if (frame.kind === "claim" && reply && offer && offer === currentOffer() &&
@@ -560,9 +562,67 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     return true;
   }
 
-  async function linkPhone(invite: string) {
+  // Show a verified peer from this invitation before sending any ownership
+  // message. The visible number is derived locally from its full peer key.
+  let stopReview: (() => void) | undefined;
+  async function reviewPhone(invite: string, changed: (request?: PhoneRequest) => void,
+    failed: (reason: string) => void): Promise<PhoneReview> {
+    const code = await claimFor(invite);
     const { owner, until } = readInvite(invite);
-    const pin = phonePin();
+    checkCanClaim();
+    if (stopped || owner !== identity.id || stopReview || claims.busy()) throw Error("Start a new phone invitation.");
+    const destination = credential?.key;
+    let active = true, approved = false;
+    let request: PhoneRequest | undefined;
+    const timer = setTimeout(close, until - Date.now());
+    function close() {
+      if (!active) return;
+      active = false;
+      clearTimeout(timer);
+      stopReview = undefined;
+      session.close();
+    }
+    const session = joinBrowserMesh(browserMeshConfig(protocol.claimNetwork(code), MYOWNMESH_SIGNALING), identity, {
+      onStatus(phase, detail) {
+        if (phase === "idle" && active && !approved) { close(); failed(detail); }
+      },
+      onDevices(devices) {
+        if (!active || approved) return;
+        const phones = devices.filter(p => p.app && !p.owner && p.id !== identity.id &&
+          (p.presence as {claimable?:boolean} | undefined)?.claimable === true);
+        if (phones.length > 1 || (request && phones[0]?.id !== request.id)) {
+          close();
+          failed("The phone changed or disconnected. Scan a new code.");
+          return;
+        }
+        const phone = phones[0];
+        if (!phone || request) return;
+        request = { id:phone.id, name:phone.name || "Phone", number:protocol.connectNumber(phone.id) };
+        changed(request);
+      },
+      onChannel(peer, channel, data) {
+        if (active && approved && peer === request?.id) claims.receive(peer, channel, data);
+      },
+    });
+    stopReview = close;
+    return {
+      number: protocol.connectNumber(owner), close,
+      async approve(peer: string) {
+        checkCanClaim();
+        if (!active || approved || !request || request.id !== peer || !session.hasPeer(peer) ||
+            destination !== credential?.key || Date.now() >= until) throw Error("Scan a fresh code on this PC.");
+        approved = true;
+        clearTimeout(timer);
+        try {
+          await claims.claim({peer, label:request.name, send:message=>active && session.sendChannel(peer,control,message)});
+        } finally { close(); }
+      }
+    };
+  }
+
+  async function linkPhone(invite: string) {
+    const { owner, until, legacy } = readInvite(invite);
+    const pin = legacy ? phonePin() : undefined;
     const code = await claimFor(invite, pin);
     if (stopped || credential || Date.now() >= until || owner === identity.id ||
         !startClaim(code, { owner, until, pin })) {
@@ -571,12 +631,13 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   }
 
   function startClaim(code?: string, pairing?: typeof phone) {
-    if (claimLink || localOffer || meshOffer || claims.busy() || inFleet() || credential && !code) return;
+    if (claimLink || meshOffer || claims.busy() || inFleet() || credential && !code) return;
     claimCode = code ?? protocol.claimCode(crypto.getRandomValues(new Uint8Array(16)));
     if (!claimCode) return;
     // Only the scanned PC may see this offer or send an ownership request.
     // An interrupted, already accepted claim resumes bound to its saved owner.
     const expected = pairing?.owner ?? credential?.owner;
+    let sawPC = false;
     const session: BrowserMeshSession = joinBrowserMesh(browserMeshConfig(protocol.claimNetwork(claimCode), MYOWNMESH_SIGNALING),
       { ...identity, claimable: !credential, owner: credential?.owner }, {
         onStatus(phase, detail) {
@@ -584,7 +645,17 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
           closeClaim();
           events.status({ joining: !!credential && !inFleet(), error: detail });
         },
-        onDevices() {},
+        onDevices(devices) {
+          if (!pairing || pairing.pin || pairing.byNumber || session !== claimLink || credential) return;
+          if (devices.some(device => device.id === expected)) { sawPC = true; return; }
+          if (!sawPC) return;
+          // A successful claim may be saving ownership while the PC leaves.
+          void serialize(async () => {
+            if (credential || session !== claimLink) return;
+            closeClaim();
+            events.status({ joining: false, error: "The PC closed the invitation or disconnected. Scan a new code." });
+          });
+        },
         onChannel(peer, channel, data) {
           if (session !== claimLink || (expected && peer !== expected)) return;
           receiveOwnership(peer, channel, data, message => session.sendChannel(peer, control, message), "code");
@@ -639,11 +710,20 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     }),
     setManager: (peer: string, enabled: boolean) => command(() => memberChange(peer, enabled ? "promote" : "demote")),
     remove: (peer: string) => command(() => memberChange(peer, "remove")),
-    claim(source: string | ClaimTarget) {
+    claim(source: string | ClaimTarget, expected?: string) {
       checkCanClaim();
-      return claims.claim(source);
+      return claims.claim(source, expected);
+    },
+    approveJoin(owner: string) {
+      if (events.confirmTab?.() === false || stopped || credential || owner === identity.id ||
+          !/^[a-z2-7]{52}$/.test(owner) || !startClaim(undefined,{owner,byNumber:true,until:Date.now()+90_000})) {
+        throw Error("This device is no longer available to join a fleet.");
+      }
+      return phoneId(claimCode!);
     },
     cancelOutgoing: claims.cancel,
+    reviewPhone,
+    reviewingPhone: () => !!stopReview && !stopped && !claims.busy(),
     // Gate user-initiated offers, never interrupt an accepted claim resuming.
     async linkPhone(invite: string) {
       if (events.confirmTab?.() !== false) await linkPhone(invite);
@@ -651,21 +731,10 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     startClaim() { if (events.confirmTab?.() !== false) startClaim(); },
     startMeshClaim(key: string) {
       if (events.confirmTab?.() === false) return;
-      if (!key || localOffer || meshOffer || claimLink || claims.busy() || credential) {
+      if (!key || meshOffer || claimLink || claims.busy() || credential) {
         throw new Error("Finish the current fleet action before publishing.");
       }
       armOffer(key);
-    },
-    startLocalClaim() {
-      if (events.confirmTab?.() === false) return;
-      if (localOffer || meshOffer || claimLink || claims.busy() || credential) return;
-      localOffer = Symbol();
-      armOffer();
-    },
-    localDisconnected() {
-      if (!localOffer || credential) return;
-      closeClaim();
-      publish();
     },
     setPublicClaims(on: boolean) {
       if (on && (phone || !claimLink || credential || Date.now() >= claimUntil)) {
@@ -707,7 +776,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       return inFleet() && allowed(peer) && (fleetLink?.sendChannel(peer, channel, value) ?? false);
     },
     receiveOwnership,
-    close() { stopped = true; clearTimeout(retryTimer); claims.cancel(); closeFleet(); closeClaim(); },
+    close() { stopped = true; stopReview?.(); clearTimeout(retryTimer); claims.cancel(); closeFleet(); closeClaim(); },
   };
 }
 

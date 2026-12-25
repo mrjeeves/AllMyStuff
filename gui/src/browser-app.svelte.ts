@@ -3,7 +3,6 @@ import { listenForChatResume } from "./browser/chat-readiness";
 import { browserPush } from "./browser/browser-push.svelte";
 import { refreshStorage } from "./browser/browser-health.svelte";
 import { connectChat } from "./browser/browser-direct";
-import { nearbyDiscovery } from "./browser/browser-nearby.svelte";
 import { setupFor, type BrowserSetup } from "./browser/browser-workspace";
 import { version as webVersion } from "../package.json";
 import { checkBrowserBuild, reloadBrowserApp, runningBuild, watchBrowserBuild } from "./browser/browser-updates";
@@ -85,10 +84,6 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       if (!identity) throw new Error("Name this browser before joining a mesh.");
       return { ...identity, capabilities: localCapabilities, screenFor };
     },
-    localStatus(value) {
-      app.browserLan = value;
-      if (value.phase === "idle" || value.error) app.browserFleet?.localDisconnected();
-    },
     active: address => app.isVenueActive(venueFor(address)),
     changed() { direct?.meshesChanged(); showNetworkLists(); updateCatalog(); },
     receive(peer, channel, payload, reply, source, link) {
@@ -143,10 +138,6 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       config_id: browserMeshKey(address), network_id: address.mesh, label: address.mesh,
       phase: address === fleetAddress || networks.joined(browserMeshKey(address)) ? "active" : "connecting",
     }));
-    if (app.browserLan.phase === "joined") {
-      app.networks.push({ config_id: LOCAL_CLAIM_NETWORK_ID, network_id: LOCAL_CLAIM_NETWORK_ID,
-        label: "Local", phase: "active" });
-    }
     const active = app.networks.find(net => net.phase === "active");
     app.sessionNetwork = active?.config_id ?? null;
     app.meshStatus = active ? "joined" : enabled.length ? "connecting" : "idle";
@@ -198,15 +189,6 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         if (peer.presence || !devices.get(peer.id)?.presence) devices.set(peer.id, peer);
       }
     }
-    if (app.browserLan.phase === "joined") {
-      members.push(LOCAL_CLAIM_NETWORK_ID);
-      for (const peer of networks.localPeers()) {
-        const meshes = membership.get(peer.id) ?? new Set<string>();
-        membership.set(peer.id, meshes.add(LOCAL_CLAIM_NETWORK_ID));
-        online.add(peer.id);
-        if (peer.presence || !devices.get(peer.id)?.presence) devices.set(peer.id, peer);
-      }
-    }
     const connectedFleet = new Set(fleetPeers.map(peer => peer.id));
     const reachable = new Set([...online, ...connectedFleet, ...directPeers.map(p=>p.id)]);
     const connected = new Set(reachable);
@@ -242,6 +224,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const nodes: MeshNode[] = Array.from(devices.values(), (peer) => {
       const share = direct?.incoming.snapshot()[peer.id];
       const member = fleetMembers.has(peer.id);
+      const networkIds = [...(membership.get(peer.id) ?? []), ...(member ? fleetMesh : [])];
       const node: MeshNode = {
         id: peer.id,
         label: peer.name || peer.hostname || peer.id.slice(0, 12),
@@ -253,7 +236,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         app: Boolean(peer.app || peer.appVersion),
         version: peer.appVersion,
         summary: peer.summary,
-        networks: [...(membership.get(peer.id) ?? []), ...(member ? fleetMesh : [])],
+        networks: networkIds, networkIds,
       };
       if (peer.presence && remote) {
         let cached = profiles.get(peer.id);
@@ -278,10 +261,11 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     if (identity) {
       app.rememberFleetProfiles(freshProfiles);
       app.reconcileBrowserDirectory(nodes, connected);
+      const networkIds = [...members, ...fleetMesh];
       nodes.unshift({
         id: identity.id, label: identity.name, kind: "this", online: true, version: webVersion,
         relationship: { kind: "mine" }, app: true, claimable: !!app.browserFleetStatus.offering,
-        networks: [...members, ...fleetMesh],
+        networks: networkIds, networkIds,
       });
     }
     app.catalog = {
@@ -398,6 +382,12 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         : sendPeer(peer, channel, payload));
     // Mesh Chat routes use live, peer-bound proofs. Only signed siblings sync fleet data.
     const connections = connectChat(device, bindings.chatCore, bindings.support, {
+      reviewingPhone: () => app.canClaimDevice && !!app.browserFleet?.reviewingPhone(),
+      canJoin: () => !!app.browserFleet && !app.inFleet && !app.browserFleetStatus.offering &&
+        !app.browserFleetStatus.joining && !app.browserFleetStatus.progress,
+      approveJoin: (peer) => fleet().approveJoin(peer),
+      cancelJoin: () => fleet().cancelClaim(),
+      claimApproved: (peer, code) => fleet().claim(code, peer),
       latency,
       meshes: networks.chatLinks,
       grants: () => remote?.receivedShares() ?? {},
@@ -425,7 +415,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     listenForChatResume(chat.resume);
     registerBrowserBackend({ ...meshCommands, ...disk!.commands, ...controls.commands, toolbox: toolbox.call,
       fleet_management: ({input}) => connections.manage(input),
-      sharing_connection: ({payload}) => (payload as {action: string}).action === "device_style"
+      sharing_connection: ({payload}) => (payload as {action: string}).action === "create_contact"
+        ? connections.createContact()
+        : (payload as {action: string}).action === "device_style"
         ? connections.styles.change(payload as Parameters<typeof connections.styles.change>[0])
         : connections.action(payload as Parameters<typeof connections.action>[0]),
       chat_attachment: args=>chat.files.download(args as Parameters<typeof chat.files.download>[0]),
@@ -489,7 +481,6 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       status(value) {
         app.browserFleetStatus = value;
         networks.offerClaim(value.meshOffer?.key ?? (!!value.code && !!value.publicClaims));
-        networks.offerLocalClaim(!!value.localOffer);
         if (app.localNode) app.localNode.claimable = !!value.offering;
       },
       devices(fleet, address, peers, meshId, pending, fleetId) {
@@ -631,7 +622,6 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       try { localStorage.setItem(setupKey(), JSON.stringify(next)); } catch { /* This visit only. */ }
     },
     get suggestedName() { return suggestedName; },
-    nearby: nearbyDiscovery(() => app.browserLan, networks.discoverLocal),
     downloadUrl,
     addToHomeScreen,
     observeTraffic,
@@ -668,11 +658,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       await configure(meshAddress(config, prior), history.enabled.some(address => browserMeshKey(address) === config.id));
     },
     async toggle(id: string, enabled: boolean) {
-      if (id === LOCAL_CLAIM_NETWORK_ID) {
-        if (enabled) runtime.nearby.start();
-        else runtime.nearby.stop();
-        return;
-      }
+      if (id === LOCAL_CLAIM_NETWORK_ID) throw new Error("Use a PC code or private ID to link this browser.");
       const config = savedMesh(id);
       if (config) await configure(config, enabled);
     },
@@ -692,7 +678,6 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       updateCatalog();
     },
     async reconnect() {
-      void runtime.nearby.check();
       app.browserFleet?.reconnect();
       await networks.stop();
       await resume(true);
@@ -860,7 +845,6 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   if (location.hash) followLink();
   const component = mount(App, { target });
   await tick();
-  runtime.nearby.listen();
   watchBrowserBuild(() => void app.checkUpdates(true));
 
   let resumeSupport = false;

@@ -14,6 +14,8 @@ type GridOptions<T> = {
   statusHeight?: number;
   expandedOffline?: ReadonlySet<string>;
   hasKvm?: (node: T) => boolean;
+  /** Ordered mesh intersections in the filtered Devices graph. */
+  regionRows?: string[][];
 };
 
 export const gridMargin = 16;
@@ -99,9 +101,10 @@ export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], opt
     // Size each fleet by the widest visible band. Leave room for the
     // name, settings and count even on a folded or single-device fleet.
     const slots = Math.max(1, ...bands.map(band => band.collapsed ? 0 : band.count));
+    if (options.regionRows && bands[0]?.label === "Online") bands[0].label = "";
     const preferred = Math.max(1.5 * cardWidth, slots * cardWidth + (slots - 1) * gap) + 2 * padding;
     const basis = key === "mine" && bands.length ? full : Math.min(full, preferred);
-    return { group, bands, basis };
+    return { group, bands, basis, slots };
   }
 
   function place({ group: { key, label, rows }, bands }: ReturnType<typeof measure>, x: number, start: number, w: number) {
@@ -168,6 +171,49 @@ export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], opt
   // the SVG routes and drop targets, including while every fleet is folded.
   const visible = groups.filter(g => g.rows.length).map(measure);
   let y = top;
+  if (options.regionRows) {
+    // Pack live cards with the same host/KVM, measurement and folding rules
+    // as the fleet graph. Adjacent regions meet so their mesh outlines join.
+    const cells = new Map(visible.map(cell => [cell.group.key, cell]));
+    const minimum = cardWidth + 2 * padding;
+    const capacity = Math.max(1, Math.floor(full / minimum));
+    for (const row of options.regionRows) {
+      const line = row.flatMap(key => cells.get(key) ?? []);
+      if (!line.length) continue;
+      // Stack the left, common and right sets in that order in narrow panes.
+      const across = capacity === 2 && line.length === 3 ? 1
+        : Math.ceil(line.length / Math.ceil(line.length / capacity));
+      for (let start = 0; start < line.length; start += across) {
+        const slice = line.slice(start, start + across);
+        const widths = slice.map(() => minimum);
+        let remaining = full - minimum * slice.length;
+        // Give the next column to the tallest pile, so a seventeen-device
+        // mesh can use most of the space next to a one-device intersection.
+        const slots = slice.map(() => 1);
+        while (remaining >= cardWidth + gap) {
+          let best = -1;
+          for (let i = 0; i < slice.length; i++) {
+            if (slots[i] >= slice[i].slots) continue;
+            if (best < 0 || slice[i].slots / slots[i] > slice[best].slots / slots[best]) best = i;
+          }
+          if (best < 0) break;
+          slots[best]++;
+          widths[best] += cardWidth + gap;
+          remaining -= cardWidth + gap;
+        }
+        let x = gridMargin, bottom = y;
+        const first = sections.length;
+        for (const [i, cell] of slice.entries()) {
+          const w = widths[i] + remaining / slice.length;
+          bottom = Math.max(bottom, place(cell, x, y, w));
+          x += w;
+        }
+        for (let i = first; i < sections.length; i++) sections[i].h = bottom - y;
+        y = bottom;
+      }
+    }
+    return { placed, sections, height: y + gridMargin };
+  }
   for (let i = 0; i < visible.length;) {
     let end = i + 1;
     let used = visible[i].basis;

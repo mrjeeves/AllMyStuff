@@ -250,7 +250,13 @@ fn ensure_launchd_file_limit() -> std::io::Result<()> {
     Ok(())
 }
 
+#[path = "serve/connect.rs"]
+mod connect;
+
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("connect") {
+        return connect::command();
+    }
     if let Some(code) = allmystuff_node::native_helper_if_requested() {
         return code;
     }
@@ -589,6 +595,14 @@ async fn run<F: Future<Output = ()>>(
     // park store is its only off switch).
     mesh.attach_disabled_networks(disabled.clone());
     mesh.clone().start().await;
+    if let Some(path) = arg_value("--contact-file") {
+        let node = mesh.clone();
+        tokio::spawn(async move {
+            if let Err(error) = connect::introduce(node, &path).await {
+                tracing::warn!("Could not request an AMS introduction: {error}");
+            }
+        });
+    }
 
     // Serve the node control + event socket (on the listener bound up front) so
     // the desktop app drives this node over it instead of running its own mesh.

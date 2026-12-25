@@ -2,6 +2,7 @@
   import { app } from "../../store.svelte";
   import { clipboardWrite } from "../../tauri";
 
+  import JoinByNumber from "../JoinByNumber.svelte";
   import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetOption from "./FleetOption.svelte";
   let changingOffer = $state(false);
@@ -26,17 +27,16 @@
     <strong class="online">Published for claiming</strong>
     <p>Anyone on <b>{app.networks.find(n => n.config_id === status.meshOffer?.key)?.network_id}</b> can claim this browser for up to five minutes.</p>
     <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop publishing</button>
-  {:else if status.localOffer}
-    <strong class="online">Claimable on Local</strong>
-    <p>Any device on this LAN can claim this browser for five minutes. Public claiming is off.</p>
-    <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop claiming</button>
-  {:else if status.phonePin}
+  {:else if status.approvedNumber}
+    <p>Joining the fleet you approved…</p>
+    <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Cancel</button>
+  {:else if status.phonePin || status.phoneNumber}
     <strong>Linking to your PC</strong>
-    <p>Enter the six digits shown on Home into the PC you scanned.</p>
+    <p>{status.phoneNumber ? "Check your phone’s Connect Number and approve the request on the PC." : "Enter the pairing PIN shown on Home into the PC you scanned."}</p>
     <button class="btn small" onclick={() => { app.settingsOpen = false; app.openTask("home"); }}>Back to setup</button>
     <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop linking</button>
   {:else if status.code}
-    <p>On the owner device, enter this ID under <strong>Claim a remote device</strong> in Settings → Fleet. If prompted, allow public claiming once for this ID.</p>
+    <p>On the owner device, enter this ID under <strong>Settings → Fleet → Device claiming → More options → Use a remote claim ID</strong>. If prompted, allow public claiming once for this ID.</p>
     <div class="row">
       <code>{status.code}</code>
       <button class="btn small" onclick={() => copy(status.code!)}>Copy code</button>
@@ -56,16 +56,8 @@
     <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop claiming</button>
   {:else if !fleet?.in_fleet && app.browserFleet}
     <strong>Join an existing fleet</strong>
-    {#if app.browserLan.phase === "joined" && !app.browserLan.error}
-      <p>Anyone on this network can claim and control this browser. The offer lasts five minutes. Only continue on a trusted network.</p>
-      <div class="row">
-        <button class="btn small primary" disabled={!!status.progress} onclick={() => app.browserFleet?.startLocalClaim()}>Make claimable</button>
-        <button class="btn small" disabled={!!status.progress} onclick={() => app.browserFleet?.startClaim()}>Use a remote ID</button>
-      </div>
-    {:else}
-      <p>Use a remote ID to join an existing fleet.</p>
-      <button class="btn small primary" disabled={!!status.progress} onclick={() => app.browserFleet?.startClaim()}>Use a remote ID</button>
-    {/if}
+    <JoinByNumber/>
+    <button class="btn small" disabled={!!status.progress} onclick={() => app.browserFleet?.startClaim()}>Use a remote ID</button>
   {:else if !fleet?.in_fleet}
     <p>Name this browser to add it to a fleet.</p>
     <button class="btn small" onclick={() => { app.settingsOpen = false; app.openTask("device"); }}>Name this device</button>
@@ -78,7 +70,7 @@
     {/snippet}
     {#if fleet?.in_fleet}
       <div class="options">
-        <FleetOption icon="claim" title="Device claiming" description="Find a device on your network or claim it by ID."
+        <FleetOption icon="claim" title="Device claiming" description="Find devices on your meshes or use a Connect Number."
           status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}
           ontoggle={open => { if (open) discoveryVisited = true; }}>
           {#if discoveryVisited}{@render discovery()}{/if}

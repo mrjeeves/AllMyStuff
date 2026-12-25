@@ -133,8 +133,8 @@ test("two cold offline PWAs pair by QR, using cached assets and real data channe
   }));
   await a.button("Create offline QR").click();
   await b.button("Join offline").click();
-  await scan(a,b,"Scan invitation");
-  await scan(b,a,"Scan reply");
+  await scan(a,b,"Scan invitation QR code");
+  await scan(b,a,"Scan reply QR code");
   for (const {hand,attempts} of [a,b]) {
     await hand.getByText("Paired!").waitFor().catch(async e=>{await diagnose(a);await diagnose(b);throw e;});
     assert.ok(!attempts.includes("ams.local"));
@@ -181,10 +181,10 @@ test("Support QR fills the number and the recipient must still approve over fall
   await b.page.getByRole("button",{name:/Edit support name/i}).first().click();
   await b.page.getByPlaceholder("Your name").first().fill("Casey");
   await b.button("Save").click();
-  await scan(a,b,"Scan Connect Number");
-  await b.page.waitForFunction(()=>/^\d{9}$/.test(document.querySelector('[aria-label="Connect Number"]')?.value));
+  await scan(a,b,"Scan QR code");
+  await b.page.waitForFunction(()=>/^\d{3} \d{3} \d{3}$/.test(document.querySelector('[aria-label="Their Connect Number"]')?.value));
   assert.equal(await a.button("Approve once").count(),0);
-  await b.button("Connect").click();
+  await b.button("Send request").click();
   await a.button("Approve once").waitFor();
   await a.button("Approve once").click();
   await a.button("End session").waitFor();

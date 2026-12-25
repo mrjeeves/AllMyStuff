@@ -141,7 +141,7 @@ export function connectRoom(
     if (!direct) return signal({ type: "signal", to, kind, sdp });
     if (!sdp || !sdp.includes("a=candidate:")) return failed();
     const show = JSON.stringify({v:"ams.direct/1",scope,kind,members,sdp});
-    state.qr = {show,scan:host ? "Scan reply" : undefined};
+    state.qr = {show,scan:host ? "Scan reply QR code" : undefined};
     state.status = host ? "Show this code to your guest, then scan their reply." : "Have the host scan your reply.";
     update();
   }
@@ -253,7 +253,7 @@ export function connectRoom(
     reconcile();
     state.status = "Creating invitation…";
   } else {
-    state.qr = {scan:"Scan invitation"};
+    state.qr = {scan:"Scan invitation QR code"};
     state.status = "Scan the host’s code to make a direct connection.";
   }
   update();

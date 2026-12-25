@@ -80,7 +80,25 @@ export interface ConnectionRequest {
   accepting: boolean;
   preview: { name: string; device?: string; fleet: boolean; count: number };
 }
+export interface DeviceRequest extends ConnectionRequest {
+  preview: ConnectionRequest["preview"] & { intent: "claim" | "contact" | "ask" };
+}
+
+export interface ContactFile {
+  kind: "ams-contact-v1";
+  coordinator: string;
+  token: string;
+  expires: number;
+}
+
+export function createContactFile() {
+  return requiredInvoke<ContactFile>("sharing_connection",{payload:{action:"create_contact"}});
+}
+
 export interface ConnectionState {
+  deviceRequests?: DeviceRequest[];
+  deviceNotice?: string;
+  contactExpires?: number;
   meshSources?: Record<string, {person: {id:string; name:string}; nodes: string[]; grants: Grant[]}[]>;
   links: DirectConnection[];
   requests: ConnectionRequest[];
@@ -88,6 +106,10 @@ export interface ConnectionState {
 }
 export async function sharingConnection(payload:
   | { action: "invite"; number: string }
+  | { action: "request_claim"; number: string; contact?: string }
+  | { action: "ask_join"; number: string; signal: AbortSignal }
+  | { action: "join_device"; ticket: string }
+  | { action: "cancel_contact" }
   | { action: "accept" | "decline"; ticket: string }
   | { action: "replace"; id: string; source: string; grants: Grant[]; expected: string[] }
   | { action: "dismiss" | "restore"; items: { source: string; id: string }[] }
@@ -1543,6 +1565,41 @@ export function setClaimable(claimable: boolean, publicMeshes?: string[], privat
  *  the new value (null in web mode). */
 export function setPublicClaims(on: boolean): Promise<boolean | null> {
   return isTauri() || browserCommand("set_public_claims") ? requiredInvoke<boolean>("set_public_claims", { on }) : Promise.resolve(null);
+}
+
+// One short-lived phone invitation. Poll only while its QR is visible.
+export async function reviewDesktopPhone(code: string,
+  changed: (phone?: import("./phone-setup").PhoneRequest) => void,
+  failed: (reason: string) => void): Promise<import("./phone-setup").PhoneReview> {
+  const call = <T>(action: string, peer?: string) => requiredInvoke<T>("phone_pairing", {action,code,peer});
+  const { number } = await call<{ number:string }>("open");
+  let active = true;
+  let timer: ReturnType<typeof setTimeout>;
+  let selected: string | undefined;
+  function close() {
+    if (!active) return;
+    active = false;
+    clearTimeout(timer);
+    void call("cancel").catch(()=>{});
+  }
+  async function poll() {
+    try {
+      const phone = await call<import("./phone-setup").PhoneRequest | null>("poll");
+      if (!active) return;
+      if (selected && phone?.id !== selected) throw Error("The phone changed or disconnected. Scan a new code.");
+      if (phone && !selected) { selected = phone.id; changed(phone); }
+      timer = setTimeout(poll, 800);
+    } catch (e) {
+      if (active) { close(); failed(String(e)); }
+    }
+  }
+  void poll();
+  return {number, close, async approve(peer) {
+    if (!active || !selected || peer !== selected) throw Error("Start pairing again.");
+    active = false;
+    clearTimeout(timer);
+    await call("approve",peer);
+  }};
 }
 
 /** Claim a remote device by the claim code shown on it. Joins the code's

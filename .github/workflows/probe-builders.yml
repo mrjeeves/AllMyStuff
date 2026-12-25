@@ -16,7 +16,27 @@ jobs:
     runs-on: [self-hosted, "${{ matrix.label }}"]
     timeout-minutes: 1
     steps:
-      - shell: bash
+      # Windows and the WSL runners share one commit limit. Free RAM alone
+      # can look healthy even when the next compiler process cannot start.
+      - name: Check Windows commit headroom
+        id: memory
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $freeKiB = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreeVirtualMemory
+          $free = [long]$freeKiB * 1KB
+          # Reserve room for two Windows jobs and the WSL builds together.
+          Write-Host ("Available commit: {0:N1} GiB" -f ($free / 1GB))
+          if ($free -ge 24GB) {
+            'ready=true' >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host '::notice::Less than 24 GiB of commit available. Use hosted Windows and Linux builders.'
+          }
+      # The selector checks this step, so low capacity is a normal fallback
+      # and does not turn a successful health check into a failed workflow.
+      - name: Ready for builds
+        if: runner.os != 'Windows' || steps.memory.outputs.ready == 'true'
+        shell: bash
         run: |
           # Both Mac targets share this runner. Check translation before
           # assigning Intel test executables to an Apple Silicon host.

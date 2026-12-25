@@ -267,7 +267,17 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const panel=p.getByRole("region",{name:"App Library"});
     await click(p.locator(".pages"),"App Library");
     await panel.waitFor();
+    const received=panel.getByRole("region",{name:"Shared with you"});
+    await received.getByText("Your copy", {exact:true}).waitFor();
+    await received.getByRole("button",{name:"Open Card table"}).waitFor();
+    await panel.getByRole("region",{name:"Built into AMS"}).waitFor();
+    assert.equal(await panel.getByRole("button",{name:"Open App Library",exact:true}).count(),0);
+    await click(panel,"Manage App Library");
+    await panel.getByRole("button",{name:"App settings",exact:true}).waitFor();
+    await click(panel,"Manage App Library");
+    if(process.env.AMS_LIBRARY_HOME_SHOT) await p.screenshot({path:process.env.AMS_LIBRARY_HOME_SHOT});
     await click(panel,"Received");
+    assert.equal(await panel.getByRole("region",{name:"Built into AMS"}).count(),0);
     await click(panel,"Manage Card table");
     await panel.getByRole("button",{name:"App settings",exact:true}).waitFor();
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));

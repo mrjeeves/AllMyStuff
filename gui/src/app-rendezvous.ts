@@ -1,7 +1,7 @@
 import type { Action } from "./app-room";
 import type { Installation } from "./fleet-apps";
-import { roomRelays } from "./room-relays";
-import { wifiGroup } from "./wifi-group";
+import { roomTransport } from "./room-transport";
+import { roomPlayers, type PlayerSource } from "./room-players";
 import { isTauri } from "./tauri";
 
 // No persistent device name, fleet key, Support directory or application
@@ -58,7 +58,7 @@ export interface RoomSocket {
 }
 // Host admission and pair matching live at the edges. A directed invitation
 // and mutual acceptance must precede any exchange of WebRTC descriptions.
-export function publicRoom(record: Installation, action: Action, number: string, nearby: boolean | "wifi" = false,
+export function publicRoom(record: Installation, action: Action, number: string, nearby: boolean | "browse" = false,
   hasLink: (id:string)=>boolean = () => false): RoomSocket {
   // A secure web page opening the plain LAN socket would run mixed content.
   // Keep the native bridge separate from the offline QR and relay routes.
@@ -67,9 +67,11 @@ export function publicRoom(record: Installation, action: Action, number: string,
     matching = action === "match";
   const code =
     action === "host" ? String(100000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000000)) : number;
-  let routes: ReturnType<typeof roomRelays> | undefined;
-  let socket: WebSocket | undefined,
-    codec: Codec | undefined,
+  const browsing = nearby === "browse";
+  const players = roomPlayers();
+  let localMatch = nearby === true;
+  let routes: ReturnType<typeof roomTransport> | undefined;
+  let codec: Codec | undefined,
     closed = false;
   let owner = action === "host" ? String(me) : "",
     pending = "",
@@ -83,31 +85,40 @@ export function publicRoom(record: Installation, action: Action, number: string,
   const emit = (data: object) => {
     if (!closed) api.onmessage?.({ data: JSON.stringify(data) });
   };
+  function refresh() {
+    if (browsing && !pending && !members.length)
+      emit({ type: "players", me, players: players.list() });
+  }
   let writes = Promise.resolve(),
     reads = Promise.resolve();
-  function transmit(to?: string, packet?: Packet) {
+  function transmit(to?: string, packet?: Packet, local = localMatch) {
+    const path = !to ? "all" : local ? "local" : "online";
     writes = writes
       .then(async () => {
-        if (!codec || (!routes && socket?.readyState !== 1)) return;
+        if (!codec || !routes) return;
         const msg = packet
           ? { kind: "offer", peer_id: me, offer_id: "ams-app-room-v1", sdp: JSON.stringify(packet) }
           : { kind: "announce", peer_id: me };
         const data = await codec.publish(to, JSON.stringify(msg));
-        if (data && routes) routes.send(data);
-        else if (data && socket?.readyState === 1) socket.send(data);
+        if (data) routes.send(data, path);
       })
       .catch(fail);
   }
   function roster() {
-    emit({ type: "joined", me, members, code: action === "host" ? code : undefined });
+    emit({ type: "joined", me, members, code: action === "host" ? code : undefined, local: localMatch });
     if (owner === me) for (const peer of members.slice(1)) transmit(peer, { type: "roster", members });
   }
   function cancel() {
-    if (pending) ignored.add(pending);
+    if (pending) {
+      ignored.add(pending);
+      players.remove(pending);
+    }
+    localMatch = nearby === true;
     pending = "";
     approved = agreed = false;
     if (!members.length) owner = "";
     emit({ type: "cancelled" });
+    refresh();
   }
   function admit() {
     if (!pending || !approved || !agreed || owner !== me) return;
@@ -117,7 +128,23 @@ export function publicRoom(record: Installation, action: Action, number: string,
     approved = agreed = false;
     roster();
   }
-  function review(peer: string) {
+  function choose(peer: string) {
+    if (!browsing || pending || members.length) return;
+    const player = players.list().find(p => p.id === peer);
+    if (!player) return refresh();
+    localMatch = player.source === "local";
+    owner = me < peer ? me : peer;
+    pending = peer;
+    approved = true;
+    agreed = false;
+    lastSeen = Date.now();
+    emit({ type: "inviting", id: peer });
+    // Either side can pick a player. Keep the existing deterministic owner
+    // and answer only that player's invitation if the picks cross.
+    transmit(peer, { type: owner === me ? "invite" : "knock" });
+  }
+  function review(peer: string, source: PlayerSource) {
+    localMatch = source === "local";
     pending = peer;
     approved = agreed = false;
     lastSeen = Date.now();
@@ -131,9 +158,17 @@ export function publicRoom(record: Installation, action: Action, number: string,
     emit({ type: "left", peer });
     if (owner === me) for (const p of members.slice(1)) transmit(p, { type: "left", id: peer });
   }
-  function receive(peer: string, msg: Packet) {
+  function receive(peer: string, msg: Packet, source: PlayerSource) {
     if (!valid(peer) || peer === me || ignored.has(peer) || !msg) return;
-    if (
+    // A recently advertised player may already be considering another invitation.
+    if (matching && (msg.type === "knock" || msg.type === "invite") &&
+        ((pending && peer !== pending) || (members.length && !members.includes(peer)))) {
+      transmit(peer, { type: "decline" }, source === "local");
+      return;
+    }
+    if (msg.type === "invite" && approved && owner === peer && pending === peer) {
+      transmit(peer, { type: "accept" });
+    } else if (
       msg.type === "knock" &&
       !pending &&
       members.length < (record.app.page?.players ?? 8) &&
@@ -141,7 +176,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
       (action === "host" || (matching && !members.length && me < peer))
     ) {
       owner = me;
-      review(peer);
+      review(peer, source);
       transmit(peer, { type: "invite" });
     } else if (
       msg.type === "invite" &&
@@ -150,7 +185,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
       (action === "join" || (matching && peer < me))
     ) {
       owner = peer;
-      review(peer);
+      review(peer, source);
     } else if (msg.type === "accept" && peer === pending && owner === me) {
       agreed = true;
       admit();
@@ -185,8 +220,9 @@ export function publicRoom(record: Installation, action: Action, number: string,
     }
   }
   function pulse() {
-    if (api.readyState !== 1) return;
     if (pending && Date.now() - lastSeen > 60000) cancel();
+    refresh();
+    if (api.readyState !== 1) return;
     if ((action === "host" || (matching && !members.length)) && !pending) transmit();
     for (const peer of members) {
       if (peer === me || (owner !== me && peer !== owner)) continue;
@@ -201,7 +237,6 @@ export function publicRoom(record: Installation, action: Action, number: string,
     api.readyState = 3;
     clearInterval(timer);
     routes?.close();
-    socket?.close();
     codec?.close();
   }
   function fail() {
@@ -226,6 +261,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
       if (closed) return;
       api.readyState = 2;
       clearInterval(timer);
+      if (pending) transmit(pending, { type: "decline" });
       for (const peer of members)
         if (peer !== me && (owner === me || peer === owner)) transmit(peer, { type: "bye" });
       void writes.finally(cleanup);
@@ -236,6 +272,8 @@ export function publicRoom(record: Installation, action: Action, number: string,
         if (action === "host") roster();
         else if (matching) emit({ type: "waiting" });
         pulse();
+      } else if (msg.type === "choose" && msg.id) {
+        choose(msg.id);
       } else if (pending && msg.id === pending) {
         if (msg.type === "decline") {
           transmit(pending, { type: "decline" });
@@ -250,7 +288,6 @@ export function publicRoom(record: Installation, action: Action, number: string,
   };
   async function open() {
     const name = JSON.stringify([record.app.id, record.mode, matching ? "match" : code,
-      ...(nearby === "wifi" ? ["wifi-v1", await wifiGroup()] : []),
       ...(record.app.page ? ["page-v1",record.app.version,record.app.page.players ?? 8] : [])]);
     const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)));
     const mesh = "amsapp-" + Array.from(bytes.slice(0, 24), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -261,42 +298,41 @@ export function publicRoom(record: Installation, action: Action, number: string,
       return;
     }
     codec = transport;
-    if (nearby !== true) {
-      let started = false;
-      routes = roomRelays(transport.subscriptions, () => {
-        if (closed) return;
-        api.readyState = 1;
-        if (!started) { started = true; api.onopen?.(); }
-        else { pulse(); emit({type:"resumed"}); }
-      }, () => {
-        if (closed) return;
-        api.readyState = 0;
-        emit({type:"reconnecting"});
-      }, processFrame);
-      return;
-    }
-    const ws = (socket = new WebSocket("ws://ams.local:47837/ams/rooms/v1/" + mesh));
-    ws.onopen = () => {
-      for (const sub of transport.subscriptions) ws.send(sub);
+    let started = false;
+    routes = roomTransport(nearby, mesh, transport.subscriptions, () => {
+      if (closed) return;
       api.readyState = 1;
-      api.onopen?.();
-    };
-    ws.onerror = fail;
-    ws.onclose = finish;
-    ws.onmessage = ({ data }) => {
-      if (typeof data !== "string" || data.length > 65536) return;
-      try { processFrame(JSON.parse(data)); } catch { /* Ignore malformed frames. */ }
-    };
-    function processFrame(frame: unknown[], source?: string) {
+      if (!started) { started = true; api.onopen?.(); }
+      else { pulse(); emit({type:"resumed"}); }
+    }, (path, offline) => {
+      if (closed) return;
+      if (nearby === true) return finish();
+      players.lost(path);
+      if (pending && browsing && localMatch === (path === "local")) cancel();
+      else refresh();
+      if (!offline) return;
+      api.readyState = 0;
+      emit({type:"reconnecting"});
+    }, processFrame);
+    // The codec delivers a signed event just once across all sockets.
+    // A second copy can improve its label, never repeat a negotiation.
+    const announcements = new Map<string, { peer: string; sent: number }>();
+    function processFrame(frame: unknown[], source: PlayerSource, url?: string) {
       reads = reads
         .then(async () => {
           if (closed) return;
-          if (frame?.[0] === "CLOSED") return fail();
-          if (frame?.[0] !== "EVENT") return;
+          const event = frame[2] as { pubkey?: string; id?: string; created_at?: number; sig?: string };
           const msg = await transport.receive(JSON.stringify(frame));
-          if (closed || !msg || !valid(msg.from) || msg.peer_id !== msg.from) return;
-          if (source) routes?.received(source);
-          const signer = (frame[2] as {pubkey?:string})?.pubkey;
+          if (closed) return;
+          const key = event?.id && event.sig && event.id + event.sig;
+          const previous = key && announcements.get(key);
+          if (!msg && previous && !ignored.has(previous.peer)) {
+            players.seen(previous.peer, source, previous.sent);
+            refresh();
+          }
+          if (!msg || !valid(msg.from) || msg.peer_id !== msg.from) return;
+          if (url) routes?.received(url);
+          const signer = event.pubkey;
           if (!signer || (signers.has(msg.from) && signers.get(msg.from) !== signer)) return;
           const firstSeen = !signers.has(msg.from);
           if (firstSeen && signers.size >= 128) return;
@@ -307,13 +343,20 @@ export function publicRoom(record: Installation, action: Action, number: string,
             !pending &&
             !ignored.has(msg.from)
           ) {
-            if (action === "join" || (matching && me > msg.from)) transmit(msg.from, { type: "knock" });
+            if (browsing && key && event.created_at) {
+              const sent = event.created_at * 1000;
+              if (announcements.size >= 256) announcements.delete(announcements.keys().next().value!);
+              announcements.set(key, { peer: msg.from, sent });
+              players.seen(msg.from, source, sent);
+              refresh();
+              if (firstSeen) transmit();
+            } else if (action === "join" || (matching && me > msg.from)) transmit(msg.from, { type: "knock" });
             // The bridge keeps no presence history. A later arrival may
             // need our announcement to initiate instead of waiting 12s.
             else if (matching && firstSeen) transmit();
           } else if (msg.kind === "offer" && msg.offer_id === "ams-app-room-v1" && msg.sdp) {
             try {
-              receive(msg.from, JSON.parse(msg.sdp));
+              receive(msg.from, JSON.parse(msg.sdp), source);
             } catch {
               /* Ignore malformed peer packets. */
             }

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { isTauri } from "../../tauri";
   import Icon from "./Icon.svelte";
   import { appLink, readLink, mayShare, sharePackage, type Installation } from "../../fleet-apps";
   import SendApp from "./SendApp.svelte";
@@ -39,6 +38,8 @@
   const connected = $derived(room?.connected ?? 0);
   let picker = $state<HTMLDialogElement>();
   let inviting = $state(false);
+  let thread = $state("");
+  let prepareInvite = $state(false);
   let session: ReturnType<typeof connectRoom> | undefined;
   let port:MessagePort | undefined;
   let loaded = false;
@@ -76,7 +77,7 @@
     if (!preview) {
       if (action==="host" || action==="match" || action==="join") {
         copied=false;
-        session = surface.start(action, req.code ?? "", state=>{room=state; sync();},
+        session = surface.start(action, req.code ?? "", state=>{room=state; if (!state.search) sync();},
           (from,data)=>post("message",{from,data}),nearby);
       } else if (action==="leave") session?.leave();
       else if (action==="accept" || action==="decline") session?.answer(action==="accept");
@@ -90,6 +91,26 @@
     error="";
     try { control(req, false, nearby); } catch(e) { error=String(e); }
   }
+  function invite(key: string) {
+    thread = key;
+    if (room?.search) {
+      session?.leave();
+      run({action:"host"});
+      prepareInvite = !error;
+    } else {
+      inviting = true;
+      picker?.showModal();
+    }
+  }
+  $effect(() => {
+    if (!prepareInvite) return;
+    if (room?.ended) prepareInvite = false;
+    else if (room?.code && picker) {
+      prepareInvite = false;
+      inviting = true;
+      picker.showModal();
+    }
+  });
   // A page can put a control anywhere. Let players slide either tab out of the way.
   function movable(button: HTMLButtonElement) {
     let startY = 0, top = 0, moved = false;
@@ -144,21 +165,28 @@
     <div id="game-room" popover="auto" bind:this={controls}>
       <div class="row">
         <strong>Game room</strong>
-        <button class="btn small" aria-label="Close game room" popovertarget="game-room" popovertargetaction="hide">×</button>
+        <button class="btn small" aria-label="Close game room" popovertarget="game-room" popovertargetaction="hide"><Icon name="close" size={16}/></button>
       </div>
       <div class="row">
-        {#if active}
+        {#if blocked}
+          <span>Room connections are off</span>
+        {:else if !active || room?.search}
+          <RoomOptions {record} {room} bind:code host={()=>run({action:"host"})}
+            join={value=>{if (room?.search) session?.leave();run({action:"join",code:value});}}
+            match={route=>run({action:"match"}, route)} choose={id=>session?.choose(id)}
+            invite={mayShare(record) ? invite : undefined} stop={()=>run({action:"leave"})}/>
+        {:else}
           {#if room?.code}
             {@const number = room.code}
             <InviteCode value={appLink(record.app,"join",number)}/>
             {#if mayShare(record) && room.members < (page.players ?? 8)}
-              <button class="btn primary" onclick={()=>{inviting=true;picker?.showModal();}}>Invite</button>
+              <button class="btn primary" onclick={()=>invite("")}>Invite</button>
               <dialog bind:this={picker} aria-label="Invite a player" onclose={()=>inviting=false}>
                 {#if inviting}
                   {@const invitation = {...sharePackage(record,"copy"),link:appLink(record.app,"join",number)}}
                   <h3>Join me in {record.app.name}</h3>
                   <p>They’ll get the app and room {number}. Both players confirm before connecting.</p>
-                  <SendApp message={JSON.stringify(invitation)} {record} {invitation}
+                  <SendApp {thread} message={JSON.stringify(invitation)} {record} {invitation}
                     sent={()=>picker?.close()} cancel={()=>picker?.close()} />
                 {/if}
               </dialog>
@@ -171,26 +199,15 @@
           {#if room?.qr}
             <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>
           {/if}
-          <button class="btn" onclick={()=>run({action:"leave"})}>Leave</button>
-        {:else if blocked}
-          <span>Room connections are off</span>
-        {:else}
-          <button class="btn" onclick={()=>run({action:"host"})}>Host</button>
-          {#if isTauri()}<button class="btn" onclick={()=>run({action:"match"},true)}>Play nearby</button>{/if}
-          <button class="btn" onclick={()=>run({action:"match"})}>Find a match</button>
-          <form onsubmit={e=>{e.preventDefault();run({action:"join",code});}}>
-            <input aria-label="Room number" placeholder="Room number" maxlength="9" inputmode="numeric" bind:value={code} />
-            <button class="btn" disabled={!/^\d{9}$/.test(code)} type="submit">Join</button>
-          </form>
-          <RoomOptions {record} join={code=>run({action:"join",code})} match={route=>run({action:"match"},route)}/>
+          {#if !review}<button class="btn" onclick={()=>run({action:"leave"})}>Leave</button>{/if}
         {/if}
       </div>
-      {#if room || record.app.signal}
+      {#if (room && !room.search && room.status !== "Left room") || record.app.signal}
         <div class="row status" role="status">
-          {connected ? connected+" connected" : room?.status ?? ""} {record.app.signal ?? ""}
+          <span>{connected ? connected+" connected" : room?.status ?? ""}</span> {record.app.signal ?? ""}
           {#if review}
             {@const request = review}
-            <button class="btn" onclick={()=>run({action:"accept",request})}>Accept</button>
+            <button class="btn primary" onclick={()=>run({action:"accept",request})}>Accept</button>
             <button class="btn" onclick={()=>run({action:"decline",request})}>Decline</button>
           {/if}
         </div>
@@ -251,12 +268,13 @@
     overflow:auto; padding:1rem; background:var(--surface); color:var(--ink);
     border:1px solid var(--line); border-radius:1rem; box-shadow:0 .6rem 2rem #0006;
   }
-  .row, form {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;}
+  .row {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;}
   .row + .row {margin-top:.75rem;}
-  strong {margin-right:auto;}
+  strong {margin-right:auto;font-size:1.08rem;}
   .page-app > p {margin:1rem 3.25rem;overflow-wrap:anywhere;}
-  input {width:8.6em;border:1px solid var(--line);border-radius:.7em;background:#10101c;color:inherit;padding:.55em;}
   .status {font-size:.85rem;color:var(--ink-soft);overflow-wrap:anywhere;}
+  .status:has(button) span {flex-basis:100%;color:var(--ink);font-size:1rem;font-weight:600;}
+  .status button {flex:1;justify-content:center;}
   iframe {display:block;flex:1;width:100%;min-height:0;border:0;background:white;}
   dialog {background:var(--surface);color:var(--ink);margin:auto;max-width:min(27rem,90vw);border:1px solid var(--line);border-radius:1rem;padding:1.2rem;}
   dialog::backdrop {background:#07061699;backdrop-filter:blur(6px);}

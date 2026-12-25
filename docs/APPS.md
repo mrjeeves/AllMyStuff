@@ -930,23 +930,31 @@ must use the same app ID, signaling endpoint and mode.
 - **Ring** connects each participant to up to two neighbors in either direction.
 - **Full Mesh** connects each pair.
 
-With the built-in room, create a number and give it to another participant
-or choose **Find a match** on both devices. The app uses the existing
-MyOwnMesh signaling venue. Authors need no server. A fresh session identity
-and a separate room per app, mode and number keep this away from fleet
-membership and Support. Matching uses the same app and mode. Both people
-accept a match. For a numbered room the host admits guests. Closing the
-host ends the room.
+In **Game room**, choose **Go Online** to see players with the same app
+and mode. Packaged games also match the version and player limit. You get
+a temporary name for this session. Choose **Play** beside a player. They
+can accept or decline. Only the two players who agree exchange connection
+details. **Go offline** stops searching.
 
-In the native app, both players can choose **Play nearby**. Text
-rooms call this **Find nearby**. The same app and mode must be open on
-both devices. For a packaged game, match the version and player limit too.
-Keep an AMS computer running on the same LAN. Both players accept before
-the session begins. Nearby matching uses `ams.local` and direct WebRTC.
-It needs no room number, account, fleet membership or public relay.
+- **Local network** means the desktop app saw a player through the LAN
+  bridge. **Possibly nearby** is a hint from MyOwnMesh. People using the
+  same public address can be far apart. Other players appear as **Online**.
+  A player reachable in multiple ways appears once.
+- In a shareable game, **Invite from Chat** opens a private numbered room
+  and a draft for a conversation you choose. Review it before sending.
+  Contacts stay in AMS. The game never gets your address book.
+- **Private room** lets you host, join by number or scan an invitation
+  without appearing in public matchmaking. Closing the host ends the room.
 
-In the web app, open **Play on the same network** for offline QR pairing.
-This also works between native apps without a bridge.
+Built-in rooms use a separate temporary MyOwnMesh identity. Signaling
+and WebRTC use the standard MyOwnMesh services. No separate address
+lookup, server setup or fleet membership is needed. Apps with a custom
+coordinator use its matching queue when you go online.
+
+For offline play, choose **Play offline**. On native devices you can use
+**Local network only** with an AMS computer running on the LAN. This
+keeps matchmaking and the connection local. For pairing without a bridge,
+use QR on the web or in the native app.
 Choose **Create offline QR** on one device and **Join offline** on the
 other. The guest scans the invitation, then the host scans the reply.
 The codes carry the information needed for a direct WebRTC connection.
@@ -954,15 +962,8 @@ Keep them private. Both devices need camera access and a network that
 allows direct traffic. This works with the internet disconnected if both
 devices have already installed the app.
 
-**Find on same Wi-Fi** is an optional online search. Cloudflare STUN
-reports the address visible from the internet. AMS uses that address and
-the hour to scope the app's matching group. People on separate networks
-can share an address, and people on one network can have different
-addresses. Both players approve a match. The search stays in that group.
-Use QR if no match appears.
-
 For an online numbered room, show the QR beside the room number and
-choose **Scan room QR** on the other device. A guest can also choose
+choose **Scan room QR code** on the other device. A guest can also choose
 **Reconnect** in the same tab for up to an hour after connecting.
 Host approval still applies. Built-in online rooms can switch to public
 relays if the primary venue goes away. An open data channel can continue

@@ -2663,7 +2663,7 @@ try {
     await install(page, room);
     await open(page, room.name);
     assert.equal(await access(page).count(),0);
-    await click(page, "Find a match");
+    await click(page, "Go Online");
   }
   await click(a, "Accept");
   assert.equal(await a.getByLabel("Message", { exact: true }).count(), 0);
@@ -2672,6 +2672,7 @@ try {
   await click(a, "Send");
   await b.getByText("Peer · Are we connected?").waitFor();
   await click(b, "Leave");
+  for (const page of [a,b]) await page.getByText("Private room", {exact:true}).click();
   await click(a, "Create room");
   const code = await a.locator("h2 strong").innerText();
   await b.getByLabel("Room number").fill(code);

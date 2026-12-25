@@ -367,10 +367,10 @@ test("HTTPS games offer offline QR instead of calling the insecure LAN room endp
   for(const label of ["Skip","Launcher menu","Apps","Install app"])await button(label).click();
   await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
   for(const label of ["Review invitation","Install & open","Game room"])await button(label).click();
-  await page.getByText(/Play on the same network/).click();
+  await page.getByText("Play offline").click();
   await button("Create offline QR").waitFor();
   await button("Join offline").waitFor();
-  assert.equal(await button("Play nearby").count(),0);
+  assert.equal(await button("Local network only").count(),0);
   assert.deepEqual(await page.evaluate(()=>window.attempts),[]);
 });
 

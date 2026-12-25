@@ -65,7 +65,9 @@ Browser pairing uses the configured signaling path and does not automatically co
 
 Open the web app online once in the browser or installed Home Screen app you'll use offline. AMS checks the build's public interface, icons, lazy imports and both WebAssembly modules. Look for **Ready offline on this device** in the installation guide. The standalone app offers a retry from Home if setup fails. Each launch checks for missing files and repairs the cache when online. Install any games and their assets on both devices before disconnecting. Browsers can evict site storage. A hosted site still needs its server.
 
-For a two-player game without an AMS computer or internet, open the same game on both devices. Under **Game room → Play on the same network**, choose **Create offline QR** on one device and **Join offline** on the other. Scan the invitation and then the reply. Keep both codes private. The network must allow direct connections.
+In **Game room**, choose **Go Online** to see other players. Pick one and wait for their approval. **Possibly nearby** is an estimate from MyOwnMesh. The browser does not contact the LAN bridge. Use **Private room** for an invitation or room number.
+
+For a two-player game without an AMS computer or internet, open the same game on both devices. Under **Game room → Play offline**, choose **Create offline QR** on one device and **Join offline** on the other. Scan the invitation and then the reply. Keep both codes private. The network must allow direct connections.
 
 ## Chat mesh cards
 

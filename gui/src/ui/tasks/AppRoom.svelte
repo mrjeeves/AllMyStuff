@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { modeNames, type Installation } from "../../fleet-apps";
-  import { isTauri } from "../../tauri";
   import InviteCode from "./InviteCode.svelte";
   import RoomOptions from "./RoomOptions.svelte";
   import type { connectRoom, Action, RoomState, RoomRoute } from "../../app-room";
@@ -36,32 +35,12 @@
   Text only. The relay and peers can see network addresses. Participants are unverified. The host admits new
   peers. Leaving closes your connections and clears the conversation.
 </p>
-{#if room}<p role="status">{room.status}</p>{/if}
+{#if room && !room.search && room.status !== "Left room"}<p role="status">{room.status}</p>{/if}
 {#if error}<p role="alert">{error}</p>{/if}
-{#if !room || room.ended}
-  <div>
-    <button class="btn" onclick={() => start("host")}>Create room</button>
-    {#if isTauri()}<button class="btn" onclick={() => start("match", true)}>Find nearby</button>{/if}
-    <button class="btn" onclick={() => start("match")}>Find a match</button>
-  </div>
-  <form
-    onsubmit={(e) => {
-      e.preventDefault();
-      start("join");
-    }}
-  >
-    <input
-      aria-label="Room number"
-      inputmode="numeric"
-      placeholder="Room number"
-      maxlength="9"
-      pattern={"[0-9]{9}"}
-      required
-      bind:value={code}
-    />
-    <button class="btn" disabled={!/^\d{9}$/.test(code)}>Join</button>
-  </form>
-  <RoomOptions {record} join={n=>{code=n;start("join");}} match={route=>start("match",route)}/>
+{#if !room || room.ended || room.search}
+  <RoomOptions {record} {room} bind:code host={()=>start("host")}
+    join={n=>{if (room?.search) session?.leave();code=n;start("join");}}
+    match={route=>start("match",route)} choose={id=>session?.choose(id)} stop={()=>session?.leave()}/>
 {:else}
   {#if room.qr}
     <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>

@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { execFileSync, spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-import { serveBundle } from "./test-web-fixture.mjs";
+import { relay, serveBundle } from "./test-web-fixture.mjs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -53,6 +53,93 @@ async function grantLocal(p) {
       await dev.send("Browser.setPermission",{permission:{name:permission},setting:"granted",origin,browserContextId:targetInfo.browserContextId}).catch(e=>console.log(e.message));
     }
 }
+
+// Home's Connect Number normally starts its own public Support listener.
+// Simulate the saved Pause setting for these disposable devices so we can
+// assert that discovery and games never dial a public venue themselves.
+function pauseSupport() {
+  const get=Storage.prototype.getItem;
+  Storage.prototype.getItem=function(key){
+    return String(key).startsWith("allmystuff.support.paused.") ? "1" : get.call(this,key);
+  };
+}
+
+test("permitted browsers discover each other on open, then claim only after an explicit offer and review",async t=>{
+  const browser=await launch();
+  t.after(()=>browser.close());
+  // The local offer uses the Rust bridge. After approval the private fleet
+  // exchanges its signed roster over a separate, simulated venue.
+  const fleetRelay=relay("myownmesh.com");
+  let approved=false;
+  const pages=await Promise.all([0,1].map(async()=>{
+    const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,
+      userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"});
+    p.setDefaultTimeout(15000);
+    await grantLocal(p);
+    await p.addInitScript(pauseSupport);
+    await p.routeWebSocket("wss://**/*",socket=>{
+      assert.ok(approved,"Nearby discovery must stay on the LAN");
+      return fleetRelay.connect(socket);
+    });
+    await p.addInitScript(()=>{
+      Object.defineProperty(navigator,"standalone",{value:true});
+      const query=navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query=d=>d.name==="local-network"
+        ? Promise.resolve(Object.assign(new EventTarget(),{state:"granted"})) : query(d);
+      window.RTCPeerConnection=class extends RTCPeerConnection{
+        constructor(){super({iceServers:[]});}
+      };
+      const Socket=window.WebSocket;
+      window.lanConnections=0;
+      window.WebSocket=class extends Socket {
+        constructor(url,...args) {
+          if(!String(url).startsWith("wss://") && url!=="ws://ams.local:47837/ams/local/v1") throw Error("Unexpected venue");
+          super(url,...args);
+          if(String(url).startsWith("ws://"))window.lanConnections++;
+        }
+      };
+    });
+    await p.route("**/*",async route=>{
+      const url=new URL(route.request().url());
+      if(url.origin!==origin)return route.abort();
+      const path=url.pathname==="/app/"?"/app/index.html":url.pathname;
+      return route.fulfill({path:fileURLToPath(new URL("./dist-browser"+path,import.meta.url))});
+    });
+    await p.goto(origin+"/app/");
+    return p;
+  }));
+  const [owner,phone]=pages;
+  const tap=(page,name)=>page.getByRole("button",{name,exact:true}).first().tap();
+  await tap(owner,"Skip");
+  await phone.getByRole("textbox",{name:"Device name"}).fill("Kitchen phone");
+  await tap(phone,"Next · Link to PC");
+  await phone.getByRole("button",{name:"Make claimable",exact:true}).waitFor();
+  await tap(owner,"Settings");
+  await tap(owner,"Settings menu");
+  await owner.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Networking"}).tap();
+  await owner.getByText(/ams\.local · 1 device nearby/).waitFor();
+  await tap(owner,"Back");
+  await tap(owner,"Add device");
+  const picker=owner.getByRole("dialog",{name:"Add device"});
+  assert.equal(await picker.getByText(/Ready to claim/).count(),0);
+  await tap(phone,"Make claimable");
+  const offer=picker.getByRole("button",{name:/Kitchen phone.*Review/});
+  await offer.waitFor();
+  assert.equal(await offer.count(),1);
+  await tap(phone,"Stop claiming");
+  await offer.waitFor({state:"hidden"});
+  await picker.getByRole("button",{name:/Phone or tablet/}).tap();
+  await tap(phone,"Make claimable");
+  const addPhone=owner.getByRole("dialog",{name:"Add your phone"});
+  await addPhone.getByRole("button",{name:/Kitchen phone.*Review/}).tap();
+  const review=owner.getByRole("dialog",{name:"Devices ready to claim"});
+  await review.getByText("Kitchen phone",{exact:true}).waitFor();
+  approved=true;
+  await review.getByRole("button",{name:"Claim",exact:true}).tap();
+  await review.waitFor({state:"hidden"});
+  await phone.locator("[aria-current=step]").filter({hasText:"Alerts"}).waitFor();
+  for(const page of pages) assert.equal(await page.evaluate(()=>window.lanConnections),1);
+});
 
 test("two PWAs join ams.local, signal again after a drop and keep their direct channel", async t=>{
   const browser=await launch();
@@ -131,6 +218,7 @@ test("Play nearby pairs two High Tide games through the Rust bridge with no publ
   const player=async()=>{
     const page=await browser.newPage({serviceWorkers:"block"});
     await grantLocal(page);
+    await page.addInitScript(pauseSupport);
     page.setDefaultTimeout(25000);
     await page.route("**/*",route=>{
       const url=new URL(route.request().url());
@@ -139,12 +227,8 @@ test("Play nearby pairs two High Tide games through the Rust bridge with no publ
       return route.fulfill({path:fileURLToPath(new URL("./dist-browser"+path,import.meta.url))});
     });
     await page.addInitScript(()=>{
-      // Give the fixture the saved Support pause preference. Otherwise
-      // Home can retry its own public listener in the middle of the match.
-      const read = Storage.prototype.getItem;
-      Storage.prototype.getItem = function(key) {
-        return String(key).startsWith("allmystuff.support.paused.") ? "1" : read.call(this, key);
-      };
+      // A player who opts out of device discovery can still join a game directly.
+      localStorage.setItem("allmystuff.nearby.v1","off");
       window.attempts=[];
       window.WebSocket=class extends WebSocket{
         constructor(url){
@@ -166,6 +250,7 @@ test("Play nearby pairs two High Tide games through the Rust bridge with no publ
     for(const label of ["Skip","Launcher menu","Apps","Install app"])await button(label).click();
     await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
     for(const label of ["Review invitation","Install & open","Game room"])await button(label).click();
+    assert.deepEqual(await page.evaluate(()=>window.attempts),[]);
     await button("Play nearby").click();
     return {page,button,hand:page.frameLocator('iframe[title="High Tide"]')};
   };

@@ -457,6 +457,7 @@
   const offerHint = $derived(offers === 1 ? "1 device ready to claim" : offers + " devices ready to claim");
 
   export function addDevice() {
+    void app.browserWorkspace?.nearby?.check();
     picker.showModal();
     picker.scrollTop = 0;
   }
@@ -752,11 +753,8 @@
 
 <dialog class="picker" bind:this={picker} aria-labelledby="add-heading" aria-describedby={addBlocked ? "add-blocked" : undefined}>
   <h2 id="add-heading">Add device</h2>
-  {#if offers}
-    <section class="ready-claims" aria-labelledby="ready-heading">
-      <h3 id="ready-heading"><Icon name="claim" size={17}/> Ready to claim <span>{offers}</span></h3>
-      <div class="claim-list"><ClaimDiscovery offersOnly review={reviewOffer} /></div>
-    </section>
+  {#if offers || (!addBlocked && app.browserWorkspace?.nearby && !app.browserWorkspace.nearby.off)}
+    <ClaimDiscovery compact review={reviewOffer} />
   {/if}
   <button class="choice" disabled={!!app.addDeviceBlockReason} onclick={() => { picker.close(); showPhone = true; }}>
     <span><DeviceArt art={{icon:"phone"}} /></span>
@@ -854,13 +852,6 @@
     background:var(--surface); color:var(--ink); }
   .picker::backdrop { background:#0009; }
   .picker h2 { margin:0 0 .95rem; font-size:1.3rem; }
-  .ready-claims { padding:.8em; border-radius:1em; border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line));
-    background:linear-gradient(115deg,var(--accent-soft),var(--surface)); }
-  .ready-claims h3 { display:flex; align-items:center; gap:.45em; font-size:1em; margin:0; }
-  .ready-claims h3 :global(svg) { color:var(--accent-ink); }
-  .ready-claims h3 span { margin-left:auto; font-size:.92em; color:var(--ink-soft); }
-  .claim-list { max-height:max(8em,32dvh); overflow:auto; scrollbar-width:thin; }
-  .claim-list :global(button.choice) { margin-top:.55em; padding:.65em; gap:.55em; background:var(--bg); }
   .choice { display:flex; align-items:center; gap:.7rem; width:100%; margin:.8rem 0; padding:.75rem;
     border:1px solid var(--line); border-radius:.75rem; background:var(--bg); color:var(--ink); text-align:left; }
   .choice:disabled { opacity:.58; cursor:not-allowed; }

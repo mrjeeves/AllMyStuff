@@ -3,6 +3,7 @@ import { listenForChatResume } from "./browser/chat-readiness";
 import { browserPush } from "./browser/browser-push.svelte";
 import { refreshStorage } from "./browser/browser-health.svelte";
 import { connectChat } from "./browser/browser-direct";
+import { nearbyDiscovery } from "./browser/browser-nearby.svelte";
 import { setupFor, type BrowserSetup } from "./browser/browser-workspace";
 import { version as webVersion } from "../package.json";
 import { checkBrowserBuild, reloadBrowserApp, runningBuild, watchBrowserBuild } from "./browser/browser-updates";
@@ -630,7 +631,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       try { localStorage.setItem(setupKey(), JSON.stringify(next)); } catch { /* This visit only. */ }
     },
     get suggestedName() { return suggestedName; },
-    discoverLocal: networks.discoverLocal,
+    nearby: nearbyDiscovery(() => app.browserLan, networks.discoverLocal),
     downloadUrl,
     addToHomeScreen,
     observeTraffic,
@@ -668,7 +669,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     },
     async toggle(id: string, enabled: boolean) {
       if (id === LOCAL_CLAIM_NETWORK_ID) {
-        if (!enabled) networks.discoverLocal(null);
+        if (enabled) runtime.nearby.start();
+        else runtime.nearby.stop();
         return;
       }
       const config = savedMesh(id);
@@ -690,6 +692,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       updateCatalog();
     },
     async reconnect() {
+      void runtime.nearby.check();
       app.browserFleet?.reconnect();
       await networks.stop();
       await resume(true);
@@ -857,6 +860,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   if (location.hash) followLink();
   const component = mount(App, { target });
   await tick();
+  runtime.nearby.listen();
   watchBrowserBuild(() => void app.checkUpdates(true));
 
   let resumeSupport = false;
@@ -871,7 +875,6 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     direct?.suspend();
     app.webFleetPeers = [];
     resumeSupport = app.browserSupportReceiver?.suspend() ?? false;
-    networks.discoverLocal(null);
     app.browserFleet?.cancelClaim();
     app.browserFleet?.close();
     void networks.stop();

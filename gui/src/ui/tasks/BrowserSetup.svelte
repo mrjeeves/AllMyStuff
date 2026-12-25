@@ -66,7 +66,7 @@
     stopCamera();
     error = "";
     expires = 0;
-    if (status.phonePin || status.code) app.browserFleet?.cancelClaim();
+    if (status.phonePin || status.code || status.localOffer) app.browserFleet?.cancelClaim();
   }
 
   function finish() {
@@ -147,6 +147,11 @@
       <h2>Linking to your PC…</h2>
       <p role="status">Keep both apps open.</p>
       <button class="link" onclick={() => app.openSettings("fleet")}>Check connection</button>
+    {:else if status.localOffer}
+      <h2>Ready to claim</h2>
+      <p>On your PC, choose <strong>Home → Add device</strong> and review <strong>{label}</strong>.</p>
+      <p>Anyone on this network can claim this device for five minutes.</p>
+      <button class="btn" onclick={cancel}>Stop claiming</button>
     {:else if status.code || status.phonePin}
       <h2>{status.phonePin ? "Enter these digits on your PC" : "Enter this ID on your PC"}</h2>
       {#if status.phonePin}
@@ -226,6 +231,14 @@
             <Icon name="devices" size={22} />
             <div><strong>First device?</strong><span>Link your phone or start with just this browser.</span></div>
             <button class="btn" aria-haspopup="dialog" disabled={!app.canClaimDevice || busy} onclick={startFleet}>Start a fleet</button>
+          </div>
+        {/if}
+        {#if app.browserLan.phase === "joined" && !app.browserLan.error}
+          <div class="directions">
+            <Icon name="wifi" size={22} />
+            <div><strong>On the same network?</strong><span>For the next five minutes, anyone on this network can claim this device and gain control. Only continue on a trusted network.</span></div>
+            <button class="btn primary" disabled={!app.canClaimDevice || busy}
+              onclick={() => app.browserFleet?.startLocalClaim()}>Make claimable</button>
           </div>
         {/if}
         <div class="directions">

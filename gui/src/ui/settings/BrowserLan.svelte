@@ -7,7 +7,7 @@
   const lan = $derived(app.browserLan);
 </script>
 
-<div class="local" class:prompt>
+<div class="local" class:prompt class:naming={prompt && app.browserWorkspace?.setup.step === "name"}>
   <div class="intro">
     <Icon name="wifi" size={19}/>
     <div>
@@ -56,6 +56,10 @@
   .link {font:inherit;font-size:.85em;font-weight:600;color:var(--ink-soft);padding:.6em .2em;
     background:none;border:none;cursor:pointer}
   .link:hover {color:var(--ink);text-decoration:underline}
+  /* Keep Next above the phone keyboard. The prompt returns at Link or on resize. */
+  @media (max-height:470px) {
+    .prompt.naming {display:none}
+  }
   @media (max-height:500px) and (min-width:640px) {
     .prompt {padding:.25em .9em;font-size:.84em}
     .prompt p {margin:0;line-height:1.15}

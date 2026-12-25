@@ -348,16 +348,26 @@ test("mobile Networking opens the picker first, then the page from either button
 test("phone naming fits above the keyboard and resumes at Link after leaving Home", async t => {
   const { page, button } = await homeScreen(t, { skipSetup: false });
   page.setDefaultTimeout(8000);
+  // Exercise the tallest first-run layout regardless of the runner's LAN grant.
+  await page.addInitScript(() => {
+    const query = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = d => d.name === "local-network"
+      ? Promise.resolve(Object.assign(new EventTarget(), {state:"prompt"})) : query(d);
+  });
+  await page.reload();
+  await button("Find nearby").waitFor();
   const setup = page.getByRole("region", { name: "Set up AllMyStuff" });
   const name = setup.getByRole("textbox");
   await name.fill("Kitchen phone");
   await page.setViewportSize({ width: 360, height: 400 });
   const next = button("Next · Link to PC");
+  await button("Find nearby").waitFor({state:"hidden"});
   const box = await next.boundingBox();
   assert.ok((await name.boundingBox()).y >= 0 && box.y + box.height <= 400);
   await next.tap();
   await page.setViewportSize({ width: 390, height: 844 });
   await setup.getByRole("button", { name: "Kitchen phone" }).waitFor();
+  await button("Find nearby").waitFor();
   await button("Home").tap();
   await button("Chat").tap();
   await setup.waitFor({ state: "hidden" });

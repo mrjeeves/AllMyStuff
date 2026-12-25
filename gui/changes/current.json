@@ -1,26 +1,11 @@
 {
-  "version": "0.6.11",
+  "version": "0.6.12",
   "date": "2026-12-25",
   "items": [
     {
-      "icon": "claim",
-      "title": "Pair with a QR code or Connect Number",
-      "detail": "Open Add device and scan the QR code or enter the Connect Number. Approve the request on the device you’re adding."
-    },
-    {
-      "icon": "devices",
-      "title": "See where your meshes overlap",
-      "detail": "Filter Devices by mesh, then choose the Venn view to see which devices belong to more than one mesh."
-    },
-    {
-      "icon": "mesh",
-      "title": "More reliable connections",
-      "detail": "AMS can use a relay’s hints to choose connection routes. If a reply goes missing or a relay drops, AMS retries while keeping healthy connections open."
-    },
-    {
       "icon": "apps",
-      "title": "Find settings and apps faster",
-      "detail": "Search Settings to jump to a control. Browse the new App Library to find and manage apps, including ones friends have sent you."
+      "title": "Choose who to play with",
+      "detail": "Tap Go Online in Game room to find players or invite someone from Chat. Open Private room for a number or QR invite, or Play offline to connect without internet."
     }
   ]
 }

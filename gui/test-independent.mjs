@@ -5,44 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { readFile } from "node:fs/promises";
-import { serveBundle } from "./test-web-fixture.mjs";
+import { relay, serveBundle } from "./test-web-fixture.mjs";
 
-function relay() {
-  const sockets = new Set(), presence = new Map();
-  let online = true;
-  return {
-    connect(socket) {
-      if (!online || new URL(socket.url()).hostname !== "nos.lol") return socket.close();
-      const filters = new Map();
-      const deliver = event => {
-        for (const [id,filter] of filters) {
-          if (filter.kinds && !filter.kinds.includes(event.kind)) continue;
-          if (Object.entries(filter).some(([key,values])=> key.startsWith("#") &&
-            !event.tags.some(([tag,val])=>tag === key.slice(1) && values.includes(val)))) continue;
-          socket.send(JSON.stringify(["EVENT",id,event]));
-        }
-      };
-      const member = {socket,deliver};
-      sockets.add(member);
-      socket.onClose(()=>sockets.delete(member));
-      socket.onMessage(raw=>{
-        const [op,data,filter] = JSON.parse(raw);
-        if (op === "REQ") {
-          filters.set(data,filter);
-          if (data.endsWith("presence")) for (const e of presence.values()) deliver(e);
-          socket.send(JSON.stringify(["EOSE",data]));
-        } else if (op === "EVENT") {
-          if (JSON.parse(data.content).kind === "announce") presence.set(data.pubkey,data);
-          for (const peer of sockets) if (peer !== member) peer.deliver(data);
-        }
-      });
-    },
-    async down() {
-      online = false;
-      await Promise.all([...sockets].map(s=>s.socket.close()));
-    }
-  };
-}
 async function fresh(t,url,relay) {
   const browser = await chromium.launch({channel:process.env.AMS_TEST_BROWSER || "chrome",
     args:["--no-proxy-server","--host-resolver-rules=MAP myownmesh.com ~NOTFOUND, MAP *.myownmesh.com ~NOTFOUND, MAP ams.local ~NOTFOUND"]});

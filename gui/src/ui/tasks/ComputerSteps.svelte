@@ -45,7 +45,7 @@
     <div>
       <div class="caption"><strong>Enable claiming</strong><span class="example ready"><i></i>Ready to claim</span></div>
       {#if browser}
-        <p>Use the remote ID instructions to <b>Make claimable</b>. Already on a shared mesh? Choose <b>On different networks?</b> to review a temporary offer.</p>
+        <p>On a trusted local network, choose <b>Make claimable</b>. You can also use a remote ID or review a temporary offer on a shared mesh.</p>
       {:else}
         <p>On the same trusted network, select <b>Make claimable</b> and leave the app open.</p>
       {/if}
@@ -55,7 +55,7 @@
 <details>
   <summary>Skipped setup? Adding a KVM or browser?</summary>
   <p>On a computer, edit the name in <b>This Device</b>. Open <b>Devices</b> and choose <b>Make claimable</b> on its own card.</p>
-  <p>For a KVM, enable claiming in its AllMyStuff controls. For a browser, open <b>allmystuff.works/app</b> and choose <b>Use an ID instead</b>. Enter the ID here.</p>
+  <p>For a KVM, enable claiming in its AllMyStuff controls. For a browser, open <b>allmystuff.works/app</b> and choose <b>Make claimable</b> during setup or in <b>Settings → Fleet</b>. You can also use a remote ID.</p>
 </details>
 
 <style>

@@ -4,6 +4,7 @@
   import { app, canonicalNodeId } from "../../store.svelte";
   import { alwaysOnStatus } from "../../always-on";
   import { claimFor, pairingDigits, phoneId, phoneInvite, readInvite, suggestedPhone } from "../../phone-setup";
+  import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import DeviceArt from "../DeviceArt.svelte";
   import Icon from "./Icon.svelte";
 
@@ -49,11 +50,19 @@
   let error = $state("");
   const value = $derived(manual ? phoneId(text) : text.replace(/\s/g, ""));
   const valid = $derived(manual ? !!value : remaining > 0 && /^\d{6}$/.test(value));
+  const showOffers = $derived(available && !busy && !naming && !text && step !== "done" &&
+    (!firstRun || step === "link") && !app.addDeviceBlockReason && app.nearbyClaimables.length > 0);
 
   onMount(() => {
     dialog.showModal();
     return () => dialog.close();
   });
+
+  function reviewOffer(id: string) {
+    if (busy || !app.canReviewClaim(id) || !app.nearbyClaimables.some(device => device.id === id)) return;
+    app.openClaim(id);
+    if (app.claimSheet) close();
+  }
 
   function link(useId = false) {
     manual = useId;
@@ -113,6 +122,9 @@
     <button class="dismiss" aria-label="Close" disabled={busy} onclick={close}>×</button>
   </div>
   <div class="body">
+    {#if showOffers}
+      <ClaimDiscovery compact review={reviewOffer} />
+    {/if}
     {#if naming}
       <form onsubmit={setUpComputer}>
         <h2 id="phone-title">Name this computer</h2>

@@ -19,3 +19,41 @@ export async function serveBundle(t) {
   t.after(()=>{server.closeAllConnections();server.close();});
   return "http://127.0.0.1:"+server.address().port+"/app/";
 }
+
+// Minimal in-memory NIP-01 relay for isolated WebRTC tests.
+export function relay(host = "nos.lol") {
+  const sockets = new Set(), presence = new Map();
+  let online = true;
+  return {
+    connect(socket) {
+      if (!online || new URL(socket.url()).hostname !== host) return socket.close();
+      const filters = new Map();
+      const deliver = event => {
+        for (const [id,filter] of filters) {
+          if (filter.kinds && !filter.kinds.includes(event.kind)) continue;
+          if (Object.entries(filter).some(([key,values])=> key.startsWith("#") &&
+            !event.tags.some(([tag,val])=>tag === key.slice(1) && values.includes(val)))) continue;
+          socket.send(JSON.stringify(["EVENT",id,event]));
+        }
+      };
+      const member = {socket,deliver};
+      sockets.add(member);
+      socket.onClose(()=>sockets.delete(member));
+      socket.onMessage(raw=>{
+        const [op,data,filter] = JSON.parse(raw);
+        if (op === "REQ") {
+          filters.set(data,filter);
+          if (data.endsWith("presence")) for (const e of presence.values()) deliver(e);
+          socket.send(JSON.stringify(["EOSE",data]));
+        } else if (op === "EVENT") {
+          if (JSON.parse(data.content).kind === "announce") presence.set(data.pubkey,data);
+          for (const peer of sockets) if (peer !== member) peer.deliver(data);
+        }
+      });
+    },
+    async down() {
+      online = false;
+      await Promise.all([...sockets].map(s=>s.socket.close()));
+    }
+  };
+}

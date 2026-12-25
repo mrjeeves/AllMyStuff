@@ -26,7 +26,7 @@
   const selected = $derived(chosen ?? app.venues.map(v => v.id));
   const invite = $derived(joinId.includes("#"));
   type Mesh = (typeof app.meshRows)[number];
-  const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-")).map(mesh => ({
+  const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-") && !(app.browserWorkspace?.nearby && m.local)).map(mesh => ({
     mesh, ids: app.meshVenuesForRow(mesh).map(v => v.id),
   })));
   // Keep the private fleet pinned above discovery meshes, even when off.
@@ -254,6 +254,9 @@
 {/snippet}
 
 <div class="columns">
+  {#if app.browserWorkspace?.nearby}
+    <section class="lan" aria-label="Local network"><BrowserLan nearby={app.browserWorkspace.nearby} /></section>
+  {/if}
   <section class="join" class:wide={!canShowClaim} aria-label="Join a mesh">
     <header>
       <h2><Icon name="mesh" size={21}/>Join a mesh</h2>
@@ -276,7 +279,7 @@
   {#if canShowClaim}
     <section class="claim" aria-label="Device claiming">
       <h2><Icon name="claim" size={20}/>Device claiming</h2>
-      <ClaimDiscovery review={id => app.openClaim(id)} refreshMeshes={false} />
+      <ClaimDiscovery review={id => app.openClaim(id)} refreshMeshes={false} showNearbyAction={false} />
     </section>
   {/if}
 
@@ -287,9 +290,7 @@
         newVenue = newVenue ? null : { id:newVenueId(), label:"", signaling:[""], stun:[], turn:[] };
       }}>{newVenue ? "Cancel" : "+ Add venue"}</button>
     </header>
-    {#if app.browserWorkspace && !canShowClaim}
-      <BrowserLan />
-    {:else if bridge && app.backendConnected}
+    {#if bridge && app.backendConnected}
       <details class="lan-status">
         <summary>Local network · {bridge.disabled ? "Off" : bridge.links.some(link=>link.host) ? "Hosting ams.local" :
           bridge.links.length ? "Standby" : "Looking for a private network"}</summary>
@@ -452,6 +453,7 @@
   .columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.1em; align-items:start; }
   section { --color:var(--accent-ink); padding:1.2em; background:var(--surface); min-width:0;
     border:1px solid var(--line-strong); border-radius:1.1em; }
+  .lan { grid-column:1 / -1; padding:.9em 1.1em; }
   .venues { --color:var(--c-venue-ink); }
   .join { container-type:inline-size;
     background:radial-gradient(ellipse 55% 220% at 4% 0%,var(--accent-soft),transparent),

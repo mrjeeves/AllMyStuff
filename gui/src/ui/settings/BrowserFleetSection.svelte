@@ -1,5 +1,4 @@
 <script lang="ts">
-  import BrowserLan from "./BrowserLan.svelte";
   import { app } from "../../store.svelte";
   import { clipboardWrite } from "../../tauri";
 
@@ -18,7 +17,7 @@
 </script>
 
 <!-- The shared Fleet section owns the roster and roles. Only the browser's
-     time-limited offers and optional LAN helper need a separate view. -->
+     time-limited offers need a separate view. -->
 <div class="browser-fleet">
   {#if status.joining}
     <p>Waiting for the fleet to verify this device…</p>
@@ -57,16 +56,15 @@
     <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop claiming</button>
   {:else if !fleet?.in_fleet && app.browserFleet}
     <strong>Join an existing fleet</strong>
-    <BrowserLan />
-    {#if app.browserLan.phase === "joined"}
-      <p>For five minutes, anyone on this LAN can claim this browser. Only do this on a trusted network.</p>
+    {#if app.browserLan.phase === "joined" && !app.browserLan.error}
+      <p>Anyone on this network can claim and control this browser. The offer lasts five minutes. Only continue on a trusted network.</p>
       <div class="row">
-        <button class="btn small primary" disabled={!!status.progress} onclick={() => app.browserFleet?.startLocalClaim()}>Make claimable on Local</button>
+        <button class="btn small primary" disabled={!!status.progress} onclick={() => app.browserFleet?.startLocalClaim()}>Make claimable</button>
         <button class="btn small" disabled={!!status.progress} onclick={() => app.browserFleet?.startClaim()}>Use a remote ID</button>
       </div>
     {:else}
-      <p>Make this browser claimable to join an existing fleet.</p>
-      <button class="btn small primary" disabled={!!status.progress} onclick={() => app.browserFleet?.startClaim()}>Make claimable</button>
+      <p>Use a remote ID to join an existing fleet.</p>
+      <button class="btn small primary" disabled={!!status.progress} onclick={() => app.browserFleet?.startClaim()}>Use a remote ID</button>
     {/if}
   {:else if !fleet?.in_fleet}
     <p>Name this browser to add it to a fleet.</p>

@@ -7655,7 +7655,9 @@ class AppStore {
   async setLocalClaimable(on: boolean, publicMeshes?: string[], privateId = false) {
     if (this.browserWorkspace) {
       if (on) {
-        this.browserFleet?.startClaim();
+        // When Local is available, let the user choose the five-minute offer
+        // or a remote ID in Fleet before starting either one.
+        if (privateId || this.browserLan.phase !== "joined" || this.browserLan.error) this.browserFleet?.startClaim();
         if (this.browserFleet) this.openSettings("fleet");
         else this.openTask("device");
       } else {

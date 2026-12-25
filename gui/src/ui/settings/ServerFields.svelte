@@ -1,22 +1,24 @@
 <script lang="ts">
   import type { ServerSet } from "../../venues";
 
-  let { signaling = $bindable(), stun = $bindable(), turn = $bindable() }: ServerSet = $props();
+  let { signaling = $bindable(), stun = $bindable(), turn = $bindable(), single = false }: ServerSet & { single?: boolean } = $props();
 </script>
 
 <!-- Signaling -->
 <div class="sub">
   <div class="grp-head">
-    <h4>Signaling relays</h4>
+    <h4>{single ? "Nostr Venue" : "Nostr Venues"}</h4>
+    {#if !single}
     <button class="btn small" onclick={() => (signaling = [...signaling, ""])}>＋ Add</button>
+    {/if}
   </div>
   {#each signaling as _, i}
     <div class="row">
       <input class="field mono" aria-label="Signaling relay" placeholder="wss://…" bind:value={signaling[i]} />
-      <button class="x" title="Remove" onclick={() => (signaling = signaling.filter((_, j) => j !== i))}>✕</button>
+      {#if !single}<button class="x" title="Remove" onclick={() => (signaling = signaling.filter((_, j) => j !== i))}>✕</button>{/if}
     </div>
   {/each}
-  {#if signaling.length === 0}<p class="empty">None. Peers fall back to the built-in public relays.</p>{/if}
+  {#if signaling.length === 0}<p class="empty">Enter a signaling address to save.</p>{/if}
 </div>
 
 <!-- STUN -->

@@ -36,6 +36,15 @@ const wasm = join(metadata.target_directory, target, "release", "allmystuff_brow
 execFileSync(bindgen, [wasm, "--target", "web", "--no-typescript", "--out-dir", output, "--out-name", "ams-browser-core"],
   { cwd: gui, stdio: "inherit" });
 
+// A shared Cargo target can contain another checkout's cdylib. Fail
+// before publishing a JS/WASM pair with different recovery interfaces.
+const bindings = readFileSync(join(output, "ams-browser-core.js"), "utf8");
+for (const symbol of ["BrowserVenueRecovery","mesh_same_offer_generation","mesh_handshake_timeout_ms", "mesh_wake_gap"]) {
+  if (!bindings.includes("export class " + symbol + " ") && !bindings.includes("export function " + symbol + "(")) {
+    throw new Error("The built browser runtime is missing " + symbol + ". Rebuild with an isolated Cargo target.");
+  }
+}
+
 // Separate Cargo resolution. The TLS adapter and Chat currently need
 // incompatible kem versions. Both outputs use the same bindgen ABI.
 const chat = join(root, "crates", "browser-chat-v2");

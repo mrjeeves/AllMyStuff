@@ -1,3 +1,4 @@
+import { defaultPublicFallback } from "./relay-policy";
 // Thin bridge to the Tauri backend. Everything here degrades gracefully
 // when the app runs as a plain web page (no Tauri) — `pnpm dev` in a
 // browser, this repo's CI build — so the graph is always interactive even
@@ -3990,7 +3991,7 @@ export function buildNetworkConfig(args: {
     id: newNetworkInternalId(),
     network_id: args.networkId,
     label: args.label?.trim() || undefined,
-    signaling: signaling.length > 0 ? { servers: signaling } : undefined,
+    signaling: signaling.length > 0 ? { servers: signaling, public_fallback: defaultPublicFallback(signaling) } : undefined,
     stun_servers:
       stun.length > 0 ? stun.map((u) => ({ urls: [u] })) : undefined,
     turn_servers:

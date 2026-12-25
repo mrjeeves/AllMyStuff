@@ -304,7 +304,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       if (allowed(peer.id)) fleetLink?.sendChannel(peer.id, control, message("fleet_key"));
     }
     // Hand the new servers to authorized members over the existing link.
-    if ("venue" in change) connectFleet();
+    if ("venue" in change) refreshFleetVenues();
     else publish();
   }
 
@@ -453,6 +453,15 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     publish();
   }
 
+  function refreshFleetVenues() {
+    if (!credential?.key) return;
+    const address = addressFor(protocol.network(credential.key), credential.venue);
+    if (!fleetLink || currentAddress?.mesh !== address.mesh) return connectFleet();
+    currentAddress = address;
+    fleetLink.setVenues(address);
+    publish();
+  }
+
   function connectFleet() {
     if (!credential?.key) return;
     const address = addressFor(protocol.network(credential.key), credential.venue);
@@ -553,7 +562,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
         addressFor(protocol.network(frame.key), venue);
         const rejoin = !fleetLink || credential.venue !== venue;
         await save({ ...credential, key: frame.key, venue, name: typeof frame.name === "string" ? frame.name.slice(0, 120) : "" });
-        if (rejoin) connectFleet();
+        if (rejoin) refreshFleetVenues();
         else publish();
       } else if (frame.kind === "release" && credential?.owner === peer && isAuthority(peer)) {
         await clear("revoked");

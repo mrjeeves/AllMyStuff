@@ -1,20 +1,7 @@
-// Venues — "where you call your mesh out."
-//
-// A venue is one named, reusable set of signaling / STUN / TURN servers. A
-// mesh (network) uses one or more venues; its effective servers are the
-// *union* of them, which AllMyStuff writes into the daemon's per-network
-// config through the existing control API. The daemon has no notion of a
-// venue — this concept lives entirely app-side (localStorage), exactly like
-// the rooms list and the graph-view toggle.
-//
-// A venue is either:
-//   - static  — servers authored locally (e.g. the built-in Public venue), or
-//   - remote  — carrying a `url` it is fetched from, so whoever hosts it can
-//               update the servers without anyone re-importing a file. A
-//               remote venue exports as just its `url` (see venue-settings.ts):
-//               the host must be online for the venue to function, so the
-//               pointer *is* the truth.
-
+// A Venue is a signaling surface at one endpoint. Retain stable IDs for
+// older saved groups and refreshable documents with multiple endpoints.
+// These groups share ICE services and switches, never a retry clock.
+import { venueKey } from "./relay-policy";
 import type { TurnEntry } from "./types";
 import {
   MYOWNMESH_SIGNALING,
@@ -43,6 +30,7 @@ export interface Venue {
 
 /** The flat server lists a network config wants. */
 export interface ServerSet {
+  publicFallback?: boolean;
   signaling: string[];
   stun: string[];
   turn: TurnEntry[];
@@ -67,18 +55,21 @@ export function publicVenue(): Venue {
  *  on the union of relays, and you find anyone sharing the beacon on any of
  *  them. */
 export function unionServers(venues: Venue[]): ServerSet {
-  const sig = new Set<string>();
+  const sig = new Map<string,string>();
   const stun = new Set<string>();
   const turn = new Map<string, TurnEntry>();
   for (const v of venues) {
-    for (const s of v.signaling) if (s.trim()) sig.add(s.trim());
+    for (const s of v.signaling) {
+      const key = venueKey("nostr",s);
+      if (s.trim() && !sig.has(key)) sig.set(key,s.trim());
+    }
     for (const s of v.stun) if (s.trim()) stun.add(s.trim());
     for (const t of v.turn) {
       const url = t.url.trim();
       if (url) turn.set(url, { url, username: t.username, credential: t.credential });
     }
   }
-  return { signaling: [...sig], stun: [...stun], turn: [...turn.values()] };
+  return { signaling: [...sig.values()], stun: [...stun], turn: [...turn.values()] };
 }
 
 export function newVenueId(): string {

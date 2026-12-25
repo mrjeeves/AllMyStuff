@@ -21,7 +21,7 @@ export async function serveBundle(t) {
 }
 
 // Minimal in-memory NIP-01 relay for isolated WebRTC tests.
-export function relay(host = "nos.lol") {
+export function relay(host = "nos.lol", scope) {
   const sockets = new Set(), presence = new Map();
   let online = true;
   return {
@@ -33,7 +33,7 @@ export function relay(host = "nos.lol") {
           if (filter.kinds && !filter.kinds.includes(event.kind)) continue;
           if (Object.entries(filter).some(([key,values])=> key.startsWith("#") &&
             !event.tags.some(([tag,val])=>tag === key.slice(1) && values.includes(val)))) continue;
-          socket.send(JSON.stringify(["EVENT",id,event]));
+          socket.send(JSON.stringify(["EVENT",id,scope ? {...event,mom_scope:scope} : event]));
         }
       };
       const member = {socket,deliver};

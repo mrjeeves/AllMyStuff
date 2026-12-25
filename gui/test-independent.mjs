@@ -56,8 +56,12 @@ test("two fresh browsers match without myownmesh.com or a native node and keep p
   await Promise.all(players.map(async p=>{
     await install(p);
     p.attempts.length=0;
-    await p.button("Find a match").click();
-    await p.button("Accept").click();
+    await p.button("Go Online").click();
+    await p.page.getByRole("button",{name:/Online Play$/}).waitFor();
+  }));
+  await players[0].page.getByRole("button",{name:/Online Play$/}).click();
+  await players[1].button("Accept").click();
+  await Promise.all(players.map(async p=>{
     await p.hand.getByText("Paired!").waitFor().catch(async e=>{await diagnose(p); throw e;});
     assert.ok(p.attempts.includes("myownmesh.com") && p.attempts.includes("nos.lol"),JSON.stringify(p.attempts));
     assert.equal(await p.page.evaluate(()=>JSON.parse(localStorage.getItem("ams.signal.last-good.v1")).url),"wss://nos.lol/");
@@ -127,7 +131,7 @@ test("two cold offline PWAs pair by QR, using cached assets and real data channe
     await context.setOffline(false);
     await button("High Tide").click();
     await button("Game room").click();
-    await next.getByText("Play on the same network").click();
+    await next.getByText("Play offline").click();
     p.attempts.length=0;
     return {...p,page:next,button,hand:next.frameLocator('iframe[title="High Tide"]')};
   }));
@@ -190,34 +194,81 @@ test("Support QR fills the number and the recipient must still approve over fall
   await a.button("End session").waitFor();
 });
 
-test("same-address matching works without the LAN bridge and requires both approvals",async t=>{
-  const url=await serveBundle(t), pool=relay();
-  const players=await Promise.all([0,1].map(async()=>{
+test("Go Online lists nearby players once, with no IP lookup or RTC until both agree",async t=>{
+  const url=await serveBundle(t), pool=relay("myownmesh.com", "nearby");
+  const players=await Promise.all([0,1,2].map(async()=>{
     const p=await fresh(t,url,pool);
     await install(p);
-    await p.page.evaluate(()=>{
-      // Substitute only the address probe. All game peer connections use
-      // the unmodified browser RTC implementation and host candidates.
-      window.RTCPeerConnection=class extends RTCPeerConnection {
-        constructor(config) {
-          if (config?.iceServers?.[0]?.urls==="stun:stun.cloudflare.com:3478") return {
-            createDataChannel(){}, async createOffer(){}, close(){},
-            async setLocalDescription(){
-              this.onicecandidate({candidate:{type:"srflx",address:"192.0.2.10"}});
-            }
-          };
-          super(config);
-        }
-      };
-    });
-    await p.page.getByText("Play on the same network").click();
-    await p.button("Find on same Wi-Fi").click();
-    await p.button("Accept").waitFor();
+    p.attempts.length=0;
+    await p.button("Go Online").click();
     return p;
   }));
-  await players[0].button("Accept").click();
-  assert.equal(await players[0].hand.getByText("Paired!").count(),0);
-  await players[1].button("Accept").click();
-  for (const p of players) await p.hand.getByText("Paired!").waitFor();
-  await play(...players);
+  const [a,b,c]=players;
+  const name = p => p.page.locator("#game-room .searching small").innerText().then(t=>t.replace("You’re ",""));
+  const choice = (p,n)=>p.page.getByRole("button",{name:n+" Possibly nearby Play",exact:true});
+  const [first,second,third] = await Promise.all(players.map(name));
+  await choice(a,second).waitFor();
+  await choice(a,third).waitFor();
+  assert.equal(await a.page.locator("#game-room .choice").count(),2);
+  await choice(a,third).click();
+  await c.button("Decline").click();
+  await choice(a,second).click();
+  await b.button("Accept").waitFor();
+  await b.page.getByText("Play with "+first+"?").waitFor();
+  for (const p of players) {
+    assert.equal(await p.page.evaluate(()=>rtc.length),0);
+    assert.ok(!p.attempts.includes("ams.local"));
+  }
+  await b.button("Accept").click();
+  for (const p of [a,b]) {
+    await p.hand.getByText("Paired!").waitFor();
+    const servers=await p.page.evaluate(()=>rtc.flatMap(pc=>pc.getConfiguration().iceServers.flatMap(s=>s.urls)));
+    assert.ok(servers.includes("stun:stun.myownmesh.com:3478"));
+    assert.ok(servers.every(url=>!url.includes("cloudflare")));
+  }
+  await c.button("Go offline").click();
+  await c.button("Go Online").waitFor();
+  await play(a,b);
+});
+
+test("desktop sees one player across LAN and relay and can play locally after the relay drops",async t=>{
+  const url=await serveBundle(t);
+  const lan=relay("ams.local"), online=relay("myownmesh.com","nearby");
+  const pool={connect:ws=>(new URL(ws.url()).hostname==="ams.local"?lan:online).connect(ws)};
+  const [a,b]=await Promise.all([0,1].map(async()=>{
+    const p=await fresh(t,url,pool);
+    await install(p);
+    // Adapt the native codec command to the same MoM Venue compiled to WASM.
+    // Both transports, signed frames, discovery and WebRTC run as shipped.
+    await p.page.evaluate(async()=>{
+      const {default:init,BrowserVenue}=await import("/app/runtime/ams-browser-core.js");
+      await init();
+      let venue;
+      window.__TAURI_INTERNALS__={async invoke(cmd,{action,session,value,to}){
+        if(cmd!=="app_room_codec") throw Error("Unexpected command "+cmd);
+        const now=Math.floor(Date.now()/1000);
+        if(action==="open"){
+          venue=new BrowserVenue(value,session);
+          return venue.subscriptions(now,false);
+        }
+        if(action==="publish")return venue.publish(to,value,now);
+        if(action==="receive")return JSON.parse(venue.receive(value,now)??"null");
+        if(action==="close")return venue.free();
+      }};
+    });
+    p.attempts.length=0;
+    await p.button("Go Online").click();
+    await p.page.getByRole("button",{name:/Local network Play$/}).waitFor();
+    assert.equal(await p.page.locator("#game-room .choice").count(),1);
+    assert.ok(p.attempts.includes("ams.local") && p.attempts.includes("myownmesh.com"));
+    return p;
+  }));
+  await online.down();
+  await a.page.getByRole("button",{name:/Local network Play$/}).click();
+  await b.button("Accept").click();
+  for(const p of [a,b]){
+    await p.hand.getByText("Paired!").waitFor();
+    assert.deepEqual(await p.page.evaluate(()=>rtc.map(pc=>pc.getConfiguration().iceServers)),[[]]);
+  }
+  await play(a,b);
 });

@@ -1153,26 +1153,28 @@ test(
       await button("Review invitation").click();
       await button("Install & open").click();
       if (definition.page) await button("Game room").click();
-      await button("Find a match").waitFor();
+      await button("Go Online").waitFor();
       return { page, button };
     };
     const [a, b] = await Promise.all([room(), room()]);
     for (const action of ["match", "number"]) {
-      if (action === "match")
-        await Promise.all([a.button("Find a match").click(), b.button("Find a match").click()]);
-      else {
+      if (action === "match") {
+        await Promise.all([a.button("Go Online").click(), b.button("Go Online").click()]);
+        await a.page.getByRole("button", {name:/Online Play$/}).click();
+      } else {
+        for (const p of [a,b]) await p.page.getByText("Private room",{exact:true}).click();
         await a.button("Create room").click();
         await b.page.getByLabel("Room number").fill(await a.page.locator("h2 strong").innerText());
         await b.button("Join").click();
       }
-      await a.button("Accept").click();
+      if (action === "number") await a.button("Accept").click();
       assert.equal(await a.page.getByText(/1 direct links/).count(), 0);
       await b.button("Accept").click();
       await a.page.getByLabel("Message", { exact: true }).fill("Hello " + action);
       await a.button("Send").click();
       await b.page.getByText("Peer · Hello " + action).waitFor();
       await a.button("Leave").click();
-      await b.button("Create room").waitFor();
+      await b.button("Go Online").waitFor();
     }
 
     // The example needs no separately hosted game service. Exercise the
@@ -1182,6 +1184,7 @@ test(
     game.page.html = await source("high-tide.html");
     const [host, guest] = await Promise.all([room(game), room(game)]);
     const hand = p => p.page.frameLocator('iframe[title="High Tide"]');
+    for (const p of [host,guest]) await p.page.getByText("Private room",{exact:true}).click();
     await host.button("Host").click();
     const copy=host.page.getByRole("button",{name:/Copy link · \d{9}/});
     await guest.page.getByLabel("Room number").fill((await copy.innerText()).match(/\d{9}/)[0]);

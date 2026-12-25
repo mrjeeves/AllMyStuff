@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AllMyStuff · Local pairing</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main>
+  <header><svg viewBox="0 0 32 32" width="29" height="29" fill="currentColor" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3" d="M16 5 5 25h22Z"/><circle cx="16" cy="6" r="5"/><circle cx="5" cy="25" r="5"/><circle cx="27" cy="25" r="5"/></svg>AllMyStuff <small>Pairing lab</small></header>
+  <section>
+    <h1>Local pairing</h1>
+    <p role="status" id="info">Loading…</p>
+    <img hidden alt="One-time pairing code" id="qr">
+    <video hidden autoplay playsinline muted></video>
+    <p id="numberLabel" hidden></p>
+    <output aria-labelledby="numberLabel" hidden></output>
+    <button id="action" hidden></button>
+    <button id="cancel" hidden>Cancel</button>
+  </section>
+  <footer>Disposable test fleet · No changes to your devices</footer>
+</main>
+<script type="module" src="./main.mjs"></script>
+</body></html>

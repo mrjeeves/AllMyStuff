@@ -1,0 +1,16 @@
+[package]
+name = "ams-qr-lab"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+# Keep the experiment out of both shipping workspaces.
+[workspace]
+
+[dependencies]
+wtransport = "0.7.2"
+tokio = { version = "1", features = ["macros", "rt", "time", "io-util"] }
+getrandom = "0.3"
+base64 = "0.22"
+serde_json = "1"

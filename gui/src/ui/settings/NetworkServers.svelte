@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
   import { publicVenue, type ServerSet } from "../../venues";
+  import { defaultPublicFallback, publicRelays } from "../../relay-policy";
   import FleetVenueReview from "./FleetVenueReview.svelte";
   import ServerFields from "./ServerFields.svelte";
 
@@ -15,6 +16,13 @@
   const changed = $derived(selection !== null &&
     (selected.length !== current.length || selected.some(id => !current.includes(id))));
   let draft = $state<ServerSet | null>(null);
+  // A custom Venue must not silently opt a mesh into public discovery.
+  const fallback = $derived(draft?.publicFallback ?? defaultPublicFallback(draft?.signaling ?? []));
+  const common = $derived.by(() => {
+    if (!draft || !fallback) return undefined;
+    try { return publicRelays(draft.signaling, true, config?.signaling?.denylist, false)[0]; }
+    catch { return undefined; }
+  });
   let busy = $state(false);
   let saved = $state(false);
 
@@ -39,6 +47,7 @@
     saved = false;
     draft = {
       signaling: [...(config.signaling?.servers ?? [])],
+      publicFallback: config.signaling?.public_fallback,
       stun: (config.stun_servers ?? []).flatMap(s => s.urls),
       turn: (config.turn_servers ?? []).flatMap(t => t.urls.map(url => ({
         url, username: t.username ?? "", credential: t.credential ?? "",
@@ -69,7 +78,7 @@
     if (!draft || busy) return;
     busy = true;
     try {
-      if (await app.updateNetworkServers(configId, draft)) {
+      if (await app.updateNetworkServers(configId, { ...draft, publicFallback: fallback })) {
         draft = null;
         saved = true;
       }
@@ -118,9 +127,20 @@
     </button>
     {#if draft && !confirming}
       <ServerFields bind:signaling={draft.signaling} bind:stun={draft.stun} bind:turn={draft.turn} />
+      <label><input type="checkbox" checked={fallback}
+        onchange={event => { if (draft) draft.publicFallback = event.currentTarget.checked; }} />
+        Use public Nostr Venues if all selected Venues go offline
+      </label>
+      <p>Public relays can see device identifiers and connection details. They help devices find each other. They do not carry your files or screen.</p>
+      {#if common}
+        <p>If only one device loses access, keep a common Venue active on both devices. This sends signaling to that relay even while the others work.</p>
+        <button class="btn small" type="button" onclick={() => {
+          if (draft && common) draft.signaling = [...draft.signaling, common];
+        }}>Add {common} as an active Venue</button>
+      {/if}
       <div class="choices">
         <button class="btn small" disabled={busy} onclick={() => draft = publicVenue()}>Reset to MyOwnMesh defaults</button>
-        <button class="btn primary small" disabled={busy} onclick={submit}>{busy ? "Saving…" : "Save & reconnect"}</button>
+        <button class="btn primary small" disabled={busy || !draft.signaling.some(s => s.trim())} onclick={submit}>{busy ? "Saving…" : "Save & reconnect"}</button>
       </div>
     {:else if saved}
       <p role="status">{fleet ? "Saved. Reconnecting your fleet." : "Saved. Reconnecting this mesh."}</p>

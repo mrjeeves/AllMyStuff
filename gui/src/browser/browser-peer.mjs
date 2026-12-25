@@ -60,8 +60,10 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
   const code = base32(crypto.getRandomValues(new Uint8Array(4))).slice(0, 6);
   const candidates = [];
   let offerId;
-  let retryOffer;
-  let retries = 0;
+  let appliedOffer;
+  let lastSent;
+  const replayCandidates = new Set();
+  const candidateLimit = core.mesh_candidate_limit();
   let channel;
   let closed = false;
   let verified = false;
@@ -85,7 +87,31 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
   let lastMessage = 0;
   let incoming = Promise.resolve();
   let signaling = Promise.resolve();
-  const deadline = setTimeout(close, 45_000);
+  // One wake-up owns this attempt. Replaying never buys another deadline.
+  const expires = performance.now() + core.mesh_open_timeout_ms();
+  let deadline;
+  function schedule() {
+    clearTimeout(deadline);
+    if (closed || channel?.readyState === "open") return;
+    const now = performance.now();
+    const replayAt = lastSent !== undefined && !pc.remoteDescription
+      ? lastSent + core.mesh_replay_ms() : expires;
+    deadline = setTimeout(() => {
+      if (closed || channel?.readyState === "open") return;
+      if (performance.now() >= expires) return close();
+      signaling = signaling.then(replay).catch(() => close());
+    }, Math.max(1, Math.ceil(Math.min(expires, replayAt) - now)));
+  }
+  async function replay() {
+    if (closed || performance.now() >= expires) return close();
+    if (lastSent !== undefined && pc.signalingState === "have-local-offer" &&
+        core.mesh_replay_due(performance.now() - lastSent, !!pc.remoteDescription, channel?.readyState === "open")) {
+      lastSent = performance.now();
+      await direct("offer", { offer_id: offerId, sdp: pc.localDescription.sdp });
+    }
+    schedule();
+  }
+  schedule();
 
   function close(flush = false) {
     if (closed) return;
@@ -95,7 +121,6 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
     tls?.free();
     tls = undefined;
     clearTimeout(deadline);
-    clearTimeout(retryOffer);
     clearInterval(heartbeat);
     finishPing(new Error("The device disconnected."));
     // Retire the peer immediately, but let the ordered data channel drain
@@ -108,7 +133,7 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
       }, { once: true });
       channel.close();
     } else pc.close();
-    onClose();
+    onClose({ unanswered: !flush && lastSent !== undefined && !pc.remoteDescription });
   }
 
   function send(frame) {
@@ -313,6 +338,9 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
     channel = dataChannel;
     channel.binaryType = "arraybuffer";
     channel.addEventListener("open", () => {
+      if (closed) return;
+      clearTimeout(deadline);
+      deadline = setTimeout(close, core.mesh_handshake_timeout_ms());
       try {
         send(JSON.parse(handshake.hello(identity.name ?? "", code, JSON.stringify(browserCapabilities), governance)));
       } catch { close(); }
@@ -329,6 +357,30 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
     for (const candidate of candidates.splice(0)) await pc.addIceCandidate(candidate).catch(() => {});
   }
 
+  // Trickle frames can be lost with the original answer. A later copy
+  // carries gathered candidates. Only accept them for the applied bundle.
+  async function answerReplay(message) {
+    if (!appliedOffer || message.offer_id !== offerId || active ||
+        pc.localDescription?.type !== "answer" || pc.signalingState !== "stable" ||
+        !core.mesh_same_offer_generation(appliedOffer, message.sdp)) return;
+    const sections = message.sdp.split(/^m=/m);
+    const session = sections.shift();
+    for (const [index, section] of sections.entries()) {
+      const mid = section.match(/^a=mid:(\S+)/m)?.[1];
+      const ufrag = section.match(/^a=ice-ufrag:(\S+)/m)?.[1] ?? session.match(/^a=ice-ufrag:(\S+)/m)?.[1];
+      for (const match of section.matchAll(/^a=(candidate:[^\r\n]+)/gm)) {
+        if (closed || replayCandidates.size >= candidateLimit) break;
+        const candidate = match[1];
+        const key = index + "/" + candidate;
+        const fragment = candidate.match(/\bufrag\s+(\S+)/)?.[1];
+        if (replayCandidates.has(key) || (fragment && fragment !== ufrag)) continue;
+        replayCandidates.add(key);
+        await pc.addIceCandidate({ candidate, sdpMid: mid, sdpMLineIndex: index, usernameFragment: ufrag }).catch(() => {});
+      }
+    }
+    if (!closed && !active) await direct("answer", { offer_id: offerId, sdp: pc.localDescription.sdp });
+  }
+
   async function negotiate(message) {
     if (closed) return;
     switch (message.kind) {
@@ -338,14 +390,7 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
         // On a new announce, re-send that same pending offer (including
         // gathered candidates). Never renegotiate an established session.
         if (offerId) {
-          if (pc.signalingState === "have-local-offer" && !retryOffer && retries < 2) {
-            retryOffer = setTimeout(() => {
-              retryOffer = undefined;
-              if (closed || pc.signalingState !== "have-local-offer") return;
-              retries++;
-              void direct("offer", { offer_id: offerId, sdp: pc.localDescription.sdp });
-            }, 200);
-          }
+          if (lastSent !== undefined && !pc.remoteDescription) await replay();
           break;
         }
         if (!initiate && identity.id >= peerId) break;
@@ -354,22 +399,31 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
         mediaLane("audio");
         attach(pc.createDataChannel(channelLabel));
         await pc.setLocalDescription(await localCallDescription(pc, "offer", receivers.get("video")));
+        if (closed) return;
+        lastSent = performance.now();
+        schedule();
         await direct("offer", { offer_id: offerId, sdp: pc.localDescription.sdp });
         break;
       case "offer":
-        if (offerId || typeof message.offer_id !== "string") break;
+        if (!message.offer_id || typeof message.offer_id !== "string" || typeof message.sdp !== "string") break;
+        if (offerId) {
+          await answerReplay(message);
+          break;
+        }
         offerId = message.offer_id;
         await setDescription({ type: "offer", sdp: message.sdp });
+        appliedOffer = message.sdp;
         for (const lane of pc.getTransceivers?.() ?? []) {
           const kind = lane.receiver.track.kind;
           if (!receivers.has(kind)) mediaLane(kind, lane);
         }
         await pc.setLocalDescription(await localCallDescription(pc, "answer", receivers.get("video")));
-        await direct("answer", { offer_id: offerId, sdp: pc.localDescription.sdp });
+        if (!closed) await direct("answer", { offer_id: offerId, sdp: pc.localDescription.sdp });
         break;
       case "answer":
         if (offerId === message.offer_id && pc.signalingState === "have-local-offer") {
           await setDescription({ type: "answer", sdp: message.sdp });
+          schedule();
         }
         break;
       case "candidate": {
@@ -377,7 +431,7 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
         const candidate = { candidate: message.candidate, sdpMid: message.sdp_mid,
           sdpMLineIndex: message.sdp_mline_index, usernameFragment: message.username_fragment };
         if (pc.remoteDescription) await pc.addIceCandidate(candidate).catch(() => {});
-        else if (candidates.length < 32) candidates.push(candidate);
+        else if (candidates.length < candidateLimit) candidates.push(candidate);
         break;
       }
     }
@@ -395,14 +449,15 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
   });
 
   return {
-    // A reload can send a new offer while our answer to the old tab is
-    // still waiting for ICE. Reuse retries of the same offer, and never
-    // replace an outgoing offer or an established transport via signaling.
+    // The lower ID owns a crossed initial dial. Replacement is limited
+    // to initial setup and must never evict a working channel.
     supersededBy(message) {
-      return message.kind === "offer" && typeof message.offer_id === "string" &&
-        !!message.offer_id && message.offer_id !== offerId && typeof message.sdp === "string" &&
-        pc.remoteDescription?.type === "offer" && !channel &&
-        (pc.connectionState === "new" || pc.connectionState === "connecting");
+      if (closed || message.kind !== "offer" || typeof message.offer_id !== "string" ||
+          !message.offer_id || message.offer_id === offerId || typeof message.sdp !== "string" ||
+          !core.mesh_same_offer_generation(message.sdp, message.sdp)) return false;
+      return core.mesh_yield_initial(identity.id, peerId, !!offerId, !!pc.remoteDescription, channel?.readyState === "open") ||
+        (pc.remoteDescription?.type === "offer" && !channel &&
+         (pc.connectionState === "new" || pc.connectionState === "connecting"));
     },
     handle(message) { signaling = signaling.then(() => negotiate(message)).catch(close); },
     close,

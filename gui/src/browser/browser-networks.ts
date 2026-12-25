@@ -113,16 +113,20 @@ export function createBrowserNetworks(options: {
     yield* links.values();
   }
   const rosters = new Map<string, Map<string, BrowserDevice>>();
-  const key = (config: BrowserMeshAddress, relay: string) => JSON.stringify([browserMeshKey(config), relay]);
 
   async function load(config: BrowserMeshAddress) {
     const id = browserMeshKey(config);
     if (!rosters.has(id)) rosters.set(id, new Map((await loadBrowserRoster(config)).map(peer => [peer.id, peer])));
   }
 
-  function start(config: BrowserMeshAddress, relay: string) {
-    const id = key(config, relay);
-    if (links.has(id)) return;
+  function start(config: BrowserMeshAddress) {
+    const id = browserMeshKey(config);
+    const existing = links.get(id);
+    if (existing) {
+      existing.config = config;
+      existing.session?.setVenues(config);
+      return;
+    }
     const device = options.identity();
     const link: Link = { config, peers: [], connected: false };
     links.set(id, link);
@@ -133,10 +137,8 @@ export function createBrowserNetworks(options: {
     let warned = false;
     function dial() {
       if (!current()) return;
-      const address = browserMeshConfig(config.mesh, relay);
-      link.session = joinBrowserMesh({ ...address,
-        publicFallback: (config.relays?.length ?? 1) > 1 ? false : config.publicFallback,
-        denylist: config.denylist, iceServers: config.iceServers ?? address.iceServers }, { ...options.identity(), ...publicProfile(config.mesh), claimable: advertised(config) }, {
+      const address = { ...link.config, iceServers: link.config.iceServers ?? [] };
+      link.session = joinBrowserMesh(address, { ...options.identity(), ...publicProfile(config.mesh), claimable: advertised(config) }, {
         onRetry(detail) {
           if (!current()) return;
           link.connected = false;
@@ -181,7 +183,7 @@ export function createBrowserNetworks(options: {
       dial();
       await lifetime;
     };
-    const lockName = JSON.stringify(["ams", device.id, config.mesh, relay]);
+    const lockName = JSON.stringify(["ams", device.id, config.mesh, config.relay]);
     link.done = (navigator.locks ? navigator.locks.request(lockName, { ifAvailable: true }, async lock => {
       if (!lock) throw new Error("This mesh is open in another tab.");
       await run();
@@ -278,9 +280,12 @@ export function createBrowserNetworks(options: {
     },
     async open(config: BrowserMeshAddress) {
       await load(config);
-      for (const relay of config.relays ?? [config.relay]) {
-        if (options.active({ ...config, relay })) start(config, relay);
-      }
+      const relays = [...new Set(config.relays ?? [config.relay])]
+        .map(url => browserMeshConfig(config.mesh, url).relay)
+        .filter(relay => options.active({ ...config, relay }));
+      if (!relays.length) return stop(browserMeshKey(config));
+      const iceServers = config.iceServers ?? browserMeshConfig(config.mesh, relays[0]).iceServers;
+      start({ ...config, relays, iceServers });
     },
   };
 }

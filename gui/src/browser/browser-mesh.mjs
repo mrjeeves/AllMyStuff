@@ -42,6 +42,8 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
   const controller = new AbortController();
   const peers = new Map();
   const devices = new Map();
+  const cooldowns = new Map();
+  let updateVenues;
   const profile = { ...identity };
   watchBrowserAppearance(profile.displayId, () => {
     for (const peer of peers.values()) peer.publishPresence();
@@ -66,9 +68,11 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     const id = message.from;
     if (mode === "announce" || (mode === "answer" && message.kind === "announce")) return;
     if ((targetPeer && id !== targetPeer) || (allowPeer && !allowPeer(id))) return;
+    const cooldown = cooldowns.get(id);
+    if (cooldown && message.kind === "announce" && performance.now() < cooldown.until) return;
     let peer = peers.get(id);
     if (peer?.supersededBy(message)) {
-      peer.close();
+      peer.close(true);
       peer = undefined;
     }
     if (!peer) {
@@ -82,13 +86,21 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
           onLatency,
           onDevice: device => {
             if (controller.signal.aborted) return;
+            cooldowns.delete(id);
             devices.set(id, device);
             onDevices(Array.from(devices.values()));
           },
           onChannel,
           onMeshFrame,
-          onClose: () => {
+          onClose: ({ unanswered }) => {
+            if (peers.get(id) !== peer) return;
             peers.delete(id);
+            if (unanswered && !controller.signal.aborted) {
+              const attempt = cooldowns.get(id)?.attempt ?? 0;
+              cooldowns.delete(id);
+              if (cooldowns.size >= 128) cooldowns.delete(cooldowns.keys().next().value);
+              cooldowns.set(id, { attempt: attempt + 1, until: performance.now() + core.mesh_unanswered_delay_ms(attempt) });
+            }
             if (!devices.delete(id)) return;
             onDevices(Array.from(devices.values()));
             if (onMeshFrame && !controller.signal.aborted && (!allowPeer || allowPeer(id)) && !reannounce) {
@@ -109,7 +121,7 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     for (const from of directPeers) if (!peers.has(from)) onMessage({kind: "announce", from});
   }
 
-  function admitted() {
+  function admitted(announce) {
     if (!joined) {
       joined = true;
       onStatus("joined", "Joined " + config.mesh);
@@ -121,7 +133,8 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
       dialRoster();
       if (directPeers.length) announces ??= setInterval(dialRoster, 30_000);
     } else if (!targetPeer) {
-      void venue.announce();
+      if (announce) announce();
+      else void venue.announce();
       announces ??= setInterval(() => void venue.announce(), 30_000);
     }
   }
@@ -142,6 +155,10 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     return openBrowserVenue({
       ...config, deviceId: identity.id, signal: controller.signal, onMessage, onClose: close,
       discoveryOnly: mode === "announce",
+      onConfigure(fn) {
+        updateVenues = fn;
+        fn(config);
+      },
       hasPeers: () => devices.size > 0,
       onAdmitted: admitted,
       onRetry: onRetry && (detail => {
@@ -159,6 +176,11 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
 
   return {
     close,
+    setVenues(next) {
+      if (controller.signal.aborted || next.mesh !== config.mesh) return;
+      config = next;
+      updateVenues?.(next);
+    },
     rename(name) {
       if (controller.signal.aborted || name === profile.name) return;
       profile.name = name;
@@ -201,6 +223,7 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
       return peers.get(peer.split("-")[0])?.sendChannel(name, payload) ?? false;
     },
     reconnectPeer(id) {
+      cooldowns.delete(id);
       const peer = peers.get(id);
       if (!peer || !venue || controller.signal.aborted) return false;
       peer.close(true);

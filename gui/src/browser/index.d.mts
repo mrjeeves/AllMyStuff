@@ -47,6 +47,7 @@ export interface MeshHistory {
   meshes: BrowserMeshAddress[];
 }
 export interface BrowserMeshSession {
+  setVenues(config: BrowserMeshAddress): void;
   close(message?: string): void;
   rename(name: string): void;
   reconnectPeer(peer: string): boolean;

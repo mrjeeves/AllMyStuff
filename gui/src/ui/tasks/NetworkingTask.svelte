@@ -320,10 +320,13 @@
         <div class="row venue-title">
           <span class="symbol"><Icon name="sites"/></span>
           <div class="title"><strong title={venue.label}>{venue.label}</strong>
-            <p><span>Venue</span> · {listed.length ? count + " of " + listed.length + " on" : "No meshes"}</p>
+            <p><span>{venue.signaling.length > 1 ? venue.signaling.length + " Nostr Venues" : "Nostr Venue"}</span> · {listed.length ? count + " of " + listed.length + " on" : "No meshes"}</p>
           </div>
           {@render controls("venue", venue.id, venue.label, enabled, () => app.toggleVenue(venue.id, !enabled), builtin ? "builtin" : null)}
         </div>
+        {#if venue.signaling.length > 1}
+          {#each venue.signaling as endpoint}<div class="venue-endpoint">Nostr · {endpoint}</div>{/each}
+        {/if}
         {#if editors.venue?.id === venue.id}
           <div class="panel">
             {#if editors.venue.remove && !builtin}
@@ -379,6 +382,7 @@
 </div>
 
 <style>
+  .venue-endpoint { color:var(--ink-soft); font-size:.8rem; padding:.2rem 1rem; overflow-wrap:anywhere; }
   .lan-status { margin:.7em 0; padding:.75em; border:1px solid var(--line); border-radius:.85em; }
   .lan-status summary { cursor:pointer; font-weight:650; }
   .review-area { padding:0 .75em .2em; }

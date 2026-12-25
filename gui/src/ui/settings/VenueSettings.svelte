@@ -38,7 +38,7 @@
   {#if fixed || venue.url}
     <p>{fixed ? "Built-in venue. To use different servers, add a venue or edit an individual mesh." : venue.url}</p>
     <dl>
-      <dt>Signaling</dt><dd>{venue.signaling.join(", ") || "None"}</dd>
+      {#each venue.signaling as url}<dt>Nostr Venue</dt><dd>{url}</dd>{/each}
       <dt>STUN</dt><dd>{venue.stun.join(", ") || "None"}</dd>
       <dt>TURN</dt><dd>{venue.turn.map(t => t.url).join(", ") || "None"}</dd>
     </dl>
@@ -47,7 +47,8 @@
     {/if}
   {:else}
     <label>Venue name<input bind:value={label} placeholder="Name this venue" /></label>
-    <ServerFields bind:signaling={servers.signaling} bind:stun={servers.stun} bind:turn={servers.turn} />
+    {#if creating}<p>One signaling address per Venue. New custom meshes keep public Nostr fallback off.</p>{/if}
+    <ServerFields single={creating || venue.signaling.length === 1} bind:signaling={servers.signaling} bind:stun={servers.stun} bind:turn={servers.turn} />
     {#if !creating}<p>Saving reconnects the meshes using this venue.</p>{/if}
     <div class="actions">
       <button class="btn small" disabled={busy} onclick={onClose}>Cancel</button>

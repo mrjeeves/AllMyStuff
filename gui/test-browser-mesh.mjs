@@ -1022,11 +1022,110 @@ test(
   }
 );
 
-test("losing signaling preserves authenticated WebRTC and rejoining does not redial", { timeout: 45_000 }, async t => {
+test("public fallback is per mesh and survives an unstable primary on resume", async t => {
+  const { host, browser } = await fixture(t);
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.goto("http://" + host);
+  await page.evaluate(async () => {
+    // All public endpoints are intercepted before a socket is created.
+    const sdk = await import("/ams-browser.js");
+    const key = await sdk.createBrowserIdentity("handoff");
+    window.sockets = [];
+    window.WebSocket = class extends EventTarget {
+      static OPEN = 1;
+      readyState = 0;
+      constructor(url) {
+        super();
+        this.url = url;
+        sockets.push(this);
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.dispatchEvent(new Event("open"));
+        });
+      }
+      send(raw) {
+        const [kind, sub] = JSON.parse(raw);
+        if (kind === "REQ" && sub.endsWith("/presence")) {
+          this.admit = () => this.dispatchEvent(new MessageEvent("message", {
+            data: JSON.stringify(["EOSE", sub]),
+          }));
+          if (this.url.includes("myownmesh.com") && !window.onlineAgain) this.close();
+          else queueMicrotask(this.admit);
+        }
+      }
+      close() {
+        if (this.readyState > 1) return;
+        this.readyState = 3;
+        queueMicrotask(() => this.dispatchEvent(new Event("close")));
+      }
+    };
+    const identity = { ...key, ...await sdk.describeBrowserIdentity(key) };
+    const callbacks = { onStatus() {}, onDevices() {}, onRetry() {}, onChannel() {} };
+    window.settings = { ...sdk.browserMeshConfig("handoff", ""), denylist: ["relay.snort.social"] };
+    window.mesh = sdk.joinBrowserMesh(settings, identity, callbacks);
+  });
+  await page.waitForFunction(() => sockets.length > 0);
+  const fallback = () => page.evaluate(() => sockets.filter(s => s.readyState === 1 &&
+    !s.url.includes("myownmesh.com") && !s.url.includes("second.example")).map(s => s.url).sort());
+  await page.clock.runFor(18_000);
+  assert.deepEqual(await fallback(), []);
+  await page.clock.runFor(3000);
+  const allowed = ["wss://nos.lol/", "wss://relay.primal.net/"];
+  assert.deepEqual(await fallback(), allowed);
+  await page.evaluate(() => {
+    window.onlineAgain = true;
+    mesh.setVenues({ ...settings, relays: ["wss://myownmesh.com", "wss://second.example"], publicFallback: true });
+  });
+  await page.clock.runFor(6000);
+  await page.evaluate(() => {
+    sockets.find(s => s.url.includes("second.example")).close();
+    window.dispatchEvent(new Event("online"));
+  });
+  await page.clock.runFor(3000);
+  assert.deepEqual(await fallback(), allowed);
+  await page.clock.runFor(20_000);
+  assert.deepEqual(await fallback(), []);
+  await page.evaluate(() => {
+    mesh.setVenues({ ...settings, publicFallback: false });
+    window.onlineAgain = false;
+    for (const socket of sockets) socket.close();
+  });
+  await page.clock.runFor(65_000);
+  assert.deepEqual(await fallback(), []);
+  await page.evaluate(() => mesh.close());
+  await page.clock.runFor(120_000);
+  assert.equal(await page.evaluate(() => sockets.some(s => s.readyState === 1)), false);
+});
+
+test("losing signaling preserves authenticated WebRTC and rejoining does not redial",
+  { timeout: 45_000 }, t => exerciseRecovery(t, false));
+test("missing answer and trickle recover on the same offer across asymmetric Venues",
+  { timeout: 60_000 }, t => exerciseRecovery(t, true));
+
+async function exerciseRecovery(t, asymmetric) {
   const { host, relay, browser } = await fixture(t);
   let outage = false;
   let subscriptions = 0;
   let offers = 0;
+  const offerIds = new Set();
+  let answers = 0;
+  let secondary;
+  if (asymmetric) {
+    // Alice can only reach the second Venue. Bob reaches both. The
+    // primary accepts subscriptions but cannot carry Alice's traffic.
+    const primary = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    await once(primary, "listening");
+    secondary = "ws://127.0.0.1:" + primary.address().port;
+    primary.on("connection", socket => socket.on("message", raw => {
+      const [kind, sub] = JSON.parse(raw);
+      if (kind === "REQ") socket.send(JSON.stringify(["EOSE", sub]));
+    }));
+    t.after(() => {
+      for (const socket of primary.clients) socket.terminate();
+      primary.close();
+    });
+  }
   const presence = new Map();
   relay.on("connection", socket => {
     if (outage) return socket.close();
@@ -1040,7 +1139,12 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
         socket.send(JSON.stringify(["EOSE", data]));
       } else if (kind === "EVENT") {
         const message = JSON.parse(data.content);
-        if (message.kind === "offer") offers++;
+        if (message.kind === "offer") {
+          offers++;
+          offerIds.add(message.offer_id);
+        }
+        if (message.kind === "answer") answers++;
+        if (asymmetric && ((message.kind === "answer" && answers === 1) || message.kind === "candidate")) return;
         const announce = message.kind === "announce";
         if (announce) presence.set(message.from, data);
         for (const peer of relay.clients) {
@@ -1055,7 +1159,7 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
     const page = await browser.newPage();
     page.on("pageerror", error => t.diagnostic(error.message));
     await page.goto("http://" + host);
-    await page.evaluate(async ({ host, name }) => {
+    await page.evaluate(async ({ host, name, secondary }) => {
       const sdk = await import("/ams-browser.js");
       const key = await sdk.createBrowserIdentity(name);
       const identity = { ...key, ...await sdk.describeBrowserIdentity(key) };
@@ -1066,7 +1170,9 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
           this.addEventListener("close", () => state.disconnects++);
         }
       };
-      window.mesh = sdk.joinBrowserMesh(sdk.browserMeshConfig("test-mesh", "ws://" + host),
+      window.config = sdk.browserMeshConfig("test-mesh", "ws://" + host);
+      if (name === "bob" && secondary) config.relays = [secondary, config.relay];
+      window.mesh = sdk.joinBrowserMesh(config,
         identity, {
           onDevices(peers) {
             if (state.peers.length && !peers.length) state.lost++;
@@ -1077,23 +1183,31 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
             if (channel === "test") state.messages.push(payload);
           },
         });
-    }, { host, name });
+    }, { host, name, secondary });
     return page;
   }));
   const [alice, bob] = pages;
   async function wait(page, check) {
-    try { await page.waitForFunction(check, null, { timeout: 12_000 }); }
+    try { await page.waitForFunction(check, null, { timeout: 24_000 }); }
     catch (error) {
       t.diagnostic(JSON.stringify(await page.evaluate(() => state)));
       throw error;
     }
   }
   await Promise.all(pages.map(page => wait(page, () => state.peers[0]?.dataProtection === "hybrid_tls")));
+  if (asymmetric) {
+    assert.ok(answers >= 2, "cached answer replayed");
+    assert.equal(offerIds.size, 1, "single ICE generation");
+    await bob.evaluate(() => mesh.setVenues({ ...config, relays: [config.relay] }));
+    await wait(bob, () => state.disconnects === 1);
+  }
   const initial = offers;
   assert.ok(initial > 0);
   outage = true;
   for (const socket of relay.clients) socket.terminate();
-  await Promise.all(pages.map(page => wait(page, () => state.disconnects === 1 && state.peers.length === 1)));
+  await wait(alice, () => state.disconnects === 1 && state.peers.length === 1);
+  await wait(bob, asymmetric ? () => state.disconnects === 2 && state.peers.length === 1
+    : () => state.disconnects === 1 && state.peers.length === 1);
   assert.equal(await alice.evaluate(() => mesh.sendChannel(state.peers[0].id, "test", "during outage")), true);
   await wait(bob, () => state.messages[0] === "during outage");
   assert.equal(await bob.evaluate(() => mesh.sendChannel(state.peers[0].id, "test", "reply")), true);
@@ -1111,7 +1225,7 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
     assert.equal(await page.evaluate(() => state.status.filter(([s]) => s === "joined").length), 1);
   }
   await Promise.all(pages.map(page => page.evaluate(() => mesh.close())));
-});
+}
 
 test("two saved rooms share only a capable relay and resume without redialing", { timeout: 30_000 }, async t => {
   const { host, relay, browser } = await fixture(t);

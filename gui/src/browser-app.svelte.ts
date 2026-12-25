@@ -573,8 +573,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     if (enabled && !globalThis.RTCPeerConnection) throw new Error("This browser does not support WebRTC.");
     history = await saveBrowserMeshSelection(config, enabled);
     if (app.browserFleetStatus.meshOffer?.key === browserMeshKey(config)) app.browserFleet?.cancelClaim();
-    await networks.stop(browserMeshKey(config));
     if (enabled) await networks.open(config);
+    else await networks.stop(browserMeshKey(config));
     showNetworkLists();
     updateCatalog();
   }

@@ -9571,7 +9571,7 @@ class AppStore {
    *  transport and reconnects. */
   async updateNetworkServers(
     configId: string,
-    servers: { signaling: string[]; stun: string[]; turn: TurnEntry[] },
+    servers: { signaling: string[]; stun: string[]; turn: TurnEntry[]; publicFallback?: boolean },
   ): Promise<boolean> {
     const cfg = this.disabledNets.find(c => c.id === configId) ?? this.networkConfig(configId);
     if (!cfg) {
@@ -9598,6 +9598,7 @@ class AppStore {
       signaling: {
         ...(cfg.signaling ?? {}),
         servers: servers.signaling.map((s) => s.trim()).filter(Boolean),
+        ...(servers.publicFallback === undefined ? {} : { public_fallback: servers.publicFallback }),
       },
       stun_servers: servers.stun.map((s) => s.trim()).filter(Boolean).map((u) => ({ urls: [u] })),
       turn_servers: servers.turn

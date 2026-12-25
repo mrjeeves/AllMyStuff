@@ -13,6 +13,83 @@ use myownmesh_protocol::{
 };
 use wasm_bindgen::prelude::*;
 
+// From mrjeeves/MyOwnMesh@2172e2039a15e144bb358d251c37c009530d1b45,
+// crates/myownmesh-protocol/src/recovery.rs. Verified in relay-policy.test.mjs.
+// On the first tag containing #158, import myownmesh_protocol::recovery
+// here and remove the snapshot and its temporary integrity test.
+mod recovery;
+use recovery::{VenueKey, VenueRecovery};
+
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct BrowserVenueRecovery(VenueRecovery);
+
+#[wasm_bindgen]
+impl BrowserVenueRecovery {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn update(&mut self, url: &str, admitted: bool, now: f64) {
+        let key = VenueKey::nostr(url);
+        if admitted {
+            self.0.admitted(key, now as u64);
+        } else {
+            self.0.lost(&key, now as u64);
+        }
+    }
+    pub fn next_ms(&self, active: bool, now: f64, grace: Option<u32>) -> Option<u32> {
+        let grace = grace
+            .map(u64::from)
+            .unwrap_or(recovery::FALLBACK_ACTIVATION_GRACE_MS);
+        let now = now as u64;
+        match self.0.action(active, now, grace) {
+            recovery::StandbyAction::Hold => self.0.next_ms(active, now, grace).map(|ms| ms as u32),
+            recovery::StandbyAction::Activate | recovery::StandbyAction::Retire => Some(0),
+        }
+    }
+}
+
+#[wasm_bindgen]
+pub fn mesh_handshake_timeout_ms() -> u32 {
+    liveness::HANDSHAKE_TIMEOUT_MS as u32
+}
+#[wasm_bindgen]
+pub fn mesh_replay_ms() -> u32 {
+    recovery::INITIAL_OFFER_REPLAY_MS as u32
+}
+#[wasm_bindgen]
+pub fn mesh_open_timeout_ms() -> u32 {
+    recovery::DATA_CHANNEL_OPEN_TIMEOUT_MS as u32
+}
+#[wasm_bindgen]
+pub fn mesh_candidate_limit() -> u32 {
+    recovery::MAX_PENDING_REMOTE_CANDIDATES as u32
+}
+#[wasm_bindgen]
+pub fn mesh_replay_due(age_ms: f64, remote: bool, open: bool) -> bool {
+    recovery::replay_due(age_ms as u64, remote, open)
+}
+#[wasm_bindgen]
+pub fn mesh_unanswered_delay_ms(attempt: usize) -> u32 {
+    recovery::unanswered_delay_ms(attempt) as u32
+}
+#[wasm_bindgen]
+pub fn mesh_yield_initial(
+    local: &str,
+    remote: &str,
+    pending: bool,
+    applied: bool,
+    open: bool,
+) -> bool {
+    recovery::incoming_offer(local, remote, pending, applied, open) == recovery::InitialOffer::Yield
+}
+#[wasm_bindgen]
+pub fn mesh_same_offer_generation(applied: &str, incoming: &str) -> bool {
+    recovery::same_offer_generation(applied, incoming)
+}
+
 #[wasm_bindgen]
 pub fn mesh_display_id(raw: &str) -> Result<String, String> {
     let id = normalize_device_id(raw).map_err(|e| e.to_string())?;

@@ -1,5 +1,0 @@
-{
-  "icon": "mesh",
-  "title": "More reliable connections",
-  "detail": "AMS can use a relay’s hints to choose connection routes. If a reply goes missing or a relay drops, AMS retries while keeping healthy connections open."
-}

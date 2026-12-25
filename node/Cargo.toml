@@ -13,7 +13,7 @@ members = ["lan"]
 
 [package]
 name = "allmystuff-node"
-version = "0.6.10"
+version = "0.6.11"
 description = "AllMyStuff headless mesh node — runs this machine on the mesh (presence + screen/camera/audio/input/terminal/files routes) with no GUI."
 authors = ["AllMyStuff contributors"]
 license = "MIT"

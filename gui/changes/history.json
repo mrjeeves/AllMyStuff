@@ -1,5 +1,37 @@
 [
   {
+    "version": "0.6.10",
+    "date": "2026-12-24",
+    "items": [
+      {
+        "icon": "mesh",
+        "title": "Find devices and play games on the same network",
+        "detail": "With an AMS computer running nearby, choose Find nearby in the web app or Play nearby in a game. Both players approve the match. No room number is needed."
+      },
+      {
+        "icon": "mesh",
+        "title": "Share a mesh in Chat",
+        "detail": "Choose Mesh from the Chat sharing menu. Include venue settings if you want to send them. Friends can join on this device or export a file for later. Manage connections in Settings → Networking."
+      },
+      {
+        "icon": "home",
+        "title": "Open an app from anywhere on its icon",
+        "detail": "Tapping a sharing arrow opens the app. Right-click or hold the icon for sharing options. Home widgets now have a smaller Share button."
+      },
+      {
+        "icon": "apps",
+        "platform": "web",
+        "title": "Get ready to play offline",
+        "detail": "Open the web app online and check for Ready offline on this device. Install the same game on both devices, then use the two offline QR codes in Game room to connect on the same network without an AMS computer."
+      },
+      {
+        "icon": "home",
+        "title": "See a snapshot of your web app on Home",
+        "detail": "Web app widgets update their preview on this device while you use the app, when supported. Choose Edit widget and turn off Automatically update snapshot to clear the image and keep the icon."
+      }
+    ]
+  },
+  {
     "version": "0.6.9",
     "date": "2026-12-24",
     "items": [

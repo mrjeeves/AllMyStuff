@@ -1,32 +1,26 @@
 {
-  "version": "0.6.10",
-  "date": "2026-12-24",
+  "version": "0.6.11",
+  "date": "2026-12-25",
   "items": [
     {
-      "icon": "mesh",
-      "title": "Find devices and play games on the same network",
-      "detail": "With an AMS computer running nearby, choose Find nearby in the web app or Play nearby in a game. Both players approve the match. No room number is needed."
+      "icon": "claim",
+      "title": "Pair with a QR code or Connect Number",
+      "detail": "Open Add device and scan the QR code or enter the Connect Number. Approve the request on the device you’re adding."
+    },
+    {
+      "icon": "devices",
+      "title": "See where your meshes overlap",
+      "detail": "Filter Devices by mesh, then choose the Venn view to see which devices belong to more than one mesh."
     },
     {
       "icon": "mesh",
-      "title": "Share a mesh in Chat",
-      "detail": "Choose Mesh from the Chat sharing menu. Include venue settings if you want to send them. Friends can join on this device or export a file for later. Manage connections in Settings → Networking."
-    },
-    {
-      "icon": "home",
-      "title": "Open an app from anywhere on its icon",
-      "detail": "Tapping a sharing arrow opens the app. Right-click or hold the icon for sharing options. Home widgets now have a smaller Share button."
+      "title": "More reliable connections",
+      "detail": "AMS can use a relay’s hints to choose connection routes. If a reply goes missing or a relay drops, AMS retries while keeping healthy connections open."
     },
     {
       "icon": "apps",
-      "platform": "web",
-      "title": "Get ready to play offline",
-      "detail": "Open the web app online and check for Ready offline on this device. Install the same game on both devices, then use the two offline QR codes in Game room to connect on the same network without an AMS computer."
-    },
-    {
-      "icon": "home",
-      "title": "See a snapshot of your web app on Home",
-      "detail": "Web app widgets update their preview on this device while you use the app, when supported. Choose Edit widget and turn off Automatically update snapshot to clear the image and keep the icon."
+      "title": "Find settings and apps faster",
+      "detail": "Search Settings to jump to a control. Browse the new App Library to find and manage apps, including ones friends have sent you."
     }
   ]
 }

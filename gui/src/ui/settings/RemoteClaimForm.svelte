@@ -1,11 +1,22 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
 
+  import type { Snippet } from "svelte";
+  import Icon from "../tasks/Icon.svelte";
+  import ContactSetup from "../ContactSetup.svelte";
+  import NumberClaim from "../NumberClaim.svelte";
   import ClaimFleet from "../ClaimFleet.svelte";
   import { fleetManagement } from "../../tauri";
   import { endpoint, fleetLabel, managedRequest, routeKey, type Choice, type Destination } from "../../claim-destinations";
 
-  let { fixed, onclaimed }: { fixed?: Destination; onclaimed?: () => void } = $props();
+  let { fixed, onclaimed, setup, mesh, solo }: {
+    fixed?: Destination; onclaimed?: () => void; setup?: Snippet; mesh?: Snippet; solo?: Snippet;
+  } = $props();
+  type Panel = "number" | "more" | "file" | "id" | "setup" | "mesh";
+  let panel = $state<Panel>("number");
+  const waiting = $derived(app.direct.deviceRequests?.some(r => !r.inbound && r.preview.intent === "claim"));
+  const captions = {more:"More options", file:"Device without a screen", id:"Remote claim ID", setup:"Set up the other device", mesh:"Find on a mesh"};
+  $effect(() => { if (waiting) panel = "number"; });
   const progress = $derived(app.browserFleetStatus.progress);
   let choice = $state<Choice | null>(null);
   let multiple = $state(false);
@@ -49,12 +60,44 @@
   }
 </script>
 
-<form class="claim-direction" class:browser={!!app.browserWorkspace}
-  onsubmit={(e) => { e.preventDefault(); void claimByCode(); }}>
-  <div class="claim-direction-title">Claim a remote device</div>
+<div class="claim-direction" class:browser={!!app.browserWorkspace}>
   {#if !fixed}
-    <ClaimFleet bind:choice bind:multiple disabled={claiming} onselect={() => { review = ""; claimErr = null; }}/>
+    <ClaimFleet bind:choice bind:multiple disabled={claiming} onselect={() => { review = ""; claimErr = null; panel = "number"; }}/>
   {/if}
+  {#if destination}
+    <strong>Claim into {name} by private ID</strong>
+  {:else if panel === "number"}
+    <NumberClaim fleet={name} disabled={blocked}/>
+    {#if !waiting}
+      <div class="extras">
+        <button class="more" type="button" onclick={() => panel = "more"}><Icon name="grid" size={17}/> More options</button>
+        {@render solo?.()}
+      </div>
+    {/if}
+  {:else}
+    <div class="subhead">
+      <button type="button" class="btn small" disabled={claiming || !!progress} aria-label={panel === "more" ? "Back to Connect Number" : "Back to options"} onclick={() => { review = ""; claimErr = null; panel = panel === "more" ? "number" : "more"; }}>
+        <Icon name="back" size={17}/>
+      </button>
+      <strong>{captions[panel]}</strong>
+    </div>
+    {#if panel === "more"}
+      <div class="methods">
+        {#if setup}<button type="button" onclick={() => panel = "setup"}><Icon name="monitorPhone" size={24}/> Set up the other device</button>{/if}
+        <button type="button" onclick={() => panel = "file"}><Icon name="server" size={24}/> Device without a screen?</button>
+        {#if mesh}<button type="button" onclick={() => panel = "mesh"}><Icon name="mesh" size={24}/> Find on a mesh</button>{/if}
+        <button type="button" onclick={() => panel = "id"}><Icon name="keypad" size={24}/> Use a remote claim ID</button>
+      </div>
+    {:else if panel === "file"}
+      <ContactSetup disabled={blocked}/>
+    {:else if panel === "setup"}
+      {@render setup?.()}
+    {:else if panel === "mesh"}
+      {@render mesh?.()}
+    {/if}
+  {/if}
+  {#if destination || panel === "id"}
+    <form onsubmit={(e) => { e.preventDefault(); void claimByCode(); }}>
   <div class="claim-code-row">
     <input class="mfa-input code-input" aria-label="Remote claim ID"
       placeholder="Remote claim ID (xxxx-xxxx-…)" autocomplete="off" spellcheck="false"
@@ -90,14 +133,25 @@
   {#if claimErr}<div class="mfa-status err" role="alert">{claimErr}</div>{/if}
   {#if progress}
     <p class="hint" role="status">{progress}</p>
-  {:else if app.browserWorkspace}
-    <p class="hint">Enter the ID shown on the other device. This attempt uses the public mesh only for that ID.</p>
-  {:else}
-    <p class="hint">Enter the remote claim ID shown on the other device.</p>
+  {:else if !confirming}
+    <p class="hint">Use the private ID from the other device.</p>
   {/if}
-</form>
+    </form>
+  {/if}
+</div>
 
 <style>
+  .methods {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11em),1fr));gap:.55em}
+  .methods button {display:flex;align-items:center;gap:.8em;padding:.9em;text-align:left;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:.85rem;font:inherit;font-weight:600;font-size:.91em;cursor:pointer}
+  .methods :global(svg) {color:var(--accent-ink);flex:none}
+  .methods button:nth-child(2) :global(svg) {color:var(--ok)}
+  .methods button:nth-child(1) :global(svg) {color:#83bbff}
+  .methods button:nth-child(4) :global(svg) {color:#ffbb68}
+  .methods button:hover {border-color:var(--accent)}
+  .extras,.subhead,.more {display:flex;align-items:center;gap:.6em;flex-wrap:wrap}
+  .subhead {margin-bottom:.85em}
+  .extras {justify-content:space-between;border-top:1px solid var(--line);margin-top:.85em;padding-top:.45em}
+  .more {color:var(--accent-ink);border:0;background:none;font:inherit;font-weight:600;font-size:.87em;cursor:pointer;padding:.65em .15em}
   .claim-code-row {
     display: flex;
     align-items: center;
@@ -106,16 +160,8 @@
     margin-top: 0.5rem;
   }
   .claim-direction {
-    margin-top: 0.65rem;
-    padding: 0.65rem 0.7rem;
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
-  }
-  .claim-direction-title {
-    color: var(--ink);
-    font-size: 0.82rem;
-    font-weight: 700;
+    margin-top: .5rem;
+    min-width: 0;
   }
   .mfa-input {
     flex: 1 1 11rem;
@@ -149,14 +195,6 @@
     border-color: var(--line-strong);
     color: var(--accent-ink);
     font-weight: 650;
-  }
-  .browser {
-    margin-top: 0.2rem;
-    padding: 0.5rem 0 0;
-    background: transparent;
-    border: 0;
-    border-top: 1px solid var(--line);
-    border-radius: 0;
   }
   .browser .hint, .claim-direction .hint { color: var(--ink-soft); }
   .route { display:block; font-family:var(--mono); margin:.3rem 0; overflow-wrap:anywhere }

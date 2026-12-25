@@ -938,15 +938,15 @@ membership and Support. Matching uses the same app and mode. Both people
 accept a match. For a numbered room the host admits guests. Closing the
 host ends the room.
 
-For a local game, both players can instead choose **Play nearby**. Text
+In the native app, both players can choose **Play nearby**. Text
 rooms call this **Find nearby**. The same app and mode must be open on
 both devices. For a packaged game, match the version and player limit too.
 Keep an AMS computer running on the same LAN. Both players accept before
 the session begins. Nearby matching uses `ams.local` and direct WebRTC.
-It needs no room number, account, fleet membership or public relay. If
-the browser blocks local access, the app reports a connection failure.
+It needs no room number, account, fleet membership or public relay.
 
-Two players without an AMS computer can open **Play on the same network**.
+In the web app, open **Play on the same network** for offline QR pairing.
+This also works between native apps without a bridge.
 Choose **Create offline QR** on one device and **Join offline** on the
 other. The guest scans the invitation, then the host scans the reply.
 The codes carry the information needed for a direct WebRTC connection.

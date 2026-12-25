@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { isTauri } from "../../tauri";
   import Icon from "./Icon.svelte";
   import { appLink, readLink, mayShare, sharePackage, type Installation } from "../../fleet-apps";
   import SendApp from "./SendApp.svelte";
@@ -175,7 +176,7 @@
           <span>Room connections are off</span>
         {:else}
           <button class="btn" onclick={()=>run({action:"host"})}>Host</button>
-          <button class="btn" onclick={()=>run({action:"match"},true)}>Play nearby</button>
+          {#if isTauri()}<button class="btn" onclick={()=>run({action:"match"},true)}>Play nearby</button>{/if}
           <button class="btn" onclick={()=>run({action:"match"})}>Find a match</button>
           <form onsubmit={e=>{e.preventDefault();run({action:"join",code});}}>
             <input aria-label="Room number" placeholder="Room number" maxlength="9" inputmode="numeric" bind:value={code} />

@@ -60,6 +60,9 @@ export interface RoomSocket {
 // and mutual acceptance must precede any exchange of WebRTC descriptions.
 export function publicRoom(record: Installation, action: Action, number: string, nearby: boolean | "wifi" = false,
   hasLink: (id:string)=>boolean = () => false): RoomSocket {
+  // A secure web page opening the plain LAN socket would run mixed content.
+  // Keep the native bridge separate from the offline QR and relay routes.
+  if (nearby === true && !isTauri()) throw new Error("Use offline QR pairing in the web app.");
   const me = crypto.randomUUID(),
     matching = action === "match";
   const code =

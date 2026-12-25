@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { app } from "../../store.svelte";
-  import { clipboardWrite, isMobile } from "../../tauri";
+  import { clipboardWrite, isMobile, sharingConnection } from "../../tauri";
   import type { BrowserWorkspace } from "../../browser/browser-workspace";
-  import { scanPhoneCode } from "../../browser/phone-camera";
-  import { readInvite } from "../../phone-setup";
+  import ConnectEntry from "../ConnectEntry.svelte";
+  import { useSupportNumber } from "../../support-number.svelte";
+  import { formatConnectNumber } from "../../connect-number";
+  import JoinByNumber from "../JoinByNumber.svelte";
   import Icon from "./Icon.svelte";
   import { isSamsungInternet } from "../../browser/browser-notifications";
   import AndroidNotificationHelp from "../AndroidNotificationHelp.svelte";
@@ -32,12 +34,14 @@
   let busy = $state(false);
   let error = $state("");
   let copied = $state(false);
+  let showNumber = $state(false);
+  let digits = $state("");
+  let lookup = $state.raw<AbortController>();
+  const ask = $derived(app.direct.deviceRequests?.find(r => !r.inbound && r.preview.intent === "ask"));
+  const number = useSupportNumber(() => index === 2 && !app.inFleet && !showNumber);
+  let requested = $state(false);
   let seconds = $state(0);
   let expires = $state(0);
-  let video = $state<HTMLVideoElement>();
-  let camera = $state.raw<AbortController>();
-  let disposed = false;
-
   $effect(() => {
     const step = workspace.setup.step;
     if (app.inFleet && step !== "done" && step !== "alerts") workspace.setSetup({ step:"alerts" });
@@ -51,22 +55,44 @@
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
   });
-  function stopCamera() {
-    camera?.abort();
-    camera = undefined;
-  }
   onMount(() => {
     const installed = () => { justInstalled = true; warning = false; };
     window.addEventListener("appinstalled", installed);
     return () => window.removeEventListener("appinstalled", installed);
   });
-  onDestroy(() => { disposed = true; stopCamera(); });
+  onDestroy(cancelNumber);
+
+  function cancelNumber() {
+    lookup?.abort();
+    lookup = undefined;
+    requested = false;
+    if (ask) void sharingConnection({action:"decline",ticket:ask.ticket}).catch(() => {});
+  }
+
+  async function requestInvitation() {
+    if (busy || lookup || ask || !app.canClaimDevice) return;
+    error = "";
+    requested = false;
+    if (!app.browserReceivingSupport.online) {
+      error = app.browserReceivingSupport.starting ? "Connecting… Try again in a moment." : "Listen for requests to receive the PC’s invitation.";
+      return;
+    }
+    const current = lookup = new AbortController();
+    try {
+      await sharingConnection({action:"ask_join",number:digits,signal:current.signal});
+      if (!current.signal.aborted) requested = true;
+    } catch(e) {
+      if (!current.signal.aborted) error = e instanceof Error ? e.message : "Couldn’t reach the PC.";
+    } finally {
+      if (lookup === current) lookup = undefined;
+    }
+  }
 
   function cancel() {
-    stopCamera();
+    cancelNumber();
     error = "";
     expires = 0;
-    if (status.phonePin || status.code || status.localOffer) app.browserFleet?.cancelClaim();
+    if (status.phonePin || status.phoneNumber || status.code) app.browserFleet?.cancelClaim();
   }
 
   function finish() {
@@ -92,31 +118,18 @@
     }
   }
 
-  async function start(scan: boolean) {
-    if (busy || camera || !app.canClaimDevice || !video) return;
+  async function start(qr?: string) {
+    if (busy || lookup || ask || !app.canClaimDevice) return;
+    busy = true;
     error = "";
+    requested = copied = false;
     expires = 0;
-    copied = false;
-    const request = scan ? new AbortController() : undefined;
-    camera = request;
     try {
-      let qr: string | undefined;
-      if (request) {
-        qr = await scanPhoneCode(video, request.signal);
-        if (request.signal.aborted) return;
-        readInvite(qr);
-        camera = undefined;
-      }
-      busy = true;
-      if (disposed || !app.canClaimDevice) return;
       if (qr) await app.browserFleet?.linkPhone(qr);
       else app.browserFleet?.startClaim();
     } catch (e) {
-      if (!request?.signal.aborted) error = e instanceof Error ? e.message : "Couldn’t connect. Try again.";
-    } finally {
-      if (camera === request) camera = undefined;
-      if (!request?.signal.aborted) busy = false;
-    }
+      error = e instanceof Error ? e.message : "Couldn’t connect. Try again.";
+    } finally { busy = false; }
   }
 
   async function copy(code: string) {
@@ -124,9 +137,6 @@
     catch { error = "Select the ID and copy it, or type it on your PC."; }
   }
 </script>
-
-<svelte:document onvisibilitychange={() => { if (document.hidden) stopCamera(); }} />
-<svelte:window onpagehide={stopCamera} />
 
 <section class="setup" class:compact={naming && !app.inFleet} aria-label="Set up AllMyStuff">
   <div class="steps" aria-label="Setup progress" role="group">
@@ -147,13 +157,26 @@
       <h2>Linking to your PC…</h2>
       <p role="status">Keep both apps open.</p>
       <button class="link" onclick={() => app.openSettings("fleet")}>Check connection</button>
-    {:else if status.localOffer}
-      <h2>Ready to claim</h2>
-      <p>On your PC, choose <strong>Home → Add device</strong> and review <strong>{label}</strong>.</p>
-      <p>Anyone on this network can claim this device for five minutes.</p>
-      <button class="btn" onclick={cancel}>Stop claiming</button>
+    {:else if status.approvedNumber}
+      <h2>Joining the fleet…</h2>
+      <p role="status">You approved {formatConnectNumber(status.approvedNumber)}. Keep both devices open.</p>
+      <button class="link" onclick={() => app.browserFleet?.cancelClaim()}>Cancel</button>
+    {:else if ask || lookup}
+      <h2 role="status">{ask ? "Waiting for PC approval" : "Finding your PC…"}</h2>
+      {#if ask}
+        <p>Your Connect Number</p>
+        <div class="phone-number">{number.formatted}</div>
+        <p>Match this number on your PC, then send the invitation.</p>
+      {/if}
+      <button class="link" onclick={cancelNumber}>Cancel request</button>
+    {:else if status.phoneNumber}
+      <h2>Waiting for PC approval</h2>
+      <p>Your Connect Number</p>
+      <div class="phone-number">{formatConnectNumber(status.phoneNumber)}</div>
+      <p>Check this number on your PC before approving.</p>
+      <button class="link" onclick={cancel}>Cancel request</button>
     {:else if status.code || status.phonePin}
-      <h2>{status.phonePin ? "Enter these digits on your PC" : "Enter this ID on your PC"}</h2>
+      <h2>{status.phonePin ? "Enter this pairing PIN on your older PC" : "Enter this ID on your PC"}</h2>
       {#if status.phonePin}
         <div class="secret pin">{status.phonePin.slice(0,3)} {status.phonePin.slice(3)}</div>
         <p>Then click <strong>Add this phone</strong>.</p>
@@ -163,11 +186,18 @@
         <button class="link" onclick={() => copy(code)}>{copied ? "Copied" : "Copy ID"}</button>
         <p>On the PC, choose <strong>Use an ID instead</strong>. Enter the ID and click <strong>Add this phone</strong>.</p>
         <details><summary>Can’t find the phone option?</summary>
-          <p>Go to <strong>Settings → Fleet → Claim a remote device</strong>. Enter this ID, choose <strong>Claim device</strong>, then <strong>Allow once and claim</strong> if asked.</p>
+          <p>Go to <strong>Settings → Fleet → Device claiming → More options → Use a remote claim ID</strong>. Enter this ID, choose <strong>Claim device</strong>, then <strong>Allow once and claim</strong> if asked.</p>
         </details>
       {/if}
       <p class="hint">Keep this private · {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,"0")} left</p>
       <button class="link" onclick={cancel}>Cancel and start over</button>
+    {:else if showNumber && !status.offering && !status.progress}
+      <h2>Join by number</h2>
+      <JoinByNumber/>
+      <div class="number-links">
+        <button class="btn" onclick={() => showNumber = false}>Back</button>
+        <button class="link" disabled={!app.canClaimDevice || busy} onclick={() => start()}>Use an ID instead</button>
+      </div>
     {:else if status.offering || status.progress}
       <h2>Another setup is in progress</h2>
       <p>Finish it first.</p>
@@ -213,61 +243,47 @@
         </div>
       </form>
     {:else}
-      <h2>{camera ? "Scan the new code" : !mobile ? "Set up this browser" : workspace.tabAccepted ? "Link this browser tab" : "Link to your PC"}</h2>
-      {#if camera}
-        <p>Allow camera access. Fit the code inside the frame.</p>
-      {/if}
-      <div class="camera" hidden={!camera}>
-        <video bind:this={video} playsinline muted aria-label="Scan PC code"></video>
-      </div>
-      {#if camera}
-        <button class="btn" onclick={stopCamera}>Cancel scan</button>
-      {:else}
-        <button class="link rename" disabled={busy} onclick={() => { error = ""; workspace.setSetup({step:"name"}); }}>
-          <Icon name="edit" size={14} />{label}
-        </button>
-        {#if !mobile}
-          <div class="directions">
-            <Icon name="devices" size={22} />
-            <div><strong>First device?</strong><span>Link your phone or start with just this browser.</span></div>
-            <button class="btn" aria-haspopup="dialog" disabled={!app.canClaimDevice || busy} onclick={startFleet}>Start a fleet</button>
-          </div>
-        {/if}
-        {#if app.browserLan.phase === "joined" && !app.browserLan.error}
-          <div class="directions">
-            <Icon name="wifi" size={22} />
-            <div><strong>On the same network?</strong><span>For the next five minutes, anyone on this network can claim this device and gain control. Only continue on a trusted network.</span></div>
-            <button class="btn primary" disabled={!app.canClaimDevice || busy}
-              onclick={() => app.browserFleet?.startLocalClaim()}>Make claimable</button>
-          </div>
-        {/if}
+      <h2>{!mobile ? "Set up this browser" : workspace.tabAccepted ? "Link this browser tab" : "Link to your PC"}</h2>
+      <button class="link rename" disabled={busy} onclick={() => { error = ""; workspace.setSetup({step:"name"}); }}>
+        <Icon name="edit" size={14} />{label}
+      </button>
+      {#if !mobile}
         <div class="directions">
-          <Icon name="remote" size={22} />
-          <div>
-            <strong>{mobile ? "On your PC" : "Already have a fleet? On the owner PC"}</strong>
-            <span>1. Open <strong>Home → Add device → Phone or tablet</strong>.</span>
-            <span>2. Click <strong>I opened the app</strong> to show the code.</span>
-          </div>
+          <Icon name="devices" size={22} />
+          <div><strong>First device?</strong><span>Link your phone or start with just this browser.</span></div>
+          <button class="btn" aria-haspopup="dialog" disabled={!app.canClaimDevice || busy} onclick={startFleet}>Start a fleet</button>
         </div>
-        <p class="hint">Scan your own PC, then type the six digits there.</p>
-        {#if expires && Date.now() >= expires}<p role="alert">Time’s up. Get a new code on your PC.</p>{/if}
-        <div class="actions">
-          <button class="btn primary" disabled={!app.canClaimDevice || busy} onclick={() => start(true)}>
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <path d="M2 7V2h5m6 0h5v5m0 6v5h-5m-6 0H2v-5M1 10h18"/>
-            </svg>Scan PC code
-          </button>
-          <button class="link" disabled={!app.canClaimDevice || busy} onclick={() => start(false)}>Use an ID instead</button>
-        </div>
-        <details><summary>Can’t find the phone option?</summary>
-          <p>Use the PC that owns your fleet. In older versions, choose <strong>Add phone</strong>. If you see a code, tap <strong>Scan PC code</strong>.</p>
-        </details>
       {/if}
+      <div class="directions">
+        <Icon name="remote" size={22} />
+        <div>
+          <strong>{mobile ? "On your PC" : "Already have a fleet? On the owner PC"}</strong>
+          <span>Open <strong>Add device</strong> and approve there.</span>
+        </div>
+      </div>
+      {#if expires && Date.now() >= expires}<p role="alert">Time’s up. Get a new code on your PC.</p>{/if}
+      <ConnectEntry bind:digits yours={number.raw} submit="Ask to join"
+        scanPC={start} send={requestInvitation} {busy} disabled={!app.canClaimDevice}
+        changed={() => {error = ""; requested = false;}} />
+      {#if requested && app.direct.deviceNotice}<p role="status">{app.direct.deviceNotice}</p>{/if}
+      {#if !app.browserReceivingSupport.online && !app.browserReceivingSupport.starting}
+        <button class="link" onclick={() => app.browserSupportReceiver?.start()}>Listen for requests</button>
+      {/if}
+      <div class="number-links">
+        <button class="link" disabled={busy} onclick={() => {error = ""; showNumber = true;}}>Show my number</button>
+        <details><summary>Need help?</summary>
+          <p>On your PC, open Add device. Scan its QR code or enter the nine digits below it. To type on the PC instead, choose Show my number here.</p>
+        </details>
+      </div>
     {/if}
   </div>
 </section>
 
 <style>
+  .number-links {margin-top:.75rem;display:flex;align-items:center;justify-content:space-between;gap:.7em;flex-wrap:wrap}
+  .number-links details {margin:0}
+  .number-links details[open] {flex-basis:100%}
+  .phone-number { font-size:1.7em; font-weight:750; color:var(--accent-ink); font-variant-numeric:tabular-nums; }
   .choice { display:grid; justify-items:center; gap:.65em; color:var(--warn); }
   .choice h2 { color:var(--ink); }
   .setup { container: guide / inline-size; margin-bottom:1.3em; border-radius:1.1em; overflow:hidden;
@@ -319,10 +335,6 @@
     user-select:all; -webkit-user-select:all; text-align:center; }
   .pin { padding:.6em .25em; color:var(--ink); background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 35%,transparent);
     letter-spacing:.11em; max-width:10em; font-size:clamp(1.6em,10cqw,2.5em); font-weight:750; margin-top:.6em; }
-  .camera { width:min(100%,20em); margin:1em auto; position:relative; }
-  video { display:block; width:100%; aspect-ratio:1; object-fit:cover; background:black; border-radius:.85em; }
-  .camera::after { content:""; position:absolute; inset:7%; border:2px solid #fffd; border-radius:.8em;
-    box-shadow:0 0 0 1px #0004; pointer-events:none; }
   @container guide (min-width:35.01em) {
     .install + .actions { justify-content:center; }
   }
@@ -350,9 +362,12 @@
     .directions .btn { width:100%; justify-content:center; }
   }
   @media (max-height:470px) {
-    .compact .steps { padding:.35em .85em; }
-    .compact .steps b,.naming p { display:none; }
-    .compact .steps .current { text-decoration:underline; text-underline-offset:3px; }
+    .setup:focus-within .directions {margin:.45em 0;padding:.45em .7em}
+    .setup:focus-within .directions span {font-size:.88em}
+    .setup:focus-within .inner {padding-block:.65em}
+    .compact .steps,.setup:focus-within .steps { padding:.35em .85em; }
+    .compact .steps b,.setup:focus-within .steps b,.naming p { display:none; }
+    .compact .steps .current,.setup:focus-within .steps .current { text-decoration:underline; text-underline-offset:3px; }
     .naming h2 { margin-bottom:.4em; }
   }
 </style>

@@ -136,6 +136,7 @@ export async function loadBrowserRoutes(identity: string) {
     terminalSessionsRequest: bindings.browser_terminal_sessions_request,
     terminalSessionsReply: bindings.browser_terminal_sessions_reply,
     fleet: {
+      connectNumber: bindings.browser_support_number,
       claimCode: bindings.browser_claim_code,
       claimNetwork: bindings.browser_claim_network,
       network: bindings.browser_fleet_network,

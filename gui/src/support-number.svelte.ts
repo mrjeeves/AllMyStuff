@@ -1,3 +1,4 @@
+import { formatConnectNumber } from "./connect-number";
 import { onMount } from "svelte";
 import { app } from "./store.svelte";
 import { deviceSupport, isTauri, onBackendReady } from "./tauri";
@@ -20,7 +21,7 @@ export function useSupportNumber(visible: () => boolean = () => true) {
     }
     return raw ? "" : "Open Support to get your number.";
   });
-  const number = $derived(raw.replace(/(\d{3})(?=\d)/g, "$1 "));
+  const number = $derived(formatConnectNumber(raw));
 
   onMount(() => {
     if (!desktop) return;

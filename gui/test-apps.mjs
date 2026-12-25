@@ -729,6 +729,9 @@ async function checkIconGestures(mobile) {
   await launcherAction(p, "App Library");
   const library = p.getByRole("region", { name: "App Library" });
   await library.waitFor();
+  await library.getByRole("heading", {name:"Built into AMS"}).waitFor();
+  await button(library, "Open Sharing").waitFor();
+  await screenshot(p, "library-index-" + (mobile ? "mobile" : "desktop"));
   await library.getByRole("searchbox").fill("devi");
   await button(library, "Devices").waitFor();
   assert.equal(await library.locator(".entry").count(), 1);
@@ -924,30 +927,39 @@ async function checkLayout(mobile) {
   await click(p, "Settings");
   const settings = p.getByRole("region", { name: "Settings", exact: true });
   const sections = settings.getByRole("navigation", { name: "Settings sections" });
-  if (mobile) {
-    assert.equal(await sections.count(), 0);
-    await click(settings, "Settings menu");
-  } else {
-    await sections.waitFor();
-    assert.equal(await button(settings, "Settings menu").count(), 0);
-    assert.ok(await sections.locator(".tab").evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth)));
-  }
+  await sections.waitFor();
+  assert.equal(await button(settings, "Settings menu").count(), 0);
+  assert.ok(await sections.locator(".tab").evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth)));
   assert.deepEqual(
     await sections.locator(".tab").evaluateAll((tabs) => tabs.slice(0, 2).map((t) => t.ariaLabel)),
     ["This Device", "Fleet"]
   );
-  assert.equal(await sections.locator(".tab[aria-current]").getAttribute("aria-label"), "This Device");
+  await screenshot(p, "settings-index-" + label);
+  if (mobile) {
+    assert.equal(await settings.locator(".content").count(), 0);
+    await click(sections, "This Device");
+  }
   await settings.getByRole("region", { name: "Device name" }).waitFor();
+  if (mobile) await click(settings, "Back");
+  assert.equal(await sections.locator(".tab[aria-current]").getAttribute("aria-label"), "This Device");
   for (const app of ["Chat", "Performance", "Agents"]) assert.equal(await button(sections, app).count(), 0);
+  const search = sections.getByRole("searchbox", {name:"Search Settings"});
+  await search.fill("PIN");
+  await click(sections, "Security");
+  await settings.locator(".content").getByRole("switch",{name:"Show in Recent"}).waitFor();
+  if (mobile) await click(settings, "Back");
+  else await backToApps(settings);
+  assert.equal(await search.inputValue(), "PIN");
+  await search.fill("mesh");
+  assert.equal(await sections.locator(".tab").count(), 1);
+  await button(sections, "Networking").waitFor();
+  await search.fill("");
   if (!mobile) {
     await p.setViewportSize({ width: 620, height: 780 });
-    await button(settings, "Settings menu").waitFor();
-    await click(settings, "Settings menu");
+    await sections.waitFor({state:"hidden"});
+    await click(settings, "Settings");
+    await sections.waitFor();
   }
-  await p.keyboard.press("Escape");
-  assert.equal(await sections.count(), 0);
-  assert.ok(await button(settings, "Settings menu").evaluate(el => el === document.activeElement));
-  await click(settings, "Settings");
   await click(sections, "Apps");
   await settings.locator("section[aria-label]").first().waitFor();
   assert.equal(await sections.count(), 0);
@@ -996,8 +1008,11 @@ async function checkLayout(mobile) {
     else await backToApps(settings);
     await content.locator("section[aria-label]").first().waitFor();
   }
-  if (mobile) await p.goBack();
-  else await click(settings, "Back");
+  if (mobile) {
+    await p.goBack();
+    await sections.waitFor();
+    await p.goBack();
+  } else await click(settings, "Back");
   await click(top, "This Device");
   await settings.getByRole("region", { name: "Device name" }).waitFor();
   await click(settings, "Back");
@@ -2659,7 +2674,7 @@ try {
   await click(b, "Leave");
   await click(a, "Create room");
   const code = await a.locator("h2 strong").innerText();
-  await b.getByLabel("Connection number").fill(code);
+  await b.getByLabel("Room number").fill(code);
   await click(b, "Join");
   await click(a, "Accept");
   await click(b, "Accept");

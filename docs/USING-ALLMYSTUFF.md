@@ -153,7 +153,7 @@ one device. Select the count to show or hide those cards.
 
 Select a card to inspect a device. The gear menu holds actions that don't
 fit on the card. **Support** on your own card opens the Support page. On a
-remote computer, it shows that computer's support number and, when permitted,
+remote computer, it shows that computer's Connect Number and, when permitted,
 **Pre-approve**. Check the name before approving a request.
 
 To [share with another fleet](#share-with-another-person), drag a device
@@ -211,49 +211,44 @@ If you choose **Skip for now**, you can start a solo fleet later under
 
 ### Connect a phone
 
-Keep the PC and phone open together. The first QR code opens the web app.
-The second links your phone to your fleet and should stay private.
-
-1. **On the PC**, choose **Start a fleet** during setup. If you already have
-   a fleet, open **Home → Add device → Phone or tablet** on an owner or manager device.
-   Select **iPhone** (also for iPad) or **Android** to see the right install steps.
-2. **On the phone**, scan the first code with your camera or open
-   [allmystuff.works/app](https://allmystuff.works/app/). Choose **Add to
-   Home Screen**, then **open the new icon** and name the phone. A browser
-   tab can have a separate identity.
-3. **On the PC**, choose **I opened the app**. If prompted, name the PC
-   and choose **Show PC code**.
-4. Link the phone using one of these options.
-   - **Nearby** on a trusted network. If prompted, tap **Find nearby** on the
-     phone and allow local access. Choose **Make claimable**, then **Review**
-     beside the phone on your PC. Verify the name and select **Claim**.
-     Anyone on this network can claim the phone during the five-minute offer.
-   - **Private code** on any network. On the phone, tap **Scan PC code**,
-     allow camera access and scan the private code. On the PC, enter the
-     six digits shown on the phone and choose **Add this phone**.
+1. **On the PC**, open **Home → Add device**. Keep the private QR visible.
+   Owners and managers can invite devices. The code lasts five minutes.
+2. **On the phone**, open AMS and choose **Scan PC QR code**. Point the phone
+   at the private QR. The PC needs no camera.
+3. If AMS is missing, choose **Phone or tablet setup** on the PC instead.
+   This separate QR opens [the web app](https://allmystuff.works/app/).
+   Add it to the Home Screen, open the new icon and name the phone.
+   Choose **I opened the app** on the PC to return to the private QR.
+4. **On the PC**, review the request.
+   Check that the phone’s name and nine-digit Connect Number on the PC
+   match your phone. Choose **Approve phone** on the PC only if they match.
+   Older PCs may ask you to type a temporary pairing PIN from the phone.
 5. To receive Chat and call invitations when the app is closed, tap
    **Turn on notifications**, then **Allow**. Check which
    [Always On computer will send alerts](#chat-alerts-for-a-closed-browser).
 
-**No camera?** Choose **Use an ID instead** on both devices. Enter the
-phone's full private ID on the PC. If the phone option is missing, use
-**Settings → Fleet → Claim a remote device** on the PC and choose
-**Claim device**. A nine-digit Connect Number is for [Support](#support)
-or [Sharing](#connect-two-fleets) and cannot pair your phone.
+**No camera?** Leave **Add device** open on the PC. Enter its nine-digit
+Connect Number below **Scan PC QR code** on the phone and tap **Ask to join**.
+Compare the phone’s name and number on the PC, then choose **Send fleet invitation**.
+Check the PC and fleet on the phone before choosing **Join fleet** or **Decline**.
+
+To type on the PC instead, choose **Show my number** on the phone. Scan its
+QR code or enter its number in **Add device**, then choose **Send request**.
+The phone still needs to approve joining.
 
 ### Use a browser as a device
 
 The [web app](https://allmystuff.works/app/) can start, join and manage a
-fleet without a local installation. With an AMS computer running on your
-network, the web app can find nearby devices through `ams.local`. It checks
-for permission when it opens. Once allowed, devices appear in **Devices**
-and active offers appear in **Add device**. Discovery alone doesn’t make
-this browser claimable.
+fleet without a local installation. To join your fleet, choose **Link to PC**
+on Home or in **Settings → Networking**. Scan the PC’s QR code or enter
+its Connect Number and choose **Ask to join**. **Not now** dismisses the Home banner for this visit.
+Both devices need to be online for fleet pairing.
 
-Choose **Find nearby** if prompted. **Not now** pauses for this visit.
-**Don’t ask again** also skips future checks in this browser. To turn
-discovery back on, choose **Settings → Networking → Local network → Find nearby**.
-If the browser blocked access, allow local network access in its site settings.
+On a browser that owns or manages a fleet, open **Add device**
+to show a QR code. For a computer, choose **Other device** and
+enter its Connect Number. Offers on shared meshes still appear for review.
+The web app skips local network discovery. Native AMS computers continue
+to elect a LAN bridge and can discover each other locally.
 
 Return using the same browser profile or Home Screen icon. The site stores
 this device’s identity, saved meshes and roster locally. **Clearing site
@@ -271,22 +266,19 @@ creates one. **Start with just this computer** lets you create it now.
 Open **Set up the other device** for the download link and illustrated steps.
 
 1. On the new computer, [install AllMyStuff](https://allmystuff.works/download/) and open it.
-2. Choose **Join my fleet** and give the computer a recognizable name.
-3. On the same trusted network, choose **Make claimable** and leave the app open.
-   If you skipped setup, rename the computer in **This Device** and choose
-   **Make claimable** on its own card in **Devices**.
-4. Back in the guide, choose **Review** beside the new computer, verify the
-   name and destination fleet, then choose **Claim**. You can also start the
-   review from **Notifications → Needs attention**.
+2. Choose **Join my fleet** or open **Support** to see the new device’s Connect Number.
+3. On the owner or manager device, enter that number and select **Send request**.
+4. Check the requesting device and fleet on the new computer. Select **Join fleet** only if you recognize them. The invitation expires in three minutes.
 
-If you’re claiming from a browser, allow [nearby discovery](#use-a-browser-as-a-device)
-or use a [shared mesh or remote claim ID](#claim-a-remote-computer).
+For local discovery on a trusted LAN, choose **Join my fleet → Other ways
+to join → Make claimable**. Review the device in **Add device** and choose
+**Claim**. For a device without a screen, use a [contact file](#contact-a-headless-device).
 
 The computer stops offering after a successful claim. Claim mode also
 ends on restart. Once claimed, the computer can leave the local network
 and stay in your fleet.
 
-If a device is missing, expand **Don’t see the device you’re looking for?**
+If a device is missing, choose **More options → Find on a mesh**
 at the bottom of the window. Check Local on both computers or join the same
 mesh at the same venue. In a browser, check **Settings → Networking**.
 
@@ -309,11 +301,38 @@ An unanswered request expires after five minutes. Approval covers one device
 in the current fleet. The requesting computer stays a Member. For phone
 invitations and remote claim IDs, use an Owner or Manager device directly.
 
+### Contact a headless device
+
+1. On the coordinating device in desktop or web AMS, open **Add device →
+   Other device → More options → Device without a screen? → Download contact file**. Keep
+   AMS open. Transfer `AMS-contact.json` to the headless device.
+2. On a running node, run `allmystuff connect request AMS-contact.json`.
+   To start a new headless node with the file, run
+   `allmystuff serve --contact-file AMS-contact.json`.
+3. Review the introduction on the coordinating device. **Dismiss** ends
+   it. **Send fleet invitation** asks the device to join.
+4. On the headless device, run `allmystuff connect requests`. Verify the
+   requesting device, number and fleet. Use the matching ticket with
+   `allmystuff connect approve TICKET` or `allmystuff connect decline TICKET`.
+   Confirm the new device appears in the fleet before closing AMS.
+
+A file contains the coordinator’s public device identity, a random one-use
+token, an expiry and a format identifier. It allows one introduction within
+ten minutes while the coordinator is available. It cannot authorize a join,
+grant access or enable public claiming. Replacing or invalidating the file
+ends the previous invitation. Remove your local copy after use. If no one
+can approve on the headless device, the introduction ends without a join.
+
 ### Claim a remote computer
+
+Use **Add device → Other device** and enter its Connect Number. The device
+must be online and unclaimed. Compare the requester’s name, fleet and
+Connect Number before selecting **Join fleet**. Fleet owners and managers
+can control the device and access its files. Decline unexpected requests.
 
 **If both computers have joined a mesh**, use a one-time offer.
 
-1. On the new computer, open **Settings → Fleet → Offer on joined meshes…**.
+1. On the new computer, open **Settings → Fleet → Other ways to join → Offer on joined meshes…**.
    Review the listed meshes. AllMyStuff warns when it sees multiple fleets.
    This check is a snapshot. Anyone on those meshes, including someone who
    joins during the offer, could claim the computer. Continue only if you
@@ -324,15 +343,15 @@ invitations and remote claim IDs, use an Owner or Manager device directly.
    attention** and choose **Claim**. If prompted, verify the name and
    choose **Allow once and claim**.
 
-**To use a private ID**
+**For compatibility with earlier versions or delegated claiming**
 
-1. On the new computer, choose **Settings → Fleet → Create private ID**.
+1. On the new computer, choose **Settings → Fleet → Other ways to join → Create private ID**.
    In a browser, choose **Use a remote ID**.
 2. Keep the ID private. Anyone who knows it can take control of the device.
    The offer expires after one claim or five minutes. Use **Stop offering**
    to cancel it early.
 3. On the owner or manager device, go to **Add device → Other device**
-   or **Settings → Fleet → Device claiming**. Expand **Use a remote claim ID**
+   or **Settings → Fleet → Device claiming**. Choose **More options → Use a remote claim ID**
    if needed, enter the ID, check the destination fleet and confirm the claim.
 
 A remote claim ID adds a computer to your fleet. To work with someone
@@ -835,10 +854,10 @@ Copies already downloaded stay with the recipient.
 
 ### Connect two fleets
 
-1. In **Chat**, choose **Can’t see a fleet? → Connect by number**. In
+1. In **Chat**, choose **Can’t see a fleet?**. In
    **Sharing**, choose **Connect a fleet**. One person copies
    **Your Connect Number** and sends it to the other.
-2. Enter the other person’s Connect Number and select **Send request**.
+2. Scan their QR code or enter their Connect Number. Select **Send request**.
 3. Compare the codes on both computers. If they match and you recognize
    the other person, the recipient chooses **Connect fleets**. An owner or
    manager approves for the fleet. A standalone computer acts as a fleet of one.
@@ -998,8 +1017,8 @@ blank can let devices fall back to public servers.
 
 Open **Tasks → Chat** and choose **My devices** or a fleet on a shared
 mesh. Both sides need a build with encrypted Chat. If you can’t see
-the fleet, choose **Can’t see a fleet?**. Use **Connect by number** to
-request a direct connection, or **Turn on or join a mesh** to find fleets on
+the fleet, choose **Can’t see a fleet?**. Scan a QR code or enter their Connect Number
+to request a direct connection. Choose **Turn on or join a mesh** to find fleets on
 a shared mesh. Choose a saved mesh or enter a mesh name or invite. Other
 people on that mesh can see your device. Open a chat from the results.
 Chat alone grants no device access.
@@ -1374,7 +1393,7 @@ help.
 On desktop, your Connect Number comes first. Select it to copy
 the number. **Offer support** is on the right, or at the bottom on narrow
 screens. To help someone, enter your name and their nine-digit
-Connect Number. They review your request before a connection opens. Reconnect from
+Connect Number and choose **Send request**. They review your request before a connection opens. Reconnect from
 **Saved devices** or remove a saved device when you no longer need it.
 
 To receive help, share the number on the **Get help** tile with someone
@@ -1610,7 +1629,7 @@ permissions still apply. Seeing a device in the list only confirms discovery.
 | What you see | Try first |
 | --- | --- |
 | The phone pairing code expired | Choose **New code** on the PC. Scan it from inside the [Home Screen app](#connect-a-phone). |
-| The browser can’t see a nearby PC | Check [local network access](#use-a-browser-as-a-device) and keep AMS running on the PC. If the network isolates devices, use a [remote claim ID or shared mesh](#claim-a-remote-computer). |
+| The browser can’t see a nearby PC | Use [QR or Connect Number pairing](#use-a-browser-as-a-device) or review an offer on a [shared mesh](#claim-a-remote-computer). |
 | The web app looks out of date | Use the toolbar refresh to check for a new build and choose **Reload & update** when offered. On a phone, pull down on the app name or title bar, even partway down a list. Release when you see **Release to refresh**. You can also pull from the top of the page. Avoid clearing site data, which can erase the browser identity. |
 | A monitor stopped updating | Wait for the computer to come back online or click the active monitor again to reconnect its video. |
 | No alerts with the phone locked | Check [closed-app alerts](#chat-alerts-for-a-closed-browser) for a paired PC that's online. |

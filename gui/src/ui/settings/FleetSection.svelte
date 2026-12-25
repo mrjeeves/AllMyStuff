@@ -13,6 +13,7 @@
   import { sharingManagement } from "../../sharing-management.svelte";
   import { managementDetail, managementLabel } from "../../sharing-overview";
   import { fleetLabel } from "../../claim-destinations";
+  import JoinByNumber from "../JoinByNumber.svelte";
   import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetConnections from "./FleetConnections.svelte";
   import { canonicalNodeId } from "../../device-presence";
@@ -306,7 +307,10 @@
       <section class="claiming">
         {#if !hasFleet && app.backendConnected}
           <div class="claim-direction">
-            {#if app.publicOffer}
+            {#if app.ownedFleet?.approved_number}
+              <div class="claim-direction-title">Joining the fleet you approved…</div>
+              <button class="btn small" onclick={() => void app.setLocalClaimable(false)}>Cancel</button>
+            {:else if app.publicOffer}
               <div class="claim-direction-title">{localClaimId ? "This device’s private ID" : "Offering on joined meshes"}</div>
               {#if localClaimId}
                 <div class="local-claim-id-row">
@@ -319,11 +323,14 @@
               <button id="stop-claim-offer" class="btn small" onclick={() => void app.setLocalClaimable(false)}>Stop offering</button>
             {:else}
               <div class="claim-direction-title">Join another fleet</div>
+              <JoinByNumber/>
+              <details><summary>Other ways to join</summary>
               <p class="hint">Anyone with the ID can claim and control this device. It expires in five minutes or after one claim.</p>
               <div class="offer-buttons">
                 <button class="btn small" disabled={offering} onclick={offerId}>Create private ID</button>
                 <button class="btn small" disabled={offering} onclick={() => app.publicReview = "once"}>Offer on joined meshes…</button>
               </div>
+              </details>
             {/if}
           </div>
         {/if}
@@ -514,7 +521,7 @@
       </div>
     {:else}
       <div class="options">
-        <FleetOption icon="claim" title="Device claiming" claiming description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Discover nearby devices or claim one by ID."}
+        <FleetOption icon="claim" title="Device claiming" claiming description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Discover nearby devices or use a Connect Number."}
           ontoggle={open => { if (open) claimVisited = true; }}
           status={app.claimStatus} active={!!app.claimStatus}>
           {@render claimingBlock()}

@@ -37,25 +37,25 @@
     <span class="number" aria-hidden="true">2</span>
     <div>
       <div class="caption"><strong>Name the computer</strong><span class="example"><Icon name="edit" size={15} />Studio PC</span></div>
-      <p>Choose <b>Join my fleet</b> and enter a name you’ll recognize.</p>
+      {#if browser}
+        <p>Choose <b>Skip for now</b> during setup and give the computer a name in <b>This Device</b>.</p>
+      {:else}
+        <p>Choose <b>Join my fleet</b>. If needed, rename the computer in <b>This Device</b>.</p>
+      {/if}
     </div>
   </li>
   <li>
     <span class="number" aria-hidden="true">3</span>
     <div>
-      <div class="caption"><strong>Enable claiming</strong><span class="example ready"><i></i>Ready to claim</span></div>
-      {#if browser}
-        <p>On a trusted local network, choose <b>Make claimable</b>. You can also use a remote ID or review a temporary offer on a shared mesh.</p>
-      {:else}
-        <p>On the same trusted network, select <b>Make claimable</b> and leave the app open.</p>
-      {/if}
+      <strong>Find the Connect Number</strong>
+      <p>Open <b>Support</b> on the new computer. Enter its Connect Number here and approve the fleet invitation there.</p>
     </div>
   </li>
 </ol>
 <details>
   <summary>Skipped setup? Adding a KVM or browser?</summary>
-  <p>On a computer, edit the name in <b>This Device</b>. Open <b>Devices</b> and choose <b>Make claimable</b> on its own card.</p>
-  <p>For a KVM, enable claiming in its AllMyStuff controls. For a browser, open <b>allmystuff.works/app</b> and choose <b>Make claimable</b> during setup or in <b>Settings → Fleet</b>. You can also use a remote ID.</p>
+  <p>On a computer, edit the name in <b>This Device</b>. Find its Connect Number in <b>Support</b>.</p>
+  <p>For a KVM, enable claiming in its AllMyStuff controls. For a browser, open <b>allmystuff.works/app</b> and choose <b>Show my number</b> during setup or look in <b>Support</b>.</p>
 </details>
 
 <style>
@@ -74,8 +74,6 @@
   .caption { display:flex; align-items:center; gap:.35em .8em; flex-wrap:wrap; }
   .example { width:fit-content; font-weight:600; padding:.3em .65em; color:var(--ink-soft);
     border-radius:.5em; font-size:.9em; border:1px solid var(--line); background:var(--bg); }
-  .ready { color:var(--ok); background:color-mix(in srgb,var(--ok) 8%,transparent); border-color:transparent; }
-  .ready i { background:currentColor; width:.6em; height:.6em; border-radius:50%; }
   button { cursor:pointer; border:0; background:none; font:inherit; padding:.22em 0; color:var(--accent-ink); }
   button:hover,summary:hover { color:var(--ink); }
   .url { font-weight:600; text-align:left; overflow-wrap:anywhere; }

@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { app } from "../../store.svelte";
   import { isTauri, lanBridgeStatus } from "../../tauri";
-  import BrowserLan from "../settings/BrowserLan.svelte";
+  import BrowserPairing from "../settings/BrowserPairing.svelte";
   import { newVenueId, PUBLIC_VENUE_ID, type Venue } from "../../venues";
   import JoinVenues from "./JoinVenues.svelte";
   import FleetVenueReview from "../settings/FleetVenueReview.svelte";
@@ -26,7 +26,7 @@
   const selected = $derived(chosen ?? app.venues.map(v => v.id));
   const invite = $derived(joinId.includes("#"));
   type Mesh = (typeof app.meshRows)[number];
-  const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-") && !(app.browserWorkspace?.nearby && m.local)).map(mesh => ({
+  const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-") && !(app.browserWorkspace && m.local)).map(mesh => ({
     mesh, ids: app.meshVenuesForRow(mesh).map(v => v.id),
   })));
   // Keep the private fleet pinned above discovery meshes, even when off.
@@ -254,8 +254,8 @@
 {/snippet}
 
 <div class="columns">
-  {#if app.browserWorkspace?.nearby}
-    <section class="lan" aria-label="Local network"><BrowserLan nearby={app.browserWorkspace.nearby} /></section>
+  {#if app.browserWorkspace}
+    <section class="lan" aria-label="Device pairing"><BrowserPairing /></section>
   {/if}
   <section class="join" class:wide={!canShowClaim} aria-label="Join a mesh">
     <header>
@@ -279,7 +279,7 @@
   {#if canShowClaim}
     <section class="claim" aria-label="Device claiming">
       <h2><Icon name="claim" size={20}/>Device claiming</h2>
-      <ClaimDiscovery review={id => app.openClaim(id)} refreshMeshes={false} showNearbyAction={false} />
+      <ClaimDiscovery review={id => app.openClaim(id)} refreshMeshes={false} />
     </section>
   {/if}
 

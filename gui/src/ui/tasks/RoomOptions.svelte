@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isTauri } from "../../tauri";
   import type { Installation } from "../../fleet-apps";
   import type { RoomRoute } from "../../app-room";
   import InviteCode from "./InviteCode.svelte";
@@ -23,9 +24,9 @@
 </script>
 
 {#if recent}<button class="btn" onclick={()=>join(recent)}>Reconnect · {recent}</button>{/if}
-<InviteCode scan="Scan room QR" accept={scan}/>
+<InviteCode scan="Scan room QR code" accept={scan}/>
 <details>
-  <summary>Play on the same network</summary>
+  <summary>Play on the same network{#if !isTauri()} · Offline QR{/if}</summary>
   <p>Without internet, exchange two codes with someone you trust. Both devices need this app and a direct network connection.</p>
   <div>
     <button class="btn" onclick={()=>match("qr-host")}>Create offline QR</button>

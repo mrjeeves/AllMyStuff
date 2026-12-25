@@ -4,6 +4,7 @@ import { browserMeshConfig, joinBrowserMesh } from "./index.mjs";
 import {
   MYOWNMESH_SIGNALING,
   type ConnectionRequest,
+  type DeviceRequest, type ContactFile,
   type ConnectionSide,
   type ConnectionState,
   type sharingConnection,
@@ -24,6 +25,7 @@ export const directChannel = "allmystuff/direct/v1";
 type Side = ConnectionSide & { key: string; revision: number };
 type Link = { id: string; local: Side; remote: Side; dial: boolean };
 type Pending = ConnectionRequest & {
+  intent?: DeviceRequest["preview"]["intent"];
   peer: string;
   local?: Side;
   accepted?: string;
@@ -32,6 +34,9 @@ type Pending = ConnectionRequest & {
   timer?: ReturnType<typeof setTimeout>;
 };
 type Frame = {
+  code?: string;
+  expires?: number;
+  token?: string;
   type?: string;
   id?: string;
   link?: Link;
@@ -109,6 +114,11 @@ export function connectChat(
   core: RouteModule,
   protocol: SupportProtocol,
   events: {
+    canJoin(): boolean;
+    reviewingPhone(): boolean;
+    approveJoin(peer: string): string;
+    cancelJoin(): void;
+    claimApproved(peer: string, code: string): Promise<void>;
     meshes: () => ChatLink[];
     attestChat: (author:string,signature:string) => string | undefined;
     latency: (peer: string, ms: number) => void;
@@ -126,6 +136,9 @@ export function connectChat(
   const me = identity.id,
     connections = new Map<string, Connection>(),
     pending = new Map<string, Pending>();
+  let contact: ContactFile | undefined;
+  let deviceNotice = "";
+  const recent = new Map<string,number>();
   let device = identity.name,
     notice = "",
     key = "",
@@ -192,7 +205,11 @@ export function connectChat(
       notice,
       meshSources: sharing.meshSources(),
       links: links.map((l) => ({ ...l, number: protocol.number(l.remote.anchor), sources: sharing.sources(l.id,l.local) })),
-      requests: [...pending.values()].map(
+      deviceNotice, contactExpires: contact?.expires,
+      deviceRequests: [...pending.values()].filter(r => !!r.intent).map(
+        ({ticket,number,inbound,code,expires,accepting,preview,intent}):DeviceRequest =>
+          ({ticket,number,inbound,code,expires,accepting,preview:{...preview,intent:intent!}})),
+      requests: [...pending.values()].filter(r => !r.intent).map(
         ({ ticket, number, inbound, code, expires, accepting, preview }) => ({
           ticket,
           number,
@@ -392,7 +409,8 @@ export function connectChat(
     pending.delete(p.ticket);
     clearTimeout(p.timer);
     p.intro?.close();
-    notice = message;
+    if (p.intent) deviceNotice = message;
+    else notice = message;
     emit();
   }
   function queue(p: Pending) {
@@ -400,19 +418,53 @@ export function connectChat(
       !token(p.ticket) ||
       pending.size >= 12 ||
       pending.has(p.ticket) ||
-      peerKnown(p.peer) ||
+      (p.intent ? p.peer === me || !!role(p.peer) : peerKnown(p.peer)) ||
       [...pending.values()].some((r) => r.peer === p.peer)
     )
       return false;
+    if (p.inbound && (p.intent === "claim" || p.intent === "ask")) {
+      for (const [id, until] of recent) if (until <= seconds()) recent.delete(id);
+      if (recent.has(p.peer) || recent.size >= 5) return false;
+      recent.set(p.peer, seconds()+30);
+    }
     pending.set(p.ticket, p);
-    p.timer = setTimeout(() => finish(p, "Connection request expired."), 180_000);
-    notice = "";
+    p.timer = setTimeout(() => finish(p, "Connection request expired."), Math.max(0, p.expires*1000-Date.now()));
+    if (p.intent) deviceNotice = "";
+    else notice = "";
     emit();
     return true;
   }
   function exchange(peer: string, msg: Frame, inbound: boolean, reply: Pending["reply"]) {
     if (!msg || !token(msg.ticket)) return;
     const ticket = msg.ticket;
+    if (inbound && (msg.type === "device_request" || msg.type === "join_request" || msg.type === "contact")) {
+      const now = seconds();
+      const intent = msg.type === "contact" ? "contact" : msg.type === "join_request" ? "ask" : "claim";
+      let expires = now + 180;
+      if (intent === "contact") {
+        if (!contact || contact.expires <= now || msg.token !== contact.token) return;
+        contact = undefined;
+      } else {
+        if (typeof msg.expires !== "number" || !Number.isSafeInteger(msg.expires) ||
+            msg.expires <= now || msg.expires > now+210) return;
+        expires = Math.min(expires,msg.expires);
+        if (intent === "ask") {
+          if (suspended || !events.reviewingPhone()) { reply({type:"decline",ticket}); return; }
+        } else {
+          if (fleet || !events.canJoin()) { reply({type:"decline",ticket}); return; }
+          // Only a return invitation from the resolved peer replaces our
+          // pending request. It still requires an explicit Join fleet.
+          const ask = [...pending.values()].find(r => !r.inbound && r.intent === "ask" && r.peer === peer);
+          if (ask) finish(ask);
+        }
+      }
+      if (!queue({peer,ticket,inbound,intent,reply,number:protocol.number(peer),code:"",expires,accepting:false,
+          preview:{device:clean(msg.device),name:clean(msg.name),fleet:false,count:1}})) {
+        if (intent === "contact") emit();
+        reply({type:"decline",ticket});
+      }
+      return;
+    }
     if (inbound && msg.type === "invite") {
       if (
         typeof msg.count !== "number" ||
@@ -439,7 +491,21 @@ export function connectChat(
     const p = pending.get(ticket);
     if (!p || p.peer !== peer || p.inbound !== inbound || p.expires <= seconds()) return;
     if (msg.type === "decline") {
-      finish(p, "Connection request declined.");
+      finish(p, p.intent === "ask" && !p.inbound
+        ? "Request declined. Open Add device on your PC before trying again."
+        : "Connection request declined.");
+      return;
+    }
+    if (p.intent) {
+      if (inbound || p.intent !== "claim" || msg.type !== "device_ready" ||
+          typeof msg.code !== "string" || !/^[a-z2-7]{25}[aeimquy4]$/.test(msg.code)) return;
+      finish(p,"Adding device…");
+      try {
+        if (!p.local || !sameRoster(localSide(),p.local)) throw Error("Fleet changed. Send a new request.");
+        void events.claimApproved(peer,msg.code).then(() => {
+          deviceNotice = "Device added to your fleet."; emit();
+        },e => { deviceNotice = String(e); emit(); });
+      } catch(e) { deviceNotice = String(e); emit(); }
       return;
     }
     if (
@@ -466,19 +532,28 @@ export function connectChat(
     finish(p);
     install(link);
   }
-  async function invite(number: string) {
+  async function invite(number: string, intent?: "claim" | "ask", introduction?: string, signal?: AbortSignal) {
     const digits = number.replace(/\s/g, "");
     if (!/^\d{9}$/.test(digits) || digits === protocol.number(me))
       throw Error("Enter the other device’s nine-digit Connect Number.");
     const local = localSide(),
       scope = space;
-    const peer = await discoverNumber(identity, protocol, digits, AbortSignal.timeout(38000));
+    const source = introduction === undefined ? undefined : pending.get(introduction);
+    if (introduction !== undefined && (!source || (source.intent !== "contact" && source.intent !== "ask") || !source.inbound ||
+        source.expires <= seconds() || source.number !== digits)) throw Error("That contact is no longer available.");
+    const timeout = AbortSignal.timeout(38000);
+    const peer = source?.peer ?? await discoverNumber(identity, protocol, digits,
+      signal ? AbortSignal.any([signal,timeout]) : timeout);
+    if (signal?.aborted) return;
+    if (intent === "ask" && (fleet || !events.canJoin())) throw Error("Finish the current setup first.");
     if (scope !== space || !same(local, localSide()) || suspended)
       throw Error("Your fleet changed. Please try again.");
-    if (peerKnown(peer)) throw Error("You’re already connected to this device.");
+    if (source) finish(source);
+    if (intent ? !!role(peer) : peerKnown(peer)) throw Error("You’re already connected to this device.");
     const ticket = nonce();
     const reply = (value: unknown) => p.intro?.sendChannel(peer, directChannel, value) ?? false;
     const p: Pending = {
+      intent,
       peer,
       ticket,
       local,
@@ -501,7 +576,11 @@ export function connectChat(
         },
         onDevices(list) {
           if (pending.get(ticket) !== p || sent || !list.some((d) => d.id === peer)) return;
-          sent = reply({
+          sent = reply(intent === "ask" ? {
+            type:"join_request",ticket,device:local.devices[0].label,expires:p.expires,
+          } : intent === "claim" ? {
+            type:"device_request",ticket,name:local.name,device:local.devices[0].label,expires:p.expires,
+          } : {
             type: "invite",
             ticket,
             name: local.name,
@@ -525,6 +604,19 @@ export function connectChat(
   }
   async function action(args: Parameters<typeof sharingConnection>[0]) {
     if (args.action === "invite") await invite(args.number);
+    else if (args.action === "request_claim") await invite(args.number,"claim",args.contact);
+    else if (args.action === "ask_join") await invite(args.number,"ask",undefined,args.signal);
+    else if (args.action === "cancel_contact") { contact = undefined; emit(); }
+    else if (args.action === "join_device") {
+      const p=pending.get(args.ticket);
+      if (!p || !p.inbound || p.intent !== "claim" || p.expires <= seconds() || fleet || !events.canJoin())
+        throw Error("This request is no longer available.");
+      const code=events.approveJoin(p.peer);
+      try {
+        if (!p.reply({type:"device_ready", ticket:p.ticket, code})) throw Error("The other device went offline.");
+      } catch(e) { events.cancelJoin(); finish(p); throw e; }
+      finish(p);
+    }
     else if (args.action === "accept" || args.action === "decline") {
       const p = pending.get(args.ticket);
       if (!p || p.expires <= seconds()) throw Error("That request is no longer available.");
@@ -532,7 +624,7 @@ export function connectChat(
         p.reply({ type: "decline", ticket: p.ticket });
         finish(p);
       } else {
-        if (!p.inbound || p.accepting || peerKnown(p.peer)) throw Error("This request cannot be accepted.");
+        if (p.intent || !p.inbound || p.accepting || peerKnown(p.peer)) throw Error("This request cannot be accepted.");
         const local = localSide(),
           id = nonce();
         if (!p.reply({ type: "accept", ticket: p.ticket, id, side: local }))
@@ -560,6 +652,7 @@ export function connectChat(
     sharing.reconcile(fleet,fleetId,home,computers);
     device = label;
     if (change) {
+      contact = undefined;
       const previous = [...pending.values()];
       pending.clear();
       for (const p of previous) {
@@ -640,6 +733,12 @@ export function connectChat(
   }
   return {
     chat,
+    createContact(): ContactFile {
+      if (suspended) throw Error("Open AMS before creating a contact file.");
+      contact = {kind:"ams-contact-v1",coordinator:me,token:nonce(),expires:seconds()+600};
+      emit();
+      return {...contact};
+    },
     action,
     reconcile,
     homeMessage, incoming, styles, manage: sharing.manage,

@@ -252,6 +252,8 @@ export interface MeshNode {
    *  on several networks at once and a device may share only some of them, so
    *  the graph shows which — it's never just "the" mesh. */
   networks?: string[];
+  /** Wire IDs from the same membership snapshot. Display names need not be unique. */
+  networkIds?: string[];
   /** The device's fleet display name ("Casey"), from its presence advert.
    *  Lets the graph group + label its fleet straight from the advert. Absent
    *  (an older peer, or not in a fleet) means unknown. */
@@ -616,6 +618,7 @@ export interface OwnedRoster {
   claimable?: boolean;
   /** Private rendezvous for a five-minute offer. Never included in fleet gossip. */
   claim_code?: string | null;
+  approved_number?: string | null;
   /** Signed fleet policy. Older daemons omit this field. */
   topology?:
     | { kind: "hubs"; hubs: string[]; spoke_redundancy: number | null }

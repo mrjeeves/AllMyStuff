@@ -1,9 +1,10 @@
 <script lang="ts">
-  import InviteCode, {connectDigits} from "./tasks/InviteCode.svelte";
+  import ConnectEntry from "./ConnectEntry.svelte";
   import Icon from "./tasks/Icon.svelte";
   import { tick } from "svelte";
   import { app } from "../store.svelte";
 
+  let { yourNumber = "" }: { yourNumber?: string } = $props();
   let editing = $state(false);
   let draftName = $state("");
   let editor = $state<HTMLInputElement>();
@@ -43,43 +44,34 @@
   }
 </script>
 
-<form aria-label="Offer support using a Connect Number" onsubmit={(event) => {
-  event.preventDefault();
-  if (editing) void finishEditing(true);
-  else void app.dialCec();
-}}>
-  {#if editing}
-    <div class="name-row name-editor">
-      <label for={nameId} class="name-label">Your Name:</label>
-      <input id={nameId} class="name-input" autocomplete="name" placeholder="Your name" bind:this={editor} bind:value={draftName}
-        onblur={saveOnBlur} onkeydown={cancelOnEscape} />
-    </div>
-    <button type="submit" class="btn primary dial-action" bind:this={saveButton} onblur={saveOnBlur} onkeydown={cancelOnEscape}>Save</button>
-  {:else}
-    <button type="button" class="name-row inline-name" class:unset={!supportName}
-      title="Edit support name" aria-label={`Your Name: ${supportName || "Not set"}. Edit support name`}
-      bind:this={nameButton} onclick={() => void editName()}>
-      <span class="name-label">Your Name:</span>
-      <span class="name-value">{supportName || "Set your name"}</span>
-      <span class="edit-pencil" aria-hidden="true"><Icon name="edit" size={14}/></span>
-    </button>
-  {/if}
-  <input class="support-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"
-    placeholder="Connect Number" aria-label="Connect Number" bind:value={app.cecNumberDraft} />
-  {#if !editing}
-    <button type="submit" class="btn primary dial-action"
-      disabled={app.cecDialing || !app.cecNumberDraft.trim() || !supportName}>
-      {app.cecDialing ? "Connecting…" : "Connect"}
-    </button>
-  {/if}
-</form>
-{#if !editing}
-  <InviteCode scan="Scan Connect Number" accept={text=>{
-    app.cecNumberDraft = connectDigits(text);
-  }}/>
-{/if}
+<section aria-label="Offer support using a Connect Number">
+  <form onsubmit={(event) => {
+    event.preventDefault();
+    if (editing) void finishEditing(true);
+  }}>
+    {#if editing}
+      <div class="name-row name-editor">
+        <label for={nameId} class="name-label">Your Name:</label>
+        <input id={nameId} class="name-input" autocomplete="name" placeholder="Your name" bind:this={editor} bind:value={draftName}
+          onblur={saveOnBlur} onkeydown={cancelOnEscape} />
+      </div>
+      <button type="submit" class="btn primary dial-action" bind:this={saveButton} onblur={saveOnBlur} onkeydown={cancelOnEscape}>Save</button>
+    {:else}
+      <button type="button" class="name-row inline-name" class:unset={!supportName}
+        title="Edit support name" aria-label={`Your Name: ${supportName || "Not set"}. Edit support name`}
+        bind:this={nameButton} onclick={() => void editName()}>
+        <span class="name-label">Your Name:</span>
+        <span class="name-value">{supportName || "Set your name"}</span>
+        <span class="edit-pencil" aria-hidden="true"><Icon name="edit" size={14}/></span>
+      </button>
+    {/if}
+  </form>
+  <ConnectEntry bind:digits={app.cecNumberDraft} yours={yourNumber}
+    disabled={editing || !supportName} busy={app.cecDialing} send={() => void app.dialCec()} />
+</section>
 
 <style>
+  section {display:grid;gap:.45rem;min-width:0}
   form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem; }
   input {
     width: 100%; min-width: 0; padding: 0.48rem 0.55rem;
@@ -115,12 +107,6 @@
   .inline-name:hover .edit-pencil, .inline-name:focus-visible .edit-pencil {
     border-color: var(--accent); color: var(--accent-ink);
   }
-  .name-editor { grid-template-columns: auto minmax(0, 1fr); }
+  .name-editor { grid-column:1; grid-template-columns: auto minmax(0, 1fr); }
   .name-input { padding: 0.29rem 0.4rem; font-size: 0.9rem; }
-  .support-number { grid-area: 2 / 1; }
-  .dial-action { grid-area: 2 / 2; }
-  @container (width < 12.75rem) {
-    form { grid-template-columns: minmax(0, 1fr); }
-    .dial-action { grid-area: 3 / 1; justify-self: end; }
-  }
 </style>

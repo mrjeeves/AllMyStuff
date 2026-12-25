@@ -17,8 +17,8 @@
       alt:"Add device offers Phone or tablet and Other device.",
       steps:[
         "On your computer, open Home and choose Add device.",
-        "For a phone, choose Phone or tablet. Follow the Home Screen steps, open the new icon and name the phone. Scan the PC code, then enter the six digits on the PC.",
-        "For another computer, choose Other device. On the new computer, choose Join my fleet and make it claimable. Check its name before you approve."
+        "On your phone, tap Scan PC QR code in AMS. Match the number before approving on your computer. Need the app? Choose Phone or tablet setup.",
+        "For another computer, choose Other device. Enter its Connect Number and approve there."
       ],
     },
     {
@@ -49,7 +49,7 @@
     },
     {
       id:"rooms", icon:"rooms", title:"Chat with another fleet", action:"Open Chat", image:chat,
-      alt:"Find a fleet offers Connect by number or Turn on or join a mesh.",
+      alt:"Find a fleet offers QR scanning, Connect Number entry and a mesh option.",
       steps:[
         "Choose a visible fleet in Chat to send a message.",
         "If it’s missing, select “Can’t see a fleet?” Enter their Connect Number or join a network you both use.",
@@ -58,10 +58,10 @@
     },
     {
       id:"support", filter:"Offer", icon:"remote", title:"Offer support", action:"Open Support", image:support,
-      alt:"Offer support includes your name, their Connect Number and Connect.",
+      alt:"Offer support includes your name, their Connect Number and Send request.",
       steps:[
         "In Support, find Offer support. Enter your name so the other person knows who’s asking.",
-        "Type their nine-digit Connect Number and select Connect. Wait for them to approve your request."
+        "Scan their QR code or enter their Connect Number and select Send request. Wait for them to approve your request."
       ],
     },
     {

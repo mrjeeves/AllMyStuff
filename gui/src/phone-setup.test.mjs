@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { suggestedPhone, pairingDigits, phoneId, phoneInvite, readInvite, phonePin, claimFor, lifetime } from "./phone-setup.ts";
+import { suggestedPhone, phoneId, phoneInvite, readInvite, phonePin, claimFor, lifetime } from "./phone-setup.ts";
 
 test("phone instructions follow the setup device, including desktop-mode iPads", () => {
   for (const [userAgent, platform, expected] of [
@@ -19,16 +19,16 @@ test("phone and desktop agree on the one-use private network, including leading 
   const id = await claimFor(qr, "004278", now);
   assert.equal(id, "lr6q432sma6jdffoy4ysfnudv4");
   assert.notEqual(await claimFor(qr, "004279", now), id);
-  assert.notEqual(await claimFor(phoneInvite(owner, now), "004278", now), id);
+  assert.notEqual(await claimFor(phoneInvite(owner, now), undefined, now), id);
   assert.match(phonePin(), /^\d{6}$/);
   await assert.rejects(claimFor(qr, "4278", now));
   await assert.rejects(claimFor(qr, "004278", now + lifetime));
 });
 test("only accept an exact, live PC invite and cap its lifetime", () => {
-  assert.deepEqual(readInvite(qr, now), {owner, until: now + lifetime});
+  assert.deepEqual(readInvite(qr, now), {owner, until: now + lifetime, legacy:true});
   assert.equal(readInvite(qr, now - 1000).until, now - 1000 + lifetime);
   assert.throws(() => phoneInvite("this", now));
-  for (const bad of ["https://allmystuff.works/app/", qr + "!", qr.replace(owner,"x"), qr.replace("v1","v2")]) {
+  for (const bad of ["https://allmystuff.works/app/", qr + "!", qr.replace(owner,"x"), qr.replace("v1","v3")]) {
     assert.throws(() => readInvite(bad, now));
   }
   assert.throws(() => readInvite(qr, now - lifetime));
@@ -45,9 +45,14 @@ test("accept pasted and typed private IDs, with or without visual groups", () =>
   }
 });
 
-test("pairing entry strips separators before enforcing six digits and preserves zeros", () => {
-  assert.equal(pairingDigits("012 345"), "012345");
-  assert.equal(pairingDigits("0a9-1!2"), "0912");
-  assert.equal(pairingDigits("1234567890123"), "123456");
-  assert.equal(pairingDigits("words"), "");
+test("a fresh one-scan QR needs no PIN and cannot be replaced by a Connect Number",async()=>{
+  const invite=phoneInvite(owner,now);
+  assert.deepEqual(readInvite(invite,now),{owner,until:now+lifetime,legacy:false});
+  const code=await claimFor(invite,undefined,now);
+  assert.equal(phoneId(code),code);
+  assert.notEqual(code,await claimFor(phoneInvite(owner,now),undefined,now));
+  await assert.rejects(claimFor(invite,"123456",now));
+  await assert.rejects(claimFor(invite,undefined,now+lifetime));
+  await assert.rejects(claimFor("ams://connect/123456789",undefined,now));
+  await assert.rejects(claimFor(qr,undefined,now));
 });

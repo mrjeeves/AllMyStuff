@@ -1,4 +1,5 @@
 <script lang="ts">
+  import VerificationCode from "./VerificationCode.svelte";
   import { app } from "../store.svelte";
   import type { CecScope } from "../tauri";
   let busy = $state(false);
@@ -20,7 +21,8 @@
     <div class="card modal support" role="dialog" aria-modal="true" aria-labelledby="cec-request-title">
       <h2 id="cec-request-title">Support connection request</h2>
       <p><strong>{request.agent_name || "Someone"}</strong> wants to {request.want_control ? "view and control" : "view"} this computer.</p>
-      <p>Confirm code <strong>{request.verification_code}</strong> with the person helping you.</p>
+      <p>Compare this code with the person helping you before approving.</p>
+      <VerificationCode code={request.verification_code} />
       <div class="actions">
         <button class="btn primary" disabled={busy} onclick={() => void decide("three_hours")}>Approve for 3 hours</button>
         <button class="btn" disabled={busy} onclick={() => void decide("once")}>Approve once</button>

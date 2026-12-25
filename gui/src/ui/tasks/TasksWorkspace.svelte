@@ -29,6 +29,7 @@
   import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
   import BrowserSetup from "./BrowserSetup.svelte";
+  import BrowserPairing from "../settings/BrowserPairing.svelte";
   import AddPhone from "./AddPhone.svelte";
   import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import FleetSetup from "./FleetSetup.svelte";
@@ -251,6 +252,7 @@
   const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item && item.userApp?.app.overview.recent !== false && appOptions.get(item.key,"recent")));
   // An offline device still belongs to the fleet. Don't depend on the
   // online count to decide whether to offer first-time setup.
+  let hidePairing = $state(false);
   const firstDevice = $derived(isHome(page) && totals.total === 1 && !!app.localNode &&
     !app.ownedFleet?.members.some(member => !app.isMe(member.device)));
   const available = $derived(items.filter(item => item.page === page && matches(item,query)));
@@ -296,7 +298,7 @@
       title:"Security", message:"Review " + deviceLock.missing.join(" and ") + " access on this device",
       icon:"shield", run:()=>app.openTask("security")
     });
-    if (app.publicOffer) rows.push({
+    if (app.publicOffer && !app.ownedFleet?.approved_number) rows.push({
       token: attentionToken("offer", !!app.ownedFleet?.claim_code),
       title: app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on",
       message: "Review or stop this offer", run: reviewPublicClaiming,
@@ -448,8 +450,9 @@
     offer?.scrollIntoView({ block: "center" });
   }
 
-  let showPhone = $state(false);
-  let setupPage = $state<"computer" | "phone" | null>(null);
+  // Keep Add device branches distinct from direct first-run setup.
+  let setupPage = $state<"computer" | "phone" | "pair" | "install" | "other" | null>(null);
+  let pairDigits = $state("");
 
   let picker: HTMLDialogElement;
   const addBlocked = $derived(app.nearbyClaimBlockReason);
@@ -457,9 +460,30 @@
   const offerHint = $derived(offers === 1 ? "1 device ready to claim" : offers + " devices ready to claim");
 
   export function addDevice() {
-    void app.browserWorkspace?.nearby?.check();
+    if (setupPage || picker.open) return;
+    pairDigits = "";
+    showAddDevice();
+  }
+
+  function showAddDevice() {
+    // Only prepare a private invitation after the user opens Add device.
+    if (!app.addDeviceBlockReason && /^[a-z2-7]{52}$/.test(canonicalNodeId(app.localId))) {
+      setupPage = "pair";
+      return;
+    }
     picker.showModal();
     picker.scrollTop = 0;
+  }
+
+  async function backToAddDevice() {
+    setupPage = null;
+    await tick();
+    showAddDevice();
+  }
+
+  function closeSetup() {
+    setupPage = null;
+    pairDigits = "";
   }
 
   function reviewOffer(id: string) {
@@ -542,7 +566,7 @@
   {/if}
 {/snippet}
 {#snippet appTitle()}
-  <div class="app-title" data-pull-refresh>
+  <div class="app-title" class:catalog={page === "library"} data-pull-refresh>
     <button class="btn small back" aria-label="Back" onclick={back}><Icon name="back" size={16}/><span>Back</span></button>
     {@render pageHeading()}
     <RefreshButton mobileOnly />
@@ -555,7 +579,7 @@
   {#if page === "devices"}
     {@render devices()}
   {:else}
-  <div class="viewport" class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
+  <div class="viewport" class:catalog={page === "library"} class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
     {#if standalone && page==="home"}
       <div class="body" role="status">Opening app…</div>
     {:else if app.browserWorkspace && isHome(page) && !app.taskLocation.selected && filter !== "launcher" && app.browserWorkspace.setup.step !== "done"}
@@ -630,7 +654,7 @@
         {#if app.browserWorkspace}
           <div class="support" class:offer={filter === "Offer"}>
             <div class="receive"><SupportWorkspace directoryOpen /></div>
-            <div class="assist"><HelpTab /></div>
+            <div class="assist"><HelpTab yourNumber={app.browserReceivingSupport.number} /></div>
           </div>
         {:else}
           <SupportWorkspace directoryOpen />
@@ -714,7 +738,9 @@
 
 {#snippet utilities(wide: boolean)}
   <div class="widgets">
-    {#if firstDevice}
+    {#if app.browserWorkspace && !app.inFleet && app.canClaimDevice && !hidePairing}
+      <BrowserPairing dismiss={() => hidePairing = true} />
+    {:else if firstDevice}
       <button class="first-device" onclick={firstComputer}>
         <Icon name="monitorPhone" size={20} /> Add your first computer <Icon name="next" size={15}/>
       </button>
@@ -753,12 +779,12 @@
 
 <dialog class="picker" bind:this={picker} aria-labelledby="add-heading" aria-describedby={addBlocked ? "add-blocked" : undefined}>
   <h2 id="add-heading">Add device</h2>
-  {#if offers || (!addBlocked && app.browserWorkspace?.nearby && !app.browserWorkspace.nearby.off)}
+  {#if offers}
     <ClaimDiscovery compact review={reviewOffer} />
   {/if}
-  <button class="choice" disabled={!!app.addDeviceBlockReason} onclick={() => { picker.close(); showPhone = true; }}>
+  <button class="choice" disabled={!!app.addDeviceBlockReason} onclick={() => { picker.close(); setupPage = "install"; }}>
     <span><DeviceArt art={{icon:"phone"}} /></span>
-    <strong>Phone or tablet<small>{app.canRequestLocalClaim ? "Requires an owner or manager" : "Scan a code or use a private ID"}</small></strong><Icon name="next" />
+    <strong>Phone or tablet<small>{app.canRequestLocalClaim ? "Requires an owner or manager" : "QR or Connect Number"}</small></strong><Icon name="next" />
   </button>
   {#if addBlocked}
     <div class="add-blocked" id="add-blocked" role="status">
@@ -766,17 +792,20 @@
       <span><strong>Adding devices is unavailable</strong>{addBlocked}</span>
     </div>
   {/if}
-  <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); setupPage = "computer"; }}>
+  <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); setupPage = "other"; }}>
     <span><DeviceArt art={{icon:"desktop"}} /></span>
     <strong>Other device<small>{app.canRequestLocalClaim ? "Request approval for a nearby computer or KVM" : "Link a computer, KVM or browser"}</small></strong><Icon name="next" />
   </button>
   <button class="btn" onclick={() => picker.close()}>Cancel</button>
 </dialog>
 
-{#if setupPage}
-  <FleetSetup initial={setupPage} close={() => setupPage = null} />
-{:else if showPhone}
-  <AddPhone close={() => showPhone = false} />
+{#if setupPage === "pair" || setupPage === "install"}
+  <AddPhone close={closeSetup} bind:digits={pairDigits} back={backToAddDevice}
+    quick={setupPage === "pair" ? () => setupPage = "other" : undefined} />
+{:else if setupPage === "other"}
+  <FleetSetup initial="computer" close={closeSetup} back={backToAddDevice} />
+{:else if setupPage}
+  <FleetSetup initial={setupPage} close={closeSetup} />
 {/if}
 
 <style>
@@ -785,6 +814,8 @@
   @media (pointer:coarse) { .app-title { padding-top:calc(.55em + var(--safe-top)); } }
   .app-title h1 { font-size:inherit; letter-spacing:normal; }
   .app-title strong { font-size:1.15em; overflow-wrap:anywhere; }
+  .app-title.catalog strong { font-size:clamp(1.25rem,5vw,1.65rem); letter-spacing:-.04em; }
+  .viewport.catalog { background:var(--bg); }
   .app-title button { min-height:2.55rem; }
   .app-title h1, .head h1 { margin-right:auto; min-width:0; }
   .app-title .search { flex:1 1 12em; max-width:24em; }

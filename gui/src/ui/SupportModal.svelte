@@ -1,4 +1,7 @@
 <script lang="ts">
+  import VerificationCode from "./VerificationCode.svelte";
+  import { formatConnectNumber } from "../connect-number";
+  import InviteCode from "./tasks/InviteCode.svelte";
   import { onMount } from "svelte";
   import DeviceArt from "./DeviceArt.svelte";
   import Icon from "./tasks/Icon.svelte";
@@ -20,14 +23,14 @@
   const name = $derived((target && displayName(target)) || app.deviceLabel(node) || shortId(node));
   const seconds = $derived(Math.max(0, Math.ceil((status?.approvalRemainingSeconds ?? 0) - (now - observedAt) / 1000)));
   const countdown = $derived(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
-  const number = $derived(status?.supportId?.replace(/(\d{3})(?=\d)/g, "$1 "));
+  const number = $derived(formatConnectNumber(status?.supportId ?? ""));
   async function copyNumber() {
     if (!status?.supportId) return;
     try {
       await clipboardWrite(status.supportId);
-      app.toast("ok", "Support number copied");
+      app.toast("ok", "Connect Number copied");
     } catch {
-      app.toast("warn", "Couldn’t copy the support number");
+      app.toast("warn", "Couldn’t copy the Connect Number");
     }
   }
   function update(value: DeviceSupportStatus | null, reason = "") {
@@ -74,15 +77,17 @@
       <p class="err">{error || "Support unavailable. Check that the device is online."}</p>
       <button class="btn" disabled={busy} onclick={() => void refresh(false)}>Try again</button>
     {:else}
-      <button class="number" disabled={!number} onclick={copyNumber} aria-label={`Copy support number for ${name}, ${number || "Starting…"}`}>
-        <span>Support number</span>
+      <button class="number" disabled={!number} onclick={copyNumber} aria-label={`Copy Connect Number for ${name}, ${number || "Starting…"}`}>
+        <span>Connect Number</span>
         <strong>{number || "Starting…"}</strong>
         <Icon name="copy" size={17} />
       </button>
+      {#if status.supportId}<InviteCode value={"ams://connect/"+status.supportId}/>{/if}
       {#if status.authorised}<p class="active">Support access active</p>{/if}
       {#each status.pending ?? [] as request (request.technician + request.sessionId)}
         <div class="request">
-          <p><strong>{request.agentName || "Technician"}</strong> · Verify code <strong>{request.verificationCode}</strong></p>
+          <p><strong>{request.agentName || "Technician"}</strong></p>
+          <VerificationCode code={request.verificationCode} />
           <div class="actions">
             <button class="btn primary" disabled={busy} onclick={() => void decide("approve", request.technician, request.sessionId)}>Approve for 3 hours</button>
             <button class="btn" disabled={busy} onclick={() => void decide("deny", request.technician, request.sessionId)}>Decline</button>

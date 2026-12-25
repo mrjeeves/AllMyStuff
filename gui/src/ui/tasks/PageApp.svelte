@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import Icon from "./Icon.svelte";
-  import { appIcon, appLink, readLink, mayShare, sharePackage, type Installation } from "../../fleet-apps";
+  import { appIcon, appLink, invitedGameRoom, mayShare, sharePackage, type Installation } from "../../fleet-apps";
   import SendApp from "./SendApp.svelte";
   import { canEmbedWebApp } from "../../user-app-launch";
   import type { AppSurface } from "../../app-host";
@@ -59,7 +59,7 @@
       choices = storage.status().choices;
     } finally { saving = false; }
   }
-  const destination = $derived(link && readLink(link,record.app)?.path.split("/")[1]);
+  const destination = $derived(invitedGameRoom(record.app,link));
   let code = $state(""), error = $state(""), copied = $state(false);
   let room = $state.raw<RoomState>();
   let controls = $state<HTMLDivElement>();
@@ -227,7 +227,7 @@
         {#if blocked}
           <span>Room connections are off</span>
         {:else if !active || room?.search}
-          <RoomOptions {record} {room} bind:code host={()=>run({action:"host"})}
+          <RoomOptions {record} {room} invitation={destination} bind:code host={()=>run({action:"host"})}
             join={value=>{if (room?.search) session?.leave();run({action:"join",code:value});}}
             match={route=>run({action:"match"}, route)} choose={id=>session?.choose(id)}
             invite={mayShare(record) ? invite : undefined} stop={()=>run({action:"leave"})}/>
@@ -241,7 +241,7 @@
                 {#if inviting}
                   {@const invitation = {...sharePackage(record,"copy"),link:appLink(record.app,"join",number)}}
                   <h3>Join me in {record.app.name}</h3>
-                  <p>They’ll get the app and room {number}. Both players confirm before connecting.</p>
+                  <p>Invite them to room {number}. They can install the game if needed.</p>
                   <SendApp {thread} message={JSON.stringify(invitation)} {record} {invitation}
                     sent={()=>picker?.close()} cancel={()=>picker?.close()} />
                 {/if}

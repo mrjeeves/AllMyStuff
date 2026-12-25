@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from "svelte";
   import AppInvitation from "./AppInvitation.svelte";
+  import GameInvitation from "./GameInvitation.svelte";
   import { app } from "../../store.svelte";
-  import { sharePackage, chatInvitation, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
+  import { appIcon, invitedGameRoom, sharePackage, chatInvitation, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
   import { prepareAppMessage, type AppMessage } from "../../app-parcel";
   import { planAppShare, deliverAppMessage, appRecipients, privateAudience } from "../../app-sharing";
   import { sharingManagement } from "../../sharing-management.svelte";
@@ -47,6 +48,7 @@
   const recipient = $derived(rows.find((t) => t.key === (thread || choice)));
   const audience = $derived(privateApp && recipient ? privateAudience(recipient) : undefined);
   const original = $derived(invitation && JSON.stringify({ ...invitation, audience }));
+  const gameRoom = $derived(invitation && invitedGameRoom(invitation.app, invitation.link));
   const shrink = $derived(invitation && original &&
     (!!invitation.app.page?.bundle || new TextEncoder().encode(original).length > maxPackage));
   let prepared = $state.raw<{ source: string; error?: string } & Partial<AppMessage>>();
@@ -116,7 +118,7 @@
     error = "";
     try {
       await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan, outbound.file);
-      if (!thread) app.toast("ok", "Sent to " + row.title);
+      if (!thread || gameRoom) app.toast("ok", (gameRoom ? "Game invite sent to " : "Sent to ") + row.title);
       sent?.();
       // Navigating away would close the room we just invited them to.
       if (!invitation?.app.page || !invitation.link) app.openTask("rooms", undefined, row.key);
@@ -165,7 +167,9 @@
       {/if}
     {/if}
     {@render modes?.()}
-    {#if shrink && (!privateApp || audience) && !outbound.error}
+    {#if gameRoom && shrink && (!privateApp || audience) && !outbound.error}
+      <small>{outbound.file?.blob ? "Game included · " + Math.ceil(outbound.file.blob.size / 1024) + " KiB" : "Preparing invite…"}</small>
+    {:else if shrink && (!privateApp || audience) && !outbound.error}
       <small>{outbound.file?.blob ? "Includes the app and icon · " + Math.ceil(outbound.file.blob.size / 1024) + " KiB. Saved progress is excluded." : outbound.text ? "Chat includes a compact copy of the artwork." : "Preparing app…"}</small>
     {/if}
   {#if privateApp && !audience}
@@ -237,7 +241,10 @@
   {#if modes}
     <aside>
       <strong class="recipient"><Icon name="eye" size={17}/>{recipient ? "What " + recipient.title + " sees" : "Invitation preview"}</strong>
-      {#if invitation}
+      {#if invitation && gameRoom}
+        <GameInvitation name={invitation.app.name} icon={appIcon(invitation.app)} room={gameRoom}/>
+        <small>Players who need the game can install it from the invite.</small>
+      {:else if invitation}
         <AppInvitation entry={invitation} type={invitation.type}>
           <span class="btn small" aria-hidden="true">Review app</span>
         </AppInvitation>
@@ -256,9 +263,9 @@
     {#if back}<button class="review-link" disabled={busy} onclick={back}>← All apps</button>{/if}
     {#if cancel}<button class="btn cancel" disabled={busy} onclick={cancel}>Cancel</button>{/if}
     <button class="btn primary" disabled={busy || !recipient || !outbound.text} onclick={send}
-      ><Icon name="rooms" size={16} />{busy
+      ><Icon name={gameRoom ? "game" : "rooms"} size={16} />{busy
         ? "Sending…"
-        : grant
+        : gameRoom ? "Send game invite" : grant
           ? "Grant & send"
           : review?.plan?.changes.length || review?.reason
             ? "Send invitation only"

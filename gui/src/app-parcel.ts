@@ -2,7 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { compactInvitation } from "./app-icon-file";
 import {
-  audienceMatches, chatInvitation, maxPackage, readAttachedApp, readParcel,
+  audienceMatches, chatInvitation, invitedGameRoom, maxPackage, readAttachedApp, readParcel,
   type Audience, type Invitation, type Parcel,
 } from "./fleet-apps";
 import type { ChatLine, PendingAttachment } from "./chat";
@@ -19,7 +19,7 @@ export async function prepareAppMessage(invite: Invitation, audience?: Audience)
   if (!invite.app.page || (!ref && bytes.length <= maxPackage))
     return { text: chatInvitation(await compactInvitation(invite, audience), audience) };
 
-  const { app } = readAttachedApp(body);
+  const { app, link } = readAttachedApp(body);
   let data:Blob|undefined, sha=digest(bytes);
   if(ref) {
     const {getBundle}=await import("./bundle-cache");
@@ -29,6 +29,7 @@ export async function prepareAppMessage(invite: Invitation, audience?: Audience)
   }
   const card: Parcel = {
     format: "ams.package/v1",
+    room: invitedGameRoom(app,link),
     app: { id: app.id, name: app.name, version:app.version, visibility: app.visibility ?? "private" },
     size: data?.size??bytes.length, sha256: sha, audience,
   };
@@ -59,6 +60,7 @@ export function verifyParcel(header: Parcel, body: string) {
 export function verifyDetails(header:Parcel,body:string) {
   const entry = readAttachedApp(body);
   if (entry.app.id !== header.app.id || entry.app.name !== header.app.name ||
+      (header.room !== undefined && header.room !== invitedGameRoom(entry.app,entry.link)) ||
       (header.app.version !== undefined && entry.app.version !== header.app.version) ||
       (entry.app.visibility ?? "private") !== header.app.visibility ||
       entry.audience?.from !== header.audience?.from || entry.audience?.to !== header.audience?.to)

@@ -125,7 +125,7 @@ Use `apps fleets --json` for the exact recipient key. Private apps require a ver
 | --- | --- | --- |
 | Use my live service | `use-mine` | The app and the sender's connection references. A native client may still need local setup |
 | Install a separate copy | `run-their-own` | The app without my resources or saved progress. The recipient supplies any required connections |
-| Join my current game | `join-me` | The game and an active room destination. Players still confirm the connection |
+| Join my current game | `join-me` | A **Game invite** card. **Join game** opens the invited room after any required install review. Both players still confirm |
 
 Check `recipient`, `delivery`, `resources`, `grants`, `link` and any `packageBytes`. Copies and games should have no resource grants. A public forward can include the sender's connection references. **Removing `--dry-run` sends the message immediately.** Send only to the audience the user authorized. Confirm `sent` and check the original conversation before retrying an uncertain send.
 

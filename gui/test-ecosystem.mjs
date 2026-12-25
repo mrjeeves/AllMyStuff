@@ -703,6 +703,58 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(entry.permissions,undefined);
     await run(b,"remove",{id:entry.record.app.id,yes:true});
   });
+  async function showInChat(p,lines) {
+    await p.evaluate(async lines=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const thread="own";
+      inbox.demo.push(...lines.map((line,i)=>({
+        thread,id:crypto.randomUUID(),seq:i+1,at:Date.now()+i,author:"friend",name:"Alex",...line,
+      })));
+      await inbox.refresh();
+      inbox.originalMessage=async hit=>inbox.demo.find(line=>line.id===hit.id);
+      window.demo.showTask({page:"rooms",selected:thread});
+    },lines);
+  }
+  await t.test("A game invite with an attachment leads to review, then the invited room",async()=>{
+    const phone=await device(true);
+    const line=await phone.evaluate(async()=>{
+      const {prepareAppMessage,verifyDetails}=await import("/src/app-parcel.ts");
+      const {readParcel}=await import("/src/fleet-apps.ts");
+      const app={format:"ams.app/v1",id:"test.cards",name:"Card table",version:"1.0.0",visibility:"public",
+        icon:"game:lagoon",view:"page",page:{multiplayer:true,html:"<h1>Play</h1>"+" ".repeat(8500)}};
+      const {text,file}=await prepareAppMessage({format:"ams.invite/v1",type:"copy",app,link:"ams://app/test.cards/join/012345678"});
+      const header=readParcel(text);
+      const body=file.appPackage;
+      if(header.room!=="012345678")throw Error("Missing room preview");
+      let refused=false;
+      try {verifyDetails({...header,room:"111111111"},body);} catch {refused=true;}
+      if(!refused)throw Error("Mismatched room accepted");
+      if(!verifyDetails({...header,room:undefined},body).link)throw Error("Old package lost its destination");
+      window.gamePackage=file.blob;
+      return {text,attachment:{name:file.name,size:header.size,sha256:header.sha256}};
+    });
+    await showInChat(phone,[line]);
+    const card=phone.getByRole("region",{name:"Game invitation"});
+    await card.getByText("Alex invited you to play").waitFor();
+    assert.doesNotMatch(await card.innerText(),/Download|Independent copy|Review app/);
+    assert.equal(await card.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth),true);
+    if(process.env.AMS_GAME_INVITE_SHOT)await phone.screenshot({path:process.env.AMS_GAME_INVITE_SHOT});
+    await phone.evaluate(async()=>{
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      window.demo.browserWorkspace={};
+      registerBrowserBackend({chat_attachment:async()=>window.gamePackage});
+    });
+    await card.getByRole("button",{name:"Join game"}).click();
+    const review=phone.getByRole("dialog",{name:"Game invitation"});
+    await review.getByText(/Unsigned app/).waitFor();
+    assert.equal(await phone.locator("iframe").count(),0);
+    await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
+    await review.getByRole("button",{name:"Install & continue"}).click();
+    await phone.getByRole("button",{name:"Request to join"}).waitFor();
+    assert.equal(await phone.getByLabel("Room number").inputValue(),"012345678");
+    if(process.env.AMS_GAME_ROOM_SHOT)await phone.screenshot({path:process.env.AMS_GAME_ROOM_SHOT});
+    await phone.close();
+  });
   await t.test("Install, isolate and play without fleet permissions",async()=>{
     for(const extra of [{requests:{"device.name":"No"}},{client:{kind:"binary"}},{setup:{}},{page:{...game.page,players:1}}])
       await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,...extra})}));
@@ -740,12 +792,20 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await a.getByRole("button",{name:"Invite",exact:true}).click();
     const picker=a.getByRole("dialog",{name:"Invite a player"});
     await picker.getByText(new RegExp(host.code)).waitFor();
+    await picker.getByRole("button",{name:"Send game invite"}).waitFor();
     await picker.getByRole("button",{name:"Cancel"}).click();
-    await run(b,"launch",{id,link:host.link});
+    const play=await a.evaluate(async({app,link})=>{
+      const {chatInvitation}=await import("/src/fleet-apps.ts");
+      return chatInvitation({format:"ams.invite/v1",type:"copy",app,link});
+    },{app:copy,link:host.link});
+    await showInChat(b,[{text:invitation},{text:play}]);
+    await b.getByRole("button",{name:"Open app",exact:true}).waitFor();
+    await b.getByRole("region",{name:"Game invitation"}).getByRole("button",{name:"Join game"}).click();
     const number=b.getByRole("textbox",{name:"Room number"});
     await number.waitFor();
     assert.equal(await number.inputValue(),host.code);
-    await room(b,"join",{code:host.code});
+    assert.equal(await b.getByRole("button",{name:"Go Online"}).count(),0);
+    await b.getByRole("button",{name:"Request to join"}).click();
     await approve();
     for(const p of [a,b]) await frame(p).getByText(/Paired!/).waitFor();
     await frame(a).locator("#hand button").last().click();

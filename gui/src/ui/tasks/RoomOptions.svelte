@@ -7,8 +7,9 @@
   import Icon from "./Icon.svelte";
   import InviteCode from "./InviteCode.svelte";
 
-  let {record, match, host, join, code = $bindable(""), room, choose, stop, invite}: {
+  let {record, match, host, join, code = $bindable(""), room, choose, stop, invite, invitation}: {
     record: Installation;
+    invitation?: string;
     match: (route: RoomRoute) => void;
     host: () => void;
     join: (code: string) => void;
@@ -19,6 +20,7 @@
     invite?: (thread: string) => void;
   } = $props();
   const search = $derived(room?.search);
+  let showAll = $state(false);
   let scanner = $state<InviteCode>();
   const chats = $derived(!invite || !search ? [] : appRecipients().filter(row =>
     row.key !== "own" && (record.app.visibility === "public" || privateAudience(row))));
@@ -76,6 +78,14 @@
       {/each}
       {#if chats.length > 3}<button class="btn small" onclick={()=>invite?.("")}>All chats</button>{/if}
     {/if}
+  {:else if invitation && !showAll}
+    <div class="invite">
+      <strong>{record.app.name}</strong>
+      <label>Room <input aria-label="Room number" readonly value={invitation}/></label>
+      <button class="btn primary online" onclick={()=>join(invitation)}><Icon name="game" size={22}/>Request to join</button>
+      <p>Both players confirm before connecting.</p>
+      <button class="btn small" onclick={()=>showAll=true}>Other ways to play</button>
+    </div>
   {:else}
     <button class="btn primary online" onclick={()=>match(record.app.signal ? false : "browse")}>
       <Icon name="game" size={22}/> Go Online
@@ -105,11 +115,14 @@
       </div>
     </details>
   {/if}
-  {#if recent}<button class="btn" onclick={()=>join(recent)}>Reconnect · {recent}</button>{/if}
+  {#if recent && (!invitation || showAll)}<button class="btn" onclick={()=>join(recent)}>Reconnect · {recent}</button>{/if}
 </div>
 
 <style>
   .options {display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem;width:100%;min-width:0}
+  .invite {display:grid;gap:.6rem;justify-items:center;overflow-wrap:anywhere;text-align:center}
+  .invite label {color:var(--ink-soft);font-size:.9rem}
+  .invite input {width:11ch;font-variant-numeric:tabular-nums;letter-spacing:.05em;border:0;background:none;padding:0}
   .online {width:100%;min-height:48px;justify-content:center;font-size:1.05rem}
   p,small,.heading {color:var(--ink-soft);font-size:.85rem;line-height:1.4}
   p {margin:0 0 .45rem}

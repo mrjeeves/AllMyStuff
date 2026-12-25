@@ -961,8 +961,11 @@ details. **Go offline** stops searching.
   same public address can be far apart. Other players appear as **Online**.
   A player reachable in multiple ways appears once.
 - In a shareable game, **Invite from Chat** opens a private numbered room
-  and a draft for a conversation you choose. Review it before sending.
+  and a draft for a conversation you choose. Choose **Send game invite**.
   Contacts stay in AMS. The game never gets your address book.
+- In Chat, choose **Join game**. If the game needs installation or an update,
+  review it first. AMS opens the invited room with the number filled in.
+  Choose **Request to join**. Both players still confirm the connection.
 - **Private room** lets you host, join by number or scan an invitation
   without appearing in public matchmaking. Closing the host ends the room.
 

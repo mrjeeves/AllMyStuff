@@ -30,6 +30,7 @@
     maxPackage,
     contentSize,
     appLink,
+    invitedGameRoom,
     readLink,
     sameInvitation,
     planSharedUpdate,
@@ -222,6 +223,8 @@
     itemId = $state("");
   let pendingLink = $state(""),
     link = $state("");
+  const gameRoom = $derived(incoming && invitedGameRoom(incoming.app,link));
+  const reviewTitle = $derived(gameRoom ? "Game invitation" : replacing && incoming && !editing ? "Update app" : screen);
   const packagePreview = $derived.by(() => {
     if (!record || !delivery) return;
     if (!options.includes(delivery)) return { error: "The app’s connections changed. Review the sharing options." };
@@ -406,6 +409,7 @@
   }
   function confirmLabel(entry: Installation) {
     if (installedInstance) return "Retry saving choices";
+    if (gameRoom && launchAfterInstall) return replacing ? "Update & continue" : "Install & continue";
     if (editing) return launchAfterInstall ? "Save & open" : "Save changes";
     if (replacing) return launchAfterInstall ? "Update & open" : "Update app";
     if (creating) return launchAfterInstall ? "Create & open" : "Create app";
@@ -514,7 +518,7 @@
 <dialog
   onclose={dismiss}
   bind:this={dialog}
-  aria-label={replacing && incoming && !editing ? "Update app" : screen}
+  aria-label={reviewTitle}
   class:delivering={screen === "Share app" && !!delivery}
   class:creating={creating && !incoming}
   class:building={creating}
@@ -528,7 +532,7 @@
       <AppIcon id={appIcon(record.app)} size={42}/>
     {/if}
     <h2 bind:this={heading} tabindex="-1">
-      {delivery && screen === "Share app" && record ? "Share " + record.app.name : replacing && incoming && !editing ? "Update app" : screen}{#if creating}<span
+      {delivery && screen === "Share app" && record ? "Share " + record.app.name : reviewTitle}{#if creating}<span
           class="sr-only"
         >
           · Step {activeStep} of {buildPages.length} · {activePage}</span
@@ -586,6 +590,9 @@
         <AppIcon id={appIcon(def)} size={46} />
         <div>
           <h3>{def.name}</h3>
+          {#if gameRoom}
+            <small>Room {gameRoom} · You’ll confirm before joining.</small>
+          {/if}
           {#if def.page?.bundle}
             <small>{def.page.bundle.files} {def.page.bundle.files===1?"file":"files"} · {bytesLabel(def.page.bundle.bytes)} compressed · {bytesLabel(def.page.bundle.unpacked)} expanded</small>
           {/if}
@@ -663,7 +670,7 @@
           <strong>{def.client.program}</strong> on your computer. It runs with your account’s access.
         </p>
       {/if}
-      {#if link}<p class="destination">
+      {#if link && !gameRoom}<p class="destination">
           <Icon name="rooms" size={16} /> Open at <strong>{readLink(link)?.path}</strong>
         </p>{/if}
       {#if replacing}
@@ -805,7 +812,7 @@
                   disabled={busy}
                   onchange={(e) => (openAfter = e.currentTarget.checked)}
                 />
-                {replacing
+                {gameRoom ? "Open the game invitation next" : replacing
                     ? "Open after updating"
                   : creating
                     ? "Open after creating"
@@ -884,7 +891,7 @@
                   dialog?.close();
                   go(duplicate, true, undefined, link || undefined);
                 }
-              }}>{link ? "Open destination" : "Open app"}</button
+              }}>{gameRoom ? "Join game" : link ? "Open destination" : "Open app"}</button
             >
           {:else if duplicate}
             <button
@@ -991,7 +998,7 @@
             {#if hostCode}
               <button class="choice mode" aria-pressed={route==="join"} onclick={()=>{route="join";itemId=hostCode;}}>
                 <Icon name="rooms" size={21}/><span>Join me
-                  <small>Send the app and room {hostCode}. Both players confirm before connecting.</small>
+                  <small>Invite someone to room {hostCode}. They can install the game if needed.</small>
                 </span><i></i>
               </button>
             {/if}

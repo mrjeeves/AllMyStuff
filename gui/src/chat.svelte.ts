@@ -1,4 +1,5 @@
 import { appCardPreview,readAppCard,privateCard } from "./fleet-apps";
+import { turnPreview } from "./game-turns";
 import { ChatActivity } from "./chat-activity";
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
@@ -180,7 +181,7 @@ class Inbox {
       }
       for (const line of incoming) {
         if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
-        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:appCardPreview(line.text) ?? shortcutPreview(line.text) ?? line.text, at:line.at,
+        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:turnPreview(line.text,this.ownDevices.has(line.author)) ?? appCardPreview(line.text) ?? shortcutPreview(line.text) ?? line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
       if(this.selected) await this.load();
@@ -219,6 +220,32 @@ class Inbox {
     const result=await request<Snapshot>({action:"history",thread:hit.thread,around:hit.id});
     return result.lines.find(m=>m.id===hit.id && m.thread===hit.thread && m.author===hit.author &&
       m.seq===hit.seq && !m.deleted && !m.removed && !m.withdrawn);
+  }
+
+  // Read a match across history pages without selecting its thread or touching
+  // read receipts. Nearby hits normally share a single full history response.
+  async matchHistory(thread:string, game:string):Promise<ChatLine[]> {
+    if (!connected()) return this.demo.filter(m=>m.thread===thread && m.text.includes(game));
+    if (!this.supportsChanges) throw Error("Chat history isn’t ready. Reopen the game from Chat.");
+    const account=this.account;
+    const result:ChatLine[]=[];
+    let before:number|undefined;
+    let page:ChatLine[]=[];
+    while (true) {
+      const hits:ChatHit[]=await this.search(game,false,thread,before);
+      for (const hit of hits) {
+        if (hit.thread!==thread || !hit.text.includes("AMS-turn/1 "+game)) continue;
+        if (!page.some(m=>m.id===hit.id))
+          page=(await request<Snapshot>({action:"history",thread,around:hit.id})).lines;
+        const line=page.find(m=>m.id===hit.id && m.thread===thread && m.author===hit.author && m.seq===hit.seq);
+        if (!line || account!==this.account) throw Error("Chat changed. Reopen this game.");
+        result.push(line);
+      }
+      if (hits.length<40) return result;
+      const last=hits[hits.length-1].seq;
+      if (before!==undefined && last>=before) throw Error("Couldn’t load earlier moves.");
+      before=last;
+    }
   }
 
   // Save only settled text. Paths and clipboard bytes stay on the composing device.

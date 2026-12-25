@@ -136,6 +136,27 @@ Once connected, play five rounds, then use
 `allmystuff apps room ams.examples.high-tide --action leave`. Closing a host
 ends its room. No participant gets access to a fleet, service or drive.
 
+## Last Light
+
+Two players take one or two lights at a time. Whoever takes the last one wins. Use the same game version on both fleets.
+
+```sh
+allmystuff apps template last-light --out turns.amsapp
+allmystuff apps validate turns.amsapp
+allmystuff apps create turns.amsapp
+allmystuff apps launch ams.examples.last-light
+allmystuff apps fleets --json
+allmystuff apps room ams.examples.last-light --action turns --fleet "$FRIEND"
+```
+
+Or open **Game room → Play by turns** and choose a fleet. Pick a move and tap **Send move**. Each new move updates the game card in Chat. **Your turn** opens the latest board. **View board** lets either side review the position. Sending the game itself is a separate choice.
+
+Subscribe with `ams.on("turn", handler)` in a multiplayer page. The first event has `number: 0` and `data: null`. Later events carry the full position, a stable game ID, move number, player number (1 or 2), `yourTurn` and `finished`. Your game validates the position and the rules. The example replays a list of choices. Never render peer data as HTML. On your turn, call `ams.sendTurn(data, finished = false)` with up to 4096 UTF-8 bytes of JSON. Calling it again replaces the proposal until the player confirms. Pass true for the last move. Treat the next turn event as the committed board.
+
+Each turn session opens with empty temporary storage. Only include information both fleets may read in the board. Live messages and private saves stay separate. Both fleets' Chat devices can store and forward signed moves without running the game. Each phone needs a chance to sync with its own fleet, and the two fleets need a working Chat route at some point. Established direct links require the usual Chat key introductions. AMS stops play on missing history or conflicting offline moves. Let pending messages arrive and reopen the card. If two moves really diverged, start another game.
+
+For an agent, use `apps room ID --action status --json` in the main window. Inspect the current board, proposed position, thread and request. Preview `apps room ID --action move --request REQUEST --dry-run` and confirm that exact move with `--yes` when authorized. Resume with `apps room ID --action turns --fleet KEY --request GAME`.
+
 ## Make your own page
 
 From this directory, rebuild the example or start with the blank template.

@@ -703,6 +703,104 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(entry.permissions,undefined);
     await run(b,"remove",{id:entry.record.app.id,yes:true});
   });
+  await t.test("Play by turns with one Chat card, a private save and explicit move approval",async()=>{
+    const left=await device(true), right=await device(true);
+    const def=JSON.parse(await example("last-light.json"));
+    def.page.html=await example("last-light.html");
+    const {id}=def, thread="fleet:table";
+    const status=(p,action="status",options={})=>run(p,"room",{id,action,...options});
+    const log=p=>p.getByRole("log",{name:"Messages"});
+    const board=p=>p.frameLocator('iframe[title="Last Light"]');
+    const deliver=async(from,to)=>{
+      const message=await from.evaluate(()=>window.turnChat.demo.at(-1));
+      assert.ok(message.text.startsWith("Game move · Last Light"));
+      assert.ok(!message.text.includes("private-hand"));
+      await to.evaluate(async message=>{
+        const inbox=window.turnChat;
+        inbox.demo.push({...message,author:"rival",name:"Alex",seq:inbox.demo.length+1});
+        await inbox.refresh();
+        window.demo.showTask({page:"rooms",selected:message.thread});
+      },message);
+      await log(to).getByText("Last Light",{exact:true}).waitFor();
+      assert.equal(await log(to).locator(".turn-card").count(),1);
+    };
+    for (const p of [left,right]) {
+      await p.evaluate(async()=>{
+        const {inbox}=await import("/src/chat.svelte.ts");
+        window.turnChat=inbox;
+        const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+        window.demo.direct={...window.demo.direct,links:[
+          {id:"table",local:side(window.demo.localId,"Home"),remote:side("rival","Alex")}]};
+        await inbox.refresh();
+      });
+      await run(p,"create",{package:JSON.stringify(def)});
+    }
+    await run(left,"launch",{id});
+    await board(left).getByText("Last Light",{exact:true}).waitFor();
+    await board(left).locator("body").evaluate(()=>localStorage.setItem("hand","private-hand"));
+    await left.getByRole("button",{name:"Game room",exact:true}).click();
+    await left.getByText("Play by turns",{exact:true}).waitFor();
+    assert.equal(await left.getByText("Go Online",{exact:true}).count(),0);
+    await left.locator("button.choice").filter({hasText:"Alex"}).click();
+    await board(left).getByText("Choose your move.").waitFor();
+    assert.equal(await board(left).locator("body").evaluate(()=>localStorage.getItem("hand")),null);
+    await board(left).getByRole("button",{name:"Take two"}).click();
+    await left.getByRole("button",{name:"Send move"}).waitFor();
+    const proposal=await status(left);
+    assert.deepEqual(proposal.proposal,[2]);
+    assert.equal(await left.evaluate(()=>window.turnChat.demo.length),0);
+    await left.getByRole("button",{name:"Send move"}).click();
+    await left.getByText("Waiting for a move",{exact:true}).waitFor();
+    await deliver(left,right);
+    if(process.env.AMS_TURN_SHOT) await right.screenshot({path:process.env.AMS_TURN_SHOT});
+    await log(right).getByRole("button",{name:"Your turn"}).click();
+    await board(right).getByText("Choose your move.").waitFor();
+    assert.equal(await board(right).locator("i.on").count(),5);
+    await board(right).getByRole("button",{name:"Take one"}).click();
+    await right.getByText("Send move",{exact:true}).waitFor();
+    const stale=await status(right);
+    await board(right).getByRole("button",{name:"Take two"}).click();
+    const deadline=Date.now()+5000;
+    while ((await status(right)).proposal?.[1]!==2) {
+      if (Date.now()>deadline) assert.fail("Missing revised proposal");
+      await delay(50);
+    }
+    await assert.rejects(status(right,"move",{request:stale.request,yes:true}),/Review/);
+    const {request}=await status(right);
+    await status(right,"move",{request,...dry});
+    assert.equal(await right.evaluate(()=>window.turnChat.demo.length),1);
+    await status(right,"move",{request,yes:true});
+    await right.getByRole("button",{name:"Chat",exact:true}).last().click();
+    await log(right).getByText("Waiting for Alex").waitFor();
+    assert.equal(await log(right).locator(".turn-card").count(),1);
+    await deliver(right,left);
+    await log(left).getByRole("button",{name:"Your turn"}).click();
+    await board(left).getByText("Choose your move.").waitFor();
+    assert.equal(await board(left).locator("i.on").count(),3);
+    assert.equal((await status(left)).game,proposal.game);
+    assert.equal((await status(left)).thread,thread);
+    // Finish from a reopened board. A final position never invites another move.
+    await board(left).getByRole("button",{name:"Take two"}).click();
+    await left.getByRole("button",{name:"Send move"}).click();
+    await left.getByText("Waiting for a move",{exact:true}).waitFor();
+    await deliver(left,right);
+    await run(right,"launch",{id});
+    await board(right).getByText("Last Light",{exact:true}).waitFor();
+    await status(right,"turns",{fleet:thread,request:proposal.game});
+    await board(right).getByText("Choose your move.").waitFor();
+    assert.equal(await board(right).locator("i.on").count(),1);
+    await board(right).getByRole("button",{name:"Take one"}).click();
+    await right.getByRole("button",{name:"Send final move"}).click();
+    await board(right).getByText("You won!").waitFor();
+    await deliver(right,left);
+    await log(left).getByText("Game over",{exact:true}).waitFor();
+    assert.equal(await log(left).getByRole("button",{name:"Your turn"}).count(),0);
+    await log(left).getByRole("button",{name:"View board"}).click();
+    await board(left).getByText("They won!").waitFor();
+    assert.equal((await status(left)).yourTurn,false);
+    await left.close();
+    await right.close();
+  });
   async function showInChat(p,lines) {
     await p.evaluate(async lines=>{
       const {inbox}=await import("/src/chat.svelte.ts");

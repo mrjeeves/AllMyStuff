@@ -39,10 +39,18 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   })});
   window.ams = Object.freeze({
     on(event, fn) {
-      if (!["state","message","error"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
+      if (!["state","message","error","turn"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
       const list = handlers.get(event) || new Set();
       list.add(fn); handlers.set(event,list);
+      if (port && handlers.get("turn")?.size && (event==="turn" || event==="message"))
+        port.postMessage({turns:true,live:!!handlers.get("message")?.size});
       return () => list.delete(fn);
+    },
+    sendTurn(data, finished=false) {
+      if (!port || !handlers.get("turn")?.size) throw Error("Wait for your turn");
+      const turn = JSON.stringify(data);
+      if (!turn || new TextEncoder().encode(turn).length > 4096) throw Error("Board exceeds 4096 bytes");
+      port.postMessage({turn,finished});
     },
     send(data) {
       if (!port) throw Error("Wait for the room to connect");
@@ -54,6 +62,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   addEventListener("message", e => {
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
+    if (handlers.get("turn")?.size) port.postMessage({turns:true,live:!!handlers.get("message")?.size});
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
       for (const fn of handlers.get(data.event) || []) fn(data.value);
@@ -65,7 +74,9 @@ ${snapshot}
 }
 
 export type RoomRequest = {
-  action?: Action | "accept" | "decline" | "leave" | "status" | "send";
+  action?: Action | "accept" | "decline" | "leave" | "status" | "send" | "turns" | "move";
+  fleet?: string;
+  yes?: boolean;
   code?: string;
   request?: string;
   data?: unknown;

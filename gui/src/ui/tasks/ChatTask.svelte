@@ -9,6 +9,8 @@
   import { readMeshCard } from "../../mesh-card";
   import AppInvitation from "./AppInvitation.svelte";
   import GameInvitation from "./GameInvitation.svelte";
+  import TurnCard from "./TurnCard.svelte";
+  import { gamesInChat, turnPreview } from "../../game-turns";
   import {readShortcut, shortcutPreview, shortcutTitle, type AppShortcut} from "../../task-navigation";
   function openShortcut(target: AppShortcut) {
     if (target.page !== "settings") return app.openTask(target.page);
@@ -170,6 +172,7 @@
     if(inbox.selected!==thread)return;
     follow=!id;highlighted=id;
     if(!id||!lines.some(m=>m.id===id))await inbox.jump(id);
+    if (id) highlighted=id=games.hidden.get(id) ?? id;
     await tick();
     if(!id && log){log.scrollTop=log.scrollHeight;showLatest=false;}
     else {
@@ -281,7 +284,11 @@
   const pending = $derived(drafts[key] ?? []);
   const canAttach = $derived((group || !current?.inactive) && !editing && (app.browserWorkspace || isTauri()) && !!key && (group || !current?.unavailable || current.viaFleet));
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
-  const shown = $derived(lines.filter(m=>!m.withdrawn));
+  const games = $derived(gamesInChat(lines,inbox.ownDevices));
+  const shown = $derived(lines.filter(m=>!m.withdrawn && !games.hidden.has(m.id)));
+  function previewCard(text:string,thread=false,mine=false) {
+    return turnPreview(text,mine) ?? appCardPreview(text,thread);
+  }
 
 
   function queue(items:PendingAttachment[],conversation=key) {
@@ -535,7 +542,7 @@
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
               <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.viaFleet}Via your fleet{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
-              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{appCardPreview(line.text,true) ?? shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
+              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{previewCard(line.text,true,inbox.ownDevices.has(line.author)) ?? shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
             </span>
             {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
           </button>
@@ -561,7 +568,7 @@
         {#each hits as hit (hit.id)}
           <button class="hit" onclick={()=>jump(hit.id,hit.thread)}>
             <strong>{inbox.threads.find(t=>t.key===hit.thread)?.title??hit.name}</strong>
-            <small>{stamp(hit.at)}</small><span>{appCardPreview(hit.text) ?? shortcutPreview(hit.text) ?? hit.text}</span>
+            <small>{stamp(hit.at)}</small><span>{previewCard(hit.text,false,inbox.ownDevices.has(hit.author)) ?? shortcutPreview(hit.text) ?? hit.text}</span>
           </button>
         {:else}<p class="hint">{searching?"Searching…":filter==="Saved"?"Pin messages to find them here.":"No matching messages"}</p>{/each}
         {#if moreHits}<button class="btn small" disabled={searching} onclick={()=>search(query.trim(),filter==="Saved",within,searchSeq,hits.at(-1)?.seq)}>More results</button>{/if}
@@ -611,6 +618,7 @@
           {#each shown as m,i (m.id)}
             {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
+            {@const game=games.cards.get(m.id)}
             {@const invite = invitedRoom(m)}
             {@const parcel = !m.deleted && m.attachment ? readParcel(m.text) : undefined}
             {@const entry = !m.deleted && !m.attachment ? readChatInvitation(m.text) : undefined}
@@ -636,10 +644,12 @@
                   {#if m.reply && !m.deleted}
                     <button class="quote" disabled={!m.quote} onclick={()=>jump(m.reply)}>
                       <strong>{m.quote ? app.isMe(m.quote.author)?"You":m.quote.name:"Original unavailable"}</strong>
-                      <span>{appCardPreview(m.quote?.text??"") ?? shortcutPreview(m.quote?.text??"") ?? m.quote?.text??""}</span>
+                      <span>{previewCard(m.quote?.text??"",false,inbox.ownDevices.has(m.quote?.author??"")) ?? shortcutPreview(m.quote?.text??"") ?? m.quote?.text??""}</span>
                     </button>
                   {/if}
-                  {#if invite}
+                  {#if game}
+                    <TurnCard {game} {library}/>
+                  {:else if invite}
                     {@const known = app.calls.some(c => c.id === invite)}
                     {@const waiting = !!app.pendingCalls[invite]}
                     {@const ended = !known && app.isMe(m.author)}
@@ -762,7 +772,7 @@
       <footer bind:this={composer}>
         {#if replying || editing}
           <div class="context"><strong>{editing?"Editing message":"Replying to "+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
-            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{appCardPreview((editing??replying)?.text??"") ?? shortcutPreview((editing??replying)?.text??"") ?? (editing??replying)?.text}</span></div>
+            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{previewCard((editing??replying)?.text??"",false,inbox.ownDevices.has((editing??replying)?.author??"")) ?? shortcutPreview((editing??replying)?.text??"") ?? (editing??replying)?.text}</span></div>
         {/if}
         {#if space}
           <div class="space" role="alert">
@@ -983,7 +993,7 @@
   .bubble{font-size:1.05em;line-height:1.45;padding:.52em .95em;white-space:normal;overflow-wrap:anywhere;border-radius:1.3em 1.3em 1.3em .38em;background:var(--chat-received);color:var(--chat-received-ink)}
   .mine .bubble{background:var(--chat-sent);border-radius:1.3em 1.3em .38em 1.3em;color:var(--chat-sent-ink)}
   .msg .bubble:has(> :global(.emoji-only):only-child){background:none;padding:0 .22em}
-  .msg .bubble:has(> :global(.game-invite):only-child){background:none;padding:0}
+  .msg .bubble:has(> :global(.game-invite):only-child),.msg .bubble:has(> :global(.turn-card):only-child){background:none;padding:0}
   footer{display:grid;grid-template-columns:minmax(0,1fr);gap:.65em;padding:1em 1.45em 1.35em}
   .compose{padding:.38em .45em .38em 1em;align-items:flex-end;border-radius:1.65em}
   textarea{field-sizing:content;resize:none;line-height:1.4;padding:.47em .1em;max-height:9em}

@@ -1,0 +1,12 @@
+{
+  "format": "ams.app/v1",
+  "id": "ams.examples.last-light",
+  "name": "Last Light",
+  "version": "1.0.0",
+  "visibility": "public",
+  "icon": "game:lagoon",
+  "description": "Take one or two lights. Whoever takes the last light wins. Play by turns in Chat.",
+  "view": "page",
+  "desktop": "main-if-open",
+  "page": { "multiplayer": true, "players": 2 }
+}

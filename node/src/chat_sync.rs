@@ -840,6 +840,98 @@ mod tests {
     }
 
     #[test]
+    fn game_turns_cross_both_fleet_archives_without_simultaneous_phones() -> anyhow::Result<()> {
+        let phone = book("phone", &[("pc", OWN), ("other", PAIR), ("mac", PAIR)]);
+        let pc = book(
+            "pc",
+            &[
+                ("phone", OWN),
+                ("other", PAIR),
+                ("mac", PAIR),
+                ("eve", "fleet:e"),
+            ],
+        );
+        let mac = book("mac", &[("other", OWN), ("phone", PAIR), ("pc", PAIR)]);
+        let other = book("other", &[("mac", OWN), ("phone", PAIR), ("pc", PAIR)]);
+        let (mut a, mut b, mut c, mut d) = (database(), database(), database(), database());
+        // These are established direct links. Pin known authors before play
+        // exactly as for any other authenticated Chat delivery.
+        let peers = [(&a, &phone), (&b, &pc), (&c, &mac), (&d, &other)];
+        for (db, sender) in peers {
+            let super::super::secure::Packet::ChatKeyV2 { public, proof, .. } =
+                secure::hello(db, sender, false)?
+            else {
+                unreachable!()
+            };
+            for (archive, receiver) in peers {
+                if receiver.me != sender.me {
+                    secure::accept(archive, receiver, &sender.me, public.clone(), &proof)?;
+                }
+            }
+        }
+        // Deliver only one hop, then take the sender offline. Never connect
+        // either phone to the other fleet. The PCs run no game code.
+        fn hop(
+            src: &mut Connection,
+            from: &Book,
+            dst: &mut Connection,
+            to: &Book,
+            id: &str,
+        ) -> anyhow::Result<()> {
+            let batch = pending(src, from, &to.me)?
+                .into_iter()
+                .filter(|m| m.id == id)
+                .collect::<Vec<_>>();
+            assert_eq!(batch.len(), 1);
+            assert!(secure::valid_author(dst, to, &from.me, &batch[0], "")?);
+            let receipt = receive_lines(dst, to, &from.me, &to.peers[&from.me], batch.clone())?;
+            assert_eq!(receipt.saved.len(), 1);
+            assert!(
+                receive_lines(dst, to, &from.me, &to.peers[&from.me], batch)?
+                    .threads
+                    .is_empty()
+            );
+            acknowledge_delivery(src, from, &to.me, &receipt.saved)?;
+            Ok(())
+        }
+        let mut first = line(1, "phone");
+        first.at = now_ms();
+        let game = "0123456789abcdef0123456789abcdef";
+        let turn = |number, id, previous, data: Vec<u8>| {
+            let body = json!({"id":id,"previous":previous,"number":number,"done":false,
+                "app":"ams.examples.last-light","version":"1.0.0","data":data});
+            format!("Game move · Last Light\nAMS-turn/1 {game}\n{body}")
+        };
+        first.text = turn(1, game, "", vec![2]);
+        store(&mut a, &phone, &first, "phone")?;
+        hop(&mut a, &phone, &mut b, &pc, &first.id)?;
+        hop(&mut b, &pc, &mut c, &mac, &first.id)?;
+        assert!(visible_line(&d, &other.space, &first.id)?.is_none());
+        hop(&mut c, &mac, &mut d, &other, &first.id)?;
+        assert_eq!(
+            visible_line(&d, &other.space, &first.id)?.unwrap().text,
+            first.text
+        );
+        let mut reply = line(2, "other");
+        reply.at = now_ms();
+        reply.text = turn(2, "abcdef0123456789abcdef0123456789", game, vec![2, 1]);
+        store(&mut d, &other, &reply, "other")?;
+        hop(&mut d, &other, &mut c, &mac, &reply.id)?;
+        hop(&mut c, &mac, &mut b, &pc, &reply.id)?;
+        assert!(pending(&b, &pc, "eve")?.is_empty());
+        hop(&mut b, &pc, &mut a, &phone, &reply.id)?;
+        let received = visible_line(&a, &phone.space, &reply.id)?.unwrap();
+        assert_eq!(received.author, "other");
+        assert_eq!(received.text, reply.text);
+        // Reopening a card uses local, thread-scoped archive search.
+        for (db, owner) in [(&a, &phone), (&b, &pc), (&c, &mac), (&d, &other)] {
+            let hits = search(db, owner, &json!({"query":game,"thread":PAIR}))?;
+            assert_eq!(hits.as_array().unwrap().len(), 2);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn laptop_can_close_after_sync_and_receive_the_real_receipt_later() {
         let laptop = book("lap", &[("server", OWN), ("bob", PAIR)]);
         let mut server = book("server", &[("lap", OWN), ("bob", PAIR), ("eve", "fleet:e")]);

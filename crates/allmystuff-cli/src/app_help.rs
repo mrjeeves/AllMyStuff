@@ -13,7 +13,7 @@ const SECTIONS: &[Section] = &[
         ("library", "Find Home IDs including built-ins, hidden icons, widgets and Quick launch."),
     ]),
     ("Build offline", &[
-        ("template NAME [--out FILE]", "Start from page, high-tide, davinci-server or davinci-client."),
+        ("template NAME [--out FILE]", "Start from page, high-tide, last-light, davinci-server or davinci-client."),
         ("pack MANIFEST (--html FILE | --dir FOLDER) [--icon PNG] --out FILE", "Compress a single page or a folder with index.html at its root."),
     ]),
     ("Install or receive", &[
@@ -33,7 +33,7 @@ const SECTIONS: &[Section] = &[
     ("Share or play", &[
         ("fleets", "Find recipient keys and verified fleet conversations."),
         ("share ID --fleet KEY --mode use-mine|run-their-own|join-me [--grant --yes]", "Send an invitation in Chat. Preview the audience with --dry-run."),
-        ("room ID --action host|join|match|status|leave|accept|decline|send [--code NUMBER] [--request ID] [--data JSON]", "Manage a multiplayer room in an open page app."),
+        ("room ID --action host|join|match|status|leave|accept|decline|send|turns|move [--fleet KEY] [--code NUMBER] [--request ID] [--data JSON] [--yes]", "Manage a live room or a turn-based game in an open page app."),
     ]),
     ("Maintain an installation", &[
         ("edit ID --file FILE [connections]", "Revise an original or independent copy at a newer version."),
@@ -71,7 +71,7 @@ fn guidance(name: &str) -> &'static str {
         "program" | "setup" | "launch" => "Choose the executable by absolute local path on the device running the client. Review local setup before saving. A service or folder still needs existing access. Check the actual program and endpoint after launching.",
         "fleets" | "share" => "use-mine keeps the sender's connections. run-their-own sends an independent copy. join-me includes a live room. Without --dry-run this sends immediately. Only use-mine can add access with --grant --yes for the whole receiving fleet. If delivery fails, check Sharing and Chat before retrying.\n  allmystuff apps share ID --fleet KEY --mode run-their-own --dry-run --json",
         "sync" => "Off by default. Sync shares this installation’s saved data across the fleet. Close the app before choosing progress. Preview --mode on or off with --dry-run, then confirm with --yes. For conflicts, choose --mode on --use SAVE from choices. Disabling preserves existing copies.",
-        "room" => "Use join with a nine-digit --code. Get pending requests from status. Use accept or decline with --request ID. Use send with --data JSON up to 4096 bytes. Room membership grants no fleet access.",
+        "room" => "Use join with a nine-digit --code. Get pending requests from status. Use accept or decline with --request ID. Use send with --data JSON up to 4096 bytes. Room membership grants no fleet access.\n  Use turns --fleet KEY to start or add --request GAME to resume a game in Chat. Both fleets can read the shared board. Check status for the game's proposal. Preview move --request REQUEST --dry-run and confirm the same request with --yes.",
         "edit" | "update" => "Keep the ID and increase the version. For a metadata edit, use record.app from inspect with the exact installed page.bundle. Repack changed files. For a received update, use receive or install. Compare previous with record before saving.",
         "export" => "Use a fresh filename. A portable export omits device settings, connections and saves. Validate the saved file. For editable metadata use record.app from inspect.",
         "remove" => "Use hide for a layout change. Use remove only to uninstall a user app everywhere. Preview before confirming with --yes.",

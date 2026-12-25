@@ -67,7 +67,17 @@ Have the app save and restore progress through `localStorage` (256 KiB per insta
 2. Open the same Home installation on the other device and choose the source save. You can also enable sync in **Settings → Apps → the app** or use the same CLI command there. Confirm the actual position after reopening. Fleet peers must connect for changes to arrive.
 3. If saves diverge, show the devices and times from `choices`. Confirm which save to keep before using `apps sync ID --mode on --use SAVE --dry-run` with its exact `id`, then replace `--dry-run` with `--yes`. To stop future syncing on this device use `apps sync ID --mode off --yes`. Existing copies remain.
 
-### Add multiplayer only if needed
+### Play by turns in Chat
+
+For a game that can wait between moves, generate `apps template last-light --out turns.amsapp`. Use the same multiplayer page ID and version on both fleets. Share the game separately if needed. **Game room → Play by turns** appears when the page subscribes to `ams.on("turn", handler)`. Choose a fleet and play. The other person opens **Your turn** on the same Chat card.
+
+The handler receives `{game, number, data, player, yourTurn, finished}`. Start with move zero and null data. Validate each incoming board before drawing. Call `ams.sendTurn(board, finished)` to propose the next complete public position, up to 4096 bytes of JSON. The player confirms **Send move**. Both fleets can read it. Keep private hands and secrets out. Turn sessions use fresh temporary storage and work independently of save sync.
+
+1. Launch the game in the main window. Check `apps room ID --action status --json` for `supportsTurns`. Use `apps fleets --json` for the Chat key, then `apps room ID --action turns --fleet KEY`. Add `--request GAME` to reopen a match by its game ID.
+2. After the game proposes a move, inspect `status` for the thread, position, proposal, finish flag and request. Preview `apps room ID --action move --request REQUEST --dry-run`. Only with authorization to send this move to both fleets, use the same request with `--yes`. Check the updated card. Never retry a stale proposal.
+3. Delivery uses encrypted Chat. A phone must reach a peer before that peer can relay for it. **Queued on fleet** means a sibling received it. On missing or conflicting moves, let the devices reconnect and reopen from Chat. If conflicting plays persist, start a fresh game together.
+
+### Play live together
 
 Set `page.multiplayer` to `true`. Optional `page.players` accepts 2–8. Both players need the same ID and version. Listen with `ams.on("state", handler)` for `connected` and `members` and `ams.on("message", handler)` for `{from,data}`. Validate moves. Send JSON up to 4096 bytes with `ams.send(data)`. A room exchanges app messages without giving members fleet access. For a working example, generate `apps template high-tide --out duel.amsapp`, validate, create and launch `ams.examples.high-tide`.
 

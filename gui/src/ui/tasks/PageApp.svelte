@@ -13,6 +13,9 @@
   import AppIcon from "./AppIcon.svelte";
   import { app } from "../../store.svelte";
   import { deviceLock } from "../../device-lock.svelte";
+  import { inbox } from "../../chat.svelte";
+  import { TurnSession, playTurns, opponents } from "../../turn-session.svelte";
+  import { validTurnId } from "../../game-turns";
 
   import type { AppLibrary } from "../../app-library.svelte";
   import { watchWidget } from "../../widget-snapshot";
@@ -34,7 +37,7 @@
   // Pin the local checkpoint to this frame until the user closes it.
   const storage = untrack(() => library.progress(record, app.fleetNetworkId, app.localId));
   let checkpoint = "";
-  let initial = $state("");
+  let initial = $state("[]");
   let choices = $state.raw<SaveChoice[]>();
   let saving = $state(false);
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -75,6 +78,26 @@
   let loaded = false;
   const blocked = $derived(deviceLock.locked);
   function post(event:string,value:unknown) { port?.postMessage({event,value}); }
+  let supportsTurns = $state(false);
+  let live = $state(true);
+  const turns = untrack(()=>page.multiplayer && link?.startsWith("turn-")
+    ? new TurnSession(record,link,post,()=>library.ready && library.installed.includes(record)) : undefined);
+  function startTurns(key:string) {
+    try { playTurns(record,key); } catch (e) { error=String(e); }
+  }
+  async function sendMove(request:string) {
+    error="";
+    try { await turns?.send(request); }
+    catch (e) { error=String(e); }
+  }
+  const lastMessage = $derived(turns && inbox.latest.find(m=>m.thread===turns.target?.thread)?.seq);
+  const available = $derived(!!turns?.friend);
+  $effect(()=>{
+    if (!turns || blocked || !turns.target || !available) return;
+    void lastMessage;
+    void inbox.supportsChanges;
+    untrack(()=>void turns.refresh());
+  });
   function sync() {
     post("state",{connected:room?.connected ?? 0, members:room?.ended ? 0 : room?.members ?? 0});
   }
@@ -86,6 +109,19 @@
     port = channel.port1;
     port.onmessage = ({data}) => {
       if (!library.installed.includes(record) || deviceLock.locked) return;
+      if (page.multiplayer && data?.turns===true) {
+        supportsTurns=true;
+        live=data.live===true;
+        turns?.subscribe();
+        return;
+      }
+      if (turns) {
+        if (typeof data?.turn==="string") {
+          try { turns.stage(data.turn,data.finished); }
+          catch (e) { post("error",String(e)); }
+        }
+        return;
+      }
       if (typeof data?.save === "string") {
         if (storage.read() !== checkpoint) {
           error = "Progress changed in another window. Reopen this app before saving.";
@@ -110,7 +146,28 @@
     sync();
   }
   function control(req: RoomRequest, preview = false, nearby: RoomRoute = false) {
+    if (turns) {
+      const action=req.action ?? "status";
+      const status=()=>({action,status:turns.status,connected:0,...turns.info});
+      if (action==="status") return status();
+      if (action==="leave") {
+        if (!preview) app.openTask("rooms",undefined,turns.target?.thread);
+        return status();
+      }
+      if (action!=="move" || !req.request || !turns.draft || turns.request!==req.request)
+        throw Error("Review the proposed move with room status.");
+      if (preview) return status();
+      if (!req.yes) throw Error("Confirm this move with --yes.");
+      return turns.send(req.request).then(status);
+    }
+    if (req.action==="turns") {
+      const friend=opponents().find(t=>t.key===req.fleet);
+      if (blocked || !supportsTurns || active || !friend || (req.request!==undefined && !validTurnId(req.request)))
+        throw Error("Open a turn-based game outside a live room and choose a fleet.");
+      return {action:req.action,thread:friend.key,game:preview ? req.request : playTurns(record,friend.key,req.request)};
+    }
     const action = roomAction(req,room);
+    if (!live && action!=="status" && action!=="leave") throw Error("Use Play by turns for this game.");
     if (blocked && action!=="status" && action!=="leave") throw Error("Room connections are blocked on this device.");
     if (!preview) {
       if (action==="host" || action==="match" || action==="join") {
@@ -121,7 +178,7 @@
       else if (action==="accept" || action==="decline") session?.answer(action==="accept");
       else if (action==="send" && !session?.broadcast(req.data)) throw Error("Room busy. Try again.");
     }
-    return {action, status:room?.status ?? "Offline", connected:room?.connected ?? 0,
+    return {action, status:room?.status ?? "Offline", connected:room?.connected ?? 0, supportsTurns,
       request:room?.review, code:active ? room?.code : undefined,
       link:active && room?.code ? appLink(record.app,"join",room.code) : undefined};
   }
@@ -186,7 +243,9 @@
     return page.multiplayer && canEmbedWebApp() ? registerRoom(record,control) : undefined;
   });
   onMount(()=>{
-    if (canEmbedWebApp()) void storage.open().then(options => {
+    // Chat games start in an isolated frame with only their shared position.
+    if (turns) choices=[];
+    else if (canEmbedWebApp()) void storage.open().then(options => {
       initial = checkpoint = storage.read();
       choices = options;
     }).catch(() => {
@@ -195,13 +254,14 @@
       choices = [];
     });
     const finish = () => { if (flushTimer) flush(); };
-    const hidden = () => { if (document.hidden) finish(); };
+    const hidden = () => { if (document.hidden) finish(); else if (!blocked) void turns?.refresh(); };
     document.addEventListener("visibilitychange",hidden);
     window.addEventListener("pagehide",finish);
     return ()=>{
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",finish);
       port?.close();
+      turns?.close();
       session?.leave();
       finish();
     };
@@ -214,7 +274,20 @@
       <span><Icon name="back" size={21} /></span>
     </button>
   {/if}
-  {#if page.multiplayer && canEmbedWebApp() && choices?.length === 0}
+  {#if turns && !blocked}
+    <div class="turn-bar">
+      <div role="status"><strong>{turns.friend?.title ?? "Game in Chat"}</strong>
+        <small>{!available && turns.target ? "Reconnect this chat to play." : turns.status}</small></div>
+      {#if turns.draft && turns.mine && available}
+        {@const request=turns.request}
+        <button class="btn primary" disabled={turns.busy} onclick={()=>sendMove(request)}>
+          {turns.draft.done ? "Send final move" : "Send move"}<Icon name="next" size={15}/>
+        </button>
+      {:else}
+        <button class="btn small" onclick={()=>app.openTask("rooms",undefined,turns.target?.thread)}><Icon name="rooms"/>Chat</button>
+      {/if}
+    </div>
+  {:else if !turns && page.multiplayer && canEmbedWebApp() && choices?.length === 0}
     <button use:movable class="float room" class:active aria-label="Game room" title="Game room" popovertarget="game-room">
       <span><Icon name="users" size={19} /></span>
     </button>
@@ -228,6 +301,7 @@
           <span>Room connections are off</span>
         {:else if !active || room?.search}
           <RoomOptions {record} {room} invitation={destination} bind:code host={()=>run({action:"host"})}
+            {live} turns={supportsTurns ? startTurns : undefined}
             join={value=>{if (room?.search) session?.leave();run({action:"join",code:value});}}
             match={route=>run({action:"match"}, route)} choose={id=>session?.choose(id)}
             invite={mayShare(record) ? invite : undefined} stop={()=>run({action:"leave"})}/>
@@ -304,6 +378,10 @@
 </section>
 <style>
   .resume {display:grid; justify-items:center; gap:.8rem; margin:auto; padding:2.7rem 1.25rem; max-width:26rem; text-align:center;}
+  .turn-bar {order:2;display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.65rem 1rem;background:var(--surface);border-top:1px solid var(--line)}
+  .turn-bar div {min-width:0;overflow-wrap:anywhere}
+  .turn-bar small {display:block;color:var(--ink-soft)}
+  .turn-bar button {flex-shrink:0;gap:.4rem;min-height:42px}
   .resume p,.choice small {margin:0; color:var(--ink-soft); font-weight:400;}
   .choice {width:100%; text-align:left; gap:.85rem; border-radius:1rem; padding:.85rem 1rem;}
   .choice span {flex:1; min-width:0; overflow-wrap:anywhere;}

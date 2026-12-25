@@ -6,8 +6,9 @@
   import type { RoomRoute, RoomState } from "../../app-room";
   import Icon from "./Icon.svelte";
   import InviteCode from "./InviteCode.svelte";
+  import { opponents } from "../../turn-session.svelte";
 
-  let {record, match, host, join, code = $bindable(""), room, choose, stop, invite, invitation}: {
+  let {record, match, host, join, code = $bindable(""), room, choose, stop, invite, invitation, turns, live=true}: {
     record: Installation;
     invitation?: string;
     match: (route: RoomRoute) => void;
@@ -18,6 +19,8 @@
     choose: (id: string) => void;
     stop: () => void;
     invite?: (thread: string) => void;
+    turns?: (thread: string) => void;
+    live?: boolean;
   } = $props();
   const search = $derived(room?.search);
   let showAll = $state(false);
@@ -78,7 +81,7 @@
       {/each}
       {#if chats.length > 3}<button class="btn small" onclick={()=>invite?.("")}>All chats</button>{/if}
     {/if}
-  {:else if invitation && !showAll}
+  {:else if live && invitation && !showAll}
     <div class="invite">
       <strong>{record.app.name}</strong>
       <label>Room <input aria-label="Room number" readonly value={invitation}/></label>
@@ -87,10 +90,28 @@
       <button class="btn small" onclick={()=>showAll=true}>Other ways to play</button>
     </div>
   {:else}
-    <button class="btn primary online" onclick={()=>match(record.app.signal ? false : "browse")}>
-      <Icon name="game" size={22}/> Go Online
-    </button>
-    <p>{record.app.signal ? "Find a match on this app’s server." : "Find players nearby and online."} Both players choose to play.</p>
+    {#if live}
+      <button class="btn primary online" onclick={()=>match(record.app.signal ? false : "browse")}>
+        <Icon name="game" size={22}/> Go Online
+      </button>
+      <p>{record.app.signal ? "Find a match on this app’s server." : "Find players nearby and online."} Both players choose to play.</p>
+    {/if}
+    {#if turns}
+      <details open={!live}>
+        <summary><Icon name="rooms"/>Play by turns</summary>
+        <p>Play at different times. Both fleets can see the board in Chat. You’ll both need this game.</p>
+        <div class="choices">
+          {#each opponents() as friend (friend.key)}
+            <button class="choice" onclick={()=>turns?.(friend.key)}>
+              <span class="face"><Icon name="game"/></span><span>{friend.title}</span><b>Play</b>
+            </button>
+          {:else}
+            <p>Connect a friend’s fleet in Chat first.</p>
+          {/each}
+        </div>
+      </details>
+    {/if}
+    {#if live}
     <details open={!!code} ontoggle={e=>{if (!e.currentTarget.open) scanner?.stop();}}>
       <summary><Icon name="users"/>Private room</summary>
       <form onsubmit={e=>{e.preventDefault();join(code);}}>
@@ -114,8 +135,9 @@
         <button class="btn" onclick={()=>match("qr-join")}>Join offline</button>
       </div>
     </details>
+    {/if}
   {/if}
-  {#if recent && (!invitation || showAll)}<button class="btn" onclick={()=>join(recent)}>Reconnect · {recent}</button>{/if}
+  {#if live && recent && (!invitation || showAll)}<button class="btn" onclick={()=>join(recent)}>Reconnect · {recent}</button>{/if}
 </div>
 
 <style>

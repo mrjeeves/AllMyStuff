@@ -62,6 +62,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         | "install"
                         | "storage"
                         | "sync"
+                        | "room"
                 ) =>
             {
                 req[flag] = json!(true)
@@ -81,7 +82,9 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("storage", "limit-mib")
                     | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
-                    | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
+                    | ("room", "action" | "request" | "code" | "data" | "fleet") => {
+                        req[flag] = json!(value)
+                    }
                     ("update" | "edit", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
                     ("launch", "link")
@@ -195,7 +198,24 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     if op == "room" {
+        let request_id = req["request"].as_str().is_some_and(|s| {
+            s.len() == 32
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        });
+        if (req["action"] != "turns" && !req["fleet"].is_null())
+            || (req["action"] != "move" && req["yes"] == true)
+            || (req["action"] != "send" && !req["data"].is_null())
+        {
+            return Err("Check room arguments. See apps room --help.".into());
+        }
         match req["action"].as_str() {
+            Some("turns")
+                if req["fleet"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("fleet:"))
+                    && (req["request"].is_null() || request_id) => {}
+            Some("move") if request_id => {}
             Some("join")
                 if req["code"]
                     .as_str()
@@ -215,6 +235,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
     if (matches!(op, "remove" | "program" | "setup" | "receive")
         || req["grant"] == true
         || storage_change
+        || (op == "room" && req["action"] == "move")
         || sync_change)
         && req["yes"] != true
         && req["dry-run"] != true
@@ -277,6 +298,7 @@ fn bundled(req: &Value) -> Result<Value, String> {
                 include_str!("../../../gui/examples/ecosystem/davinci-client.amsapp")
             }
             "high-tide" => include_str!("../../../gui/examples/ecosystem/high-tide.json"),
+            "last-light" => include_str!("../../../gui/examples/ecosystem/last-light.json"),
             "page" => {
                 return Ok(
                     json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","version":"1.0.0","visibility":"private","desktop":"main-if-open","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
@@ -285,11 +307,17 @@ fn bundled(req: &Value) -> Result<Value, String> {
             _ => return Err("Unknown template. See apps --help.".into()),
         };
         let mut app: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
-        if name == "high-tide" {
-            app["page"]["html"] = json!(include_str!(
+        let page = match name {
+            "high-tide" => Some(include_str!(
                 "../../../gui/examples/ecosystem/high-tide.html"
-            )
-            .replace("\r\n", "\n"));
+            )),
+            "last-light" => Some(include_str!(
+                "../../../gui/examples/ecosystem/last-light.html"
+            )),
+            _ => None,
+        };
+        if let Some(html) = page {
+            app["page"]["html"] = json!(html.replace("\r\n", "\n"));
         }
         Ok(app)
     };
@@ -498,11 +526,17 @@ mod tests {
     }
     #[test]
     fn portable_examples_and_room_commands() {
-        for name in ["high-tide", "davinci-server", "davinci-client", "page"] {
+        for name in [
+            "high-tide",
+            "last-light",
+            "davinci-server",
+            "davinci-client",
+            "page",
+        ] {
             let app = bundled(&command(&format!("template {name}")).unwrap()).unwrap();
             assert_eq!(app["format"], "ams.app/v1");
             assert!(app["binding"].is_null());
-            if name == "high-tide" {
+            if matches!(name, "high-tide" | "last-light") {
                 assert!(app["page"]["html"].as_str().unwrap().contains("ams.send"));
             }
         }
@@ -511,6 +545,16 @@ mod tests {
         assert!(command("room a --action join --code 123").is_err());
         assert!(command("room a --action accept").is_err());
         assert!(command("room a --action join --code 123456789").is_ok());
+        let request = "1234567890abcdef1234567890abcdef";
+        assert!(command("room a --action turns --fleet fleet:table").is_ok());
+        assert!(command("room a --action turns --fleet own").is_err());
+        assert!(command("room a --action move --request 123 --yes").is_err());
+        assert!(command(&format!("room a --action move --request {request}")).is_err());
+        assert!(command(&format!(
+            "room a --action move --request {request} --dry-run"
+        ))
+        .is_ok());
+        assert!(command(&format!("room a --action move --request {request} --yes")).is_ok());
         assert!(command("share a --mode join-me --fleet f --grant --yes").is_err());
     }
     #[test]

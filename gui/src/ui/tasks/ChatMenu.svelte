@@ -1,5 +1,6 @@
 <script lang="ts">
   import {privateCard} from "../../fleet-apps";
+  import {readMove} from "../../game-turns";
   import { watchChatViewport } from "../../chat-viewport";
   import { clipboardWrite } from "../../tauri";
   import { inbox } from "../../chat.svelte";
@@ -78,11 +79,12 @@
         {/each}
       </div>
       <button onclick={()=>{if(message)compose("reply",message);close();}}>Reply</button>
-      {#if privateCard(message.text)}<small>Private app · Only the creator can share it.</small>
+      {#if readMove(message.text)}<small>Game moves stay in this chat.</small>
+      {:else if privateCard(message.text)}<small>Private app · Only the creator can share it.</small>
       {:else}<button onclick={()=>run(()=>clipboardWrite(message!.text))}>Copy text</button>
       {#if !message.attachment && !message.card}<button onclick={()=>mode="forward"}>Forward</button>{/if}{/if}
       <button onclick={()=>set("bookmark",message?.bookmarked?"0":"1",message?.id)}>{message.bookmarked?"Unpin from Saved":"Pin to Saved"}</button>
-      {#if message.author===inbox.me && !message.attachment}
+      {#if message.author===inbox.me && !message.attachment && !readMove(message.text)}
         <hr/>
         {#if !message.card && !privateCard(message.text)}<button onclick={()=>{if(message)compose("edit",message);close();}}>Edit</button>{/if}
         <button class="danger" onclick={()=>mode="delete"}>Delete…</button>

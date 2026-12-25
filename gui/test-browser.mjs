@@ -21,6 +21,28 @@ initChat({module:await readFile(new URL("./dist-browser/app/runtime/ams-chat-v2_
 const module = await readFile(new URL("./dist-browser/app/runtime/ams-browser-core_bg.wasm", import.meta.url));
 initSync({ module });
 
+test("browser venue honors a late route hint without replaying the announcement", () => {
+  const a = new core.BrowserVenue("room", "a");
+  const b = new core.BrowserVenue("room", "b");
+  try {
+    const now = 1000;
+    const announce = a.publish(undefined, JSON.stringify({kind:"announce", peer_id:"a", caps:[]}), now);
+    const event = JSON.parse(announce)[1];
+    const deliver = extra => b.receive(JSON.stringify(["EVENT", "presence", {...event, ...extra}]), now);
+    const send = candidate => b.publish("a", JSON.stringify({kind:"candidate", peer_id:"b", candidate}), now);
+    const local = "candidate:1 1 udp 30 192.168.7.7 4444 typ host";
+    const relay = "candidate:2 1 udp 20 192.0.2.3 8888 typ relay";
+    assert.ok(deliver({}));
+    assert.ok(send(local), "ordinary relays still support LAN connections");
+    assert.equal(deliver({mom_scope:"remote"}), undefined);
+    assert.equal(send(local), undefined);
+    assert.ok(send(relay));
+  } finally {
+    a.free();
+    b.free();
+  }
+});
+
 function sharingFixture() {
   const me="a".repeat(52), host="b".repeat(52), member="c".repeat(52), other="d".repeat(52);
   const fleet="f".repeat(64), link="e".repeat(32);

@@ -1,0 +1,5 @@
+{
+  "icon": "devices",
+  "title": "See where your meshes overlap",
+  "detail": "Filter Devices by mesh, then choose the Venn view to see which devices belong to more than one mesh."
+}

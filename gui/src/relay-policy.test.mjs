@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {venueKey,defaultPublicFallback,publicRelays,rememberRelay,standby} from "./relay-policy.ts";
@@ -58,13 +56,4 @@ test("a Venue identifies the signaling surface and endpoint", () => {
   assert.equal(defaultPublicFallback([...primary,"wss://custom.example"]),false);
   assert.equal(publicRelays(primary,true,[],false)[0],"wss://nos.lol/");
   assert.ok(!publicRelays(primary,true,["nos.lol"],false).includes("wss://nos.lol/"));
-});
-
-// Temporary source pin for the release gap. The protocol crate still
-// resolves to the same release across desktop, browser and mobile.
-test("browser recovery is the exact MoM #158 policy until the next release pin", async () => {
-  const source = new URL("../../crates/allmystuff-browser-core/src/mesh/recovery.rs", import.meta.url);
-  const content = (await readFile(source, "utf8")).replace(/\r\n/g, "\n");
-  assert.equal(createHash("sha256").update(content).digest("hex"),
-    "c9a19d2038fd044bb7b8156dec8fa44dc19bba3e322a9cf70897553c127d9ce3");
 });

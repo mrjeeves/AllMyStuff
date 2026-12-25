@@ -3252,7 +3252,7 @@ dependencies = [
 [[package]]
 name = "interceptor"
 version = "0.14.0"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3857,8 +3857,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh"
-version = "0.4.11"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+version = "0.4.12"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "anyhow",
  "clap",
@@ -3882,8 +3882,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-core"
-version = "0.4.11"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+version = "0.4.12"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3920,8 +3920,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-protocol"
-version = "0.4.11"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+version = "0.4.12"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -3938,8 +3938,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-services"
-version = "0.4.11"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+version = "0.4.12"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "async-trait",
  "myownmesh-core",
@@ -3958,8 +3958,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-signaling"
-version = "0.4.11"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+version = "0.4.12"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3986,8 +3986,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-updater"
-version = "0.4.11"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+version = "0.4.12"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "hex",
  "minisign-verify",
@@ -7183,7 +7183,7 @@ dependencies = [
 [[package]]
 name = "turn"
 version = "0.10.0"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7749,7 +7749,7 @@ dependencies = [
 [[package]]
 name = "webrtc-mdns"
 version = "0.9.0"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "log",
  "socket2 0.5.10",
@@ -7815,7 +7815,7 @@ dependencies = [
 [[package]]
 name = "webrtc-util"
 version = "0.11.0"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.11#b4137028e1c8bb89eacf6127567ff550814fbaa5"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
 dependencies = [
  "async-trait",
  "bitflags 1.3.2",

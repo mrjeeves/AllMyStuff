@@ -1284,10 +1284,16 @@ paired a tab instead, you may need to link the Home Screen app separately.
 3. Check **Chat** and **Chat when the app is closed**. The latter and
    **Only alert in the background** are on by default. You still need
    permission and a paired computer for closed-app delivery.
-4. Under **Send from**, leave **Automatic · Any PC** selected or choose a
+4. Under **Send from**, leave **Automatic · My fleet PCs** selected or choose a
    specific computer. Choose **Pair sender** if offered. Look for **Ready
    for Chat alerts** during setup or **Paired with** and an online computer
    in Settings.
+
+If [another fleet manages yours](external-managers.md#use-a-manager-for-chat-delivery),
+you can choose its computer under **External managers** and press **Use manager**.
+This choice applies to this browser. Keep the computers at both ends of the
+management link online for new alerts. Choose **Automatic** to return to your
+own computers.
 
 To test, close the phone app, leave the phone connected to the internet
 and have someone send you a new Chat message. A call invitation triggers

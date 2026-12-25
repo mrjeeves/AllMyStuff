@@ -43,7 +43,9 @@ for (const mesh of [true,false]) test("phones take turns through both PCs over "
       const thread=mesh?"fleet:mesh:"+[proof(ids[1],"home"),proof(ids[2],"away")].sort().join("."):"fleet:table";
       window.failures=[];
       window.chat=createChat(core,(peer,route,_channel,data)=>{
-        void window.transfer(peer,route,typeof data==="function"?data("test"):data);
+        const packet=typeof data==="function"?data("test"):data;
+        if (window.capture) window.capture.push({peer,packet});
+        else void window.transfer(peer,route,packet);
         return true;
       },e=>window.failures.push(String(e)),(_,signature)=>core.browser_chat_relay(key,ids[i],signature));
       window.connect=link=>{
@@ -53,8 +55,9 @@ for (const mesh of [true,false]) test("phones take turns through both PCs over "
           if (mesh && n!==(i^1) && n!==(i<2?2:1)) return;
           if(n!==i) peers[id]={name:id[0],thread:(n^1)===i?"own":thread,online:link.includes(n)&&link.includes(i)};
         });
-        window.chat.reconcile({space:"test",me:ids[i],name:ids[i][0],owner:true,device:"test",inFleet:true,peers,
-          mesh_id:mesh?proof(ids[i],key):undefined});
+        window.book={space:"test",me:ids[i],name:ids[i][0],owner:true,device:"test",inFleet:true,peers,
+          mesh_id:mesh?proof(ids[i],key):undefined};
+        window.chat.reconcile(window.book);
       };
       window.connect([]);
       window.historyLines=async()=>(await window.chat.action({action:"history",thread})).lines;
@@ -111,5 +114,55 @@ for (const mesh of [true,false]) test("phones take turns through both PCs over "
   }
   await play([0,1,2,3],move);
   await play([3,2,1,0],{...move,number:2,previous:game,id:turnId(),data:[2,1]});
+  if (!mesh) {
+    // Only the phone and a previously known external gateway are available.
+    // Route selection is covered by fleet-push.test. Use the real pins and
+    // signing keys here for both encrypted layers and the original author.
+    link=[];
+    const bridge="ams-mgr-"+"e".repeat(32);
+    const inner=await pages[1].evaluate(async({ids,bridge})=>{
+      const {openChatKeys}=await import("/src/browser/browser-chat-keys.ts");
+      const keys=await openChatKeys(window.book);
+      const line=keys.sign(window.book,{thread:"own",id:"5".repeat(32),at:Date.now(),
+        name:"Home PC",author:ids[1],text:"Private handoff"});
+      return keys.seal(ids[0],"ams.delivery/v1/"+bridge,{type:"lines",lines:[line]});
+    },{ids,bridge});
+    assert.ok(!JSON.stringify(inner).includes("Private handoff"));
+    const wrap=(outgoing)=>pages[2].evaluate(async({ids,bridge,inner,outgoing})=>{
+      const {openChatKeys}=await import("/src/browser/browser-chat-keys.ts");
+      const keys=await openChatKeys(window.book);
+      const pulls=outgoing.filter(o=>o.peer===ids[2]).map(o=>keys.open(ids[0],"test",o.packet));
+      const request=pulls.findLast(r=>r.type==="push" && r.action==="pull")?.request;
+      if(outgoing.length && !request)throw Error("Phone did not request a delivery");
+      return keys.seal(ids[0],"test",{type:"push",action:"envelope",request:request??"0".repeat(32),key:"1".repeat(32),
+        manager:ids[1],bridge,value:JSON.stringify(inner)});
+    },{ids,bridge,inner,outgoing});
+    const requested=await pages[0].evaluate(async({ids,bridge,outer,thread})=>{
+      const {browserPush}=await import("/src/browser/browser-push.svelte.ts");
+      const read=async()=>(await window.chat.action({action:"history",thread:"own"})).lines;
+      window.capture=[];
+      window.connect([0,2]);
+      await window.chat.receive(ids[2],thread,outer,"test");
+      if ((await read()).length) throw Error("Accepted an unselected provider");
+      browserPush.mailbox=peer=>peer===ids[2]?{host:ids[1],manager:peer,bridge}:undefined;
+      window.chat.resume();
+      return window.capture;
+    },{ids,bridge,outer:await wrap([]),thread});
+    const captured=await pages[0].evaluate(async({ids,outer,thread})=>{
+      await window.chat.receive(ids[2],thread,outer,"test");
+      await window.chat.receive(ids[2],thread,outer,"test");
+      const read=async()=>(await window.chat.action({action:"history",thread:"own"})).lines;
+      return {outgoing:window.capture,lines:await read(),errors:window.failures};
+    },{ids,outer:await wrap(requested),thread});
+    assert.deepEqual(captured.errors,[]);
+    assert.deepEqual(captured.lines.map(l=>l.text),["Private handoff"]);
+    const replies=await pages[2].evaluate(async({ids,outgoing})=>{
+      const {openChatKeys}=await import("/src/browser/browser-chat-keys.ts");
+      const keys=await openChatKeys(window.book);
+      return outgoing.filter(o=>o.peer===ids[2]).map(o=>keys.open(ids[0],"test",o.packet));
+    },{ids,outgoing:captured.outgoing});
+    assert.ok(replies.some(r=>r.type==="push" && r.action==="pull" && r.value==="1".repeat(32)));
+    assert.ok(!replies.some(r=>r.type==="saved" || JSON.stringify(r).includes("Private handoff")));
+  }
   assert.deepEqual(errors,[]);
 });

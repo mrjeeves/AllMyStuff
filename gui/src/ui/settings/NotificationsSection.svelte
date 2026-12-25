@@ -24,7 +24,7 @@
     ["tab", "Tab title", "Show the unread count beside AllMyStuff."],
     ["badge", "App icon badge", "Show the unread count on your installed app icon where supported."],
     ["away", "Only alert in the background", "Skip system banners while you’re using this tab."],
-    ["closed", "Chat when the app is closed", "Let a paired fleet PC send Chat alerts after you close this app."],
+    ["closed", "Chat when the app is closed", "Choose a computer to send Chat alerts after you close this app."],
     ["silent", "Silent notifications", "Ask the system to skip sound and vibration."],
   ] as const;
   const options = [

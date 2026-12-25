@@ -60,6 +60,25 @@ A Support card includes a Connect Number and still needs normal session approval
    or running old software. A changed pinned key fails closed. There is no
    automatic trust reset on reinstall.
 
+## Optional manager delivery
+
+A browser can [choose a direct external manager](external-managers.md#use-a-manager-for-chat-delivery)
+to send generic wake-ups and temporarily hold encrypted Chat. Its own
+computer checks the signed roster, grant, bridge and pending outbox at
+handoff. The gateway accepts only the pinned bridge for that grant.
+Each copy is sealed for one phone under the bridge-specific
+`ams.delivery/v1/` context. A second authenticated Chat route can carry
+that sealed copy back to the phone. It cannot install keys or carry
+control commands. The browser checks its selected gateway, outstanding
+request, home PC signature and ordinary Chat author and conversation rules.
+
+Copies expire after 72 hours. Expired rows are cleared when opening the
+archive and during queue operations. The queue holds at most 64 entries per
+subscription and 1,024 per archive. Copies over 64 KiB stay on the regular
+path. A pickup token removes only a cached copy. Ordinary Chat keeps its
+own outbox and delivery receipts. See [delivery](../node/src/chat_delivery.rs)
+and [bridge checks](../node/src/mesh/management/delivery.rs).
+
 ## Protocol for review
 
 - MyOwnMesh first authenticates the route. The existing device identity and

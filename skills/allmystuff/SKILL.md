@@ -221,7 +221,9 @@ For a TCP service, check **Services → Hosted** and test the listener on its ho
 
 Choose **Chat → My devices**, a fleet or a group. Fleet conversations reach both fleets. Verify the audience and authorization before sending messages, files or resource cards. A resource card alone grants no access. For sensitive conversations compare keys over a separate trusted channel via **Details → People → Compare keys**. Stop if codes differ.
 
-A call can share screen, camera, microphone or files temporarily. Offer only the requested capabilities. For closed-browser Chat alerts, check notification settings, browser permission and a paired online Always On sender. Web Push uses the browser provider.
+A call can share screen, camera, microphone or files temporarily. Offer only the requested capabilities.
+
+For closed-browser Chat alerts, check **Settings → Notifications**, browser permission and the paired Always On sender. **Automatic** uses the browser’s own fleet. If the user wants an existing external manager to relay Chat, choose it under **Send from → External managers** and confirm **Use manager** on that browser. Keep both bridge computers online for new alerts. The manager receives the push address and temporary encrypted copies. Pickup while the home PC sleeps requires an existing Chat route to the manager. Never grant management just to enable push. Browser permission and sender choice belong to that browser.
 
 A venue supplies connection servers. A mesh supports discovery. A fleet links your devices across venues. Discovery grants no access. Remote OS and service authentication still apply.
 

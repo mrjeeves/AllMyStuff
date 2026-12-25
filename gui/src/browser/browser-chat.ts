@@ -28,6 +28,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
   let opened:Promise<SecureChat>|undefined;
   let keys:SecureChat|undefined;
   const intake=new Map<string,Promise<void>>();
+  let mailboxRequest:{provider:string;request:string;left:number}|undefined;
   function secure(s:ChatBook){
     if(!keys || keys.space!==s.space)throw Error("Chat keys are unavailable.");
     return keys;
@@ -174,6 +175,15 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     }
     void run();
   }
+  function pull(scope:ChatBook, provider:string, ack?:string, left=64) {
+    const route=browserPush.mailbox(provider);
+    if (!route || scope.peers[route.host]?.thread!=="own" || !keys?.pins.has(route.host) ||
+        scope.peers[provider]?.thread==="own") return;
+    const request=nonce();
+    if(send(scope,provider,{type:"push",action:"pull",request,
+        manager:route.host,bridge:route.bridge,value:ack}))
+      mailboxRequest=left>0 ? {provider,request,left} : undefined;
+  }
   async function ready(scope:ChatBook, peer:string, introduce=true) {
     await opened;
     if(!valid(scope,peer))return;
@@ -197,7 +207,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         return db.setting();
       });
       if (scope.owner && identity.updated) send(scope,peer,{type:"identity",updated:identity.updated,reveal:identity.reveal});
-    }
+    } else pull(scope,peer);
     if (valid(scope,peer)) flush(peer);
   }
   function resume() {
@@ -207,7 +217,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     for(const [peer,r] of Object.entries(book.peers)){
       if(!r.online)continue;
       if(r.thread==="own")void ready(book,peer).catch(report);
-      else flush(peer);
+      else {pull(book,peer);flush(peer);}
     }
   }
   function reconcile(next:ChatBook) {
@@ -218,6 +228,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     book=next;
     if(!opened || prior?.space!==next.space){
       keys=undefined;
+      mailboxRequest=undefined;
       const current=openChatKeys(next);
       opened=current;
       void current.then(k=>{if(opened===current)keys=k;},e=>{
@@ -254,10 +265,28 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       return;
     }
     if(packet.type!=="sealed_v2" || !crypto.pins.has(peer))return;
-    const payload=crypto.open(peer,network,packet);
+    let payload=crypto.open(peer,network,packet);
+    let collected:{provider:string;token:string;left:number}|undefined;
     if(payload?.type==="push"){
-      if(thread==="own")browserPush.receive(peer,channel,payload);
-      return;
+      if(thread==="own"){browserPush.receive(peer,channel,payload);return;}
+      // The gateway can return ciphertext only. Authenticate the original
+      // fleet PC independently before applying normal Chat author checks.
+      const route=browserPush.mailbox(peer);
+      if (!route || payload.action!=="envelope" || payload.manager!==route.host ||
+          payload.bridge!==route.bridge || mailboxRequest?.provider!==peer ||
+          mailboxRequest.request!==payload.request || typeof payload.key!=="string" ||
+          !/^[a-f0-9]{32}$/.test(payload.key) || typeof payload.value!=="string" ||
+          payload.value.length>65536 || scope.peers[route.host]?.thread!=="own" ||
+          !crypto.pins.has(route.host)) return;
+      const inner=JSON.parse(payload.value);
+      if(inner?.type!=="sealed_v2")return;
+      collected={provider:peer,token:payload.key,left:mailboxRequest.left-1};
+      mailboxRequest=undefined;
+      payload=crypto.open(route.host,"ams.delivery/v1/"+route.bridge,inner);
+      if(payload?.type!=="lines" || !Array.isArray(payload.lines) || payload.lines.length!==1 ||
+          !payload.lines[0]?.signature || payload.lines[0].withdrawn || payload.lines[0].handoff?.length) return;
+      peer=route.host;
+      thread="own";
     }
     const wire=call<Wire>(scope,{action:"wire",wire:payload});
     if(wire.type==="identity") {
@@ -338,6 +367,9 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         }
       });
       if(ids.length)send(scope,peer,{type:"saved",ids});
+      // A well-formed copy that no longer passes local policy should not
+      // obstruct the next one. Only the real Chat receipt settles the outbox.
+      if(collected)pull(scope,collected.provider,collected.token,collected.left);
       if(scope.space===book.space && added.length)changed(undefined,added);
       wakePeers(scope,forward);
     }
@@ -514,5 +546,6 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     const next=(intake.get(peer)??Promise.resolve()).then(()=>receive(space,peer,thread,payload,network)).catch(report);
     intake.set(peer,next);
     void next.then(()=>{if(intake.get(peer)===next)intake.delete(peer)});
+    return next;
   }};
 }

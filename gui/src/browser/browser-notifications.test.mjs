@@ -67,6 +67,14 @@ test("only confirmed, currently online senders in the active fleet produce green
   assert.equal(status({ push:{plan,busy:true} }).severity, "unknown");
 });
 
+test("a manager offer alone does not confirm the bridge",()=>{
+  const key="relay:host:manager:bridge";
+  const push={providers:[{key,name:"Manager"}],plan:{...plan,only:key,senders:[{peer:key}]}};
+  assert.equal(status({push}).severity,"partial");
+  assert.equal(status({push:{...push,confirmedManager:key}}).severity,"ready");
+  assert.equal(status({push:{...push,confirmedManager:key,providers:[]}}).severity,"partial");
+});
+
 test("permission and installation lead to the appropriate next action", () => {
   assert.equal(status({enabled:false}).action, "Enable notifications");
   assert.equal(status({permission:"default"}).action, "Enable notifications");

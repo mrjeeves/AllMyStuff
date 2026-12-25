@@ -12,6 +12,8 @@ pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
 #[path = "chat_attachments.rs"]
 mod attachments;
 pub(super) use attachments::prune_previews;
+#[path = "chat_delivery.rs"]
+mod delivery;
 #[path = "chat_groups.rs"]
 mod groups;
 #[path = "chat_library.rs"]
@@ -331,6 +333,7 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS identity(space TEXT PRIMARY KEY, reveal INTEGER, updated INTEGER, writer TEXT);",
     )?;
     db.execute_batch("CREATE INDEX IF NOT EXISTS group_revision ON lines(space,thread,coalesce(json_extract(body,'$.group.policy.rev'),0));CREATE TABLE IF NOT EXISTS chat_left(space TEXT,thread TEXT,device TEXT,revision INTEGER,PRIMARY KEY(space,thread,device))")?;
+    delivery::setup(db)?;
     secure::setup(db)?;
     sync::setup(db)
 }

@@ -38,6 +38,57 @@ function fixture(saved, wrap=worker=>worker) {
   return {push,state,db,active,removed,sent,send,connect,settle,revoke:()=>{permission=false}};
 }
 
+test("only explicit managed pairing sends a subscription over its pinned home PC",async()=>{
+  const {push,state,active,settle}=fixture();
+  const host="a".repeat(52),manager="b".repeat(52),bridge="ams-mgr-"+"c".repeat(32);
+  const key=["relay",host,manager,bridge].join(":");
+  const fleet={network_id:"home",members:[{device:host,role:"owner"}]};
+  let providers=[{peer:manager,bridge,name:"Helper"}];
+  const calls=[];
+  function send(peer,name,msg) {
+    assert.equal(peer,host);
+    calls.push(msg);
+    const reply={...msg,action:msg.action==="providers"?"providers":msg.action==="prepare"?"key":"enabled",
+      value:msg.action==="providers"?JSON.stringify(providers):"A".repeat(87)};
+    queueMicrotask(()=>{
+      push.receive(manager,name,{...reply,action:"error"});
+      push.receive(peer,name,reply);
+    });
+    return true;
+  }
+  push.connect(fleet,[host,manager],channel,send);
+  await push.discover(manager);
+  assert.equal(calls.length,0);
+  await push.discover(host);
+  assert.deepEqual(state.providers,[{key,name:"Helper"}]);
+  await push.enable();
+  assert.deepEqual(state.plan.senders.map(s=>s.peer),[host]);
+  assert.equal(push.mailbox(manager),undefined);
+  assert.ok(!calls.some(m=>m.manager));
+  await push.enable(key);
+  assert.equal(state.confirmedManager,key);
+  assert.deepEqual(state.plan.senders.map(s=>s.peer),[key]);
+  assert.equal(active.size,1);
+  assert.ok(calls.some(m=>m.action==="subscribe" && m.manager===manager && m.bridge===bridge));
+  assert.equal(push.mailbox(host),undefined);
+  push.connect(fleet,[],channel,send);
+  await settle();
+  assert.equal(state.confirmedManager,"");
+  assert.deepEqual(push.mailbox(manager),{manager,host,bridge});
+  push.connect(fleet,[host],channel,send);
+  await push.discover(host);
+  await settle();
+  assert.equal(state.confirmedManager,key);
+  assert.equal(calls.filter(m=>m.action==="subscribe" && m.manager===manager).length,2);
+  providers=[];
+  push.connect(fleet,[host],channel,send);
+  await push.discover(host);
+  await settle();
+  assert.equal(push.mailbox(manager),undefined);
+  assert.equal(active.size,0);
+  assert.equal(state.plan,undefined);
+});
+
 test("skipping a prompt or timing out ignores a late permission grant",async t=>{
   t.mock.timers.enable({apis:["setTimeout"]});
   const permission=Promise.withResolvers();

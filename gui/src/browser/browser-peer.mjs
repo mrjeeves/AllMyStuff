@@ -221,8 +221,21 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
     active = true;
     clearTimeout(deadline);
     lastMessage = performance.now();
+    let lastTick = lastMessage;
     heartbeat = setInterval(() => {
-      if (core.mesh_peer_timed_out(performance.now() - lastMessage)) close();
+      const now = performance.now();
+      const resumed = core.mesh_wake_gap(now - lastTick);
+      lastTick = now;
+      if (closed) return;
+      if (resumed) {
+        // A suspended tab missed its own heartbeats. Reuse the existing
+        // ping deadline and let any fresh authenticated traffic prove life.
+        finishPing(new Error("The browser resumed during the probe."));
+        const before = lastMessage;
+        void ping().catch(() => {
+          if (!closed && lastMessage === before && core.mesh_peer_timed_out(performance.now() - before)) close();
+        });
+      } else if (core.mesh_peer_timed_out(now - lastMessage)) close();
       else void ping().catch(() => {});
     }, core.mesh_heartbeat_ms());
     reportDevice();

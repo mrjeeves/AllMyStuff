@@ -155,6 +155,11 @@ pub fn mesh_heartbeat_ms() -> u32 {
 }
 
 #[wasm_bindgen]
+pub fn mesh_wake_gap(elapsed_ms: f64) -> bool {
+    elapsed_ms as u64 > liveness::WAKE_DETECTION_THRESHOLD_MS
+}
+
+#[wasm_bindgen]
 pub fn mesh_peer_timed_out(silence_ms: f64) -> bool {
     liveness::peer_timed_out(silence_ms as u64)
 }

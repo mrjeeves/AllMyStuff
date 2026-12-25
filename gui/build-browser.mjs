@@ -39,7 +39,7 @@ execFileSync(bindgen, [wasm, "--target", "web", "--no-typescript", "--out-dir", 
 // A shared Cargo target can contain another checkout's cdylib. Fail
 // before publishing a JS/WASM pair with different recovery interfaces.
 const bindings = readFileSync(join(output, "ams-browser-core.js"), "utf8");
-for (const symbol of ["BrowserVenueRecovery","mesh_same_offer_generation","mesh_handshake_timeout_ms"]) {
+for (const symbol of ["BrowserVenueRecovery","mesh_same_offer_generation","mesh_handshake_timeout_ms", "mesh_wake_gap"]) {
   if (!bindings.includes("export class " + symbol + " ") && !bindings.includes("export function " + symbol + "(")) {
     throw new Error("The built browser runtime is missing " + symbol + ". Rebuild with an isolated Cargo target.");
   }

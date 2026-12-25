@@ -139,6 +139,12 @@ test("Play nearby pairs two High Tide games through the Rust bridge with no publ
       return route.fulfill({path:fileURLToPath(new URL("./dist-browser"+path,import.meta.url))});
     });
     await page.addInitScript(()=>{
+      // Give the fixture the saved Support pause preference. Otherwise
+      // Home can retry its own public listener in the middle of the match.
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function(key) {
+        return String(key).startsWith("allmystuff.support.paused.") ? "1" : read.call(this, key);
+      };
       window.attempts=[];
       window.WebSocket=class extends WebSocket{
         constructor(url){
@@ -160,9 +166,6 @@ test("Play nearby pairs two High Tide games through the Rust bridge with no publ
     for(const label of ["Skip","Launcher menu","Apps","Install app"])await button(label).click();
     await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
     for(const label of ["Review invitation","Install & open","Game room"])await button(label).click();
-    // Other AMS features may already have tried to go online during startup.
-    // The profile blocks those requests. Measure only the new match.
-    await page.evaluate(()=>{window.attempts=[];});
     await button("Play nearby").click();
     return {page,button,hand:page.frameLocator('iframe[title="High Tide"]')};
   };

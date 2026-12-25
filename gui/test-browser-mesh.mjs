@@ -1159,6 +1159,7 @@ async function exerciseRecovery(t, asymmetric) {
     const page = await browser.newPage();
     page.on("pageerror", error => t.diagnostic(error.message));
     await page.goto("http://" + host);
+    if (name === "alice" && secondary) await page.clock.install();
     await page.evaluate(async ({ host, name, secondary }) => {
       const sdk = await import("/ams-browser.js");
       const key = await sdk.createBrowserIdentity(name);
@@ -1198,6 +1199,11 @@ async function exerciseRecovery(t, asymmetric) {
   if (asymmetric) {
     assert.ok(answers >= 2, "cached answer replayed");
     assert.equal(offerIds.size, 1, "single ICE generation");
+    // Simulate a frozen mobile tab. The healthy peer and transport stay
+    // live. On return the browser must probe before declaring a timeout.
+    await alice.clock.fastForward(130_000);
+    await alice.evaluate(() => mesh.probe(state.peers[0].id));
+    assert.equal(await alice.evaluate(() => state.lost), 0);
     await bob.evaluate(() => mesh.setVenues({ ...config, relays: [config.relay] }));
     await wait(bob, () => state.disconnects === 1);
   }

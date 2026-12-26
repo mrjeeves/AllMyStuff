@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.6.12",
+    "date": "2026-12-25",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Choose who to play with",
+        "detail": "Tap Go Online in Game room to find players or invite someone from Chat. Open Private room for a number or QR invite, or Play offline to connect without internet."
+      }
+    ]
+  },
+  {
     "version": "0.6.11",
     "date": "2026-12-25",
     "items": [

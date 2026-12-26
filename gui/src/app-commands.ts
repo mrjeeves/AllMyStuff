@@ -1,6 +1,8 @@
 // The CLI supplies IDs, definitions, local package references and resource selectors.
 // Keep validation, storage, delivery, approvals and launch in Home's session.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { gamesInChat, matchesGame } from "./game-turns";
+import { opponents } from "./turn-session.svelte";
 import { app } from "./store.svelte";
 import { deviceLock } from "./device-lock.svelte";
 import { catalog } from "./ui/tasks/catalog";
@@ -38,7 +40,7 @@ type Request = RoomRequest & {
   bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
   service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string; "clear-folder"?: boolean;
-  fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean; use?: string;
+  group?:string; fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean; use?: string;
 };
 
 const resources = () => catalog([]);
@@ -491,10 +493,24 @@ export async function appCommand(library: AppLibrary, req: Request) {
       if(!req.yes)throw Error("Confirm joining the invitation with --yes.");
       req={...req,code,guest:hit.thread==="own" ? undefined : {thread:hit.thread,author:hit.author,code}};
     }
+    if(req.action==="chats"){
+      const cards=gamesInChat(inbox.latest,inbox.ownDevices).cards;
+      return opponents().map(({key,title,kind})=>{
+        const head=cards.get(inbox.latest.find(row=>row.thread===key)?.id ?? "");
+        const latest=head && !head.conflict && matchesGame(record,head.move) ?
+          {game:head.move.game,number:head.move.number,player:head.player,players:head.players,
+           yourTurn:head.yourTurn,finished:head.move.done} : undefined;
+        return {key,title,kind,latest};
+      });
+    }
     if(req.action==="invite" || req.action==="turns"){
-      const target=select(fleets(),req.fleet??"","fleet");
-      req={...req,fleet:target.key};
-      if(req.action==="invite"){
+      if(req.action==="turns"){
+        const target=opponents().find(t=>t.key===(req.group ?? req.fleet) && t.kind===(req.group?"group":"fleet"));
+        if(!target)throw Error("Choose a conversation from apps room ID --action chats.");
+        req={...req,fleet:target.key};
+      }else{
+        const target=select(fleets(),req.fleet??"","fleet");
+        req={...req,fleet:target.key};
         friend(record,target.key);
         if(!preview && !req.yes)throw Error("Confirm sending the invitation with --yes.");
         if(preview && !activeRoom(record))return {action:"invite",id:record.app.id,thread:target.key,recipient:target.label,

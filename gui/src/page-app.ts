@@ -114,7 +114,7 @@ ${snapshot}
 export type RoomRequest = {
   guest?: {thread:string;author:string;code:string};
   lobby?: boolean;
-  action?: Action | "accept" | "decline" | "leave" | "status" | "send" | "turns" | "move"
+  action?: Action | "accept" | "decline" | "leave" | "status" | "send" | "chats" | "turns" | "move"
     | "invite" | "start" | "nearby" | "browse" | "choose" | "local" | "offline-host" | "offline-join" | "scan";
   fleet?: string;
   yes?: boolean;

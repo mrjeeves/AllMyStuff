@@ -84,7 +84,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("data", "action" | "limit-mib" | "mode" | "use" | "path" | "out" | "file")
                     | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
-                    | ("room", "action" | "request" | "code" | "data" | "fleet") => {
+                    | ("room", "action" | "request" | "code" | "data" | "fleet" | "group") => {
                         req[flag] = json!(value)
                     }
                     ("update" | "edit", "file") if file.is_none() => file = Some(value),
@@ -234,6 +234,11 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     if op == "room" {
+        if let Some(group) = req["group"].as_str() {
+            if req["action"] != "turns" || !group.starts_with("group:") || !req["fleet"].is_null() {
+                return Err("Use --group KEY only with turns, in place of --fleet.".into());
+            }
+        }
         let request_id = req["request"].as_str().is_some_and(|s| {
             s.len() == 32
                 && s.bytes()
@@ -265,12 +270,14 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     .as_str()
                     .is_some_and(|s| s != "own" && !s.trim().is_empty()) => {}
             Some("join") if card => {}
+            Some("chats") => {}
             Some("choose") if req["request"].is_string() => {}
             Some("scan") if req["data"].as_str().is_some_and(|s| s.len() <= 8192) => {}
             Some("turns")
-                if req["fleet"]
+                if (req["fleet"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("fleet:"))
+                    || req["group"].is_string())
                     && (req["request"].is_null() || request_id) => {}
             Some("move") if request_id => {}
             Some("join")
@@ -657,6 +664,10 @@ mod tests {
         assert!(command("data a --action status --out file").is_err());
         let request = "1234567890abcdef1234567890abcdef";
         assert!(command("room a --action turns --fleet fleet:table").is_ok());
+        assert!(command("room a --action chats").is_ok());
+        assert!(command("room a --action turns --group group:abc:123").is_ok());
+        assert!(command("room a --action turns --group group:abc:123 --fleet fleet:a").is_err());
+        assert!(command("room a --action invite --group group:abc:123 --yes").is_err());
         assert!(command("room a --action turns --fleet own").is_err());
         assert!(command("room a --action move --request 123 --yes").is_err());
         assert!(command(&format!("room a --action move --request {request}")).is_err());

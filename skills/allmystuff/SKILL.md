@@ -90,7 +90,7 @@ Sync exposes the file index and data to the fleet. Keep a device holding the dat
 
 ### Start a game with a friend
 
-In a fleet conversation, open the share menu and choose **Play a game**. In a game, open **Play together** and pick a friend. If the game supports both modes, choose **Play now** or **Play by turns**. Live invites include the game. Turns start with the first confirmed move.
+In a fleet or group Chat, open the share menu and choose **Play a game**. Groups play by turns. In a game, open **Play together** and pick a friend. If the game supports both modes, choose **Play now** or **Play by turns**. Live invites include the game. Turns start with the first confirmed move.
 
 Use the main AMS window for CLI sessions. `apps list --json` shows multiplayer games. `apps fleets --json` shows Chat keys and online hints. Confirm the intended game and conversation before sending anything.
 
@@ -111,13 +111,13 @@ Use `apps room ID` with these actions. Only send authorized moves with `--action
 
 ### Play by turns in Chat
 
-For a game that can wait between moves, generate `apps template last-light --out turns.amsapp`. Use the same multiplayer page ID and version on both fleets. Share the game separately if needed. AMS offers turns when the game subscribes to `ams.on("turn", handler)`. Choose a fleet and play. The other person opens **Your turn** on the same Chat card.
+Generate `apps template last-light --out turns.amsapp` for a working game with two to eight players. Install the same game ID and version on each participating fleet. Share a copy separately if needed. In a group, one fleet plays one seat across its devices. The starter goes first. One card shows **Your turn** for the next player and **View board** for the others.
 
-The handler receives `{game, number, data, player, yourTurn, finished}`. Start with move zero and null data. Validate each incoming board before drawing. Call `ams.sendTurn(board, finished)` to propose the next complete public position, up to 4096 bytes of JSON. The player confirms **Send move**. Both fleets can read it. Keep private hands and secrets out. Turn sessions use fresh temporary storage and work independently of save sync.
+1. Run `apps room ID --action chats --json`. Check the conversation and its audience. Use `apps room ID --action turns --group KEY` for a group or `--fleet KEY` for a friend. To resume, add `--request GAME`. Use the game ID from status or `latest.game` when the newest message is a matching game card.
+2. Check `apps room ID --action status --json` for the thread, game, seat, turn, position and proposal. Preview `apps room ID --action move --request REQUEST --dry-run`. Only with authorization to send that move to the conversation, use the same request with `--yes`. Never retry a stale proposal.
+3. The host fleet’s Chat devices can carry moves while the starter is asleep. Guests with no relay can also use the host’s eligible external manager for this game if they have an established route to it. Leave normal Chat queued when nobody can connect. Reopen the card after missing moves arrive. Start over if moves conflict or the signed group changes.
 
-1. Use `apps room ID --action turns --fleet KEY` to open the game. Check `apps room ID --action status --json` for the session. Add `--request GAME` to reopen a match by its game ID.
-2. After the game proposes a move, inspect `status` for the thread, position, proposal, finish flag and request. Preview `apps room ID --action move --request REQUEST --dry-run`. Only with authorization to send this move to both fleets, use the same request with `--yes`. Check the updated card. Never retry a stale proposal.
-3. Delivery uses encrypted Chat. A phone must reach a peer before that peer can relay for it. **Queued on fleet** means a sibling received it. On missing or conflicting moves, let the devices reconnect and reopen from Chat. If conflicting plays persist, start a fresh game together.
+For authors, subscribe with `ams.on("turn", handler)`. Events contain `{game, number, data, player, players, nextPlayer, yourTurn, finished}`. Seats start at one. Move zero has null data. Validate the board before drawing. On your turn, call `ams.sendTurn(board, finished)` to propose up to 4096 bytes of JSON. Everyone in the conversation can read it. Keep private hands and secrets out. The player confirms **Send move**. Turn sessions use fresh temporary storage, independent of save sync.
 
 ## Connect an existing service or program
 

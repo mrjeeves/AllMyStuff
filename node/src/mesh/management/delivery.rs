@@ -76,7 +76,8 @@ impl Mesh {
         let roles = self.manager_roles(&home).await?;
         if !valid_device(phone)
             || !roles.contains_key(phone)
-            || !self.fleet_authorized.lock().contains(phone)
+            || !(self.fleet_authorized.lock().contains(phone)
+                || (phone == home.peer && matches!(request, Delivery::Mailbox)))
         {
             return Err(DENIED.into());
         }
@@ -111,7 +112,10 @@ impl Mesh {
     ) -> Answer {
         let roles = self.manager_roles(home).await?;
         let controller = manager(&roles, &home.peer)?;
-        if !valid_device(phone) || phone == home.peer || phone == from || roles.contains_key(phone)
+        if !valid_device(phone)
+            || phone == home.peer
+            || (phone == from && !matches!(request, Delivery::Mailbox))
+            || roles.contains_key(phone)
         {
             return Err(DENIED.into());
         }

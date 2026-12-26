@@ -56,7 +56,7 @@
   <div class="row"><strong>Send to {conversation.title}</strong><button class="btn small" onclick={close}>Cancel</button></div>
   {#if playing}
     <button class="btn small" onclick={()=>playing=false}><Icon name="back"/>Play a game</button>
-    <p>Choose a game to invite {conversation.title}.</p>
+    <p>{conversation.kind==="group" ? "Play by turns with the group." : "Choose a game to invite "+conversation.title+"."}</p>
     <div class="choices">
       {#each games as game (game.app.id)}
         <button disabled={!library.ready} onclick={()=>{
@@ -72,7 +72,7 @@
   <p>From {local}</p>
   <div class="choices">
     <button onclick={()=>{close();shareApp();}}><Icon name="apps"/>App</button>
-    {#if conversation.kind==="fleet" && conversation.key!=="own" && !conversation.inactive}
+    {#if conversation.key!=="own" && !conversation.inactive}
       <button onclick={()=>{playing=true;error="";}}><Icon name="game"/>Play a game</button>
     {/if}
     <button aria-pressed={mesh} onclick={()=>{showMesh=true;includeVenues=includeLogin=false;item=error="";}}><Icon name="mesh"/>Mesh</button>

@@ -980,6 +980,65 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await status(host,"leave");
     await Promise.all(pages.map(p=>p.close()));
   });
+  await t.test("Group Chat starts Last Light, rotates through three fleets and resumes from the CLI",async()=>{
+    const p=await device(true);
+    const def=JSON.parse(await example("last-light.json"));
+    def.page.html=await example("last-light.html");
+    const {id}=def,group="group:owner:"+"5".repeat(32);
+    const room=(action,options={})=>run(p,"room",{id,action,...options});
+    const board=p.frameLocator('iframe[title="Last Light"]');
+    await run(p,"create",{package:JSON.stringify(def)});
+    await p.evaluate(async thread=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      window.turnChat=inbox;
+      const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+      window.demo.direct={...window.demo.direct,links:["Alex","Jo"].map(name=>({id:name,
+        local:side(window.demo.localId,"Home"),remote:side(name.toLowerCase(),name)}))};
+      inbox.demo.push({thread,id:crypto.randomUUID(),seq:1,at:Date.now(),author:"alex",name:"Alex",text:"Ready?",
+        group:{host:"alex",members:[inbox.me,"alex","jo"].sort(),title:"Game night",policy:{rev:2}}});
+      await inbox.refresh();
+      window.demo.showTask({page:"rooms",selected:thread});
+    },group);
+    const rows=await room("chats");
+    assert.ok(rows.some(t=>t.key===group && t.kind==="group"));
+    await p.getByRole("button",{name:"Send an AllMyStuff resource"}).click();
+    await p.getByRole("button",{name:"Play a game",exact:true}).click();
+    await p.getByRole("button",{name:"Last Light",exact:true}).click();
+    await board.getByText("Choose your move.").waitFor();
+    await board.getByRole("button",{name:"Take one"}).click();
+    await p.getByRole("button",{name:"Send move"}).click();
+    await p.getByText("Waiting for Alex",{exact:true}).waitFor();
+    const first=await room("status");
+    assert.equal(first.players,3);
+    assert.equal(first.nextPlayer,2);
+    assert.equal(first.yourTurn,false);
+    await p.evaluate(async thread=>{
+      const {readMove,moveText,turnId}=await import("/src/game-turns.ts");
+      const inbox=window.turnChat;
+      for(const author of ["alex","jo"]){
+        const prev=inbox.demo.at(-1);
+        const move=readMove(prev.text);
+        inbox.demo.push({...prev,id:crypto.randomUUID(),author,seq:prev.seq+1,at:prev.at+1,
+          text:moveText({...move,number:move.number+1,id:turnId(),previous:move.id,data:[...move.data,1]})});
+      }
+      await inbox.refresh();
+      window.demo.showTask({page:"rooms",selected:thread});
+    },group);
+    await p.getByRole("button",{name:"Your turn",exact:true}).waitFor();
+    assert.equal(await p.locator(".turn-card").count(),1);
+    await run(p,"launch",{id});
+    await board.getByText("Last Light",{exact:true}).waitFor();
+    assert.equal((await room("chats")).find(row=>row.key===group).latest.game,first.game);
+    await room("turns",{group,request:first.game});
+    await board.getByText("Choose your move.").waitFor();
+    const resumed=await room("status");
+    assert.equal(resumed.number,3);
+    assert.equal(resumed.yourTurn,true);
+    assert.equal(resumed.player,1);
+    assert.equal(resumed.nextPlayer,1);
+    await p.close();
+  });
+
   await t.test("Play by turns with one Chat card, a private save and explicit move approval",async()=>{
     const left=await device(true), right=await device(true);
     const def=JSON.parse(await example("last-light.json"));

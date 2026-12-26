@@ -225,7 +225,7 @@
     if (req.action==="turns") {
       const friend=opponents().find(t=>t.key===req.fleet);
       if (blocked || !supportsTurns || active || !friend || (req.request!==undefined && !validTurnId(req.request)))
-        throw Error("Open a turn-based game outside a live room and choose a fleet.");
+        throw Error("Open a turn-based game outside a live room and choose a fleet or group.");
       return {action:req.action,thread:friend.key,game:preview ? req.request : playTurns(record,friend.key,req.request)};
     }
     if (req.action==="invite") return sendInvite(req.fleet??"",preview,req.yes);
@@ -369,6 +369,10 @@
       if(!target)return;
       if(target.code && target.author && live)run({action:"join",code:target.code,
         guest:{code:target.code,thread:target.thread,author:target.author}});
+      else if(target.thread.startsWith("group:")){
+        if(supportsTurns)startTurns(target.thread);
+        else error="Choose a game that supports turns in group Chat.";
+      }
       else if(!target.code && supportsTurns && !live)startTurns(target.thread);
       else if(!target.code && !supportsTurns && live)invite(target.thread);
     });

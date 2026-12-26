@@ -6,13 +6,19 @@ use allmystuff_peer::management::valid_device;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
 use push::Pairing;
 
+#[path = "chat_turns.rs"]
+mod turns;
+pub(super) use turns::track_game;
+
 const TTL: u64 = 3 * 86400 * 1000;
 const MAX_PACKET: usize = 65536;
 const DENIED: &str = "Delivery unavailable";
 
 pub(super) fn setup(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS delivery_sender(
+        "CREATE TABLE IF NOT EXISTS turn_retry(
+        space TEXT,gateway TEXT,id TEXT,expires INTEGER,PRIMARY KEY(space,gateway,id));
+        CREATE TABLE IF NOT EXISTS delivery_sender(
         space TEXT,phone TEXT,manager TEXT,bridge TEXT,PRIMARY KEY(space,phone,manager,bridge));
         CREATE TABLE IF NOT EXISTS delivery_address(
         space TEXT,host TEXT,bridge TEXT,phone TEXT,ticket TEXT UNIQUE,expires INTEGER,
@@ -152,6 +158,26 @@ fn queue(
     notify: bool,
     origin: Option<&str>,
 ) -> anyhow::Result<bool> {
+    enqueue(
+        db,
+        slot,
+        phone,
+        packets,
+        now,
+        notify,
+        origin.map(|id| json!({"origin":id})),
+    )
+}
+
+fn enqueue(
+    db: &mut Connection,
+    slot: &str,
+    phone: &str,
+    packets: &[Value],
+    now: u64,
+    notify: bool,
+    metadata: Option<Value>,
+) -> anyhow::Result<bool> {
     anyhow::ensure!(!packets.is_empty() && packets.len() <= PAGE);
     let tx = db.transaction()?;
     tx.execute("DELETE FROM delivery_mail WHERE expires<=?", [now])?;
@@ -173,9 +199,11 @@ fn queue(
                 && B64.decode(body)?.len() >= 16
                 && value.as_object().is_some_and(|o| o.len() == 4)
         );
-        let text = if let Some(sender) = origin {
+        let text = if let Some(mut wrapper) = metadata.clone() {
+            let sender = wrapper["origin"].as_str().unwrap_or_default();
             anyhow::ensure!(valid_device(sender) && sender != phone);
-            let wrapped = json!({"origin":sender,"packet":value}).to_string();
+            wrapper["packet"] = value.clone();
+            let wrapped = wrapper.to_string();
             anyhow::ensure!(wrapped.len() <= MAX_PACKET);
             wrapped
         } else {
@@ -309,6 +337,35 @@ fn envelope(
     }
     let value = serde_json::to_value(packet)?;
     Ok((serde_json::to_vec(&value)?.len() <= MAX_PACKET).then_some(value))
+}
+
+// Only use a subscription already paired to this exact management link.
+fn take_wake(
+    db: &Connection,
+    space: &str,
+    phone: &str,
+) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+    let pair: Option<(String, Vec<u8>)> = db
+        .query_row(
+            "SELECT endpoint,secret FROM web_push
+         WHERE space=? AND peer=? AND endpoint IS NOT NULL",
+            params![space, phone],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if pair.is_some() {
+        let now = now_ms();
+        db.execute("DELETE FROM delivery_wake WHERE expires<=?", [now])?;
+        if db.execute(
+            "INSERT OR IGNORE INTO delivery_wake VALUES (?,?,?)",
+            params![space, phone, now + 15_000],
+        )? > 0
+        {
+            return Ok(pair);
+        }
+    }
+
+    Ok(None)
 }
 
 impl Mesh {
@@ -615,25 +672,7 @@ impl Mesh {
                     {
                         continue;
                     }
-                    let pair: Option<(String, Vec<u8>)> = db
-                        .query_row(
-                            "SELECT endpoint,secret FROM web_push
-                         WHERE space=? AND peer=? AND endpoint IS NOT NULL",
-                            params![space, phone],
-                            |r| Ok((r.get(0)?, r.get(1)?)),
-                        )
-                        .optional()?;
-                    if pair.is_some() {
-                        let now = now_ms();
-                        db.execute("DELETE FROM delivery_wake WHERE expires<=?", [now])?;
-                        if db.execute(
-                            "INSERT OR IGNORE INTO delivery_wake VALUES (?,?,?)",
-                            params![space, phone, now + 15_000],
-                        )? > 0
-                        {
-                            return Ok(pair);
-                        }
-                    }
+                    return take_wake(db, &space, phone);
                 }
                 Ok(None)
             });

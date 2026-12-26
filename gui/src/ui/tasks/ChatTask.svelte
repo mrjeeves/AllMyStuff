@@ -288,8 +288,8 @@
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
   const games = $derived(gamesInChat(lines,inbox.ownDevices));
   const shown = $derived(lines.filter(m=>!m.withdrawn && !games.hidden.has(m.id)));
-  function previewCard(text:string,thread=false,mine=false) {
-    return turnPreview(text,mine) ?? appCardPreview(text,thread);
+  function previewCard(text:string,thread=false,mine=false,roster?:ChatLine['group']) {
+    return turnPreview(text,mine,roster,inbox.ownDevices) ?? appCardPreview(text,thread);
   }
 
 
@@ -544,7 +544,7 @@
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
               <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.viaFleet}Via your fleet{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
-              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{previewCard(line.text,true,inbox.ownDevices.has(line.author)) ?? shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
+              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{previewCard(line.text,true,inbox.ownDevices.has(line.author),line.group) ?? shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
             </span>
             {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
           </button>

@@ -1292,8 +1292,9 @@ paired a tab instead, you may need to link the Home Screen app separately.
 **Automatic** includes your computers and any eligible
 [external managers](external-managers.md#use-a-manager-for-chat-delivery).
 Chat messages and game turns can travel through either, even with alerts
-off. Once both players know the relay, a friend can leave a move there
-while your phone and PC sleep. Reopen Chat to continue on the same card.
+off. In a [turn game](CHAT.md#fleet-hosted-turns), everyone who can
+reach the host’s relay can leave moves there, even while the host’s
+phone sleeps. Reopen Chat to continue on the same card.
 
 To test, close the phone app, leave the phone connected to the internet
 and have someone send you a new Chat message. A call invitation triggers

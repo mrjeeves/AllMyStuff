@@ -86,8 +86,32 @@ receipt. The recipient checks the pinned sender and conversation again.
 An offline sender or a missing route can delay delivery. The regular outbox
 remains authoritative.
 
-Copies and sender addresses expire after 72 hours. AMS refreshes routes
-when the browser reconnects to the management link. The queue holds at most 64 entries per
+### Fleet-hosted turns
+
+In a signed group, each participating fleet takes one seat. Its devices
+can forward signed moves to the other members while the starter sleeps.
+A guest with no relay can also leave a move for another player on a
+reachable external manager of the host fleet. The host can be offline.
+Players still need established Chat keys and a path to the same manager.
+
+The host includes a write-only address for the game in its signed move.
+The address covers the game ID and exact set of participating device IDs.
+A manager sees those IDs, the game ID, timing and sizes. It checks both
+endpoints, expiry and the direct management grant. Each copy is sealed
+for one recipient. Pickup rechecks the grant and the player verifies the
+original author, game and Chat policy. The game cannot address the relay,
+read the roster or send a move without confirmation. If a member leaves,
+update the group before starting a new game.
+
+A pending guest move can wake the host phone through a subscription it
+already paired with that manager. Other players keep their own alert
+settings. Playing in the group creates no push subscriptions.
+
+Copies and sender addresses expire after 72 hours. The hosting seat can
+issue a fresh game address on its next turn after expiry. Ordinary Chat
+remains available if the game address expires or the relay is unavailable.
+AMS refreshes routes when the browser reconnects to the management link.
+The queue holds at most 64 entries per
 mailbox and 1,024 per archive. Copies over 64 KiB stay on the regular
 path. A pickup token removes only a cached copy. Ordinary Chat keeps its
 own outbox and delivery receipts. See [delivery](../node/src/chat_delivery.rs)

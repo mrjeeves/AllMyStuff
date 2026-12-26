@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {board, gamesInChat, matchesGame, moveText, readMove, turnPreview} from "./game-turns.ts";
+import {board, gamesInChat, groupSeats, matchesGame, moveText, readMove, turnPreview} from "./game-turns.ts";
 
 const own=new Set(["phone","pc"]);
 const game="a".repeat(32);
@@ -59,4 +59,35 @@ test("only bounded JSON checkpoints and matching multiplayer games are playable"
   assert.equal(turnPreview(moveText({...second,done:true})),"Game over · Last Light");
   assert.equal(turnPreview(next.text.slice(0,180)),"Your turn · Last Light");
   assert.equal(turnPreview(moveText({...second,done:true}).slice(0,180)),"Game over · Last Light");
+});
+
+test("a signed group has one seat per fleet and only one fleet can play",()=>{
+  const group={policy:{rev:4},members:["a","b","c","pc","phone"]};
+  const seats=groupSeats(group,own,[["a","b"],["c"]]);
+  assert.deepEqual(seats,{rev:4,order:[2,2,3,1,1]});
+  const row=(move,author,patch={})=>line({...move,seats,...patch},author,{thread:"group:pc:test",group});
+  const lines=[row(base,"pc"),row(second,"b"),row(third,"c")];
+  const result=(ids,moves=lines)=>[...gamesInChat(moves,new Set(ids),true).cards.values()][0];
+  for(const [i,devices] of [["pc","phone"],["a","b"],["c"]].entries()){
+    const h=result(devices);
+    assert.equal(h.conflict,false);
+    assert.equal(h.player,i+1);
+    assert.equal(h.players,3);
+    assert.equal(h.yourTurn,i===0);
+    assert.equal(result(devices,lines.slice(0,1)).yourTurn,i===1);
+    assert.equal(result(devices,lines.slice(0,2)).yourTurn,i===2);
+  }
+  assert.match(turnPreview(lines[1].text,false,group,new Set(["c"])),/^Your turn/);
+  assert.match(turnPreview(lines[1].text,false,group,own),/^Player 3/);
+  assert.ok(head([lines[0],row(second,"c")]).conflict);
+  assert.ok(head([...lines,row({...third,number:4,id:"e".repeat(32),previous:third.id},"c")]).conflict);
+  assert.ok(head([lines[0],row(second,"a",{seats:{rev:4,order:[2,3,2,1,1]}})]).conflict);
+  assert.ok(head([lines[0],{...lines[1],group:{...group,policy:{rev:5}}}]).conflict);
+  assert.ok(head([lines[0],{...lines[1],author:"outsider"}]).conflict);
+  assert.ok(result(["a"],lines).conflict);
+  assert.equal(head([...lines.slice(0,2),row(third,"c",{done:true})]).yourTurn,false);
+  assert.throws(()=>groupSeats({},own,[]));
+  assert.throws(()=>groupSeats({policy:{rev:1},members:["pc","phone"]},own,[]));
+  for(const order of [[1,1],[1,3],[0,1],[1,1.5],[],[1,2,"2"],Array(129).fill(1)])
+    assert.equal(readMove(moveText({...base,seats:{rev:1,order}})),undefined);
 });

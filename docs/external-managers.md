@@ -46,10 +46,11 @@ Chat and turn-based games automatically. Leave **Settings → Notifications
 Choosing one sender limits alerts to that sender. Chat still works with
 alerts turned off.
 
-For example, both you and a friend have played a game in Chat. Your
-phone goes offline. If the two of you have a route to your manager, your
-friend can leave the next move there. Open AMS when you're back online
-to pick it up on the same game card.
+If you start a [turn game](CHAT.md#fleet-hosted-turns), all players
+who can reach your manager can use it for that match. For example, two
+friends can exchange moves while your phone and PC are asleep. Neither
+friend needs a manager. Your other chats and their fleet access stay
+unchanged.
 
 Open the web app with the existing management link online to learn the
 route. A previously introduced friend needs a current delivery address

@@ -1047,6 +1047,22 @@ search longer lists. Games with both live messages and turns offer **Play
 now** and **Play by turns**. Turn games send their first card when you
 confirm a move.
 
+For a group, choose **Play a game** in Chat and pick a game that supports
+turns. One fleet has one seat across all its devices. The host goes first.
+The card shows **Your turn** for the next fleet and **View board** for
+everyone else. Use [Last Light](../gui/examples/ecosystem/README.md#last-light)
+for a complete example with two to eight players.
+
+Use `apps room ID --action chats --json` to choose a group, then
+`apps room ID --action turns --group KEY`. For a single friend, use
+`--fleet KEY`. Add `--request GAME` to resume. Check `--action status`
+for the position, seat and proposed move. Preview with `--action move
+--request REQUEST --dry-run` and confirm that request with `--yes`.
+
+The host fleet can [relay moves](CHAT.md#fleet-hosted-turns) for every
+player. A guest needs no relay of their own. When nobody can reach a
+relay or the next player, the move waits in Chat.
+
 A live invite opens a private room and sends the game to that Chat. Choose
 **Join game** or **Decline**. Review a missing game or an update first.
 Two-player games start once connected. For larger built-in rooms, the host

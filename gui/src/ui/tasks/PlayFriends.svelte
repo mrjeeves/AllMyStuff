@@ -25,11 +25,11 @@
       <Icon name="game"/><span>Play now<small>Send a live game invite</small></span><Icon name="next" size={16}/>
     </button>{/if}
     {#if target.turns}<button class="choice" disabled={busy} onclick={()=>turns?.(target.key)}>
-      <Icon name="rooms"/><span>Play by turns<small>Both fleets see the board in Chat</small></span><Icon name="next" size={16}/>
+      <Icon name="rooms"/><span>Play by turns<small>Everyone in the chat sees the board</small></span><Icon name="next" size={16}/>
     </button>{/if}
   </div>
 {:else if list.length}
-  {#if all}<input type="search" placeholder="Find a friend" aria-label="Find a friend" bind:value={query}/>{/if}
+  {#if all}<input type="search" placeholder="Find a friend or group" aria-label="Find a friend" bind:value={query}/>{/if}
   <div class="people">
     {#each shown as row (row.key)}
       <button class="choice" disabled={busy} onclick={()=>{
@@ -43,7 +43,7 @@
     {:else}<small>No matching friends</small>{/each}
   </div>
   {#if list.length>4 && !all}<button class="more" onclick={()=>all=true}>More friends <Icon name="next" size={14}/></button>{/if}
-  {#if !invite && turns}<small>Both fleets see the board in Chat.</small>{/if}
+  {#if !invite && turns}<small>Everyone in the chat sees the board.</small>{/if}
 {:else if !invite}
   <small>Connect a friend’s fleet in Chat first.</small>
 {:else}

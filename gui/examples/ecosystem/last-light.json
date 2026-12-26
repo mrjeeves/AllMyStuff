@@ -8,5 +8,5 @@
   "description": "Take one or two lights. Whoever takes the last light wins. Play by turns in Chat.",
   "view": "page",
   "desktop": "main-if-open",
-  "page": { "multiplayer": true, "players": 2 }
+  "page": { "multiplayer": true, "players": 8 }
 }

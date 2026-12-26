@@ -1,5 +1,6 @@
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { moveText, readMove, validTurnId } from "../game-turns";
 import { ChatReadiness } from "./chat-readiness";
 import { openChatKeys,type SecureChat } from "./browser-chat-keys";
 import { browserPush } from "./browser-push.svelte";
@@ -98,6 +99,83 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     if(!known || !valid(s,peer))return;
     for(const {manager,ticket} of addresses)if(manager!==peer && keys?.pins.has(manager))
       send(s,peer,{type:"push",action:"offer",request:nonce(),manager,key:dropAddress(ticket,peer)});
+  }
+  // Authorize a write-only mailbox for this game's fixed audience. The host's
+  // personal delivery secret never leaves this device or enters the page app.
+  function hostTable(s:ChatBook,line:ChatLine,recipients:string[]){
+    const move=readMove(line.text);
+    if(!move || line.attachment || line.card || line.reply || line.leave)return;
+    if(line.group && move.seats && move.seats.rev!==line.group.policy?.rev)
+      throw Error("The group changed. Start a new game.");
+    const players=move.seats ? Math.max(...move.seats.order) : 2;
+    if((move.number-1)%players!==0 || move.table || line.author!==s.me ||
+        (line.group ? !move.seats : !line.thread.startsWith("fleet:")))return;
+    const members=[...new Set(line.group?.members ?? [s.me,...recipients])].sort();
+    if(members.length<2 || members.length>128)return;
+    const routes=browserPush.addressesForChat().filter(r=>!members.includes(r.manager) && keys?.pins.has(r.manager))
+      .slice(0,8).map(({manager:gateway,ticket})=>({gateway,
+        key:dropAddress(ticket,"turn/"+move.game+"/"+members.join(","))}));
+    if(!routes.length)return;
+    const text=moveText({...move,table:{owner:s.me,members:line.group ? undefined : members,routes}});
+    // Leave space for a full 4 KiB board on every subsequent turn.
+    const bytes=(s:string)=>new TextEncoder().encode(s).length;
+    if(bytes(text)-bytes(JSON.stringify(move.data))<=4000 && readMove(text))line.text=text;
+  }
+
+  function turnMail(line:ChatLine,gateway:string,recipient:string){
+    const m=readMove(line.text);
+    const table=m?.table;
+    const members=line.group?.members ?? table?.members;
+    const route=table?.routes.find(r=>r.gateway===gateway);
+    if(!m || !table || !route || !members?.includes(table.owner) || !members.includes(line.author) ||
+        !members.includes(recipient) || !line.signature || line.attachment || line.card || line.reply ||
+        line.withdrawn || line.leave || (m.number===1 && line.author!==table.owner) ||
+        (line.group ? !m.seats || m.seats.rev!==line.group.policy?.rev || table.members :
+          m.seats || !line.thread.startsWith("fleet:")))return;
+    return {game:m.game,owner:table.owner,key:route.key,members:[...members].sort()};
+  }
+  function sendTurn(s:ChatBook,row:ChatLine,to:string,gateway:string){
+    if(!valid(s,gateway) || !keys?.pins.has(gateway) || !keys.pins.has(to) || row.author!==s.me ||
+        gateway===to || row.deleted || row.removed || row.edited || Math.abs(row.at-Date.now())>72*3600000)return;
+    const grant=turnMail(row,gateway,to);
+    if(!grant || !validAddress(grant.key))return;
+    const packet=secure(s).seal(to,"ams.turn/v1/"+grant.game,{type:"lines",lines:[row]});
+    send(s,gateway,{type:"push",action:"turn-drop",request:row.id,manager:to,key:grant.key,
+      value:JSON.stringify({game:grant.game,owner:grant.owner,members:grant.members,packet})});
+  }
+  // Only remember gateway IDs for retry. A reconnect re-reads the ordinary
+  // pending queue, including current blocks and membership, before forwarding.
+  const retryKey=(s:ChatBook)=>"ams.turn.retry/"+s.space;
+  function retryList(s:ChatBook):string[]{
+    try{const list=JSON.parse(localStorage.getItem(retryKey(s))??"[]");return Array.isArray(list)?list.slice(-32):[];}
+    catch{return [];}
+  }
+  function dispatchTurns(s:ChatBook,line:ChatLine,recipients:string[]){
+    const table=readMove(line.text)?.table;
+    if(!table)return;
+    const targets=table.routes.map(r=>r.gateway);
+    try{localStorage.setItem(retryKey(s),JSON.stringify([...new Set([...retryList(s),...targets])].slice(-32)));}catch{}
+    for(const gateway of targets)for(const to of recipients)sendTurn(s,line,to,gateway);
+  }
+  async function retryTurns(s:ChatBook,gateway:string){
+    if(!retryList(s).includes(gateway))return;
+    await archive(s.space,"readonly",async db=>{
+      for(const to of Object.keys(s.peers)){
+        if(!valid(s,gateway) || !keys?.pins.has(to))continue;
+        const pending=await db.page(to,async row=>{
+          if(row.author!==s.me || !turnMail(row,gateway,to) || await db.blocked(row.thread) ||
+             (row.group && !await db.active(to,s.me,row,home(s,to))))return;
+          const result=call(s,{action:"pending",line:row});
+          return result.recipients.includes(to)?result.line:undefined;
+        });
+        for(const row of pending)sendTurn(s,row,to,gateway);
+      }
+    });
+  }
+  function resumeTurns(s:ChatBook,peer:string){
+    if(s.peers[peer].thread==="own")return;
+    send(s,peer,{type:"push",request:nonce(),action:"turn-next"});
+    void retryTurns(s,peer).catch(report);
   }
   const deferred=new Set<string>();
   function fallback(s:ChatBook,to:string){
@@ -277,7 +355,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         return db.setting();
       });
       if (scope.owner && identity.updated) send(scope,peer,{type:"identity",updated:identity.updated,reveal:identity.reveal});
-    } else collect(scope,peer);
+    } else {collect(scope,peer);resumeTurns(scope,peer);}
     if (valid(scope,peer)) flush(peer);
   }
   function resume() {
@@ -287,7 +365,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     for(const [peer,r] of Object.entries(book.peers)){
       if(!r.online)continue;
       if(r.thread==="own")void ready(book,peer).catch(report);
-      else {collect(book,peer);flush(peer);}
+      else {collect(book,peer);resumeTurns(book,peer);flush(peer);}
     }
   }
   function reconcile(next:ChatBook) {
@@ -343,6 +421,22 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       return;
     }
     let collected:{route:Relay;token:string;left:number}|undefined;
+    let turnAck:(()=>void)|undefined;
+    if(payload?.type==="push" && payload.action==="turn-mail"){
+      const gateway=peer, token=payload.key, game=payload.request;
+      if(!validTurnId(token) || !validTurnId(game) || typeof payload.value!=="string" || payload.value.length>65536)return;
+      turnAck=()=>{send(scope,gateway,{type:"push",action:"turn-next",request:nonce(),key:token});};
+      try{
+        const {origin,packet}=JSON.parse(payload.value);
+        if(!crypto.pins.has(origin) || !scope.peers[origin])throw Error();
+        payload=crypto.open(origin,"ams.turn/v1/"+game,packet);
+        const line=payload?.lines?.[0];
+        if(payload?.type!=="lines" || payload.lines.length!==1 || line?.author!==origin || line.handoff?.length ||
+            line.relay || turnMail(line,gateway,scope.me)?.game!==game)throw Error();
+        peer=origin;
+        thread=scope.peers[peer].thread;
+      }catch{turnAck();return;}
+    }
     if(payload?.type==="push"){
       if(payload.action==="offer"){
         const manager=payload.manager,ticket=payload.key;
@@ -466,6 +560,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       if(ids.length)send(scope,peer,{type:"saved",ids});
       // A well-formed copy that no longer passes local policy should not
       // obstruct the next one. Only the real Chat receipt settles the outbox.
+      turnAck?.();
       if(collected)pull(scope,collected.route,collected.token,collected.left);
       if(scope.space===book.space && added.length)changed(undefined,added);
       wakePeers(scope,forward);
@@ -575,6 +670,13 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         }
         if(known && !await db.participates(r.line.thread,scope.me))throw Error("You left this group.");
         if(known && !known.policy && known.host!==scope.me)throw Error("Ask the group owner to update this group.");
+        // A voluntary departure is a signed event independent of policy
+        // revision. Do not seal a move for a seat that is no longer active.
+        if(known?.policy && readMove(r.line.text)?.seats){
+          const active=await Promise.all(known.members.map(id=>db.participates(r.line.thread,id)));
+          if(active.includes(false))throw Error("A player left. Update the group before playing.");
+        }
+        hostTable(scope,r.line,r.recipients);
         r.line=secure(scope).sign(scope,r.line,"",!!r.line.group && !known?.policy,known);
         if(body)await db.saveBody(r.line.id,body,file?.photo?.type);
         const viaFleet=pair && !r.line.group && !r.recipients.some(id=>scope.peers[id]?.thread===pair);
@@ -583,6 +685,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       });
       changed();
       wakePeers(scope,new Set(result.recipients));
+      try{dispatchTurns(scope,result.line,result.recipients);}catch(e){report(e);}
       for(const peer of result.recipients)void announce(scope,peer).catch(report);
       return result.line.thread;
     }

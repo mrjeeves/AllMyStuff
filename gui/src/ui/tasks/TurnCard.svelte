@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { AppLibrary } from "../../app-library.svelte";
   import { matchesGame, type GameHead } from "../../game-turns";
-  import { opponents, playTurns } from "../../turn-session.svelte";
+  import { nextName, opponents, playTurns } from "../../turn-session.svelte";
   import { appIcon } from "../../fleet-apps";
   import { app } from "../../store.svelte";
   import Icon from "./Icon.svelte";
@@ -10,7 +10,7 @@
   const move=$derived(game.move);
   const record=$derived(library.ready && library.installed.find(r=>matchesGame(r,move)));
   const friend=$derived(opponents().find(t=>t.key===game.line.thread));
-  const playable=$derived(!game.mine && !move.done);
+  const playable=$derived(game.yourTurn && !game.conflict);
   function open() {
     if (!friend || !record || !library.installed.includes(record)) return;
     try { playTurns(record,friend.key,move.game); }
@@ -23,7 +23,7 @@
     <AppIcon id={record ? appIcon(record.app) : "game:lagoon"} size={44}/>
     <div>
       <strong>{record ? record.app.name : move.name}</strong>
-      <small>Move {move.number} · {game.mine ? "Your fleet" : game.line.name}</small>
+      <small>{#if move.seats}{game.players} players · {/if}Move {move.number} · {game.mine ? "Your fleet" : game.line.name}</small>
     </div>
   </div>
   {#if game.conflict}
@@ -34,7 +34,7 @@
     <small>Reconnect this chat to play.</small>
   {:else}
     <div class="actions">
-      <span>{move.done ? "Game over" : game.mine ? "Waiting for "+friend.title : "Ready to play"}</span>
+      <span>{move.done ? "Game over" : !game.yourTurn ? "Waiting for "+(nextName(game) || friend.title) : "Ready to play"}</span>
       <button class="btn small" class:primary={playable} onclick={open}>
         {playable ? "Your turn" : "View board"}<Icon name="next" size={15}/>
       </button>

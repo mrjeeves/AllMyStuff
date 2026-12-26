@@ -2,6 +2,8 @@
   import { tick } from "svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import IconProgress from "./IconProgress.svelte";
+  import { activities, activityLabel, compactLabel } from "../../app-activity";
   import AppBadge from "./AppBadge.svelte";
   import Icon from "./Icon.svelte";
 
@@ -70,6 +72,7 @@
   {#each order as key, i}
     {@const tile = tiles.find((t) => t.key === key)}
     {#if tile}
+      {@const job = activities.get(tile.key)}
       <button
         type="button"
         data-app={tile.key}
@@ -82,19 +85,21 @@
           ? "Replace shortcut " + (i + 1) + ", "
           : editing
             ? "Change shortcut " + (i + 1) + ", "
-            : "") + tile.title}
-        title={editing ? "Change " + tile.title : tile.title}
+            : "") + tile.title + (job ? ", " + activityLabel(job) : "")}
+        aria-busy={job ? true : undefined}
+        title={editing ? "Change " + tile.title : job ? tile.title + " · " + activityLabel(job) : tile.title}
         onclick={() => void press(tile, i)}
       >
         <span class="image">
           <AppIcon id={tile.icon} size={42} />
+          {#if job}<IconProgress {job}/>{/if}
           {#if tile.sharing?.kind}
             <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={18} />
           {/if}
           {#if editing && (!selected || canPin)}<b><Icon name={canPin ? "pin" : "edit"} size={11} /></b>
           {:else if tile.badge}<b>{tile.badge}</b>{/if}
         </span>
-        <span class="caption">{captions[key] ?? tile.title}</span>
+        <span class="caption">{job ? compactLabel(job) : captions[key] ?? tile.title}</span>
       </button>
     {:else if editing}
       <button type="button" data-drop={canPin ? "dock:" + i : undefined}

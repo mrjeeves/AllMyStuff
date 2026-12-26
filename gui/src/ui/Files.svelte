@@ -18,6 +18,7 @@
   // Downloads don't pass through here at all — `fileDownload` registers a
   // backend sink and the chunks stream straight into Downloads.
   import { onMount } from "svelte";
+  import { showTransfers } from "../file-activity.svelte";
   import Icon from "./tasks/Icon.svelte";
   import { app } from "../store.svelte";
   import {
@@ -662,6 +663,9 @@
   });
 
   const moving = $derived(transfers.filter((t) => t.state === "moving"));
+  showTransfers(() => moving.map(t => ({
+    direction: t.kind === "up" ? "Upload" : "Download", sent: t.done, total: t.total,
+  })));
 </script>
 
 <svelte:window bind:innerWidth={viewport} />

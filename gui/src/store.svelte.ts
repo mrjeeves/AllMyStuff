@@ -1,4 +1,5 @@
 import { retireSavedRooms } from "./chat-call";
+import { startActivity } from "./app-activity";
 import { reserveViewer, type WebVideo } from "./browser/browser-windows";
 import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // The single source of UI truth. Holds the graph catalog plus the
@@ -11043,6 +11044,7 @@ class AppStore {
    *  "Relaunch now" prompt rather than claiming it's already live. */
   async applyUpdate() {
     if (!isTauri()) return;
+    const job = startActivity("settings", "Updating");
     this.updateBusy = true;
     try {
       const r = await updateApply();
@@ -11053,6 +11055,7 @@ class AppStore {
     } catch (e) {
       this.toast("warn", `Couldn't apply update: ${errMsg(e)}`);
     } finally {
+      job.end();
       this.updateBusy = false;
     }
   }
@@ -11063,6 +11066,7 @@ class AppStore {
   async relaunchUpdate() {
     if (this.browserWorkspace) {
       if (this.updateBusy) return;
+      const job = startActivity("settings", "Updating");
       this.updateBusy = true;
       const abort = new AbortController();
       const timeout = setTimeout(() => abort.abort(), 15_000);
@@ -11071,6 +11075,7 @@ class AppStore {
       } catch (error) {
         this.toast("warn", `Couldn't reload the app: ${errMsg(error)}`);
       } finally {
+        job.end();
         clearTimeout(timeout);
         this.updateBusy = false;
       }
@@ -11081,12 +11086,15 @@ class AppStore {
       return;
     }
     this.updateBusy = true;
+    const job = startActivity("settings", "Updating");
     try {
       await updateRelaunch();
       // On success the process is already restarting; we won't reach here.
     } catch (e) {
       this.toast("warn", `Couldn't relaunch to update: ${errMsg(e)}`);
       this.updateBusy = false;
+    } finally {
+      job.end();
     }
   }
 

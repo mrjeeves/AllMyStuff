@@ -1,5 +1,7 @@
 <script lang="ts">
   import { watchWidget } from "../../widget-snapshot";
+  import { startActivity, type Phase } from "../../app-activity";
+  import { memberKey } from "../../app-layout";
   import RefreshButton from "../RefreshButton.svelte";
   import { acceptsServicePage, appIcon, mayShare } from "../../fleet-apps";
   import type { Snippet } from "svelte";
@@ -102,6 +104,7 @@
     untrack(() => {
       const target = resolveAppService(record, resources);
       if (!target?.site || !app.webSites) return;
+      const job = startActivity(memberKey(record), "Connecting");
       pageRead = app.webSites
         .read(host, target.site, "home", controller.signal, def.id)
         .then((result) => {
@@ -117,7 +120,7 @@
         })
         .catch((error) => {
           if (!controller.signal.aborted) pageProblem = String(error);
-        });
+        }).finally(job.end);
     });
     return () => controller.abort();
   });
@@ -178,8 +181,9 @@
       cancelled = true;
     };
   });
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, phase?: Phase) {
     if (busy) return;
+    const job = phase && startActivity(memberKey(record), phase);
     busy = true;
     problem = status = "";
     try {
@@ -189,6 +193,7 @@
     } catch (e) {
       problem = String(e);
     } finally {
+      job?.end();
       busy = false;
     }
   }
@@ -216,14 +221,14 @@
         if (direct && library.installed.includes(record)) appOptions.set(mapKey(record), "launch", remember);
         status = "Program launched";
       }
-    });
+    }, action === "launch" ? "Opening" : undefined);
   }
   function openBrowser() {
     return run(async () => {
       if (!website || webAddress(record, resources, link) !== website)
         throw Error("Check the website and service access.");
       await openExternal(website);
-    });
+    }, "Opening");
   }
   function openFolder() {
     return run(async () => {
@@ -231,7 +236,7 @@
       if (!current?.node.online) throw Error("This share is no longer available.");
       if (app.browserWorkspace) app.openBrowserDrive(current.node.id, current.folder.id);
       else if (await app.mountSharedFolderFrom(current.node.id, current.folder)) app.openTask("files", "Drives");
-    });
+    }, "Connecting");
   }
 </script>
 
@@ -331,7 +336,7 @@
               onclick={() =>
                 run(async () => {
                   if (service) status = await service.use(controller.signal);
-                })}>{service.action}</button
+                }, "Connecting")}>{service.action}</button
             >
           {/if}
         {:else if !record.binding}<p>Choose a server in App settings.</p>

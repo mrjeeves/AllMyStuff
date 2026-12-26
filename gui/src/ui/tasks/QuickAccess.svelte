@@ -1,5 +1,8 @@
 <script lang="ts">
   import {appIcon,mayShare} from "../../fleet-apps";
+  import { memberKey } from "../../app-layout";
+  import IconProgress from "./IconProgress.svelte";
+  import { activities, activityLabel } from "../../app-activity";
   import { canPreview, snapshotEnabled, snapshotKey, setSnapshot, clearSnapshot } from "../../widget-snapshot";
   import WidgetSnapshot from "./WidgetSnapshot.svelte";
   import AppBadge from "./AppBadge.svelte";
@@ -359,17 +362,20 @@
           {@const def = record.app}
           {@const entry = sharing.get(def.id)}
           {@const large = w.size === "large"}
-          <button class="shortcut" onclick={() => go(item,true)}>
+          {@const job = activities.get(memberKey(record))}
+          <button class="shortcut" aria-busy={job ? true : undefined} aria-label={job && item.title + ", " + activityLabel(job)}
+            title={job && activityLabel(job)} onclick={() => go(item,true)}>
             {#if !item.warning && canPreview(record) && ((draft === w ? automatic : undefined) ?? snapshotEnabled(record))}
               <WidgetSnapshot {record} />
             {/if}
             <span class="app-art">
               <AppIcon id={appIcon(def)} size={large ? 52 : 36} />
+              {#if job}<IconProgress {job}/>{/if}
               {#if entry?.kind}<AppBadge kind={entry.kind} caption={entry.caption} corner size={18}/>{/if}
             </span>
             <span class="copy">
               <strong>{item.title}</strong>
-              <small>{item.warning || (record.binding && app.machineByAnyId(record.binding.host)?.label
+              <small>{job ? activityLabel(job) : item.warning || (record.binding && app.machineByAnyId(record.binding.host)?.label
                 ? "Hosted on " + app.machineByAnyId(record.binding.host)?.label : item.status)}</small>
               {#if entry?.kind}<span class="connection">{entry.caption}</span>{/if}
               {#if large}<small>{def.overview.large || def.description}</small>{/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onAmsRefresh } from "../window-refresh";
+  import { showTransfers } from "../file-activity.svelte";
   import { videoMime } from "../chat-video";
   import { getContext, onMount, untrack } from "svelte";
   import { AppLibrary } from "../app-library.svelte";
@@ -3482,6 +3483,12 @@
   const deviceName = $derived(app.browserWorkspace ? "this browser" : app.localNode?.label || "this device");
   let sync = $state.raw<FleetfilesActivity | null>(null);
   const activity = $derived(fileActivity(transferOperations, sync));
+  showTransfers(() => [
+    ...(sync?.active ?? []),
+    ...transferOperations.filter(op => operationCanCancel(op.phase) || op.phase === "committing")
+      .map(op => ({ sent: op.progressBytes, total: op.phase === "transferring" ? op.impact.bytes : 0 })),
+    ...(downloads ? [{ direction:"Download" as const, sent:0, total:0 }] : []),
+  ]);
   let syncError = $state("");
   let storageBusy = $state(false);
   let syncEpoch = $state(0);

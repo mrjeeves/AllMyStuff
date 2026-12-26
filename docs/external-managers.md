@@ -25,7 +25,7 @@ The signing host records the most recent retirement for each known recipient. It
 
 After approval, AMS creates a dedicated mesh for the two linked devices. Ordinary fleet members do not join that mesh. It carries management messages between those two identities. AMS can also reach the linked device over an existing mesh or use its Connect Number for a temporary rendezvous. It checks the full device identity on every route.
 
-- In **Networking → Fleet manager bridges** or **Settings → Fleet → External managers**, either side can turn its bridge off. The grant and active device sessions remain valid.
+- In **Networking → Fleet bridges** or **Settings → Fleet → External managers**, either side can turn its management bridge off. The grant and active device sessions remain valid. A separate **Direct** connection grants no management access.
 - **Delete mesh** removes the bridge on this device. Review the warning first. Without a shared route, use the other linked computer’s Connect Number to restore the bridge. **Remove access** in **Who manages us** revokes the grant across routes.
 - In **Fleets we manage**, choose a fleet and select **Connect** beside a computer. Open the tools from its card or drawer. Only that computer and the requesting device join the temporary device session. Disconnect from its drawer or roster. You can also choose an action directly in **Devices**. AMS requests access when you click. Opening the graph only checks the roster. Browser clients cannot host these sessions.
 - On an attached computer, **Insert Media via KVM** and **Power** target the appliance. **Drives** targets the computer. Controls that don't fit on the card continue at the top of the gear menu in the same order.

@@ -62,6 +62,11 @@ test("Networking previews mesh switches on hover and navigates on click", async 
     const contact = (id, name, bridge) => ({id, contact:{name, peer:id, fleet:"dev-demo"}, bridge});
     const grants = [contact("original", "Studio", "on")];
     const destinations = [contact("desk", "Workshop", "off"), contact("spare", "Laptop", "on")];
+    app.direct = {...app.direct, links:[{
+      id:"friend", number:"123456789",
+      local:{anchor:"other",fleet:true,name:"Us",devices:[{key:"other",label:"Office PC"}]},
+      remote:{anchor:"riley",fleet:true,name:"Riley",devices:[{key:"riley",label:"Studio PC"}]},
+    }]};
     registerBrowserBackend({
       fleet_management: ({input}) => {
         if (input.kind === "settings") grants[0].bridge = input.edit.state;
@@ -112,7 +117,7 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   await fleet.getByText("5 of 5 online").waitFor();
   const region = name => page.getByRole("region", {name,exact:true});
   await region("Device claiming").getByText("More options").waitFor();
-  const bridges = region("Fleet manager bridges");
+  const bridges = region("Fleet bridges");
   const summary = bridges.locator("summary");
   await summary.getByText("1 / 3 online").waitFor();
   assert.equal(await bridges.locator("details").getAttribute("open"), null);
@@ -123,6 +128,10 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   const right = await region("Fleet").boundingBox(), next = await bridges.boundingBox();
   assert.ok(Math.abs(right.x - next.x) < 1 && next.y > right.y + right.height);
   await summary.click();
+  const direct = bridges.getByRole("article",{name:"Riley’s fleet"});
+  await direct.getByText("Manage on Office PC").waitFor();
+  assert.equal(await direct.getByRole("switch").count(),0);
+  assert.equal(await direct.getByRole("button",{name:"Disconnect"}).count(),0);
   for (const state of ["Online","Paused","Offline"]) await bridges.getByText(state,{exact:true}).waitFor();
   await bridges.getByRole("switch", {name:"Manager bridge for Studio"}).click();
   await summary.getByText("0 / 3 online").waitFor();

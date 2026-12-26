@@ -4,15 +4,15 @@
   import Icon from "../tasks/Icon.svelte";
 
   let {
-    icon, title, description, section, ownerOnly = false, status = "", warn = false, active = false,
+    icon, title, description, section, ownerOnly = false, allowMembers = false, status = "", warn = false, active = false,
     open = $bindable(false), panel = $bindable(), ontoggle, children, claiming = false,
   }: {
     section?: typeof app.fleetSettingsTarget;
     icon: string; title: string; description: string | Snippet; status?: string;
-    ownerOnly?: boolean; warn?: boolean; active?: boolean; open?: boolean; panel?: HTMLDetailsElement; claiming?: boolean;
+    ownerOnly?: boolean; allowMembers?: boolean; warn?: boolean; active?: boolean; open?: boolean; panel?: HTMLDetailsElement; claiming?: boolean;
     ontoggle?: (expanded: boolean) => void; children: Snippet;
   } = $props();
-  const locked = $derived(ownerOnly ? !app.isFleetOwner : claiming ? !(app.canAddToFleet || app.canRequestLocalClaim) : !app.canManageFleet);
+  const locked = $derived(ownerOnly ? !app.isFleetOwner : claiming ? !(app.canAddToFleet || app.canRequestLocalClaim) : !allowMembers && !app.canManageFleet);
   const hintId = $props.id();
   let restricted = $state<HTMLButtonElement>();
 

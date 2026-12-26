@@ -33,7 +33,7 @@ import { sharingRecords, shareChanges } from "./device-shares";
 import { shareKey, type ShareTarget } from "./sharing-target";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
-import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
+import { CONNECTED_STATUSES, advanceDevicePresence, appendDirectDevices, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, directEndpoints, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { appOptions,builtInKey } from "./app-options.svelte";
 import { isHome, windowApp, readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
@@ -753,9 +753,21 @@ class AppStore {
   deviceStyles = $state.raw<DeviceStyles | null>(null);
   direct = $state.raw<ConnectionState>({ links: [], requests: [], notice: "" });
   private directDevices = $derived(new Map(this.direct.links.flatMap(link =>
-    link.remote.devices.map(device => [device.key, link] as const))));
+    link.remote.devices.map(device => [canonicalNodeId(device.key), link] as const))));
   directConnection(id: string | null) {
     return id ? this.directDevices.get(canonicalNodeId(id)) : undefined;
+  }
+
+  directLabel(id: string) {
+    const link = this.directConnection(id);
+    return link ? (link.remote.fleet ? "Connected fleet" : "Direct link") : "";
+  }
+
+  async disconnectFleet(id: string) {
+    const link = this.direct.links.find(link => link.id === id);
+    if (!link || !this.isMe(link.local.anchor)) throw new Error("Disconnect on the device that connected this fleet.");
+    await sharingConnection({action:"remove", id});
+    await this.refreshSession();
   }
 
   // ---- interaction state ------------------------------------------
@@ -2907,9 +2919,10 @@ class AppStore {
     if (!this.browserWorkspace && !sameMeshSnapshot(this.deviceStyles, snap.device_styles ?? null)) {
       this.deviceStyles = snap.device_styles ?? null;
     }
-    if (snap.direct && !sameMeshSnapshot(this.direct, snap.direct)) {
+    const direct = snap.direct && { ...snap.direct, links: snap.direct.links.map(directEndpoints) };
+    if (direct && !sameMeshSnapshot(this.direct, direct)) {
       const previouslyLinked = new Set(this.directDevices.keys());
-      this.direct = snap.direct;
+      this.direct = direct;
       for (const n of this.catalog.nodes) {
         if (n.relationship.kind === "shared" && previouslyLinked.has(canonicalNodeId(n.id)) &&
             !this.directConnection(n.id)) {
@@ -2921,14 +2934,7 @@ class AppStore {
         }
       }
     }
-    for (const link of this.direct.links) {
-      for (const device of link.remote.devices) {
-        if (this.isMe(device.key) || this.nodeByCanonical(device.key)) continue;
-        this.catalog.nodes.push({ id: device.key, label: device.label || shortId(device.key),
-          app: true, kind: "machine", online: false, networks: ["Direct connection"],
-          relationship: { kind: "unclaimed" } });
-      }
-    }
+    appendDirectDevices(this.catalog.nodes, this.direct.links, this.localId);
     this.rememberFleetProfiles(snap.peers);
     this.applyDurableShares(snap.shares ?? []);
     this.reconcileFleetRelationships();

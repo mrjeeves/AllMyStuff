@@ -1271,6 +1271,11 @@ impl Mesh {
                 store(db, &book, &line, &book.me)
             })?;
         }
+        if action == "send" && line.author == book.me {
+            if let Some(id) = line.thread.strip_prefix("fleet:") {
+                self.reach_direct(id).await?;
+            }
+        }
         if push::incoming(&book, &line) {
             self.notify_browsers(&book, std::slice::from_ref(&line.id));
         }

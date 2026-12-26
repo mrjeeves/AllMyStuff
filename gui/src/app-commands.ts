@@ -339,7 +339,8 @@ export async function appCommand(library: AppLibrary, req: Request) {
   if (op === "list") return library.installed.map(entry => {
     const { id, name, version, view, visibility } = entry.app;
     return { id, name, version, view, visibility: visibility ?? "private", source: entry.source, delivery: choices(entry),
-      multiplayer:!!entry.app.page?.multiplayer,players:entry.app.page?.multiplayer ? entry.app.page.players ?? 8 : undefined };
+      multiplayer:!!entry.app.page?.multiplayer,players:entry.app.page?.multiplayer ? entry.app.page.players ?? 8 : undefined,
+      ...(entry.app.page?.dropIn ? {dropIn:true} : {}) };
   });
   if (op === "resources") return directory();
   if (op === "fleets") return fleets().map(({ key, label, verified, row }) => ({ key, label, verified, online:row.peers.some(p=>p.online) }));

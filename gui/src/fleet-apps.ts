@@ -168,7 +168,7 @@ export type Definition = {
   description: string;
   desktop: "window" | "main-if-open";
   view: "checklist" | "service" | "room" | "connection" | "page";
-  page?: { html: string; multiplayer: boolean; players?: number; bundle?: BundleRef };
+  page?: { html: string; multiplayer: boolean; players?: number; dropIn?: boolean; bundle?: BundleRef };
   client?: Client;
   overview: { recent: boolean; attention: boolean; small: string; large: string };
   network: { supported: Mode[]; preferred?: Mode };
@@ -501,7 +501,7 @@ export function readApp(raw: unknown): Definition {
     return invalid("view");
   let page: Definition["page"];
   if (view === "page") {
-    const p = fields(a.page, ["html", "multiplayer", "players", "bundle"]);
+    const p = fields(a.page, ["html", "multiplayer", "players", "dropIn", "bundle"]);
     let bundle: BundleRef | undefined;
     if (p.bundle !== undefined) {
       const b = fields(p.bundle, ["sha256","bytes","unpacked","files"]);
@@ -516,7 +516,10 @@ export function readApp(raw: unknown): Definition {
         Object.keys(requests).length || a.setup !== undefined) return invalid("page");
     if (p.players !== undefined && (!p.multiplayer || typeof p.players !== "number" ||
       !Number.isInteger(p.players) || p.players < 2 || p.players > 8)) return invalid("room size");
+    if (p.dropIn !== undefined && (typeof p.dropIn !== "boolean" ||
+      (p.dropIn && (!p.multiplayer || a.signal !== undefined)))) return invalid("drop-in rooms require built-in multiplayer");
     page = { html: p.html, ...(bundle ? {bundle} : {}), multiplayer: p.multiplayer === true,
+      ...(p.dropIn ? { dropIn:true } : {}),
       ...(typeof p.players === "number" ? { players: p.players } : {}) };
   } else if (a.page !== undefined) return invalid("unexpected page");
   const multiplayer = view === "room" || !!page?.multiplayer;

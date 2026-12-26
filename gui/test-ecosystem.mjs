@@ -1083,6 +1083,34 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await host.waitForFunction(()=>window.proofReceived?.includes("ams.decline/1"));
     assert.deepEqual((await status(host)).waiting,[]);
     await status(host,"leave");
+    // A live drop-in game stays mounted on both ends of a Chat handoff.
+    def.id="example.flight";
+    def.name="Flight";
+    const flight=p=>p.frameLocator('iframe[title="Flight"]');
+    def.page.dropIn=true;
+    for (const p of pages) {
+      await run(p,"create",{package:JSON.stringify(def)});
+      await p.evaluate(id=>window.demo.showTask({page:"userApp",selected:id}),def.id);
+      await flight(p).getByText("Waiting").waitFor();
+      await flight(p).locator("h1").evaluate(el=>el.dataset.quest="37");
+    }
+    await host.evaluate(async ({id,thread})=>{
+      const {openPlay}=await import("/src/play-together.ts");
+      openPlay(window.testLibrary.installed.find(r=>r.app.id===id),{thread});
+    },{id:def.id,thread});
+    await pollUntil(()=>status(host),state=>state.waiting?.includes("Alex"),"the drop-in invitation");
+    const live=await host.evaluate(()=>window.player.demo.at(-1));
+    await guest.evaluate(async({card,author,thread,id})=>{
+      const {openInvitation}=await import("/src/play-together.ts");
+      const {readChatInvitation}=await import("/src/fleet-apps.ts");
+      openInvitation(window.testLibrary.installed.find(r=>r.app.id===id),{thread,author},readChatInvitation(card.text).link);
+    },{card:live,thread,author:ids[0],id:def.id});
+    for (const p of pages) {
+      await flight(p).getByText("Playing").waitFor();
+      assert.equal(await flight(p).locator("h1").getAttribute("data-quest"),"37");
+      const state=await status(p);
+      assert.ok(state.dropIn && !state.lobby && state.session.phase==="live");
+    }
     await Promise.all(pages.map(p=>p.close()));
   });
   await t.test("Group Chat starts Last Light, rotates through three fleets and resumes from the CLI",async()=>{

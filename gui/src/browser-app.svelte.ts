@@ -40,6 +40,7 @@ import {
 import type { Capability, MeshNode, NetworkConfigFull } from "./types";
 import { currentInventory } from "./mesh-catalog";
 import { LOCAL_CLAIM_NETWORK_ID } from "./types";
+import { saveMeshSwitches } from "./venues";
 import "./app.css";
 
 type Identity = BrowserIdentity & BrowserIdentityInfo;
@@ -704,7 +705,11 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       await configure(meshAddress(config, prior), history.enabled.some(address => browserMeshKey(address) === config.id));
     },
     async toggle(id: string, enabled: boolean) {
-      if (id === LOCAL_CLAIM_NETWORK_ID) throw new Error("Use a PC code or private ID to link this browser.");
+      if (id === LOCAL_CLAIM_NETWORK_ID) {
+        app.meshSwitches[id] = { paused: !enabled, unlocked: [], off: [] };
+        saveMeshSwitches(app.meshSwitches);
+        return;
+      }
       const config = savedMesh(id);
       if (config) await configure(config, enabled);
     },

@@ -178,6 +178,8 @@ export interface InventorySummary {
 }
 
 export interface MeshNode {
+  /** Only on temporary Devices cards without a peer profile or transport. */
+  localNumber?: string;
   art?: import("./device-map").Appearance | null;
   id: string;
   /** Peer process incarnation advertised by the installed node. */

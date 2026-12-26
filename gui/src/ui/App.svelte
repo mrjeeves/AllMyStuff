@@ -44,7 +44,6 @@
     videoWindowTarget,
   } from "../tauri";
   import Graph from "./Graph.svelte";
-  import NodeDrawer from "./NodeDrawer.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
   import {hostFolders} from "../app-folder-sources.svelte";
@@ -579,7 +578,6 @@
       {#snippet devices()}
         <div class="workspace">
           <Graph />
-          <NodeDrawer />
         </div>
       {/snippet}
     </TasksWorkspace>

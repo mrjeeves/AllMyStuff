@@ -247,8 +247,12 @@ Both devices need to be online for fleet pairing.
 On a browser that owns or manages a fleet, open **Add device**
 to show a QR code. For a computer, choose **Other device** and
 enter its Connect Number. Offers on shared meshes still appear for review.
-The web app skips local network discovery. Native AMS computers continue
-to elect a LAN bridge and can discover each other locally.
+
+In **Devices**, filter by **Local** to see nearby devices, including fresh
+browsers. A device on multiple meshes appears once. **Possibly nearby**
+means the devices may share an internet connection. Check the Connect
+Number on the other screen before sending a request. Local discovery
+grants no access. Native AMS computers also discover peers on the LAN.
 
 Return using the same browser profile or Home Screen icon. The site stores
 this device’s identity, saved meshes and roster locally. **Clearing site

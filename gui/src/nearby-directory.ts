@@ -3,7 +3,7 @@ import { isTauri, MYOWNMESH_SIGNALING } from "./tauri";
 import { canonicalNodeId } from "./device-presence";
 import { base32Bytes } from "./browser/browser-identity.mjs";
 
-type Candidate = { id: string; number: string };
+export type Candidate = { id: string; number: string };
 type Reader = {
   subscriptions: string[];
   receive(raw: string): Promise<Candidate | null>;

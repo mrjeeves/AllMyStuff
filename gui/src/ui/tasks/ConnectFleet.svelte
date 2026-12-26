@@ -3,7 +3,7 @@
   import { app } from "../../store.svelte";
   import { clipboardWrite, sharingConnection } from "../../tauri";
   import { useSupportNumber } from "../../support-number.svelte";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { FleetFinder } from "../../fleet-finder";
   import InviteCode from "./InviteCode.svelte";
   import ConnectEntry from "../ConnectEntry.svelte";
@@ -11,7 +11,8 @@
   import Icon from "./Icon.svelte";
   import FleetMesh from "./FleetMesh.svelte";
 
-  let { close, proceed, caption, finder }: {
+  let { close, proceed, caption, finder, initialNumber = "" }: {
+    initialNumber?: string;
     close: () => void;
     proceed: (id: string) => void;
     caption: string;
@@ -25,7 +26,7 @@
   const number = useSupportNumber(() => page === "number");
   const canConnect = $derived(!app.fleetNetworkId || app.myFleetRole === "owner" || app.myFleetRole === "manager");
   let dialog: HTMLDialogElement;
-  let digits = $state("");
+  let digits = $state(untrack(() => initialNumber));
   let pending = $state(false);
   let error = $state("");
   let copied = $state(false);

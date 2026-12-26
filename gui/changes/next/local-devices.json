@@ -1,0 +1,5 @@
+{
+  "icon": "devices",
+  "title": "See nearby devices on the map",
+  "detail": "Local now includes likely neighbors in the grid, list and Venn views, even before a browser joins a mesh. Devices you already know keep one card. Check the Connect Number before connecting to an unfamiliar device."
+}

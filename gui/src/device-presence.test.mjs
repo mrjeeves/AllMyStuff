@@ -5,9 +5,34 @@ import {
   advanceDevicePresence,
   devicePresenceState,
   friendlyDeviceLabel,
+  localGraphNodes,
   PRESENCE_GRACE_MS,
   shortId,
 } from "./device-presence.ts";
+
+test("Local adds display membership without changing a known device's status or powers", () => {
+  const row = { key: "lan", label: "Local", on: true };
+  const device = Object.freeze({ id: "device-AB12C", label: "Studio", kind: "machine",
+    online: false, app: true, networkIds: Object.freeze(["friends"]), networks: ["Friends"] });
+  const nodes = [device];
+  const hints = [{ id:"device", number:"123456789", label:"123 456 789" }];
+  const result = localGraphNodes(nodes, row, hints, () => false);
+  assert.deepEqual(result, [{...device, networkIds:["friends","lan"], networks:["Friends","Local"]}]);
+  assert.deepEqual(localGraphNodes(nodes, row, [], () => false), nodes);
+  assert.equal(localGraphNodes(nodes, {...row, on:false}, hints, () => false), nodes);
+  assert.equal(localGraphNodes(nodes, undefined, hints, () => false), nodes);
+  assert.deepEqual(localGraphNodes(result, row, hints, () => false), result);
+});
+
+test("Local skips hidden peers and ambiguous Connect Numbers, and grants no capabilities", () => {
+  const hints = ["masked", "first", "second", "third", "third-AB12C"].map((id,i) => ({
+    id, number: i === 0 ? "777111222" : i < 3 ? "123456789" : "987654321", label: "Nearby",
+  }));
+  const cards = localGraphNodes([], {key:"lan", label:"Local", on:true}, hints, id => id === "masked");
+  assert.deepEqual(cards.map(n => n.id), ["third"]);
+  assert.equal(cards[0].localNumber, "987654321");
+  assert.ok(!cards[0].claimable && !cards[0].app && !cards[0].owner && !cards[0].features);
+});
 
 test("a sparse reconnect uses the roster name on first sight and the most recent name afterward", () => {
   const id = "synthetic-device-identity-123";

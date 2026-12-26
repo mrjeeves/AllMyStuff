@@ -1,3 +1,5 @@
+import type { MeshNode } from "./types";
+
 /** Daemon peer statuses that mean "reachable right now". `active` is the
  *  obvious one; `shelved` is the topology selector parking a healthy link
  *  to bound connection count — its data channel stays open (heartbeats,
@@ -21,6 +23,36 @@ export function canonicalNodeId(id: string): string {
     if (suffix.length === 5 && /^[0-9a-zA-Z]+$/.test(suffix)) return id.slice(0, dash);
   }
   return id;
+}
+
+/** Project Local onto Devices only. An announcement can add a membership
+ * badge, never a route, capability, claim offer or persistent catalog entry. */
+export function localGraphNodes(
+  nodes: MeshNode[],
+  local: { key: string; label: string; on: boolean } | undefined,
+  hints: readonly { id: string; number: string; label: string }[],
+  exclude: (id: string) => boolean,
+): MeshNode[] {
+  if (!local?.on) return nodes;
+  const pending = new Map(hints.map(h => [canonicalNodeId(h.id), h]));
+  const numbers = new Map<string, number>();
+  for (const { number } of pending.values()) numbers.set(number, (numbers.get(number) ?? 0) + 1);
+  const projected = nodes.map(node => {
+    const nearby = pending.delete(canonicalNodeId(node.id));
+    if (node.kind !== "this" && !nearby) return node;
+    if (node.networkIds?.includes(local.key)) return node;
+    return { ...node, networkIds: [...(node.networkIds ?? []), local.key],
+      networks: [...new Set([...(node.networks ?? []), local.label])] };
+  });
+  for (const [id, hint] of pending) {
+    if (exclude(id) || numbers.get(hint.number) !== 1) continue;
+    projected.push({
+      id, kind: "machine", label: hint.label, localNumber: hint.number,
+      online: true, relationship: { kind: "unclaimed" },
+      networks: [local.label], networkIds: [local.key],
+    });
+  }
+  return projected;
 }
 
 /** Keep the display or camera suffix stable across mesh display id changes. */

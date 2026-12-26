@@ -1,6 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
-  import { fleetManagement } from "../tauri";
+  import { clipboardWrite, fleetManagement } from "../tauri";
+  import ConnectFleet from "./tasks/ConnectFleet.svelte";
   import { systemLabel } from "../device-map";
   import DeviceArt from "./DeviceArt.svelte";
   import JoinByNumber from "./JoinByNumber.svelte";
@@ -22,15 +23,21 @@
     mediaColor,
     type Capability,
     type MediaKind,
+    type MeshNode,
   } from "../types";
 
   // The drawer never closes: with no selection it falls back to this device, so
   // the panel always shows *something* (your own node) instead of vanishing.
-  const node = $derived(app.selectedNode ?? app.localNode);
+  let { selected, claimNumber }: {
+    selected?: MeshNode;
+    claimNumber: (number: string) => void;
+  } = $props();
+  const node = $derived(selected ?? app.localNode);
+  let connecting = $state("");
   // Whether we're showing the fallback (this device) rather than a real
   // selection — used to drop the "close" affordance, since there's nothing to
   // deselect back to.
-  const isLocalFallback = $derived(!app.selectedNode || node?.kind === "this");
+  const isLocalFallback = $derived(!selected || node?.kind === "this");
   const caps = $derived(node ? app.capsOf(node.id) : []);
   // The single derived standing — every section and button below reads it, so
   // the drawer can't contradict the graph (or itself).
@@ -218,7 +225,7 @@
   let wasOverlay = $state(false);
   $effect(() => {
     const id = node?.id ?? null;
-    const explicit = !!app.selectedNode;
+    const explicit = !!selected;
     const coversGraph = isMobile() || overlay.current;
     if (id !== shownId || explicit !== wasExplicit || coversGraph !== wasOverlay) {
       shownId = id;
@@ -361,7 +368,9 @@
         <div class="kindline">
           {#if st}
             {#if st.self}this device · {/if}
-            {#if !st.app}
+            {#if node.localNumber}
+              <span class="pill soft">Possibly nearby</span>
+            {:else if !st.app}
               <span class="pill soft">not on AllMyStuff</span>
             {:else if st.shared}
               <span class="pill guest">Shares Active</span>
@@ -396,6 +405,23 @@
       {/if}
     </header>
 
+    {#if node.localNumber}
+      {@const number = node.localNumber}
+      <section class="block">
+        <h4>Connect Number</h4>
+        <p class="hint">You may share an internet connection. Match the number on the other screen before connecting.</p>
+        <div class="nearby-actions">
+          <button class="btn primary" onclick={() => connecting = number}>Connect a fleet</button>
+          {#if app.canClaimDevice}
+            <button class="btn" onclick={() => claimNumber(number)}>Add to fleet</button>
+          {/if}
+          <button class="btn" onclick={async () => {
+            try { await clipboardWrite(number); app.toast("ok", "Connect Number copied"); }
+            catch { app.toast("warn", "Couldn’t copy the Connect Number."); }
+          }}>Copy number</button>
+        </div>
+      </section>
+    {:else}
     {#if cecPeer}
       <button
         class="btn primary console-open"
@@ -914,6 +940,7 @@
         </button>
       </div>
     {/if}
+    {/if}
       </div>
     {/if}
   </aside>
@@ -945,7 +972,13 @@
   {/if}
 {/if}
 
+{#if connecting}
+  <ConnectFleet initialNumber={connecting} caption="Done" close={() => connecting = ""}
+    proceed={() => app.selectNode(null)} />
+{/if}
+
 <style>
+  .nearby-actions { display:flex; flex-wrap:wrap; gap:.45rem; margin-top:.65rem; }
   /* A real sidebar: it shares the stage's flex row, so selecting a node
      reflows the graph to the left instead of covering it. Width is set
      inline (resizable + persisted); this is just the first-paint fallback. */

@@ -59,7 +59,9 @@ Use the same nine-digit **Connect Number** in Home, Support, Chat and Sharing. S
 
 A browser can issue one [headless contact file](../docs/USING-ALLMYSTUFF.md#contact-a-headless-device) at a time. The token lives in memory for up to ten minutes and is consumed by one introduction. The device must approve any subsequent fleet invitation separately.
 
-**Devices → Possibly nearby** suggests Connect Numbers seen through the public MyOwnMesh venue, including other browsers without a fleet or a shared mesh. The server compares internet connections. Shared gateways and VPNs can put unrelated people together. Compare the number on the other screen before sending or accepting a request. The suggestions expire, and never create a device, mesh membership or claim offer. If there is no hint, QR and number entry still work independently.
+**Devices** includes likely neighbors in **Local** across the grid, list and Venn views. A browser can appear before joining a fleet or custom mesh. Devices already visible through another mesh keep one card. For an unfamiliar device, the card shows its Connect Number and **Possibly nearby**. Compare the number on the other screen before connecting. Shared gateways and VPNs can make distant devices appear nearby.
+
+The public MyOwnMesh venue compares the network origins of live connections. AMS checks the signed announcement and drops a hint after 90 seconds without a refresh. Hints stay in the Devices view and grant no access. The mesh filter changes the view only. Switching **Local** off in Networking removes this discovery source while leaving other meshes and manual pairing available.
 
 Browser pairing uses the configured signaling path and does not automatically contact `ams.local`, even after a previous LAN permission grant. Native computers still elect a LAN bridge. The [one-scan local experiment](prototypes/one-qr/README.md) tests a separate transport with temporary identities and requires a helper on the PC.
 

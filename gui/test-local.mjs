@@ -170,8 +170,7 @@ for (const method of ["Connect Number from phone","Connect Number from phone (de
     await field.fill(homeNumber.replaceAll(" ","-"));
     assert.equal(await field.inputValue(),homeNumber);
     if (showNearby) {
-      await field.fill("");
-      await phone.getByRole("region",{name:"Possibly nearby"}).getByRole("button",{name:homeNumber}).tap();
+      assert.equal(await phone.getByRole("region",{name:"Possibly nearby"}).count(),0);
       assert.equal(await field.inputValue(),homeNumber);
     }
     assert.equal(await owner.getByRole("button",{name:"Send fleet invitation"}).count(),0);

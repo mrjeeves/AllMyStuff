@@ -26,7 +26,7 @@
   const selected = $derived(chosen ?? app.venues.map(v => v.id));
   const invite = $derived(joinId.includes("#"));
   type Mesh = (typeof app.meshRows)[number];
-  const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-") && !(app.browserWorkspace && m.local)).map(mesh => ({
+  const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-")).map(mesh => ({
     mesh, ids: app.meshVenuesForRow(mesh).map(v => v.id),
   })));
   // Keep the private fleet pinned above discovery meshes, even when off.
@@ -180,7 +180,7 @@
       </span>
       <div class="title">
         <strong title={mesh.label}>{mesh.label}</strong>
-        {#if mesh.local}<p>Local discovery and claiming</p>
+        {#if mesh.local}<p>Show nearby devices in Devices</p>
         {:else if !venue}<p>Custom servers</p>
         {:else if mesh.fleet}<p>{ids.length ? "Private fleet mesh" : "Custom fleet servers"}</p>
         {:else if !app.isVenueActive(id)}<p>Venue paused</p>{/if}

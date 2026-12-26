@@ -233,6 +233,11 @@ enum Wire {
         count: usize,
         fleet: bool,
     },
+    // Delivery feedback only. Older clients can still accept without a receipt.
+    InviteReceipt {
+        ticket: String,
+        queued: bool,
+    },
     Accept {
         ticket: String,
         id: String,
@@ -305,6 +310,7 @@ struct Pending {
     local: Option<Side>,
     accepting: Option<String>,
     inbound: bool,
+    received: bool,
     preview: Value,
 }
 
@@ -594,7 +600,7 @@ impl Connections {
                     "ticket": r.ticket, "number": support_id_from_device(&r.peer),
                     "inbound": r.inbound, "expires": r.expires,
                     "code": &allmystuff_cec_protocol::support_id_from_string(&r.ticket)[..6],
-                    "accepting": r.accepting.is_some(), "preview": r.preview
+                    "accepting": r.accepting.is_some(), "received": r.received, "preview": r.preview
                 })
             })
             .collect();
@@ -618,6 +624,32 @@ impl Connections {
         let mut st = self.inner.lock();
         let i = st.pending.iter().position(|r| r.ticket == ticket)?;
         Some(st.pending.remove(i))
+    }
+
+    fn invite_receipt(
+        &self,
+        network: &str,
+        peer: &str,
+        ticket: &str,
+        queued: bool,
+        now: u64,
+    ) -> bool {
+        if network != room(peer) {
+            return false;
+        }
+        let mut st = self.inner.lock();
+        let Some(i) = st.pending.iter().position(|p| {
+            p.matches(peer, ticket, false, now) && !p.received && !p.preview["intent"].is_string()
+        }) else {
+            return false;
+        };
+        if queued {
+            st.pending[i].received = true;
+        } else {
+            st.pending.remove(i);
+            st.notice = "That device can’t take a request right now. Try an owner or manager’s Connect Number.".into();
+        }
+        true
     }
 
     fn queue(&self, p: Pending) -> Result<(), String> {
@@ -761,7 +793,11 @@ impl Mesh {
                             mesh.direct.inner.lock().introductions.notice =
                                 "No reply. Keep both devices open and check for updates.".into();
                         } else {
-                            mesh.direct.inner.lock().notice = "No reply. Both computers need a version of AMS that supports direct connections.".into();
+                            mesh.direct.inner.lock().notice = if p.received {
+                                "The request expired before you connected. Try again."
+                            } else {
+                                "No confirmation. Check the number and keep AMS open on both devices."
+                            }.into();
                         }
                         mesh.release_intro(&p.peer).await;
                     }
@@ -884,6 +920,7 @@ impl Mesh {
             preview,
             local: Some(local),
             accepting: None,
+            received: false,
         })?;
         self.direct_expiry(ticket.clone());
         self.emit_snapshot();
@@ -1785,14 +1822,15 @@ impl Mesh {
                 token,
                 device,
             } if network == room(me) && valid_id(&ticket) => {
-                if self.direct.inner.lock().introductions.consume(&token, now) {
-                    self.queue_device(
-                        peer,
-                        ticket,
-                        json!({"intent":"contact","name":label(&device),"device":label(&device)}),
-                        now + TTL,
-                    );
+                if !self.direct.inner.lock().introductions.consume(&token, now) {
+                    return Ok(());
                 }
+                self.queue_device(
+                    peer,
+                    ticket,
+                    json!({"intent":"contact","name":label(&device),"device":label(&device)}),
+                    now + TTL,
+                );
             }
             Wire::DeviceReady { ticket, code } if network == room(peer) => {
                 self.complete_device(peer, &ticket, code, now).await;
@@ -1806,9 +1844,13 @@ impl Mesh {
             } if network == room(me)
                 && valid_id(&ticket)
                 && (1..=MAX_DEVICES).contains(&count)
-                && (fleet || count == 1)
-                && !self.sender_may_control(peer) =>
+                && (fleet || count == 1) =>
             {
+                let can_review = !self.sender_may_control(peer)
+                    && match self.fleet_network_id() {
+                        Some(id) => self.fleet_peer_may_manage(&id, me).await,
+                        None => true,
+                    };
                 let p = Pending {
                     peer: peer.into(),
                     ticket: ticket.clone(),
@@ -1816,12 +1858,36 @@ impl Mesh {
                     inbound: true,
                     local: None,
                     accepting: None,
+                    received: false,
                     preview: json!({"name":label(&name),"device":label(&device),"fleet":fleet,"count":count}),
                 };
-                if self.direct.queue(p).is_ok() {
-                    self.direct_expiry(ticket);
+                let queued = if can_review && self.direct.queue(p).is_ok() {
+                    self.direct_expiry(ticket.clone());
                     self.emit_snapshot();
+                    true
+                } else {
+                    // A repeated delivery must not replace the original prompt or extend its lifetime.
+                    self.direct.inner.lock().pending.iter().any(|p| {
+                        p.matches(peer, &ticket, true, now) && !p.preview["intent"].is_string()
+                    })
+                };
+                self.direct_background(
+                    network.into(),
+                    peer.into(),
+                    Wire::InviteReceipt { ticket, queued },
+                );
+            }
+            Wire::InviteReceipt { ticket, queued } => {
+                if !self
+                    .direct
+                    .invite_receipt(network, peer, &ticket, queued, now)
+                {
+                    return Ok(());
                 }
+                if !queued {
+                    self.release_intro(peer).await;
+                }
+                self.emit_snapshot();
             }
             Wire::Accept { ticket, id, side } if network == room(peer) && valid_id(&id) => {
                 let Some(link) = self.direct.finish(me, peer, &ticket, &id, side, false, now)
@@ -2140,6 +2206,58 @@ mod tests {
     }
 
     #[test]
+    fn fleet_receipts_only_update_the_live_outgoing_invite() {
+        let state = store();
+        let now = crate::cec::now_secs();
+        let peer = "b".repeat(52);
+        let network = room(&peer);
+        let ticket = token().unwrap();
+        let request = Pending {
+            peer: peer.clone(),
+            ticket: ticket.clone(),
+            expires: now + TTL,
+            local: None,
+            accepting: None,
+            inbound: false,
+            received: false,
+            preview: json!({"fleet":true,"count":2}),
+        };
+        let receipt = json!({"type":"invite_receipt","ticket":ticket,"queued":true});
+        let wire: Wire = serde_json::from_value(receipt.clone()).unwrap();
+        assert_eq!(serde_json::to_value(wire).unwrap(), receipt);
+        state.queue(request.clone()).unwrap();
+        assert!(!state.invite_receipt("wrong-room", &peer, &ticket, true, now));
+        assert!(!state.invite_receipt(&network, &peer, "wrong", true, now));
+        assert!(!state.invite_receipt(&network, &peer, &ticket, true, now + TTL));
+        assert_eq!(state.snapshot()["requests"][0]["received"], false);
+        assert!(state.invite_receipt(&network, &peer, &ticket, true, now));
+        assert!(!state.invite_receipt(&network, &peer, &ticket, false, now));
+        assert_eq!(state.snapshot()["requests"][0]["received"], true);
+        assert_eq!(state.snapshot()["links"], json!([]));
+        state.take(&ticket);
+        state
+            .queue(Pending {
+                inbound: true,
+                ..request.clone()
+            })
+            .unwrap();
+        assert!(!state.invite_receipt(&network, &peer, &ticket, false, now));
+        state.take(&ticket);
+        state
+            .queue(Pending {
+                preview: json!({"intent":"claim"}),
+                ..request.clone()
+            })
+            .unwrap();
+        assert!(!state.invite_receipt(&network, &peer, &ticket, false, now));
+        state.take(&ticket);
+        state.queue(request).unwrap();
+        assert!(state.invite_receipt(&network, &peer, &ticket, false, now));
+        assert_eq!(state.snapshot()["requests"], json!([]));
+        assert!(!state.snapshot()["notice"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
     fn introductions_cannot_cross_into_ownership_or_sharing() {
         let state = store();
         let now = crate::cec::now_secs();
@@ -2150,6 +2268,7 @@ mod tests {
             local: None,
             expires: now + 30,
             accepting: None,
+            received: false,
             preview: json!({"intent":intent}),
         };
         state.queue(p("one", "contact", true)).unwrap();
@@ -2188,6 +2307,7 @@ mod tests {
             local: None,
             inbound: true,
             accepting: None,
+            received: false,
             preview: json!({"fleet":false,"count":1}),
             expires: now + TTL,
         };

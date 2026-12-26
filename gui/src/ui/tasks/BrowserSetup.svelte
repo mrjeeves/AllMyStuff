@@ -7,7 +7,6 @@
   import { useSupportNumber } from "../../support-number.svelte";
   import { formatConnectNumber } from "../../connect-number";
   import JoinByNumber from "../JoinByNumber.svelte";
-  import NearbyDevices from "../NearbyDevices.svelte";
   import Icon from "./Icon.svelte";
   import { isSamsungInternet } from "../../browser/browser-notifications";
   import AndroidNotificationHelp from "../AndroidNotificationHelp.svelte";
@@ -263,9 +262,6 @@
         </div>
       </div>
       {#if expires && Date.now() >= expires}<p role="alert">Time’s up. Get a new code on your PC.</p>{/if}
-      {#if digits.length < 9}
-        <NearbyDevices disabled={busy} pick={value => { digits = value; error = ""; requested = false; }}/>
-      {/if}
       <ConnectEntry bind:digits yours={number.raw} submit="Ask to join"
         scanPC={start} send={requestInvitation} {busy} disabled={!app.canClaimDevice}
         changed={() => {error = ""; requested = false;}} />

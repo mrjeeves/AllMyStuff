@@ -76,6 +76,7 @@ export interface ConnectionRequest {
   ticket: string;
   number: string;
   inbound: boolean;
+  received?: boolean;
   code: string;
   expires: number;
   accepting: boolean;

@@ -169,6 +169,7 @@ impl Mesh {
             inbound: true,
             local: None,
             accepting: None,
+            received: false,
             preview,
             expires,
         };
@@ -292,6 +293,7 @@ mod tests {
             inbound: true,
             local: None,
             accepting: None,
+            received: false,
             preview: json!({"intent":intent, "device":"Desk", "name":"Family"}),
             expires: now + 60,
         };

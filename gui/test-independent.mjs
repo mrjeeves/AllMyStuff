@@ -49,17 +49,92 @@ async function play(a,b) {
   await a.hand.getByText("Your point!").waitFor();
 }
 
-test("nearby Devices finds fresh browsers both ways before joining a mesh and requires approval", async t => {
+test("Connect Number delivers a fleet invitation across separate fleets", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com");
+  const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);
+  async function setup({page,button}, name) {
+    await button("Add device").click();
+    await page.getByRole("button",{name:/Other device/}).click();
+    await button("Start with just this computer").click();
+    await page.getByLabel("This computer’s name").fill(name+" PC");
+    await page.getByLabel("Your name",{exact:true}).fill(name);
+    await button("Start my fleet").click();
+    await button("Done").click();
+    await button("Sharing").click();
+    await button("Find a fleet").click();
+    return (await page.locator(".my-number b").innerText()).trim();
+  }
+  try {
+    const [,number] = await Promise.all([setup(a,"Casey"),setup(b,"Riley")]);
+    await b.page.locator("dialog[open]").last().getByRole("button",{name:"Close",exact:true}).click();
+    await b.button("Back").click();
+    // A number lookup can succeed even if the remote room's presence
+    // wasn't replayed. Don't wait for the next periodic announcement.
+    const room = await b.page.evaluate(async number => {
+      const core = await import("/app/runtime/ams-browser-core.js");
+      await core.default();
+      const codec = new core.BrowserVenue(core.browser_support_room(number.replace(/\s/g,"")), "test");
+      const [subscription] = codec.subscriptions(Math.floor(Date.now()/1000), true);
+      codec.free();
+      return JSON.parse(subscription)[2]["#r"][0];
+    },number);
+    assert.ok(pool.forgetPresence(room) > 0);
+    await a.page.getByLabel("Their Connect Number",{exact:true}).fill(number);
+    await a.button("Send request").click();
+    await a.page.getByText("Waiting for approval",{exact:true}).waitFor({timeout:15000});
+    await b.button("Review connection request").click();
+    assert.equal(await a.page.locator(".verification b").innerText(), await b.page.locator(".verification b").innerText());
+    await b.button("Connect fleets").click();
+    await a.page.getByText(/Connected to Riley/).waitFor();
+    await b.page.getByText(/Connected to Casey/).waitFor();
+    async function openChat({page,button}, other) {
+      await page.locator("dialog[open]").last().getByRole("button",{name:"Close",exact:true}).click();
+      if (await button("Back").isVisible()) await button("Back").click();
+      await button("Chat").click();
+      await page.locator("button.person").filter({hasText:other}).first().click();
+    }
+    await Promise.all([openChat(a,"Riley"), openChat(b,"Casey")]);
+    for (const [from,to,text] of [[a,b,"Hello Riley"],[b,a,"Hello Casey"]]) {
+      await from.page.getByRole("textbox",{name:"Message",exact:true}).fill(text);
+      await from.button("Send message").click();
+      await to.page.getByText(text,{exact:true}).first().waitFor();
+    }
+  } catch(e) {
+    for (const p of [a,b]) console.log(await p.page.locator("body").innerText(),await p.page.evaluate(()=>window.rtc.map(x=>x.connectionState)));
+    throw e;
+  }
+});
+
+test("a standalone fleet invitation can be reviewed later in Chat and declined", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com","nearby");
+  const [a,b] = await Promise.all([fresh(t,url,pool),fresh(t,url,pool)]);
+  await a.button("Devices").click();
+  await a.page.locator(".device-map .node").filter({hasText:"Possibly nearby"}).click();
+  await a.button("Connect a fleet").click();
+  await a.button("Send request").click();
+  await b.button("Review later in Chat or Sharing").click();
+  await a.page.getByText("Waiting for approval",{exact:true}).waitFor();
+  await b.button("Chat").click();
+  await b.button("Review connection request").click();
+  await b.button("Decline").click();
+  await a.page.getByText("Connection request declined.",{exact:true}).waitFor();
+  await a.page.getByLabel("Their Connect Number",{exact:true}).waitFor();
+  assert.equal(await b.button("Connect fleets").count(),0);
+});
+
+test("Local shows fresh browsers in Devices before pairing, in all three views, without granting access", async t => {
   const url = await serveBundle(t), pool = relay("myownmesh.com", "nearby");
   const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);
-  const nearby = p => p.page.getByRole("region", {name:"Possibly nearby"}).getByRole("button");
+  const nearby = p => p.page.locator(".device-map .node").filter({hasText:"Possibly nearby"});
   const find = async p => {
     await p.button("Devices").click();
     await nearby(p).first().waitFor({timeout:10000});
     assert.equal(await nearby(p).count(), 1);
     assert.equal(await p.page.evaluate(()=>window.rtc.length), 0);
     assert.ok(!p.attempts.includes("ams.local"));
-    const number = (await nearby(p).innerText()).trim();
+    assert.equal(await p.page.locator(".device-map .node").count(),2);
+    assert.equal(await p.page.locator(".device-claiming").getByText("Possibly nearby").count(),0);
+    const number = await nearby(p).getAttribute("aria-label");
     assert.match(number, /^\d{3} \d{3} \d{3}$/);
     return number;
   };
@@ -67,9 +142,30 @@ test("nearby Devices finds fresh browsers both ways before joining a mesh and re
   const numberB = await find(a);
   const numberA = await find(b);
   assert.notEqual(numberA,numberB);
+  await a.button("Filter meshes").click();
+  await a.page.getByRole("switch",{name:"Filter by Local"}).click();
+  await a.page.keyboard.press("Escape");
+  for (const view of ["List view, grouped by mesh","Venn diagram","Grid view, grouped by fleet"]) {
+    await a.button(view).click();
+    await nearby(a).getByText("Local", {exact:true}).waitFor();
+    assert.equal(await a.page.locator(".device-map .node").count(),2);
+  }
+  await a.button("Networking").press("ArrowDown");
+  await a.page.getByRole("switch",{name:"Disable Local"}).click();
+  await nearby(a).waitFor({state:"hidden"});
+  await nearby(b).waitFor();
+  await a.page.getByRole("switch",{name:"Enable Local"}).click();
+  await a.page.keyboard.press("Escape");
+  await nearby(a).waitFor();
   // A narrow desktop browser uses the same overlay drawer as the phone.
   await a.page.setViewportSize({width:390,height:735});
   await nearby(a).click();
+  const drawer=a.page.getByRole("complementary",{name:numberB+" details"});
+  await drawer.getByRole("button",{name:"Connect a fleet"}).click();
+  const dialog=a.page.getByRole("dialog",{name:"Connect by number"});
+  assert.equal(await dialog.getByLabel("Their Connect Number",{exact:true}).inputValue(),numberB);
+  await dialog.getByRole("button",{name:"Close",exact:true}).click();
+  await drawer.getByRole("button",{name:"Add to fleet"}).click();
   const input = a.page.getByLabel("Their Connect Number", {exact:true});
   assert.equal(await input.inputValue(),numberB);
   await a.page.waitForFunction(() => {
@@ -86,7 +182,59 @@ test("nearby Devices finds fresh browsers both ways before joining a mesh and re
   await b.button("Join fleet").waitFor({state:"hidden"});
 });
 
-test("nearby suggestions require fresh scoped presence and expire without changing the device list", async t => {
+test("a real peer in Local and a custom mesh keeps one card and the same connection when Local is off", async t => {
+  const url=await serveBundle(t), pool=relay("myownmesh.com","nearby");
+  const [a,b]=await Promise.all([fresh(t,url,pool),fresh(t,url,pool)]);
+  const join=async ({page})=>{
+    await page.evaluate(async()=>{
+      const sdk=await import("/app/runtime/ams-browser.js");
+      await sdk.saveBrowserMeshSelection(sdk.browserMeshConfig("study","wss://myownmesh.com"),true);
+    });
+    await page.reload();
+    await page.waitForFunction(()=>window.rtc.some(pc=>pc.connectionState==="connected"));
+  };
+  await Promise.all([join(a),join(b)]);
+  await a.button("Devices").click();
+  const cards=a.page.locator(".device-map .node");
+  const filter=a.page.getByRole("button",{name:/^Filter meshes/});
+  await filter.click();
+  for(const label of ["Local","study"]) await a.page.getByRole("switch",{name:"Filter by "+label}).click();
+  await a.page.keyboard.press("Escape");
+  await a.button("Venn diagram").click();
+  await a.page.waitForFunction(()=>{
+    const cards=[...document.querySelectorAll(".device-map .node")];
+    return cards.length===2 && cards.every(card=>card.querySelectorAll(".mesh-badges > span").length===2);
+  });
+  const ids=()=>cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.nodeId).sort());
+  const before=await ids();
+  assert.equal(await cards.filter({hasText:"Possibly nearby"}).count(),0);
+  await a.page.evaluate(()=>{window.originalPeer=window.rtc.find(pc=>pc.connectionState==="connected");});
+  // A third browser shares only the network hint. Filter it out and back
+  // without changing Local's switch or the existing active session.
+  await fresh(t,url,pool);
+  const neighbor=cards.filter({hasText:"Possibly nearby"});
+  await neighbor.waitFor();
+  for (const state of ["hidden","visible"]) {
+    await filter.click();
+    await a.page.getByRole("switch",{name:"Filter by Local"}).click();
+    await a.page.keyboard.press("Escape");
+    await neighbor.waitFor({state});
+    if (state==="hidden") assert.deepEqual(await ids(),before);
+    assert.equal(await a.page.evaluate(()=>window.originalPeer.connectionState),"connected");
+  }
+  await a.button("Networking").press("ArrowDown");
+  await a.page.getByRole("switch",{name:"Disable Local"}).click();
+  await a.page.keyboard.press("Escape");
+  await a.page.locator(".mesh-badges").getByText("Local",{exact:true}).first().waitFor({state:"hidden"});
+  assert.deepEqual(await ids(),before);
+  assert.equal(await cards.getByText("study",{exact:true}).count(),2);
+  assert.equal(await a.page.evaluate(()=>window.originalPeer.connectionState),"connected");
+  await a.page.reload();
+  await a.button("Networking").press("ArrowDown");
+  await a.page.getByRole("switch",{name:"Enable Local"}).waitFor();
+});
+
+test("only fresh verified nearby announcements add Local cards and they expire without leaving roster entries", async t => {
   const pool = relay("myownmesh.com");
   const {page,button} = await fresh(t,await serveBundle(t),pool);
   const {events,expected} = await page.evaluate(async () => {
@@ -108,11 +256,11 @@ test("nearby suggestions require fresh scoped presence and expire without changi
   });
   for (const event of events) pool.seedPresence(event);
   await button("Devices").click();
-  const region = page.getByRole("region",{name:"Possibly nearby"});
+  const region = page.locator(".device-map .node").filter({hasText:"Possibly nearby"});
   await region.waitFor();
-  assert.equal(await region.getByRole("button").count(),1);
-  assert.equal((await region.getByRole("button").innerText()).replace(/\D/g,""),expected);
-  assert.equal(await page.locator(".device-map .node").count(),1);
+  assert.equal(await region.count(),1);
+  assert.equal((await region.getAttribute("aria-label")).replace(/\D/g,""),expected);
+  assert.equal(await page.locator(".device-map .node").count(),2);
   await page.evaluate(() => { const now = Date.now(); Date.now = () => now + 95000; });
   await region.waitFor({state:"hidden",timeout:10000});
   assert.equal(await page.locator(".device-map .node").count(),1);

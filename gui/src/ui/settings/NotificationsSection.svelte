@@ -30,7 +30,7 @@
   const options = [
     ["chat", "Chat", "New messages from fleets and groups."],
     ["supportChat", "Support messages", "Messages from a technician or someone you’re helping."],
-    ["approvals", "Support requests and decisions", "Someone asks to connect, accepts your request or declines it."],
+    ["approvals", "Fleet and Support requests", "Fleet connection requests, Support requests and Support decisions."],
   ] as const;
   function toggle(node: HTMLInputElement, key: keyof Preferences) {
     const next = node.checked;

@@ -1337,6 +1337,13 @@ class AppStore {
     };
     for (const net of this.normalNetworks) add(net, net.config_id, true);
     for (const net of this.normalDisabledNets) add(net, net.id, false);
+    // Browsers have no mDNS interface. Local still participates in the
+    // standard switch and graph, separate from saved or joined WebRTC rooms.
+    if (this.browserWorkspace) {
+      const key = LOCAL_CLAIM_NETWORK_ID;
+      rows.set(key, { key, configId: key, label: "Local", local: true, fleet: false,
+        on: !this.meshSwitches[key]?.paused });
+    }
     return [...rows.values()].sort((a, b) => {
       if (a.local !== b.local) return a.local ? -1 : 1;
       if (a.fleet !== b.fleet) return a.fleet ? -1 : 1;

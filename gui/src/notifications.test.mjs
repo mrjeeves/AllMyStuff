@@ -39,6 +39,17 @@ test("defaults, explicit opt-in, disabled categories and corrupt preferences", (
   }
 });
 
+test("fleet request alerts respect approvals and never expose a name, code or ticket", () => {
+  const event = {kind:"fleetRequest", id:"private-ticket", sender:"private-label", code:"private-code"};
+  assert.equal(new NoticeGate().accept(event, {...defaults, approvals:false}, ""), false);
+  const gate = new NoticeGate();
+  assert.equal(gate.accept(event, defaults, ""), true);
+  assert.equal(gate.accept(event, defaults, ""), false);
+  const item = historyItem(event, 42, now, true);
+  assert.match(item.body, /Sharing/);
+  assert.doesNotMatch(JSON.stringify(item), /private-/);
+});
+
 test("no repeats after focus changes, and independent threads with the same ID still alert", () => {
   const gate = new NoticeGate();
   assert.equal(gate.accept(message, defaults, message.thread), false);

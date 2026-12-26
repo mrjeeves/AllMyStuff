@@ -2,13 +2,17 @@
   import { onAmsRefresh } from "../window-refresh";
   import Icon from "./tasks/Icon.svelte";
   import ClaimDiscovery from "./tasks/ClaimDiscovery.svelte";
-  import NearbyDevices from "./NearbyDevices.svelte";
+  import NodeDrawer from "./NodeDrawer.svelte";
+  import { nearbyDirectory, type Candidate } from "../nearby-directory";
+  import { PUBLIC_VENUE_ID } from "../venues";
+  import { useSupportNumber } from "../support-number.svelte";
+  import { formatConnectNumber } from "../connect-number";
   import FleetOption from "./settings/FleetOption.svelte";
   import { tick } from "svelte";
   import { controlForDevice, type FleetRole } from "../fleet-controls";
   import { createControls } from "../managed-controls.svelte";
   import FleetGear from "./FleetGear.svelte";
-  import { canonicalNodeId } from "../device-presence";
+  import { canonicalNodeId, localGraphNodes } from "../device-presence";
   import { MediaQuery, SvelteMap, SvelteSet } from "svelte/reactivity";
   import { actionLabels } from "../device-map";
   import { deviceActions } from "../device-actions";
@@ -105,7 +109,18 @@
   const VIEW_STORE_KEY = mobile ? "allmystuff.graphView.mobile.v1" : "allmystuff.graphView.v1";
   let view = $state<ViewMode>(loadView());
   const isVenn = $derived(view === "venn");
-  const devices = $derived(graphFleetDevices());
+  const local = $derived(app.meshRows.find(row => row.local));
+  const discover = $derived(local?.on && app.backendConnected && app.isVenueActive(PUBLIC_VENUE_ID)
+    && (!app.browserWorkspace || app.browserReceivingSupport.online));
+  const mine = useSupportNumber(() => !!discover);
+  let hints = $state.raw<Candidate[]>([]);
+  $effect(() => {
+    hints = [];
+    return discover ? nearbyDirectory.subscribe(rows => hints = rows) : undefined;
+  });
+  const devices = $derived(localGraphNodes(graphFleetDevices(), local,
+    discover ? hints.filter(h => h.number !== mine.raw).map(h => ({ ...h, label: formatConnectNumber(h.number) })) : [],
+    id => app.isMe(id) || app.isFleetMember(id) || !!app.machineByAnyId(id)));
   const sortedDevices = $derived([...devices].sort(compareFleetDevices));
   const allFleets = $derived(groupFleetRows(sortedDevices, n => fleetGroupForDevice(n, devices)));
   const meshOptions = $derived(deviceMeshes(allFleets, app.meshRows, app.inFleet, fleetColor));
@@ -155,7 +170,7 @@
 
   // Remote roles label the roster. They never grant local fleet membership.
   const controls = createControls("devices", () => allFleets.map(g => ({
-    key: g.key, ids: g.rows.map(n => canonicalNodeId(n.id)),
+    key: g.key, ids: g.rows.filter(n => !n.localNumber).map(n => canonicalNodeId(n.id)),
   })));
   const managed = $derived(controls());
   function roleFor(node: MeshNode): FleetRole | undefined {
@@ -266,6 +281,7 @@
       n.label,
       n.hostname,
       displayName(n),
+      n.localNumber,
       n.summary?.os,
       n.summary?.cpu,
       ...(n.networks ?? []),
@@ -981,7 +997,7 @@
     class:mine={st.mine && !st.self}
     class:unclaimed={st.kind === "free" || st.kind === "theirs"}
     class:claimable={st.claimable}
-    class:meshonly={!st.app}
+    class:meshonly={!st.app && !n.localNumber}
     class:selected={isSelected(n.id)}
     class:armed={armed && targetable(n)}
     class:tinted={!!art.color}
@@ -1051,14 +1067,14 @@
     {/snippet}
     <DeviceCardFace label={displayName(n)} {art} online={n.online} needsTurn={n.needsTurn}
       nameControl={st.self ? rename : undefined}
-      subtitle={host ? "KVM · " + displayName(host) : st.self ? "This device" : !st.app ? "Mesh only" :
+      subtitle={n.localNumber ? "Possibly nearby" : host ? "KVM · " + displayName(host) : st.self ? "This device" : !st.app ? "Mesh only" :
         app.isKvm(n) ? "Hardware KVM" : systemLabel(n.summary?.os) || "Device"}
       hint={host ? "Controls " + displayName(host) : n.summary?.cpu}
       {role} fallback={st.shared ? "Shared" : st.claimable ? "Claimable" : st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : ""}
       customize={bar.targets.palette ? e => { e.stopPropagation(); appearance.editing = n; } : undefined}
       manage={st.inFleet ? e => menus?.openFleetMenu(e, n.id) : undefined}
       expanded={st.inFleet && menus?.active().fleet === n.id}>
-      {#if bar.hasMenu}
+      {#if !n.localNumber && bar.hasMenu}
         <button class="cbtn node-gear" class:touch={menuOnly} data-tip="Device settings"
           aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={menus?.active().node === n.id}
           onclick={e => menus?.openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
@@ -1073,7 +1089,7 @@
         {/each}
       </div>
     {/if}
-    {#if bar.visible.length}
+    {#if !n.localNumber && bar.visible.length}
     <div class="node-consoles" aria-busy={menus?.busy(n.id)} class:touch={menuOnly}>
       {#each bar.visible as key (key)}
         {#if key === "power" && bar.powerId}
@@ -1258,9 +1274,6 @@
         {:else}<ClaimDiscovery bind:digits={nearbyNumber} review={id => app.openClaim(id)} onclaimed={() => claimingOpen = false} />{/if}
       {/if}
     </FleetOption>
-    {#if !claimingOpen}
-      <NearbyDevices pick={number => { nearbyNumber = number; claimingOpen = true; }} />
-    {/if}
   </div>
 <div
   class="canvas"
@@ -1482,6 +1495,12 @@
 </div>
 
 <DeviceMenus expanded bind:this={menus} {actionsFor} {menuOnly} {connect} {meshManager} {toggleKvmAttach} />
+<NodeDrawer selected={graphNodes.find(n => n.id === app.selectedNodeId)}
+  claimNumber={number => {
+    app.selectNode(null);
+    nearbyNumber = number;
+    claimingOpen = true;
+  }} />
 
 <style>
   .canvas {

@@ -262,6 +262,8 @@ class Notifications {
     app.settingsOpen = false;
     if (item.kind === "security") {
       app.openTask("security", undefined, item.messageId);
+    } else if (item.kind === "fleetRequest") {
+      app.openTask("sharing");
     } else if (item.kind === "chat" && item.thread) {
       app.openTask("rooms", undefined, item.thread);
     } else {
@@ -363,6 +365,16 @@ export function startNotifications() {
   // Coalesce bursts per conversation without polling the fleet.
   const pending=new ChatBursts();
   const stopSync=$effect.root(()=>{
+    // The foreground already has a Review banner. Coalesce background
+    // requests until the inbox clears, without sending any details to the OS.
+    let waiting = false;
+    $effect(() => {
+      const request = app.direct.requests.find(r => r.inbound && !r.accepting);
+      if (request && !waiting && (document.hidden || !document.hasFocus())) {
+        untrack(() => notifications.receive({kind:"fleetRequest", id:request.ticket, sender:""}, gate, ""));
+      }
+      waiting = !!request;
+    });
     $effect(() => {
       if (!app.browserWorkspace) return;
       // Settings and subscriptions are shared across tabs for this browser.

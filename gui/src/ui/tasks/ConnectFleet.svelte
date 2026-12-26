@@ -3,7 +3,7 @@
   import { app } from "../../store.svelte";
   import { clipboardWrite, sharingConnection } from "../../tauri";
   import { useSupportNumber } from "../../support-number.svelte";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { FleetFinder } from "../../fleet-finder";
   import InviteCode from "./InviteCode.svelte";
   import ConnectEntry from "../ConnectEntry.svelte";
@@ -11,7 +11,9 @@
   import Icon from "./Icon.svelte";
   import FleetMesh from "./FleetMesh.svelte";
 
-  let { close, proceed, caption, finder }: {
+  let { close, proceed, caption, finder, initialNumber = "", reviewOnly = false }: {
+    reviewOnly?: boolean;
+    initialNumber?: string;
     close: () => void;
     proceed: (id: string) => void;
     caption: string;
@@ -25,7 +27,7 @@
   const number = useSupportNumber(() => page === "number");
   const canConnect = $derived(!app.fleetNetworkId || app.myFleetRole === "owner" || app.myFleetRole === "manager");
   let dialog: HTMLDialogElement;
-  let digits = $state("");
+  let digits = $state(untrack(() => initialNumber));
   let pending = $state(false);
   let error = $state("");
   let copied = $state(false);
@@ -36,7 +38,7 @@
   const connected = $derived(app.direct.links.find(link => !previous.has(link.id) && link.number === target));
   const title = $derived(page === "mesh"
     ? selectedMesh ? "Fleets on this mesh" : "Turn on or join a mesh"
-    : app.direct.requests.length || connected ? "Connect a fleet" : finder ? "Find a fleet" : "Connect by number");
+    : reviewOnly || app.direct.requests.length || connected ? "Connect a fleet" : finder ? "Find a fleet" : "Connect by number");
 
   onMount(() => {
     dialog.showModal();
@@ -89,7 +91,10 @@
     {@const id = connected.id}
     <button class="btn primary" onclick={() => { dialog.close(); proceed(id); }}>{caption}</button>
   {:else}
-    {#if !app.direct.requests.length}
+    {#if reviewOnly && !app.direct.requests.length}
+      {#if !error && !app.direct.notice}<p role="status">No pending requests.</p>{/if}
+      <button class="btn" onclick={() => dialog.close()}>Done</button>
+    {:else if !app.direct.requests.length}
       <ConnectEntry bind:digits yours={number.raw} busy={pending} disabled={!canConnect}
         changed={() => error = ""} send={() => void act({action:"invite",number:digits})}/>
       {#if finder}
@@ -116,17 +121,23 @@
       <section class="invite">
         <div class="line">
           <div class="grow">
-            <h3>{r.inbound ? r.preview.name + " wants to connect" : "Waiting for approval"}</h3>
-            <small>Connect Number {formatConnectNumber(r.number)} · {r.inbound ? r.preview.device : "You’re showing " + count(r.preview.count)}
-              {#if r.inbound} · {count(r.preview.count)}{/if}</small>
+            <h3 aria-live="polite">
+              {#if r.inbound}<bdi>{r.preview.name || "Another fleet"}</bdi> wants to connect
+              {:else}{r.received ? "Waiting for approval" : "Waiting for delivery confirmation"}{/if}
+            </h3>
+            <small><bdi>{formatConnectNumber(r.number)}</bdi> · {#if r.inbound}
+              {#if r.preview.device}<bdi>{r.preview.device}</bdi> · {/if}{count(r.preview.count)}
+            {:else}You’re showing {count(r.preview.count)}{/if}</small>
           </div>
         </div>
         <VerificationCode code={r.code} />
-        {#if r.inbound && !r.accepting}
-          <small>{canConnect ? "Connecting makes both fleets visible in Chat and Devices. Files and remote control still require permission." : "A fleet owner or manager needs to approve this request."}</small>
+        {#if !r.inbound && !r.received}
+          <small>Keep AMS open on both devices. On older versions, look in Chat or Sharing for the request.</small>
+        {:else if r.inbound && !r.accepting}
+          <small>{canConnect ? "Compare codes before connecting. Both fleets will appear in Chat and Devices. Files and control still need permission." : "A fleet owner or manager needs to approve this request."}</small>
         {/if}
         <div class="line">
-          <small class="grow">{r.inbound ? "Compare the verification code with the other person before accepting." : "Read this code to the person you’re connecting with."}</small>
+          {#if !r.inbound}<small class="grow">Compare this code with the other person.</small>{/if}
           <button class="btn small" disabled={pending || r.accepting} onclick={() => act({action:"decline",ticket:r.ticket})}>
             {r.inbound ? "Decline" : "Cancel request"}
           </button>
@@ -177,7 +188,7 @@
   .divider {margin-block:1.1em}
   .divider::before,.divider::after {content:"";flex:1;height:1px;background:var(--line-strong)}
   .line,.my-number {justify-content:space-between;flex-wrap:wrap}
-  .line {align-items:flex-end}
+  .line {align-items:center}
   .my-number {width:100%;background:var(--bg);border:1px solid var(--line-strong);border-radius:11px;padding:.75em}
   .my-number {margin-bottom:1em;text-align:left}
   .my-number span {gap:6px;margin-left:auto;color:var(--ink)}

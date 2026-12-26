@@ -884,9 +884,17 @@ Copies already downloaded stay with the recipient.
    the other person, the recipient chooses **Connect fleets**. An owner or
    manager approves for the fleet. A standalone computer acts as a fleet of one.
 
-Both fleets can now chat and find each other in **Devices**. Connecting
-grants no new resources. The same number works in [Support](#support)
-when you want to request a help session.
+The two approving devices appear in **Devices**. Your other fleet devices
+get a private Chat contact. Sending a message from one of them introduces
+just that device under the existing approval. Sharing from another computer
+also introduces that source. The approving computer can be offline once it
+has synced the contact to your device and the approval to the other end.
+The device you contacted must be reachable for delivery.
+
+Update both fleets for this behavior. Older versions can send the whole
+device list. Updating cannot take back information already received.
+Independent discovery, shared meshes, and existing grants still apply.
+Connecting grants no new resources. Use [Support](#support) for help sessions.
 
 If someone needs to manage a fleet, see [External managers](external-managers.md)
 for how to grant, move, and revoke that authority. For access to a file,

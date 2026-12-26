@@ -26,7 +26,15 @@ export function canonicalNodeId(id: string): string {
   return id;
 }
 
-/** Keep the accepted roster visible between live sessions. A saved link
+/** Older Always On builds still send an entire remote fleet. They have no
+ * evidence of individual contact beyond the original approving device. */
+export function directEndpoints(link: DirectConnection): DirectConnection {
+  if (link.privateContact !== undefined || link.remote.devices.length <= 1) return link;
+  const remote = link.remote;
+  return { ...link, remote: { ...remote, devices: remote.devices.filter(d => d.key === remote.anchor) } };
+}
+
+/** Keep the introduced devices visible between live sessions. A saved link
  * supplies a name and a route, never online status or resource grants. */
 export function appendDirectDevices(nodes: MeshNode[], links: readonly DirectConnection[], localId: string) {
   if (!links.length) return;

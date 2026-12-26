@@ -15,6 +15,8 @@ mod device_styles;
 mod enrollment;
 #[path = "incoming.rs"]
 mod incoming;
+#[path = "direct_privacy.rs"]
+mod privacy;
 const TTL: u64 = 180;
 const PREFIX: &str = "ams-direct-";
 
@@ -179,6 +181,8 @@ struct Link {
     id: String,
     local: Side,
     remote: Side,
+    #[serde(default)]
+    privacy: privacy::Privacy,
     // One end pins each pair. Avoid two standing dials for the same pair.
     dial: bool,
 }
@@ -255,11 +259,18 @@ enum Wire {
         id: String,
     },
     // Only from the signed owner/controller, over its own closed fleet.
-    Fleet {
-        link: Link,
+    PrivateFleet {
+        link: Box<Link>,
     },
     Roster {
         side: Side,
+        #[serde(default)]
+        eligible: Vec<String>,
+    },
+    Reach {
+        id: String,
+        ticket: String,
+        device: String,
     },
     // Sent only over our own signed fleet to a manager. Never installed
     // as grants on the managing computer.
@@ -339,6 +350,7 @@ struct State {
     introductions: enrollment::Introductions,
     notice: String,
     inventories: HashMap<String, HashMap<String, Vec<Grant>>>,
+    introducing: HashSet<String>,
     edits: HashMap<(String, String, String), tokio::sync::oneshot::Sender<Result<(), String>>>,
 }
 
@@ -359,10 +371,14 @@ impl Connections {
     pub(super) fn load() -> Self {
         let path =
             allmystuff_protocol::myownmesh_state_dir().map(|d| d.join("sharing-connections.json"));
-        let saved = path
+        let mut saved: Saved = path
             .as_deref()
             .map(crate::persist::load_json)
             .unwrap_or_default();
+        // Never resume a legacy whole-fleet transport before checking membership.
+        for link in &mut saved.links {
+            link.restrict_legacy();
+        }
         Self {
             path,
             publish: Default::default(),
@@ -406,13 +422,16 @@ impl Connections {
             updated = current.clone();
             updated.local.merge(&link.local)?;
             updated.remote.merge(&link.remote)?;
+            updated.privacy.merge(link, current)?;
             if *current == updated {
                 return Ok(None);
             }
             if !updated.valid(me) {
                 return Err("Invalid membership change".into());
             }
-            appearance_only = current.local.same_roster(&updated.local)
+            appearance_only = current.privacy.active == updated.privacy.active
+                && current.privacy.ticket == updated.privacy.ticket
+                && current.local.same_roster(&updated.local)
                 && current.remote.same_roster(&updated.remote);
             departed = current
                 .remote
@@ -507,7 +526,7 @@ impl Connections {
             .saved
             .links
             .iter()
-            .find(|l| l.network() == network)
+            .find(|l| l.network() == network && l.privacy.active)
             .map(|l| l.remote.devices.iter().map(|d| d.key.clone()).collect())
             .unwrap_or_default()
     }
@@ -538,12 +557,11 @@ impl Connections {
     }
 
     pub(super) fn permits(&self, network: &str, from: &str) -> bool {
-        self.inner
-            .lock()
-            .saved
-            .links
-            .iter()
-            .any(|l| Some(l.id.as_str()) == network.strip_prefix(PREFIX) && l.remote.contains(from))
+        self.inner.lock().saved.links.iter().any(|l| {
+            l.privacy.active
+                && Some(l.id.as_str()) == network.strip_prefix(PREFIX)
+                && l.remote.contains(from)
+        })
     }
 
     fn record_inventory(
@@ -609,7 +627,7 @@ impl Connections {
             .links
             .iter()
             .map(|l| {
-                json!({"id":l.id, "local":l.local, "remote":l.remote,
+                json!({"id":l.id, "local":l.local, "remote":l.remote,"privateContact":!l.privacy.active,
                 "sources":st.inventories.get(&l.id),
                 "number":support_id_from_device(&l.remote.anchor)})
             })
@@ -904,11 +922,12 @@ impl Mesh {
                 ticket: ticket.clone(),
                 name: local.name.clone(),
                 device: local.devices[0].label.clone(),
-                count: local.devices.len(),
+                count: 1,
                 fleet,
             }
         };
-        let mut preview = json!({"name":crate::cec::grouped_number(&digits), "fleet":fleet,"count":local.devices.len()});
+        let mut preview =
+            json!({"name":crate::cec::grouped_number(&digits), "fleet":fleet,"count":1});
         if claim {
             preview["intent"] = json!("claim");
         }
@@ -1005,7 +1024,7 @@ impl Mesh {
                 let msg = Wire::Accept {
                     ticket: ticket.into(),
                     id,
-                    side: local,
+                    side: local.endpoint(),
                 };
                 if let Err(e) = self.direct_send(&network, &peer, &msg).await {
                     self.direct.take(ticket);
@@ -1119,6 +1138,15 @@ impl Mesh {
 
     async fn direct_start(self: &Arc<Self>, link: &Link) -> Result<(), String> {
         let network = link.network();
+        if !link.privacy.active {
+            if self.state.lock().networks.contains(&network) {
+                self.direct_leave(network).await;
+            }
+            return Ok(());
+        }
+        if link.privacy.ticket.is_some() {
+            self.start_introduction(link);
+        }
         if !self.state.lock().networks.contains(&network) {
             let config = json!({"id":network,"network_id":network,"label":"Direct connection","kind":"silent",
                 "auto_approve":true,"signaling":{"strategy":"nostr","mdns":true}});
@@ -1128,7 +1156,7 @@ impl Mesh {
             return Ok(());
         }
         for d in &link.remote.devices {
-            if link.dial {
+            if link.dial || link.privacy.ticket.is_some() {
                 let _ = self
                     .client
                     .request(&Request::NetworkConnectPeer {
@@ -1159,21 +1187,27 @@ impl Mesh {
     }
 
     fn publish_local_link(&self, link: &Link) {
-        if link.local.fleet {
-            if let Some(fleet) = self.fleet_network_id() {
+        if link.local.fleet && self.direct_me().as_deref() == Ok(&link.local.anchor) {
+            if let Some(fleet) = self
+                .fleet_network_id()
+                .filter(|n| fleet_key(Some(n), &link.local.anchor) == link.local.key)
+            {
                 for d in link.local.devices.iter().skip(1) {
                     self.direct_background(
                         fleet.clone(),
                         d.key.clone(),
-                        Wire::Fleet { link: link.clone() },
+                        Wire::PrivateFleet {
+                            link: Box::new(link.for_member(&d.key)),
+                        },
                     );
                 }
             }
         }
     }
 
-    async fn direct_install(self: &Arc<Self>, link: Link) -> Result<(), String> {
+    async fn direct_install(self: &Arc<Self>, mut link: Link) -> Result<(), String> {
         let me = self.direct_me()?;
+        link.prepare(&me)?;
         if link.local.key != fleet_key(self.fleet_network_id().as_deref(), &me) {
             return Err("The local fleet changed. Connect again.".into());
         }
@@ -1197,9 +1231,7 @@ impl Mesh {
                         self.direct_background(
                             network.clone(),
                             d.key.clone(),
-                            Wire::Roster {
-                                side: link.local.clone(),
-                            },
+                            link.roster_for(&d.key),
                         );
                     }
                     self.publish_local_link(&link);
@@ -1340,8 +1372,25 @@ impl Mesh {
     }
 
     pub(super) async fn direct_restore(self: &Arc<Self>) {
-        self.direct_refresh().await;
         let Ok(me) = self.direct_me() else { return };
+        // Upgrade old links before publishing to our fleet or resuming any routes.
+        {
+            let mut st = self.direct.inner.lock();
+            let mut next = st.saved.clone();
+            for l in &mut next.links {
+                if l.local.anchor == me && l.prepare(&me).is_err() {
+                    return;
+                }
+            }
+            if !next.links.is_empty() {
+                if let Err(e) = self.direct.save(&next) {
+                    tracing::warn!("Cannot save private connections: {e}");
+                    return;
+                }
+                st.saved = next;
+            }
+        }
+        self.direct_refresh().await;
         for l in self.direct.links() {
             if l.valid(&me)
                 && !l
@@ -1413,7 +1462,7 @@ impl Mesh {
                         self.direct_background(
                             network.into(),
                             pubkey_part(peer).into(),
-                            Wire::Roster { side: link.local },
+                            link.roster_for(peer),
                         );
                     }
                 }
@@ -1446,7 +1495,9 @@ impl Mesh {
                     self.direct_background(
                         network.into(),
                         pubkey_part(peer).into(),
-                        Wire::Fleet { link },
+                        Wire::PrivateFleet {
+                            link: Box::new(link.for_member(peer)),
+                        },
                     );
                 }
             }
@@ -1658,7 +1709,7 @@ impl Mesh {
     }
 
     async fn direct_replace(
-        &self,
+        self: &Arc<Self>,
         link: &Link,
         expected: Vec<String>,
         grants: Vec<Grant>,
@@ -1672,6 +1723,7 @@ impl Mesh {
         {
             return Err("That device is already in your fleet".into());
         }
+        let contact = !link.privacy.active && grants.iter().any(|g| !expected.contains(&g.id));
         {
             let state = self.direct.inner.lock();
             if !state.saved.links.contains(link) {
@@ -1684,6 +1736,9 @@ impl Mesh {
                 expected,
                 grants,
             )?;
+        }
+        if contact {
+            self.reach_direct(&link.id).await?;
         }
         self.direct_changed(link).await;
         Ok(())
@@ -1707,7 +1762,7 @@ impl Mesh {
 
     // Individual edits from the device drawer target the same fleet selection.
     pub(super) async fn direct_grant(
-        &self,
+        self: &Arc<Self>,
         person: &Person,
         node: &NodeId,
         grant: Option<Grant>,
@@ -1897,7 +1952,7 @@ impl Mesh {
                 let msg = Wire::Confirm {
                     ticket,
                     id,
-                    side: link.local.clone(),
+                    side: link.local.endpoint(),
                 };
                 let result = self.direct_send(network, peer, &msg).await;
                 self.release_intro(peer).await;
@@ -1934,9 +1989,11 @@ impl Mesh {
                     self.emit_snapshot();
                 }
             }
-            Wire::Fleet { link }
+            Wire::PrivateFleet { link }
                 if self.is_fleet_network(network)
                     && link.local.anchor == peer
+                    && peer != me
+                    && link.valid_contact()
                     && link.local.fleet
                     && link.local.key == fleet_key(Some(network), me)
                     && link.valid(me) =>
@@ -1946,16 +2003,34 @@ impl Mesh {
                 }
                 let signed = self.signed_role_holders(network).await;
                 if link.local.devices.iter().all(|d| signed.contains(&d.key)) {
-                    self.direct_install(link).await?;
+                    self.direct_install(*link).await?;
                 }
             }
-            Wire::Roster { side } if managed(network) && side.anchor == peer && side.valid() => {
+            Wire::Roster { side, eligible }
+                if managed(network) && side.anchor == peer && side.valid() =>
+            {
                 if let Some(mut link) = self.direct.by_peer(peer) {
-                    if link.network() == network
-                        && link.remote.anchor == peer
-                        && side.revision > link.remote.revision
-                    {
-                        link.remote.merge(&side)?;
+                    if link.network() != network || link.remote.anchor != peer {
+                        return Ok(());
+                    }
+                    if link.privacy.ticket.is_some() {
+                        // An authenticated reply on this link confirms admission.
+                        self.direct.inner.lock().introducing.remove(&link.id);
+                    } else if link.receive_roster(me, side, eligible) {
+                        self.direct_install(link).await?;
+                    }
+                }
+            }
+            Wire::Reach { id, ticket, device }
+                if network == room(me) && valid_id(&id) && valid_id(&ticket) =>
+            {
+                if let Some(mut link) = self
+                    .direct
+                    .links()
+                    .into_iter()
+                    .find(|l| l.id == id && l.local.anchor == me)
+                {
+                    if !self.sender_may_control(peer) && link.introduce(peer, &ticket, &device) {
                         self.direct_install(link).await?;
                     }
                 }
@@ -2145,13 +2220,14 @@ impl Connections {
         {
             return None;
         }
-        let link = Link {
+        let mut link = Link {
             id: id.into(),
+            privacy: Default::default(),
             local: p.local.clone()?,
             remote,
             dial: !inbound,
         };
-        if !link.valid(me)
+        if link.prepare(me).is_err()
             || st.saved.retired.contains(&link.id)
             || st.saved.links.iter().any(|l| {
                 l.id == link.id
@@ -2372,17 +2448,17 @@ mod tests {
             )
             .unwrap();
         assert_eq!(a.local, b.remote);
-        assert_eq!(a.remote, b.local);
+        assert_eq!(a.remote, b.local.endpoint());
         assert_eq!(a.network(), b.network());
         assert_ne!(a.dial, b.dial);
         assert!(sender.add(&a, &pc.anchor, None).unwrap().is_some());
         assert!(receiver.add(&b, &fleet.anchor, None).unwrap().is_some());
-        assert_eq!(sender.chat_contacts(&pc.anchor, None).len(), 2);
+        assert_eq!(sender.chat_contacts(&pc.anchor, None).len(), 1);
         assert!(sender
             .chat_contacts(&pc.anchor, Some("different fleet"))
             .is_empty());
         assert!(sender.chat_contacts("unrelated", None).is_empty());
-        assert!(sender.permits(&a.network(), &fleet.devices[1].key));
+        assert!(!sender.permits(&a.network(), &fleet.devices[1].key));
         assert!(receiver.permits(&b.network(), &pc.anchor));
         assert!(!sender.permits(&room(&fleet.anchor), &fleet.anchor));
         assert!(!receiver.permits(&b.network(), &"d".repeat(52)));
@@ -2425,6 +2501,7 @@ mod tests {
             local: side("a", false),
             remote: side("b", true),
             dial: true,
+            privacy: privacy::Privacy::default(),
         };
         state.add(&link, &link.local.anchor, None).unwrap();
         let sibling = link.remote.devices[1].key.clone();
@@ -2538,6 +2615,7 @@ mod tests {
             local: side("a", false),
             remote: side("b", true),
             dial: true,
+            privacy: privacy::Privacy::default(),
         };
         let me = link.local.anchor.clone();
         assert!(matches!(
@@ -2563,6 +2641,102 @@ mod tests {
     }
 
     #[test]
+    fn private_contacts_wait_for_an_authenticated_sender_and_obey_removal() {
+        let mut owner = Link {
+            id: token().unwrap(),
+            local: side("a", true),
+            remote: side("b", false),
+            dial: true,
+            privacy: Default::default(),
+        };
+        let manager = owner.local.anchor.clone();
+        let recipient = owner.remote.anchor.clone();
+        let laptop = owner.local.devices[1].key.clone();
+        let idle = "d".repeat(52);
+        owner.local.devices.push(Device {
+            key: idle.clone(),
+            label: "Private PC".into(),
+            art: None,
+        });
+        owner.prepare(&manager).unwrap();
+        let mut guest = Link {
+            id: owner.id.clone(),
+            local: owner.remote.clone(),
+            remote: owner.local.clone(),
+            dial: false,
+            privacy: Default::default(),
+        };
+        // A saved pre-upgrade roster and a replay from a legacy peer must
+        // neither open a session nor block the first revised contact list.
+        guest.restrict_legacy();
+        assert!(!guest.privacy.active);
+        guest.prepare(&recipient).unwrap();
+        assert_eq!(guest.remote.devices.len(), 1);
+        assert!(!guest.receive_roster(&recipient, owner.local.clone(), vec![]));
+        let mut contact = owner.for_member(&laptop);
+        let other = owner.for_member(&idle);
+        assert!(contact.valid_contact());
+        let pass = contact.privacy.ticket.clone().unwrap();
+        assert!(!serde_json::to_string(&contact)
+            .unwrap()
+            .contains(other.privacy.ticket.as_ref().unwrap()));
+        let wire = owner.roster_for(&recipient);
+        let msg = serde_json::to_string(&wire).unwrap();
+        for secret in [&pass, &laptop, &idle, "Private PC", "Laptop"] {
+            assert!(!msg.contains(secret));
+        }
+        let Wire::Roster { side, eligible } = wire else {
+            panic!()
+        };
+        assert_eq!(eligible.len(), MAX_DEVICES);
+        let old = (side.clone(), eligible.clone());
+        assert!(guest.receive_roster(&recipient, side, eligible));
+        let s = store();
+        s.add(&contact, &laptop, None).unwrap();
+        assert!(s.targets(&contact.network()).is_empty());
+        assert!(!s.permits(&contact.network(), &recipient));
+        assert!(!s.snapshot().to_string().contains(&pass));
+        contact.privacy.active = true;
+        assert!(matches!(
+            s.add(&contact, &laptop, None),
+            Ok(Some(Installed::Routes(_)))
+        ));
+        assert!(s.permits(&contact.network(), &recipient));
+        assert!(s
+            .add(&owner.for_member(&laptop), &laptop, None)
+            .unwrap()
+            .is_none());
+        assert!(s.permits(&contact.network(), &recipient));
+        assert!(!guest.introduce(&idle, &pass, "Laptop"));
+        assert!(!guest.introduce(&laptop, &token().unwrap(), "Laptop"));
+        let mut unrelated = guest.clone();
+        unrelated.id = token().unwrap();
+        assert!(!unrelated.introduce(&laptop, &pass, "Laptop"));
+        assert!(guest.introduce(&laptop, &pass, "Laptop"));
+        assert!(!guest.introduce(&laptop, &pass, "Laptop"));
+        assert!(!guest.remote.contains(&idle));
+        assert_eq!(guest.remote.devices.len(), 2);
+        let removed = owner.local.devices.remove(1);
+        owner.local.revision += 1;
+        owner.prepare(&manager).unwrap();
+        let Wire::Roster { side, eligible } = owner.roster_for(&recipient) else {
+            panic!()
+        };
+        assert!(guest.receive_roster(&recipient, side, eligible));
+        assert!(!guest.receive_roster(&recipient, old.0, old.1));
+        assert_eq!(guest.remote.devices.len(), 1);
+        assert!(!guest.introduce(&laptop, &pass, "Laptop"));
+        owner.local.devices.push(removed);
+        owner.local.revision += 1;
+        owner.prepare(&manager).unwrap();
+        let fresh = owner.for_member(&laptop);
+        assert_ne!(contact.privacy.ticket, fresh.privacy.ticket);
+        s.add(&fresh, &laptop, None).unwrap();
+        assert!(!s.permits(&contact.network(), &recipient));
+        std::fs::remove_file(s.path.unwrap()).unwrap();
+    }
+
+    #[test]
     fn direct_roster_tracks_joins_and_evictions_without_replaying_stale_membership() {
         let s = store();
         let mut link = Link {
@@ -2570,8 +2744,10 @@ mod tests {
             local: side("a", false),
             remote: side("b", true),
             dial: true,
+            privacy: privacy::Privacy::default(),
         };
         let me = link.local.anchor.clone();
+        link.privacy.active = true;
         let original = link.clone();
         s.add(&link, &me, None).unwrap();
         link.remote.devices[1].key = "d".repeat(52);
@@ -2595,6 +2771,7 @@ mod tests {
             local: side("b", true),
             remote: side("a", false),
             dial: true,
+            privacy: privacy::Privacy::default(),
         };
         let me = link.local.anchor.clone();
         link.local.key = fleet_key(Some("home"), &me);
@@ -2649,6 +2826,7 @@ mod tests {
             local: pc.clone(),
             remote: side("b", true),
             dial: true,
+            privacy: privacy::Privacy::default(),
         };
         link.remote.devices.push(pc.devices[0].clone());
         assert!(!link.valid(&pc.anchor));

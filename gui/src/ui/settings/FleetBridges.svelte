@@ -95,6 +95,9 @@
           </header>
           <div class="line">
             <small>Connect Number {formatConnectNumber(link.number)}</small>
+            {#if link.privateContact}
+              <small>This device stays private until you send a message or share something.</small>
+            {/if}
             {#if !app.isMe(link.local.anchor)}
               <small>Manage on {app.deviceLabel(link.local.anchor) || anchor?.label || link.local.anchor.slice(0,10)}</small>
             {:else if confirming !== link.id}

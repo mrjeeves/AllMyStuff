@@ -33,7 +33,7 @@ import { sharingRecords, shareChanges } from "./device-shares";
 import { shareKey, type ShareTarget } from "./sharing-target";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
-import { CONNECTED_STATUSES, advanceDevicePresence, appendDirectDevices, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
+import { CONNECTED_STATUSES, advanceDevicePresence, appendDirectDevices, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, directEndpoints, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { appOptions,builtInKey } from "./app-options.svelte";
 import { isHome, windowApp, readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
@@ -2919,9 +2919,10 @@ class AppStore {
     if (!this.browserWorkspace && !sameMeshSnapshot(this.deviceStyles, snap.device_styles ?? null)) {
       this.deviceStyles = snap.device_styles ?? null;
     }
-    if (snap.direct && !sameMeshSnapshot(this.direct, snap.direct)) {
+    const direct = snap.direct && { ...snap.direct, links: snap.direct.links.map(directEndpoints) };
+    if (direct && !sameMeshSnapshot(this.direct, direct)) {
       const previouslyLinked = new Set(this.directDevices.keys());
-      this.direct = snap.direct;
+      this.direct = direct;
       for (const n of this.catalog.nodes) {
         if (n.relationship.kind === "shared" && previouslyLinked.has(canonicalNodeId(n.id)) &&
             !this.directConnection(n.id)) {

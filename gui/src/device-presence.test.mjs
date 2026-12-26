@@ -5,11 +5,18 @@ import {
   advanceDevicePresence,
   appendDirectDevices,
   devicePresenceState,
+  directEndpoints,
   friendlyDeviceLabel,
   localGraphNodes,
   PRESENCE_GRACE_MS,
   shortId,
 } from "./device-presence.ts";
+
+test("an older Always On roster only identifies its approving endpoint", () => {
+  const remote = {anchor:"pc",devices:[{key:"pc"},{key:"private"}]};
+  assert.deepEqual(directEndpoints({remote}).remote.devices,[{key:"pc"}]);
+  assert.equal(directEndpoints({remote, privateContact:false}).remote,remote);
+});
 
 test("An approved direct roster wins over a Local hint during reconnects", () => {
   const remote = { devices:[{key:"me", label:"Self"}, {key:"pc", label:"Workstation"},

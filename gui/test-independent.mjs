@@ -178,6 +178,75 @@ test("Connect Number connects nearby fleets and the direct bridge can be disconn
   }
 });
 
+test("a fleet contact stays private until its own first message, even with the approver offline", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com");
+  const [owner, guest, sender, idle] = await Promise.all(Array.from({length:4},()=>fresh(t,url,pool)));
+  const number = p => p.page.locator(".get-help .number-block strong").first().innerText();
+  const [recipient, from, quiet] = await Promise.all([guest, sender, idle].map(number));
+  await owner.button("Add device").click();
+  await owner.page.getByRole("button",{name:/Other device/}).click();
+  await owner.button("Start with just this computer").click();
+  await owner.page.getByLabel("This computer’s name").fill("Casey PC");
+  await owner.page.getByLabel("Your name",{exact:true}).fill("Casey");
+  await owner.button("Start my fleet").click();
+  await owner.button("Done").click();
+  async function add(p, n) {
+    await owner.button("Add device").click();
+    await owner.page.getByRole("button",{name:/Other device/}).click();
+    await owner.page.getByLabel("Their Connect Number",{exact:true}).fill(n);
+    await owner.button("Send request").click();
+    p.page.once("dialog",d=>d.accept());
+    await p.button("Join fleet").click();
+    await owner.page.getByText("Device added to your fleet.",{exact:true}).waitFor();
+    await owner.button("Close setup").click();
+  }
+  await add(sender,from);
+  await add(idle,quiet);
+  await owner.button("Sharing").click();
+  await owner.button("Find a fleet").click();
+  await owner.page.getByLabel("Their Connect Number",{exact:true}).fill(recipient);
+  await owner.button("Send request").click();
+  await guest.button("Review connection request").click();
+  await guest.button("Connect fleets").click();
+  await guest.page.getByText(/Connected to Casey/).waitFor();
+  // Inspect the saved data, not just the rendered cards. Only report device
+  // keys for these synthetic profiles, never the credentials.
+  async function view(p) {
+    const result=await p.page.waitForFunction(()=>{
+      const l=Object.entries(localStorage).filter(([k])=>k.startsWith("ams.connections."))
+        .flatMap(([,v])=>JSON.parse(v).links)[0];
+      if (!l || (l.local.fleet ? !l.privacy.ticket : !l.privacy.eligible?.length)) return;
+      return {active:l.privacy.active,keys:l.remote.devices.map(d=>d.key),me:l.local.devices
+        .find(d=>Object.keys(localStorage).some(k=>k.startsWith("ams.connections."+d.key+":")))?.key};
+    });
+    return result.jsonValue();
+  }
+  const [initial, sibling, unused] = await Promise.all([guest,sender,idle].map(view));
+  assert.equal(initial.keys.length,1);
+  assert.equal(sibling.active,false);
+  assert.equal(unused.active,false);
+  assert.ok(sibling.me && unused.me && sibling.me!==unused.me);
+  await owner.page.close();
+  await guest.button("Done").click();
+  await guest.button("Chat").click();
+  await guest.page.locator("button.person").filter({hasText:"Casey"}).first().click();
+  await sender.button("Chat").click();
+  await sender.page.locator("button.person").filter({hasText:"Fleet ·"}).first().click();
+  assert.deepEqual((await view(guest)).keys,initial.keys);
+  assert.equal((await view(sender)).active,false);
+  await sender.page.getByRole("textbox",{name:"Message",exact:true}).fill("First contact");
+  await sender.button("Send message").click();
+  await guest.page.getByText("First contact",{exact:true}).first().waitFor({timeout:50000});
+  assert.deepEqual((await view(guest)).keys,[...initial.keys,sibling.me]);
+  assert.equal((await view(idle)).active,false);
+  assert.equal(await guest.button("Review connection request").count(),0);
+  await guest.page.getByRole("textbox",{name:"Message",exact:true}).fill("Reply from the guest");
+  await guest.button("Send message").click();
+  await sender.page.getByText("Reply from the guest",{exact:true}).first().waitFor();
+  await guest.page.reload();
+  assert.deepEqual((await view(guest)).keys,[...initial.keys,sibling.me]);
+});
+
 test("a standalone fleet invitation can be reviewed later in Chat and declined", async t => {
   const url = await serveBundle(t), pool = relay("myownmesh.com","nearby");
   const [a,b] = await Promise.all([fresh(t,url,pool),fresh(t,url,pool)]);

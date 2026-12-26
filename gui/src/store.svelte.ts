@@ -9459,7 +9459,7 @@ class AppStore {
    *  *other* side on a stale session until it, too, refreshed (or rebooted).
    *  The in-place reconnect keeps every session and all app-level state, so
    *  the link comes back without taking the peer down with it. */
-  async restartNetwork() {
+  async restartNetwork(allWindows = false) {
     if (this.refreshing) return;
     if (!this.browserWorkspace && !isTauri()) {
       this.toast("info", "Refresh needs a live connection to the app");
@@ -9519,7 +9519,8 @@ class AppStore {
         },
         updates: () => this.checkUpdates(),
         alwaysOn: () => this.loadAlwaysOn(),
-        view: () => windowRefresh.run(),
+        allWindows,
+        view: () => windowRefresh.run(allWindows),
       }, (label, error) => this.toast("warn", label + " · " + errMsg(error)));
     } finally {
       // Only the time the completed result stays visible is cosmetic.

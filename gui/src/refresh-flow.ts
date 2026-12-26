@@ -46,6 +46,7 @@ interface RefreshJobs {
   devices: Job;
   updates: Job;
   alwaysOn: Job;
+  allWindows?: boolean;
   view?: Job;
 }
 
@@ -84,7 +85,9 @@ export async function runRefresh(
 
   // Queue the window before starting any checks so busy stays true until
   // its hooks settle. Redraw even when one of the network checks failed.
-  if (jobs.view) flow.view = check("This window", "Refreshing this window");
+  if (jobs.view) flow.view = jobs.allWindows
+    ? check("All windows", "Refreshing open AMS windows")
+    : check("This window", "Refreshing this window");
   const scan = run(flow.scan, jobs.scan).then(() => run(flow.inventory, jobs.inventory));
   const meshes = run(flow.meshes, jobs.meshes);
   await Promise.all([

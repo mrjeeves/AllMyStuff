@@ -685,6 +685,12 @@ app at the address AMS opened, including any Chat link. Links followed
 inside the sandbox and unsaved page changes may be lost. For a page
 delivered through a fleet service, AMS requests a fresh copy from the host.
 
+Self-contained apps reload from their installed HTML or package with
+their saved local progress. AMS keeps the multiplayer connection open.
+State held only in the page’s memory can be lost. **Refresh** from Home
+applies to all open AMS windows, including other AMS tabs in the same
+browser profile. Refresh inside an app affects only its own window.
+
 AMS embeds the page in a sandboxed frame with scripts enabled and no
 AMS bridge, same-origin access, form submission, popups or top navigation.
 A website can still make its own network requests. Sites that refuse

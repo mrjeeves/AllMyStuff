@@ -49,6 +49,50 @@ async function play(a,b) {
   await a.hand.getByText("Your point!").waitFor();
 }
 
+test("Home refreshes open AMS tabs while an app refresh replaces just its sandbox", async t => {
+  const url = await serveBundle(t);
+  const {page,button,context} = await fresh(t,url,relay());
+  const manifest = {
+    format:"ams.app/v1",id:"example.reload",name:"Refresh test",version:"1.0.0",
+    visibility:"private",icon:"game:lagoon",view:"page",page:{multiplayer:false,
+      html:'<b></b><button onclick="localStorage.setItem(\'level\',\'7\')">Save</button>'+
+        '<script>document.querySelector("b").textContent=localStorage.getItem("level")||"new"</script>'},
+  };
+  for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
+  await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(manifest));
+  for (const label of ["Review invitation","Install & open"]) await button(label).click();
+  const frame = p => p.frameLocator('iframe[title="Refresh test"]');
+  const refresh = p => p.locator(".topbar button.refresh");
+  const level = p => frame(p).locator("b");
+  const tab = async () => {
+    const sibling = await context.newPage();
+    await sibling.goto(url);
+    await sibling.getByRole("button",{name:"Refresh test",exact:true}).first().waitFor();
+    return sibling;
+  };
+  await frame(page).getByText("new").waitFor();
+  const sibling = await tab(), home = await tab();
+  await sibling.getByRole("button",{name:"Refresh test",exact:true}).first().click();
+  await frame(sibling).getByText("new").waitFor();
+  const old = await level(sibling).elementHandle();
+  const origin = await page.evaluate(()=>performance.timeOrigin);
+  await frame(page).getByText("Save").click();
+  await refresh(page).click();
+  await frame(page).getByText("7").waitFor();
+  await page.locator(".refresh-panel .check.done").getByText("This window",{exact:true}).waitFor();
+  assert.equal(await old.evaluate(e=>e.isConnected),true);
+  assert.equal(await level(sibling).innerText(),"new");
+  await level(page).evaluate(e=>e.textContent="transient");
+  await refresh(home).click();
+  await home.locator(".refresh-panel .check.done").getByText("All windows",{exact:true}).waitFor();
+  for (const p of [page,sibling]) {
+    await frame(p).getByText("7").waitFor();
+    assert.equal(await p.locator(".page-app iframe").getAttribute("sandbox"), "allow-scripts");
+    assert.equal(await p.locator(".refresh-panel").count(),0);
+  }
+  assert.equal(await page.evaluate(()=>performance.timeOrigin),origin);
+});
+
 test("Connect Number delivers a fleet invitation across separate fleets", async t => {
   const url = await serveBundle(t), pool = relay("myownmesh.com");
   const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);
@@ -285,6 +329,13 @@ test("two fresh browsers match without myownmesh.com or a native node and keep p
     assert.equal(await p.page.evaluate(()=>JSON.parse(localStorage.getItem("ams.signal.last-good.v1")).url),"wss://nos.lol/");
   }));
   await pool.down();
+  // A sandbox restart should reattach the player to the existing room even
+  // when there's no signaling service left to negotiate another one.
+  const first = players[0];
+  const prior = await first.page.locator('iframe[title="High Tide"]').elementHandle();
+  await first.page.locator(".topbar button.refresh").click();
+  await prior.waitForElementState("hidden");
+  await first.hand.getByText("Paired!").waitFor();
   await play(...players);
 });
 

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
+  import { onAmsRefresh } from "../../window-refresh";
   import Icon from "./Icon.svelte";
   import { appIcon, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
   import PlayFriends from "./PlayFriends.svelte";
@@ -15,6 +16,7 @@
   import { dataName } from "../../app-data";
   import AppIcon from "./AppIcon.svelte";
   import { app } from "../../store.svelte";
+  import { isMobile } from "../../tauri";
   import { deviceLock } from "../../device-lock.svelte";
   import { inbox } from "../../chat.svelte";
   import { TurnSession, playTurns, opponents } from "../../turn-session.svelte";
@@ -151,7 +153,9 @@
   });
   let session: ReturnType<typeof connectRoom> | undefined;
   let port:MessagePort | undefined;
-  let loaded = false;
+  let frameVersion = $state(0);
+  let currentFrame = $state<HTMLIFrameElement>();
+  let attached: HTMLIFrameElement | undefined;
   const blocked = $derived(deviceLock.locked);
   function post(event:string,value:unknown) { port?.postMessage({event,value}); }
   let supportsTurns = $state(false);
@@ -177,14 +181,32 @@
   function sync() {
     post("state",{connected:room?.lobby ? 0 : room?.connected ?? 0, members:room?.ended || room?.lobby ? 0 : room?.members ?? 0});
   }
+  // Replace only the sandbox. The app session owns the room, turn handoff,
+  // files and pending save sync, all of which must survive a page reload.
+  onAmsRefresh(async () => {
+    if (blocked || app.settingsOpen || saving || !choices || choices.length || conflicts.length) return;
+    if (!currentFrame) {
+      if (page.bundle) { received = 0; retry++; }
+      return;
+    }
+    port?.close();
+    port = undefined;
+    frameReady = supportsTurns = false;
+    live = true;
+    if (!turns) initial = checkpoint = storage.read();
+    frameVersion++;
+    await tick();
+    await turns?.refresh();
+  });
   function attach(frame: HTMLIFrameElement, files?: Awaited<ReturnType<typeof openBundle>>) {
     // Bind only to the original srcdoc, never to a later navigation.
-    if (loaded) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
-    loaded = true;
+    if (frame !== currentFrame || closed) return;
+    if (attached === frame) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
+    attached = frame;
     const channel = new MessageChannel();
     port = channel.port1;
     port.onmessage = ({data}) => {
-      if (!library.installed.includes(record) || deviceLock.locked) return;
+      if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
       if(data?.file && Number.isSafeInteger(data.id)){
         const reply=data.id;
         if(turns || !filesReady || requests>=64){
@@ -198,11 +220,14 @@
             if(closed)flushFiles();
             else volumeTimer??=setTimeout(flushFiles,800);
           }
-          if(!deviceLock.locked && library.installed.includes(record))port?.postMessage({reply,value});
-        }).catch(e=>port?.postMessage({reply,error:String(e)})).finally(()=>requests--);
+          if(!deviceLock.locked && library.installed.includes(record))channel.port1.postMessage({reply,value});
+        }).catch(e=>channel.port1.postMessage({reply,error:String(e)})).finally(()=>requests--);
         return;
       }
-      if (data?.ready===true) frameReady=true;
+      if (data?.ready===true) {
+        frameReady=true;
+        if (files) sync();
+      }
       if (page.multiplayer && data?.turns===true) {
         supportsTurns=true;
         live=data.live===true;
@@ -237,7 +262,7 @@
     };
     frame.contentWindow?.postMessage("ams.page/v1","*",[channel.port2]);
     if(files) frame.contentWindow?.postMessage({kind:"ams.assets/v1",...files},"*");
-    sync();
+    else sync();
   }
   function control(req: RoomRequest, preview = false, nearby: RoomRoute = false) {
     if (turns) {
@@ -411,12 +436,13 @@
   });
   // A page can put a control anywhere. Let players slide either tab out of the way.
   function movable(button: HTMLButtonElement) {
+    const tab = button.closest<HTMLElement>(".edge") ?? button;
     let startY = 0, top = 0, moved = false;
     button.onpointerdown = e => {
       if (!e.isPrimary || e.button !== 0) return;
       button.setPointerCapture(e.pointerId);
       startY = e.clientY;
-      top = button.offsetTop;
+      top = tab.offsetTop;
       moved = false;
     };
     button.onpointermove = e => {
@@ -424,7 +450,7 @@
       const delta = e.clientY - startY;
       if (!moved && Math.abs(delta) < 7) return;
       moved = true;
-      button.style.setProperty("--tab-top", (top + delta) + "px");
+      tab.style.setProperty("--tab-top", (top + delta) + "px");
     };
     button.addEventListener("click", e => {
       if (!moved || !e.detail) return;
@@ -480,9 +506,17 @@
 
 <section class="page-app">
   {#if back}
-    <button use:movable class="float back" aria-label="Back" title="Back" onclick={back}>
-      <span><Icon name="back" size={21} /></span>
-    </button>
+    <div class="edge">
+      <button use:movable class="float back" aria-label="Back" title="Back" onclick={back}>
+        <span><Icon name="back" size={21} /></span>
+      </button>
+      {#if isMobile()}
+        <button use:movable class="float reload" aria-label="Refresh" title="Refresh this app and connections"
+          disabled={app.refreshing} aria-busy={app.refreshing} onclick={() => void app.restartNetwork()}>
+          <span><Icon name="refresh" size={16}/></span>
+        </button>
+      {/if}
+    </div>
   {/if}
   {#if turns && !blocked}
     <div class="turn-bar">
@@ -642,9 +676,11 @@
     {#await contents}
       <p>Opening package… {received ? bytesLabel(received) : ""}</p>
     {:then files}
-    <iframe use:watchWidget={{record,library}} title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
-      allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-      srcdoc={pageDocument(page.html, initial,files ? loader : "", snapshot)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
+      {#key frameVersion}
+        <iframe bind:this={currentFrame} use:watchWidget={{record,library}} title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
+          allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+          srcdoc={pageDocument(page.html, initial,files ? loader : "", snapshot)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
+      {/key}
     {:catch reason}
       <p role="alert">{String(reason)}</p>
       <button class="btn" onclick={()=>{received=0;retry++;}}>Retry download</button>
@@ -670,20 +706,24 @@
     display:flex; flex-direction:column; flex:1;
     padding:var(--safe-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  .float {
+  .edge, .room {
     position:absolute; z-index:1;
-    top:clamp(var(--safe-top), var(--tab-top, var(--game-tab-top)), 100% - var(--game-tab-size) - env(safe-area-inset-bottom));
+    top:clamp(var(--safe-top), var(--tab-top, var(--game-tab-top)), 100% - var(--tab-height,var(--game-tab-size)) - env(safe-area-inset-bottom));
+  }
+  .edge {left:env(safe-area-inset-left)}
+  .edge:has(.reload) {--tab-height:calc(2 * var(--game-tab-size))}
+  .float {
     display:grid; place-items:center; width:var(--game-tab-size); height:var(--game-tab-size);
     background:transparent; border:0; padding:0; touch-action:none; user-select:none;
   }
-  .back {left:env(safe-area-inset-left); justify-items:start;}
+  .edge .float {justify-items:start}
   .room {right:env(safe-area-inset-right); justify-items:end;}
   .float span {
     display:grid; place-items:center; height:36px;
     color:rgb(255 255 255 / .82); background:rgb(10 9 20 / .24);
     border:1px solid rgb(255 255 255 / .22); box-shadow:0 1px 4px #0002;
   }
-  .back span {width:22px; border-radius:0 18px 18px 0; border-left:0;}
+  .edge span {width:22px; border-radius:0 18px 18px 0; border-left:0;}
   .room span {width:31px; border-radius:18px 0 0 18px; border-right:0;}
   .float :global(svg) {filter:drop-shadow(0 1px 2px #000b);}
   .float:is(:active,:focus-visible) span {background:#191728; color:white;}

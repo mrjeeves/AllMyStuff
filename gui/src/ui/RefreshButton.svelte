@@ -3,14 +3,14 @@
   import { isMobile } from "../tauri";
 
   // Mobile windows replace the Home toolbar. Desktop popouts have WindowControls.
-  let { mobileOnly = false }: { mobileOnly?: boolean } = $props();
+  let { mobileOnly = false, allWindows = false }: { mobileOnly?: boolean; allWindows?: boolean } = $props();
 </script>
 
 {#if !mobileOnly || isMobile()}
   <button type="button" class="btn refresh" class:mobile-header={mobileOnly}
     aria-label="Refresh" aria-busy={app.refreshing} disabled={app.refreshing}
-    title={app.browserWorkspace ? "Refresh this browser and reconnect meshes" : "Rescan this device and refresh connections"}
-    onclick={() => void app.restartNetwork()}>
+    title={allWindows ? "Refresh all open AMS windows and connections" : "Refresh this window and connections"}
+    onclick={() => void app.restartNetwork(allWindows)}>
     <span aria-hidden="true">↻</span>
   </button>
 {/if}

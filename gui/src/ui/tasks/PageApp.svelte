@@ -16,7 +16,6 @@
   import { dataName } from "../../app-data";
   import AppIcon from "./AppIcon.svelte";
   import { app } from "../../store.svelte";
-  import { isMobile } from "../../tauri";
   import { deviceLock } from "../../device-lock.svelte";
   import { inbox } from "../../chat.svelte";
   import { TurnSession, playTurns, opponents } from "../../turn-session.svelte";
@@ -510,12 +509,10 @@
       <button use:movable class="float back" aria-label="Back" title="Back" onclick={back}>
         <span><Icon name="back" size={21} /></span>
       </button>
-      {#if isMobile()}
-        <button use:movable class="float reload" aria-label="Refresh" title="Refresh this app and connections"
-          disabled={app.refreshing} aria-busy={app.refreshing} onclick={() => void app.restartNetwork()}>
-          <span><Icon name="refresh" size={16}/></span>
-        </button>
-      {/if}
+      <button use:movable class="float reload" aria-label="Refresh" title="Refresh this app and connections"
+        disabled={app.refreshing} aria-busy={app.refreshing} onclick={() => void app.restartNetwork()}>
+        <span><Icon name="refresh" size={16}/></span>
+      </button>
     </div>
   {/if}
   {#if turns && !blocked}
@@ -710,8 +707,7 @@
     position:absolute; z-index:1;
     top:clamp(var(--safe-top), var(--tab-top, var(--game-tab-top)), 100% - var(--tab-height,var(--game-tab-size)) - env(safe-area-inset-bottom));
   }
-  .edge {left:env(safe-area-inset-left)}
-  .edge:has(.reload) {--tab-height:calc(2 * var(--game-tab-size))}
+  .edge {left:env(safe-area-inset-left); --tab-height:calc(2 * var(--game-tab-size))}
   .float {
     display:grid; place-items:center; width:var(--game-tab-size); height:var(--game-tab-size);
     background:transparent; border:0; padding:0; touch-action:none; user-select:none;

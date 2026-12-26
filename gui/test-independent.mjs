@@ -80,6 +80,25 @@ test("Home refreshes open AMS tabs while an app refresh replaces just its sandbo
   await refresh(page).click();
   await frame(page).getByText("7").waitFor();
   await page.locator(".refresh-panel .check.done").getByText("This window",{exact:true}).waitFor();
+  // Desktop keeps the toolbar and the same movable pair as a phone.
+  const viewer = page.locator(".page-app");
+  const back = viewer.getByRole("button",{name:"Back",exact:true});
+  const reload = viewer.getByRole("button",{name:"Refresh",exact:true});
+  const top = await back.boundingBox(), below = await reload.boundingBox();
+  assert.equal(below.x,top.x);
+  assert.equal(below.y,top.y+top.height);
+  await page.mouse.move(below.x+10,below.y+18);
+  await page.mouse.down();
+  await page.mouse.move(below.x+10,below.y+98,{steps:8});
+  await page.mouse.up();
+  assert.equal((await back.boundingBox()).y,top.y+80);
+  assert.equal((await reload.boundingBox()).y,below.y+80);
+  await level(page).evaluate(e=>e.textContent="unsaved");
+  await reload.click();
+  await frame(page).getByText("7").waitFor();
+  // The frame can finish before the connection checks. Let this window
+  // finish its own refresh before asking Home to refresh all tabs.
+  await page.locator(".refresh-panel").waitFor({state:"detached"});
   assert.equal(await old.evaluate(e=>e.isConnected),true);
   assert.equal(await level(sibling).innerText(),"new");
   await level(page).evaluate(e=>e.textContent="transient");

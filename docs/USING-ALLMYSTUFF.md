@@ -80,7 +80,8 @@ other AMS tabs in the same browser profile.
 
 Inside an app, **Refresh** runs the usual checks and reloads just that
 window’s contents. In a popout, look just left of **Minimize**. In a
-full-screen phone game, look below **Back**. Drag either control to move both.
+self-contained app on desktop or mobile, look below the floating **Back**
+button. Drag either control to move both.
 On systems with native window buttons, look in the app header. For example,
 Files rereads the current folder, Terminal repaints the active shell, and
 Remote Control requests a fresh video frame. Embedded and self-contained

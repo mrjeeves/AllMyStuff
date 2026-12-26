@@ -1,26 +1,32 @@
 {
-  "version": "0.6.14",
+  "version": "0.6.15",
   "date": "2026-12-26",
   "items": [
     {
-      "icon": "home",
-      "title": "Refresh one app or every open window",
-      "detail": "Refresh from Home updates all AMS windows on this device, including tabs in the same browser profile. Inside an app it reloads just that window’s contents. Save your work first. In a phone game, look below Back."
-    },
-    {
-      "icon": "sharing",
-      "title": "See when a fleet connection request arrives",
-      "detail": "Enter a Connect Number in Chat or Sharing. When the other device confirms delivery, you’ll see Waiting for approval. On the receiving device, review the request from Home and compare codes before connecting."
+      "icon": "apps",
+      "title": "Refresh a desktop app from its floating controls",
+      "detail": "In a self-contained app, click Refresh just below Back to reload that app. Drag either button to move both out of the way.",
+      "platform": "desktop"
     },
     {
       "icon": "apps",
-      "title": "Give your agent the guides it needs",
-      "detail": "Open Agents to install the AllMyStuff skill or copy the setup prompt. Ten guides cover tasks from keeping a project offline to sharing a game. If you already have the skill, use the prompt to update it and keep personal edits."
+      "title": "Invite friends into a game in progress",
+      "detail": "Games that support drop-in play can welcome friends while you keep playing. AMS retries lost connections and passes hosting to another player when you leave."
+    },
+    {
+      "icon": "mesh",
+      "title": "Find and disconnect a direct fleet link",
+      "detail": "Connect fleets introduces only the two devices that approve. Other devices appear when they reach out. Update both sides for this privacy change. To disconnect, open Networking → Fleet bridges on the device that connected your fleet."
+    },
+    {
+      "icon": "apps",
+      "title": "Browse apps from connected fleets",
+      "detail": "Browse tagged apps from connected fleets. Approve requests and find updates in the bell. Choose Make my own for a separate app with its own saves and updates."
     },
     {
       "icon": "devices",
-      "title": "See nearby devices on the map",
-      "detail": "Local now includes likely neighbors in the grid, list and Venn views, even before a browser joins a mesh. Devices you already know keep one card. Check the Connect Number before connecting to an unfamiliar device."
+      "title": "Start or join a fleet from Devices",
+      "detail": "On your device card, choose Start fleet to own a new fleet or Make claimable to let another device add you to an existing one."
     }
   ]
 }

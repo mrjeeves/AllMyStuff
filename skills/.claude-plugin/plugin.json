@@ -1,6 +1,6 @@
 {
   "name": "allmystuff",
-  "version": "0.6.14",
+  "version": "0.6.15",
   "description": "Build and update AMS apps from HTML or a folder, connect desktop clients to services, and share apps in Chat. Manage Home widgets, mapped drives, remote shells, files and support.",
   "author": {
     "name": "AllMyStuff",

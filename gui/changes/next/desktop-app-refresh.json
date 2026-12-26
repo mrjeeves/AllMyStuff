@@ -1,6 +1,0 @@
-{
-  "icon": "apps",
-  "title": "Refresh a desktop app from its floating controls",
-  "detail": "In a self-contained app, click Refresh just below Back to reload that app. Drag either button to move both out of the way.",
-  "platform": "desktop"
-}

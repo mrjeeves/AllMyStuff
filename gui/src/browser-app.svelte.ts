@@ -12,6 +12,8 @@ import { createBrowserControls } from "./browser/browser-controls";
 import { generateNetworkPhrase } from "./network-phrase";
 import { createSitesClient } from "./browser/browser-sites";
 import { createPublisher } from "./browser/browser-publisher";
+import { createFleetMeshes, type Catalog } from "./browser/fleet-meshes";
+import { useIdentityStore } from "./browser/browser-identity.mjs";
 import { createBrowserApps } from "./browser/browser-apps";
 import { createBrowserDisk } from "./browser/browser-disk";
 import { createLedger } from "./browser/browser-ledger";
@@ -52,7 +54,7 @@ function appConfig(address: BrowserMeshAddress): NetworkConfigFull {
   return {
     id: browserMeshKey(address),
     network_id: address.mesh,
-    label: address.mesh,
+    label: address.label || address.mesh,
     signaling: { servers: address.relays ?? [address.relay], public_fallback: address.publicFallback, denylist: address.denylist },
     stun_servers: ice.filter(item => item.urls.some(url => /^stuns?:/.test(url))).map(({ urls }) => ({ urls })),
     turn_servers: ice.filter(item => item.urls.some(url => /^turns?:/.test(url)))
@@ -69,6 +71,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   let suggestedName = $state("");
   let toolbox: ReturnType<typeof createToolboxClient> | undefined;
   let controls: ReturnType<typeof createBrowserControls> | undefined;
+  let fleetMeshes: ReturnType<typeof createFleetMeshes> | undefined;
   let apps: ReturnType<typeof createBrowserApps> | undefined;
   let disk: ReturnType<typeof createBrowserDisk> | undefined;
   const profiles = new Map<string, { advert: unknown; profile: NonNullable<import("./tauri").SessionSnapshot["peers"]>[number] | undefined }>();
@@ -135,7 +138,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const joined = new Set(enabled.map(browserMeshKey));
     app.disabledNets = history.meshes.map(appConfig).filter(net => !joined.has(net.id));
     app.networks = enabled.map(address => ({
-      config_id: browserMeshKey(address), network_id: address.mesh, label: address.mesh,
+      config_id: browserMeshKey(address), network_id: address.mesh, label: address.label || address.mesh,
       phase: address === fleetAddress || networks.joined(browserMeshKey(address)) ? "active" : "connecting",
     }));
     const active = app.networks.find(net => net.phase === "active");
@@ -301,6 +304,31 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   async function initializeIdentity(saved: BrowserIdentity) {
     suggestedName = saved.suggested ? saved.name : "";
     identity = { ...saved, ...await describeBrowserIdentity(saved) };
+    if (!fleetMeshes) {
+      const me=identity.id;
+      const catalogKey=(scope:string)=>["ams-meshes-v1",me,scope];
+      fleetMeshes=createFleetMeshes(me,{
+        send:(peer,name,payload)=>app.browserFleet?.send(peer,name,payload) ?? false,
+        read:async scope=>(await useIdentityStore("readonly",store=>store.get(catalogKey(scope))) ?? {}) as Catalog,
+        write:async (scope,records)=>{ await useIdentityStore("readwrite",store=>store.put(records,catalogKey(scope))); },
+        rows:()=>history.meshes.map(m=>({key:m.mesh,label:m.label||m.mesh,on:history.enabled.some(active=>active.mesh===m.mesh)})),
+        async apply(key,config) {
+          if (config) await configure(meshAddress({...config,id:key}),false);
+          else {
+            for (const m of history.meshes.filter(m=>m.mesh===key)) await forgetSaved(m);
+            app.reconcileMeshPreference(key,true);
+          }
+        },
+        async toggle(key,enabled) {
+          const address=history.meshes.find(m=>m.mesh===key);
+          if (!address) throw Error("Unknown mesh.");
+          await configure(address,enabled);
+          app.reconcileMeshPreference(key,false,enabled);
+        },
+        report
+      });
+      setInterval(()=>void fleetMeshes?.probe().catch(report),45000);
+    }
     disk ??= createBrowserDisk(identity.id);
     apps ??= createBrowserApps(identity.id, (peer,channel,data)=>app.browserFleet?.send(peer,channel,data) ?? false);
     Object.assign(disk.commands,apps.commands);
@@ -494,6 +522,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         connections.reconcile(fleet, identity?.name || device.name, peers.map(p=>p.id),meshId,fleetId,computers);
         app.webFleetPeers = computers;
         ledger.reconcile(app.webFleetPeers);
+        fleetMeshes?.reconcile(fleet,peers.map(p=>p.id),computers);
         apps?.reconcile(fleet?.network_id ?? "",peers.map(peer=>peer.id),
           fleet?.members.filter(m=>m.role==="owner" || m.role==="controller").map(m=>m.device));
         showNetworkLists();
@@ -502,6 +531,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       },
       channel(peer, name, payload, link) {
         if (connections.homeMessage(peer,name,payload)) return;
+        if (fleetMeshes?.receive(peer,name,payload)) return;
         if (apps?.receive(peer,name,payload)) return;
         ledger.receive(peer, name, payload);
         receivePeer(peer, name, payload, link);
@@ -567,6 +597,20 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     if (app.browserFleetStatus.meshOffer?.key === browserMeshKey(config)) app.browserFleet?.cancelClaim();
     if (enabled) await networks.open(config);
     else await networks.stop(browserMeshKey(config));
+    showNetworkLists();
+    updateCatalog();
+  }
+
+  async function forgetSaved(config: BrowserMeshAddress) {
+    const id = browserMeshKey(config);
+    if (app.browserFleetStatus.meshOffer?.key === id) app.browserFleet?.cancelClaim();
+    await networks.stop(id);
+    history = await forgetBrowserMesh(config);
+    networks.forget(id);
+    if (app.rosterNetwork === id) {
+      app.rosterNetwork = null;
+      app.roster = [];
+    }
     showNetworkLists();
     updateCatalog();
   }
@@ -647,7 +691,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       updateCatalog();
     },
     async join(config: NetworkConfigFull) {
-      await configure(meshAddress(config, history.meshes.find(address => address.mesh === config.network_id)), true);
+      const prior=history.meshes.find(address=>address.mesh===config.network_id);
+      if (prior) return configure(prior,true);
+      await fleetMeshes!.change(config.network_id,config,()=>configure(meshAddress(config),true));
     },
     async updateNetwork(config: NetworkConfigFull) {
       if (fleetAddress && config.network_id === fleetAddress.mesh && app.browserFleet) {
@@ -665,17 +711,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     async forget(id: string) {
       const config = savedMesh(id);
       if (!config) return;
-      id = browserMeshKey(config);
-      if (app.browserFleetStatus.meshOffer?.key === id) app.browserFleet?.cancelClaim();
-      await networks.stop(id);
-      history = await forgetBrowserMesh(config);
-      networks.forget(id);
-      if (app.rosterNetwork === id) {
-        app.rosterNetwork = null;
-        app.roster = [];
-      }
-      showNetworkLists();
-      updateCatalog();
+      await fleetMeshes!.change(config.mesh,null,()=>forgetSaved(config));
     },
     async reconnect() {
       app.browserFleet?.reconnect();
@@ -736,6 +772,10 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     },
     mesh_identity: () => app.identity,
     mesh_identity_set_label: ({ label }) => runtime.rename(String(label)),
+    device_meshes: ({ node,key,enabled }) => {
+      const id = String(node ?? app.localId);
+      return fleetMeshes!.request(id,key as string|undefined,enabled as boolean|undefined,app.isKvm(app.machineByAnyId(id)));
+    },
     mesh_network_add: ({ config }) => runtime.join(config as NetworkConfigFull),
     mesh_network_update: ({ config }) => runtime.updateNetwork(config as NetworkConfigFull),
     mesh_network_remove: ({ network }) => runtime.forget(String(network)),

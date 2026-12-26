@@ -24,6 +24,10 @@
         <path d="M4 10a8 8 0 0 1 14-4l2 3m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-3m0 5v-5h5"/>
       {/if}
     </svg>
+  {:else if kind === "meshes"}
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+      <path d="M10 6 5 16m9-10 5 10M8 18h8"/><circle cx="12" cy="4.5" r="3"/><circle cx="5" cy="18.5" r="3"/><circle cx="19" cy="18.5" r="3"/>
+    </svg>
   {:else if kind === "remote"}
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 20h8M12 17v3" />
@@ -95,11 +99,15 @@
   import { kvmPowerActions } from "../kvm-power-actions";
   import { app } from "../store.svelte";
   import { inbox } from "../chat.svelte";
+  import NetworkMenu from "./NetworkMenu.svelte";
+  import { deviceMeshes, type DeviceMesh } from "../tauri";
   import DrivePanel from "./DrivePanel.svelte";
 
-  let { actionsFor = deviceActions, menuOnly = true, connect, toggleKvmAttach }: {
+  let { expanded = false, actionsFor = deviceActions, menuOnly = true, connect, meshManager, toggleKvmAttach }: {
+    meshManager?: (node: MeshNode) => ((key?:string, enabled?:boolean) => Promise<DeviceMesh[]>) | undefined;
     actionsFor?: (node: MeshNode, preview?: boolean) => ReturnType<typeof deviceActions>;
     menuOnly?: boolean;
+    expanded?: boolean;
     connect?: (id: string, target: string) => Promise<boolean>;
     toggleKvmAttach?: (id: string) => void;
   } = $props();
@@ -146,6 +154,8 @@
       }
     }
     switch (key) {
+      case "update": updateFromMenu(n); break;
+      case "meshes": openMeshes(rect, target); break;
       case "palette": appearance.editing = n; break;
       case "chat": {
         const chat = inbox.threads.find(t => t.kind === "fleet" &&
@@ -181,6 +191,44 @@
   let kvmPowerMenu = $state<{ kvmId: string; left: number; top: number } | null>(null);
   let fleetMenu = $state<{ id: string; left: number; top: number } | null>(null);
   let driveMenu = $state<{ anchorId: string; target: string; left: number; top: number } | null>(null);
+  type MeshPopup = { id:string; left:number; edge:number; above:boolean; busy:boolean; rows:DeviceMesh[]; error?:string };
+  let meshMenu = $state<MeshPopup | null>(null);
+  function openMeshes(rect: DOMRect, id: string) {
+    const above = rect.top > window.innerHeight - rect.bottom;
+    meshMenu = { id, above, left:rect.left,
+      edge:Math.max(8,(above ? window.innerHeight - rect.top : rect.bottom) + 6), busy:false, rows:[] };
+    void loadMeshes();
+  }
+  async function loadMeshes(key?:string, enabled?:boolean) {
+    const menu = meshMenu;
+    if (!menu || menu.busy) return;
+    menu.error = undefined;
+    menu.busy = true;
+    try {
+      const node = app.machineByAnyId(menu.id);
+      if (!node) return;
+      const request = meshManager?.(node) ?? ((name?:string, on?:boolean) => deviceMeshes(menu.id, name, on));
+      menu.rows = await request(key, enabled);
+      if (app.isMe(menu.id)) await app.refreshNetworkLists();
+      // KVM firmware confirms a request in its next presence advert.
+      for (let i=0; menu.rows.some(row => row.pending) && i<8; i++) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        if (meshMenu !== menu) return;
+        const rows = await request();
+        if (rows.find(row => row.key === key)?.on === enabled) menu.rows = rows;
+        else if (i === 7) {
+          menu.rows = rows;
+          menu.error = "No confirmation yet. Check the device and try again.";
+        }
+      }
+    } catch (error) { menu.error = String(error); }
+    finally { menu.busy = false; }
+  }
+  $effect(() => {
+    if (!meshMenu) return;
+    const node = app.machineByAnyId(meshMenu.id);
+    if (!node || !actionsFor(node,false).targets.meshes) meshMenu = null;
+  });
   const MENU_W = 216;
   // Per-item height + container padding for the flip math below — the menu's
   // real height depends on which items this node offers.
@@ -314,9 +362,10 @@
   // Close the menu on any outside pointer-down (the gear + the menu are exempt
   // so they can toggle / be clicked), and on Escape.
   $effect(() => {
-    if (!nodeMenu && !kvmPowerMenu && !fleetMenu && !driveMenu) return;
+    if (!meshMenu && !nodeMenu && !kvmPowerMenu && !fleetMenu && !driveMenu) return;
     function onDown(e: PointerEvent) {
       const t = e.target as Element | null;
+      if (!t?.closest?.(".mesh-popup")) meshMenu = null;
       if (!t?.closest?.(".node-menu, .node-gear, .kvm-power-trigger, .fleet-trigger, .drive-trigger, .drive-menu")) {
         nodeMenu = null;
         kvmPowerMenu = null;
@@ -327,6 +376,7 @@
     }
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        meshMenu = null;
         nodeMenu = null;
         kvmPowerMenu = null;
         fleetMenu = null;
@@ -343,6 +393,17 @@
   });
 </script>
 
+{#if meshMenu}
+  {@const target = app.machineByAnyId(meshMenu.id)}
+  {#if target}
+    <div class="mesh-popup" style:left="clamp(8px, {meshMenu.left}px, 100vw - min(19rem,85vw) - 8px)"
+      style:top={meshMenu.above ? undefined : meshMenu.edge+"px"}
+      style:bottom={meshMenu.above ? meshMenu.edge+"px" : undefined}
+      style:max-height="calc(100dvh - {meshMenu.edge+8}px)">
+      <NetworkMenu device={displayName(target)} rows={meshMenu.rows} busy={meshMenu.busy} error={meshMenu.error} toggle={loadMeshes} />
+    </div>
+  {/if}
+{/if}
 {#if driveMenu}
   <div
     class="node-menu drive-menu"
@@ -357,20 +418,16 @@
 <!-- Fleet actions live on the badge itself. Like the gear menu, this is a
      viewport-fixed sibling of the transformed graph so it never scales,
      clips, or wanders away from its trigger while near an edge. -->
-{#if fleetMenu}
-  {@const fleetId = fleetMenu.id}
+{#snippet fleetActions(fleetId:string, heading=false)}
   {@const fleetNode = app.node(fleetId)}
   {@const fleetSt = fleetNode ? app.standingOf(fleetNode) : null}
   {@const fleetSelf = app.isMe(fleetId) || fleetNode?.kind === "this"}
   {@const fleetKvm = app.isKvm(fleetNode)}
   {@const iOwn = app.myFleetRole === "owner"}
   {@const iManage = iOwn || app.myFleetRole === "manager"}
-  <div
-    class="node-menu fleet-menu"
-    role="menu"
-    aria-label={`${fleetNode ? displayName(fleetNode) : "Device"} fleet options`}
-    style="left: {fleetMenu.left}px; top: {fleetMenu.top}px;"
-  >
+  {#if fleetNode && !fleetSelf && app.isFleetMember(fleetId) && iManage}
+    <div class="fleet-actions">
+      {#if heading}<div class="fleet-heading">Fleet</div>{/if}
     {#if !fleetSelf && !fleetKvm && fleetSt?.role === "owner" && iOwn}
       <button
         class="nm-item"
@@ -378,6 +435,7 @@
         onclick={() => {
           void app.grantFleetRole(fleetId, "manager");
           fleetMenu = null;
+          nodeMenu = null;
         }}
       >
         <span class="nm-icon" aria-hidden="true">↓</span>
@@ -393,6 +451,7 @@
         onclick={() => {
           void app.grantFleetRole(fleetId, "owner");
           fleetMenu = null;
+          nodeMenu = null;
         }}
       >
         <span class="nm-icon" aria-hidden="true">★</span>
@@ -407,6 +466,7 @@
         onclick={() => {
           void app.withdrawFleetRole(fleetId);
           fleetMenu = null;
+          nodeMenu = null;
         }}
       >
         <span class="nm-icon" aria-hidden="true">↓</span>
@@ -422,6 +482,7 @@
         onclick={() => {
           void app.grantFleetRole(fleetId, "manager");
           fleetMenu = null;
+          nodeMenu = null;
         }}
       >
         <span class="nm-icon" aria-hidden="true">↑</span>
@@ -442,6 +503,7 @@
             fleetEvictArmed = null;
             void app.kickFleetMember(fleetId);
             fleetMenu = null;
+          nodeMenu = null;
           } else {
             fleetEvictArmed = fleetId;
             setTimeout(() => {
@@ -452,11 +514,26 @@
       >
         <span class="nm-icon" aria-hidden="true">✕</span>
         <span class="nm-text">
-          <span class="nm-label">Evict from fleet</span>
+          <span class="nm-label">Remove from fleet</span>
           <span class="nm-sub">{fleetEvictArmed === fleetId ? "click again to confirm" : "remove this device from your fleet"}</span>
         </span>
       </button>
     {/if}
+
+    </div>
+  {/if}
+{/snippet}
+
+{#if fleetMenu}
+  {@const fleetId = fleetMenu.id}
+  {@const fleetNode = app.node(fleetId)}
+  <div
+    class="node-menu fleet-menu"
+    role="menu"
+    aria-label={`${fleetNode ? displayName(fleetNode) : "Device"} fleet options`}
+    style="left: {fleetMenu.left}px; top: {fleetMenu.top}px;"
+  >
+    {@render fleetActions(fleetId)}
 
     <button
       class="nm-item fleet-settings-item"
@@ -528,6 +605,7 @@
         </button>
         <button class="nm-item" role="menuitem" onclick={() => nodeMenu = null}>Cancel</button>
       {:else}
+        {#if expanded}{@render fleetActions(menuId,true)}{/if}
         {#each bar.overflow as key (key)}
           <button class="nm-item" role="menuitem" disabled={key === "refresh" && app.isRefreshing(mn.id)}
             onclick={e => runAction(e, mn, key)}>
@@ -535,12 +613,12 @@
             <span class="nm-label">{actionLabels[key]}</span>
           </button>
         {/each}
-        {#if app.kvmAllowed(mn)}
+        {#if !expanded && app.kvmAllowed(mn)}
           <button class="nm-item" role="menuitem" disabled={app.isKvmUpdating(menuId)}
             onclick={() => updateFromMenu(mn)}>
             <span class="nm-icon">{@render cicon("update")}</span><span class="nm-label">Update KVM</span>
           </button>
-        {:else if app.canUpdateAllMyStuff(mn)}
+        {:else if !expanded && app.canUpdateAllMyStuff(mn)}
           <button class="nm-item" role="menuitem" onclick={() => updateFromMenu(mn)}>
             <span class="nm-icon">{@render cicon("update")}</span><span class="nm-label">Update AllMyStuff</span>
           </button>
@@ -551,6 +629,11 @@
 {/if}
 
 <style>
+  .mesh-popup { position:fixed; z-index:70; width:min(19rem,85vw); }
+  .mesh-popup :global(.net-menu) { max-height:inherit; width:100%; box-sizing:border-box; }
+  .fleet-actions:not(:has(button)) { display:none; }
+  .fleet-heading { font-size:.74rem; color:var(--ink-faint); font-weight:700; padding:.35rem .6rem; }
+  .fleet-actions:has(.fleet-heading) { border-bottom:1px solid var(--line); margin-bottom:4px; padding-bottom:4px; }
   /* The gear's actions menu — fixed-positioned, flipped on screen by JS. */
   .node-menu {
     position: fixed;

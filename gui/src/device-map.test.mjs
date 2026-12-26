@@ -7,7 +7,7 @@ import { deviceBands, fleetGrid } from "./fleet-grid.ts";
 
 test("the action strip is a prefix of permitted actions, regardless of width", () => {
   const order = ["palette", "chat", "share", "remote", "power", "wifi", "sites", "link", "terminal",
-    "support", "drives", "media", "files", "refresh", "restartApp", "restartDevice", "forget"];
+    "support", "drives", "media", "files", "meshes", "update", "refresh", "restartApp", "restartDevice", "forget"];
   assert.deepEqual(Object.keys(actionLabels), order);
   for (const touch of [false, true]) {
     for (const disabled of [[], ["palette"], ["chat","share"], ["palette","chat","share","remote","media","power","wifi","link"], ["drives","support","terminal"]]) {
@@ -24,6 +24,14 @@ test("the action strip is a prefix of permitted actions, regardless of width", (
       }
       assert.equal(last, touch ? 0 : permitted.length);
     }
+  }
+});
+
+test("Devices always wraps the complete action set and reserves its gear for maintenance", () => {
+  for (const width of [0,100,300,800]) for (const touch of [true,false]) {
+    const bar=actionBar(actionLabels,width,touch,true);
+    assert.deepEqual(bar.overflow,["refresh","forget"]);
+    assert.deepEqual(bar.visible,Object.keys(actionLabels).filter(key=>!bar.overflow.includes(key)));
   }
 });
 

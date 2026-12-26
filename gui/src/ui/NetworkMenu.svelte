@@ -7,7 +7,17 @@
   // everything (servers, label, roster) intact.
   import { app } from "../store.svelte";
 
-  let { onManage = () => app.openTask("networking") }: { onManage?: () => void } = $props();
+  import type { DeviceMesh } from "../tauri";
+  type Row = DeviceMesh & { fleet?: boolean; local?: boolean; configId?: string };
+  let { onManage = () => app.openTask("networking"), device, rows = app.meshRows, busy, error, toggle }: {
+    onManage?: () => void;
+    device?: string;
+    rows?: Row[];
+    busy?: boolean;
+    error?: string;
+    toggle?: (key:string, on:boolean) => void;
+  } = $props();
+  const heading = $derived(device ? "Meshes · " + device : "Your meshes");
 
   function close() {
     app.netMenuOpen = false;
@@ -15,14 +25,20 @@
 
 </script>
 
-<div class="net-menu" role="menu" aria-label="Your meshes">
-  <div class="menu-head">Your meshes</div>
+<div class="net-menu" role="menu" aria-label={heading} aria-busy={!!busy}>
+  <div class="menu-head">{heading}</div>
 
-  {#if app.meshRows.length === 0}
+  {#if error}
+    <p class="menu-empty" role="alert">{error}</p>
+  {:else if busy && !rows.length}
+    <p class="menu-empty" role="status">Loading meshes…</p>
+  {:else if device && !rows.length}
+    <p class="menu-empty">No optional meshes saved on this device.</p>
+  {:else if !rows.length}
     <p class="menu-empty">Choose Manage Networking to join or import a mesh.</p>
   {/if}
 
-  {#each app.meshRows as m (m.key)}
+  {#each rows as m (m.key)}
     {@const fleetMesh = m.fleet}
     {@const claimMesh = m.local}
     <div class="row" class:fleet={fleetMesh} class:off={!m.on}>
@@ -30,7 +46,9 @@
       <div class="row-main">
         <div class="row-name">{m.label}{#if fleetMesh}<span class="fleet-tag">🔗 fleet</span>{/if}{#if claimMesh}<span class="local-tag" title="The built-in LAN-only mesh for claiming and local pairing: on/off only, never leaves your network">📡 local</span>{/if}</div>
         <div class="row-sub">
-          {#if claimMesh}
+          {#if m.pending}
+            Waiting for this device…
+          {:else if claimMesh}
             {m.on ? "claiming & local pairing: this LAN only" : "off: not discoverable for claiming or pairing"}
           {:else}
             {m.on ? m.key : "disabled: kept for later"}
@@ -53,7 +71,8 @@
           aria-checked={m.on}
           aria-label="{m.on ? 'Disable' : 'Enable'} {m.label}"
           title={m.on ? "Disable: leave this mesh but keep it for later" : "Enable: re-join this mesh"}
-          onclick={() => app.toggleNetworkEnabled(m.configId, !m.on)}
+          disabled={busy || m.pending}
+          onclick={() => toggle ? toggle(m.key, !m.on) : app.toggleNetworkEnabled(m.configId ?? m.key, !m.on)}
         >
           <span class="knob"></span>
         </button>
@@ -61,11 +80,13 @@
     </div>
   {/each}
 
+  {#if !device}
   <div class="menu-foot">
     <button class="btn small wide" onclick={() => { close(); onManage(); }}>
       <span aria-hidden="true">⚙</span> Manage Networking
     </button>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -88,6 +109,7 @@
     }
   }
   .menu-head {
+    overflow-wrap:anywhere;
     font-size: 0.7rem;
     font-weight: 700;
     text-transform: uppercase;

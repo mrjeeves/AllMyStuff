@@ -34,6 +34,7 @@ export interface BrowserDevice {
 }
 export interface BrowserMeshAddress {
   mesh: string;
+  label?: string;
   relay: string;
   relays?: string[];
   publicFallback?: boolean;

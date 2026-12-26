@@ -11,6 +11,8 @@
 //! and survives the daemon-side remove, so approved devices are still
 //! approved when the network comes back.
 
+use crate::mesh::mesh_catalog::Entry;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use parking_lot::Mutex;
@@ -26,6 +28,10 @@ struct Persisted {
     /// build doesn't know survive the round trip.
     #[serde(default)]
     disabled: Vec<Value>,
+    // Keyed by the signed fleet network. A new fleet never inherits the old
+    // fleet's venue credentials or deletion history.
+    #[serde(default)]
+    catalogs: BTreeMap<String, BTreeMap<String, Entry>>,
 }
 
 /// The live store. Cheap to share behind the Tauri state.
@@ -54,6 +60,29 @@ impl DisabledNetworks {
     /// Every parked config, for the pill menu's "disabled" rows.
     pub fn list(&self) -> Vec<Value> {
         self.inner.lock().disabled.clone()
+    }
+
+    pub(crate) fn catalog(&self, fleet: &str) -> BTreeMap<String, Entry> {
+        self.inner
+            .lock()
+            .catalogs
+            .get(fleet)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn record(&self, fleet: &str, key: &str, entry: Entry) -> Result<(), String> {
+        let mut inner = self.inner.lock();
+        let mut next = inner.clone();
+        next.catalogs
+            .entry(fleet.into())
+            .or_default()
+            .insert(key.into(), entry);
+        if !persist(&self.path, &next) {
+            return Err("Could not save the fleet mesh change".into());
+        }
+        *inner = next;
+        Ok(())
     }
 
     /// Park a config (keyed by its `id`/`network_id`; parking the same
@@ -168,6 +197,31 @@ mod tests {
             path: None,
             inner: Mutex::new(Persisted::default()),
         }
+    }
+
+    #[test]
+    fn offline_deletions_survive_restart_and_do_not_cross_fleets() {
+        let path = std::env::temp_dir().join(format!("ams-catalog-{}.json", std::process::id()));
+        let store = DisabledNetworks {
+            path: Some(path.clone()),
+            inner: Mutex::new(Persisted::default()),
+        };
+        let deleted = json!({"rev":2,"actor":"phone","config":null});
+        store
+            .record(
+                "home",
+                "games",
+                serde_json::from_value(deleted.clone()).unwrap(),
+            )
+            .unwrap();
+        let restored = DisabledNetworks {
+            path: Some(path.clone()),
+            inner: Mutex::new(crate::persist::load_json(&path)),
+        };
+        assert_eq!(json!(restored.catalog("home")["games"]), deleted);
+        assert!(restored.catalog("other").is_empty());
+        assert!(restored.list().is_empty());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

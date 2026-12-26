@@ -96,6 +96,23 @@ test("native inventory reports bind the source, roster and link and clear on rev
   assert.equal(sharing.inventory(member,direct),false);
 });
 
+test("external mesh switches use the pinned gateway, destination and device", async () => {
+  const {host,member,other,link,sent,sharing,join}=sharingFixture();
+  const task={op:"meshes",device:other,destination:"1".repeat(64),key:"cards",enabled:true};
+  const input={kind:"manage",gateway:host,route:[link],task};
+  const rows=[{key:"cards",label:"Cards",on:true}];
+  const result=sharing.manage(input);
+  const [gateway,channel,ask]=sent.at(-1);
+  assert.equal(gateway,host);
+  assert.deepEqual(ask.body.task,task);
+  assert.deepEqual(ask.body.route,[link]);
+  sharing.receive(member,channel,{kind:"reply",nonce:ask.nonce,result:{Ok:[]}});
+  sharing.receive(host,channel,{kind:"reply",nonce:ask.nonce,result:{Ok:rows}});
+  assert.deepEqual(await result,rows);
+  join("member");
+  await assert.rejects(sharing.manage(input));
+});
+
 test("management reads use a private gateway, matching nonce, fleet and current role", async () => {
   const {host,member,other,link,fleet,sent,sharing,join}=sharingFixture();
   const channel="allmystuff/management/v1";

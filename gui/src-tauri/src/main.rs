@@ -4929,6 +4929,23 @@ async fn mesh_network_id_generate(state: State<'_, AppState>) -> Result<Value, S
 }
 
 #[tauri::command]
+async fn device_meshes(
+    state: State<'_, AppState>,
+    node: Option<String>,
+    key: Option<String>,
+    enabled: Option<bool>,
+) -> Result<Value, String> {
+    state
+        .node
+        .request(
+            "device_meshes",
+            json!({ "node":node, "key":key, "enabled":enabled }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn mesh_network_remove(state: State<'_, AppState>, network: String) -> Result<Value, String> {
     state
         .node
@@ -6694,6 +6711,7 @@ fn main() {
             mesh_peers,
             link_status,
             mesh_network_add,
+            device_meshes,
             mesh_network_remove,
             mesh_network_update,
             disabled_networks,

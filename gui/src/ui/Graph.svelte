@@ -758,21 +758,6 @@
     }
   }
 
-  const barWidths = new SvelteMap<string, number>();
-  const barObserver = new ResizeObserver(entries => {
-    for (const { target, contentRect } of entries) {
-      const id = (target as HTMLElement).dataset.bar;
-      if (id) barWidths.set(id, contentRect.width);
-    }
-  });
-  function measureBar(bar: HTMLElement) {
-    barObserver.observe(bar);
-    return { destroy() {
-      barObserver.unobserve(bar);
-      barWidths.delete(bar.dataset.bar!);
-    } };
-  }
-
   // A verified route lets the graph *request* access. Only the node's
   // active session (or an existing share) lets a click run the action.
   function deviceRoute(node: MeshNode) {
@@ -798,8 +783,14 @@
   }
 
   let menus = $state<DeviceMenus>();
+  function meshManager(node: MeshNode) {
+    const id = canonicalNodeId(node.id);
+    const route = deviceRoute(node);
+    return route?.devices?.has(id) && route.meshes
+      ? (key?: string, enabled?: boolean) => route.meshes!(id, key, enabled) : undefined;
+  }
   function actionsFor(n: MeshNode, preview = true) {
-    return deviceActions(n, preview, barWidths.get(n.id) ?? 0, menuOnly, managerFor, attachmentRoute);
+    return deviceActions(n, preview, 0, false, managerFor, attachmentRoute, true, !!meshManager(n));
   }
 
   async function connect(id: string, target: string) {
@@ -807,7 +798,7 @@
     const access = peer && managerFor(peer);
     if (!access?.connect) return false;
     await access.connect(canonicalNodeId(target));
-    return menuOnly || barWidths.has(id);
+    return !!app.machineByAnyId(id);
   }
 
   // Whether a node is a valid connect-drop target right now — drives the
@@ -1066,7 +1057,7 @@
       manage={st.inFleet ? e => menus?.openFleetMenu(e, n.id) : undefined}
       expanded={st.inFleet && menus?.active().fleet === n.id}>
       {#if bar.hasMenu}
-        <button class="cbtn node-gear" class:touch={menuOnly} data-tip="Settings and more actions"
+        <button class="cbtn node-gear" class:touch={menuOnly} data-tip="Device settings"
           aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={menus?.active().node === n.id}
           onclick={e => menus?.openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
       {/if}
@@ -1080,8 +1071,8 @@
         {/each}
       </div>
     {/if}
-    {#if !menuOnly}
-    <div class="node-consoles" aria-busy={menus?.busy(n.id)} data-bar={n.id} use:measureBar>
+    {#if bar.visible.length}
+    <div class="node-consoles" aria-busy={menus?.busy(n.id)} class:touch={menuOnly}>
       {#each bar.visible as key (key)}
         {#if key === "power" && bar.powerId}
           <KvmPowerTooltip nodeId={bar.powerId} suppressed={menus?.active().power === bar.powerId}>
@@ -1095,7 +1086,7 @@
         {:else}
           <button class="cbtn" class:drive-trigger={key === "media" || key === "drives"}
             class:active={key === "link" && app.kvmRevealed === n.id}
-            disabled={key === "refresh" && app.isRefreshing(n.id)}
+            disabled={key === "update" && app.isKvmUpdating(n.id)}
             data-tip={actionLabels[key]} aria-label="{actionLabels[key]} · {displayName(n)}"
             onclick={e => menus?.runAction(e, n, key)}>{@render cicon(key)}</button>
         {/if}
@@ -1485,7 +1476,7 @@
   </div>
 </div>
 
-<DeviceMenus bind:this={menus} {actionsFor} {menuOnly} {connect} {toggleKvmAttach} />
+<DeviceMenus expanded bind:this={menus} {actionsFor} {menuOnly} {connect} {meshManager} {toggleKvmAttach} />
 
 <style>
   .canvas {
@@ -1900,10 +1891,12 @@
     outline: 2px solid var(--accent-soft);
   }
   .node-consoles {
-    display:flex; align-items:center; gap:2px; margin-top:auto; padding-top:5px;
+    display:flex; flex-wrap:wrap; align-items:center; gap:2px; margin-top:auto; padding-top:5px;
     border-top:1px solid #323145; min-width:0;
   }
-  .cbtn,.node-consoles :global(.trigger) { flex:1 1 0; min-width:0; max-width:31px; }
+  .cbtn,.node-consoles :global(.trigger) { flex:0 0 26px; min-width:0; }
+  .node-consoles.touch .cbtn, .node-consoles.touch :global(.trigger) { flex-basis:36px; height:40px; }
+  .node-consoles.touch .cbtn :global(svg) { width:20px; height:20px; }
   .cbtn {
     height:25px; padding:0; border:1px solid transparent; border-radius:6px;
     display:grid; place-items:center; color:#c4c2d9; background:transparent; cursor:pointer;

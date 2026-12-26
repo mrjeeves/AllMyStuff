@@ -159,6 +159,7 @@ import {
   meshRosterRemove,
   onOwned,
   onOwnership,
+  onMeshesChanged,
   onUpdateChecked,
   onRoom,
   onRoomLocal,
@@ -2089,8 +2090,12 @@ class AppStore {
       // appearing/vanishing) actually shows up on the mesh pills, not just
       // the "<name>'s fleet" grouping.
       if (renamed || fleetMeshChanged) {
-        void this.refreshNetworks().then(() => this.syncMeshGraph());
+        void this.refreshNetworkLists().then(() => this.syncMeshGraph());
       }
+    });
+    await onMeshesChanged(change => {
+      this.reconcileMeshPreference(change.key, change.deleted, change.enabled);
+      void Promise.all([this.refreshNetworkLists(), this.loadNetworkConfigs()]).then(() => this.syncMeshGraph());
     });
     await onOwnership((o) => {
       const who = this.catalog.nodes.find((n) => sameMachine(n.id, o.from))?.label ?? "A device";
@@ -9689,6 +9694,21 @@ class AppStore {
     const cfg = this.networkConfig(mesh.configId) ?? this.disabledNets.find(c => c.id === mesh.configId);
     if (cfg && (mesh.fleet || !this.networkVenues[mesh.key])) return this.fleetVenues(cfg);
     return this.venuesForNetwork(mesh.key, mesh.configId);
+  }
+
+  // A sibling can switch a mesh while this window is open. A deletion
+  // must also retire the venue assignments of the previous incarnation.
+  reconcileMeshPreference(key:string, deleted=false, enabled?:boolean) {
+    if (deleted) {
+      delete this.networkVenues[key];
+      delete this.meshSwitches[key];
+      this.persistNetworkVenues();
+    } else if (enabled !== undefined && this.meshSwitches[key]) {
+      const state = this.meshSwitches[key];
+      state.paused = !enabled;
+      if (enabled && this.networkVenues[key]?.every(id=>state.off.includes(id))) state.off = [];
+    } else return;
+    saveMeshSwitches(this.meshSwitches);
   }
 
   switchesFor(mesh: MeshRow): MeshSwitches {

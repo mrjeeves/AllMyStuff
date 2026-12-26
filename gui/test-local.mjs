@@ -266,6 +266,48 @@ for (const method of ["Connect Number from phone","Connect Number from phone (de
     if (manual) for(const page of pages)console.log("after approval", (await page.locator("body").innerText()).slice(-820));
     throw err;
   });
+  if (method==="private ID") {
+    try {
+      await phone.getByRole("button",{name:/^(Done|Not now)$/}).first().tap();
+      await tap(phone,"Networking");
+      await tap(phone,"Manage Networking");
+      await phone.getByPlaceholder("Enter a name or paste an invite").fill("mesh-check");
+      await tap(phone,"Join mesh");
+      await tap(owner,"Done");
+      await tap(owner,"Networking");
+      await owner.getByRole("switch",{name:"Enable mesh-check"}).waitFor();
+      await owner.keyboard.press("Escape");
+      await tap(owner,"Devices");
+      const meshes=owner.getByRole("button",{name:/Meshes · Kitchen phone/}).first();
+      await meshes.tap();
+      const popup=owner.locator(".mesh-popup");
+      const leave=popup.getByRole("switch",{name:"Disable mesh-check"});
+      await leave.waitFor();
+      await leave.tap();
+      const rejoin=popup.getByRole("switch",{name:"Enable mesh-check"});
+      await rejoin.waitFor();
+      if(process.env.AMS_MESH_SHOT) await owner.screenshot({path:process.env.AMS_MESH_SHOT});
+      await rejoin.tap();
+      await leave.waitFor();
+      await owner.getByRole("button",{name:/Settings for Kitchen phone/}).first().tap();
+      const gear=owner.locator(".node-menu");
+      await gear.getByText("Promote to manager").waitFor();
+      assert.deepEqual(await gear.locator(".nm-label").allTextContents(),
+        ["Promote to manager","Remove from fleet","Refresh details","Forget this node"]);
+      await tap(phone,"Edit meshes");
+      await phone.getByRole("button",{name:"Remove mesh-check mesh"}).first().tap();
+      await phone.getByText(/Deletes this mesh from every device/).waitFor();
+      await tap(phone,"Remove mesh");
+      await owner.keyboard.press("Escape");
+      await tap(owner,"Back");
+      await tap(owner,"Networking");
+      await owner.getByRole("menu",{name:"Your meshes"}).waitFor();
+      await owner.getByRole("switch",{name:/mesh-check/}).waitFor({state:"detached"});
+    } catch(error) {
+      for(const page of pages) console.log((await page.locator("body").innerText()).slice(-740));
+      throw error;
+    }
+  }
   for(const page of pages) assert.equal(await page.evaluate(()=>window.lanConnections),0);
 });
 

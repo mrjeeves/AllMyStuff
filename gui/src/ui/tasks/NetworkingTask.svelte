@@ -244,7 +244,7 @@
     {:else if ready && !mesh.local && !mesh.fleet && editors.mesh?.id === rowId}
       <div class="panel">
         {#if editors.mesh.remove}
-          {@render confirm("mesh", mesh.label, "This device will forget this mesh at every venue. You’ll need its name or invite to rejoin.", () => app.leaveNetwork(mesh.configId))}
+          {@render confirm("mesh", mesh.label, app.inFleet ? "Deletes this mesh from every device in your fleet, including offline devices when they reconnect. To leave only on this device, switch it off." : "This device will forget this mesh at every venue.", () => app.leaveNetwork(mesh.configId))}
         {:else}
           {#key mesh.on}<MeshSettings {mesh} />{/key}
         {/if}
@@ -273,7 +273,7 @@
         <JoinVenues bind:ids={() => selected, ids => chosen = ids} disabled={busy} />
       {/if}
     </form>
-    <p>{invite ? "This invite supplies its own venues." : "Your device will be visible on this mesh at the selected venues. Leave the name blank to generate one."}</p>
+    <p>{invite ? "This invite supplies its own venues." : "Leave the name blank to generate one."} {app.inFleet ? "Joins here. Other fleet devices save the mesh and its venue settings switched off." : "This device will be visible on the mesh."}</p>
   </section>
 
   {#if canShowClaim}

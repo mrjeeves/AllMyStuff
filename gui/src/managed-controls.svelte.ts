@@ -97,9 +97,9 @@ export function bridgeHosts() {
 export function createControls(page: "devices" | "remote", visible: () => VisibleFleet[]) {
   let controls = $state.raw<FleetControl[]>([]);
   const gateways = $derived(bridgeHosts());
-  const identity = $derived.by(() => app.backendConnected && !app.browserWorkspace && app.ownedFleet?.key &&
+  const identity = $derived.by(() => (app.backendConnected || app.browserWorkspace) && (app.ownedFleet?.key || (page==="devices" && app.browserWorkspace && app.ownedFleet?.network_id)) &&
     (app.myFleetRole === "owner" || app.myFleetRole === "manager")
-    ? JSON.stringify([app.localId,app.ownedFleet.key,app.myFleetRole]) : "");
+    ? JSON.stringify([app.localId,app.ownedFleet?.network_id,app.myFleetRole]) : "");
   const hasOtherFleet = $derived(visible().some(g => g.key !== "mine" && g.key !== "unknown"));
   // A managed roster can be the only way to discover remote machines.
   // Don't require a pre-existing share or an open management session.
@@ -171,7 +171,13 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
         if (device.fixed) kvmHosts.set(id,device.kvm_host ? canonicalNodeId(device.kvm_host) : "");
         roles.set(id, device.role === "controller" ? "manager" : device.role);
       }
-      const connect = !page.validator && page.device_access && d.route.every(l => l.device_access !== false && !l.moving)
+      const access = page.device_access && d.route.every(l => l.device_access !== false && !l.moving);
+      const meshes = access ? async (device:string, key?:string, enabled?:boolean) => {
+        if (!active || !devices.has(device)) throw new Error("Refresh this fleet before managing meshes.");
+        return fleetManagement<import("./tauri").DeviceMesh[]>({ kind:"manage", gateway:d.gateway,
+          route:d.route.map(l=>l.id), task:{op:"meshes",device,destination:endpoint(d).fleet,key,enabled} });
+      } : undefined;
+      const connect = !app.browserWorkspace && !page.validator && access
         ? async (id:string) => {
             if (!active || !devices.has(id)) throw new Error("Refresh the managed fleet before connecting.");
             await connectManagedDevice(d,id,kvmHosts.has(id));
@@ -185,7 +191,7 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
         // Wait for the appliance's own advertisement to agree before enabling its controls.
         kvmHosts.set(device,target);
       });
-      found.push({ fleet: endpoint(d).fleet, name:page.home.name, labels, roles, devices, kvmHosts, connect, attach, open() {
+      found.push({ fleet: endpoint(d).fleet, name:page.home.name, labels, roles, devices, kvmHosts, connect, attach, meshes, open() {
         if (!active) return;
         pending = d;
         app.openSettings("fleet");

@@ -163,6 +163,12 @@ enum Task {
     Access {
         access: Access,
     },
+    Meshes {
+        device: String,
+        destination: String,
+        key: Option<String>,
+        enabled: Option<bool>,
+    },
     Attach {
         device: String,
         target: String,
@@ -223,6 +229,7 @@ impl Task {
             Self::Probe => "probe",
             Self::Relocate { .. } => "relocate",
             Self::Access { .. } => "device",
+            Self::Meshes { .. } => "meshes",
             Self::Attach { .. } => "attach",
             Self::Promote { .. } => "promote",
             Self::Demote { .. } => "demote",
@@ -238,6 +245,7 @@ impl Task {
             Task::Relocate { destination, .. }
             | Task::Claim { destination, .. }
             | Task::ClaimById { destination, .. }
+            | Task::Meshes { destination, .. }
             | Task::Attach { destination, .. }
                 if *destination != home.fleet =>
             {
@@ -1016,7 +1024,11 @@ impl Mesh {
                         .run_move(&home, &source, id, true, &target, Some(grant))
                         .await;
                 }
-                if matches!(task, Task::Access { .. } | Task::Attach { .. }) && !devices_allowed {
+                if matches!(
+                    task,
+                    Task::Access { .. } | Task::Attach { .. } | Task::Meshes { .. }
+                ) && !devices_allowed
+                {
                     return Err("This older grant covers roster management only. Ask the owner to review and replace it for device access.".into());
                 }
                 if route.is_empty() {
@@ -1421,6 +1433,22 @@ impl Mesh {
                 self.kvm_attach(device.clone(), target.clone()).await?;
                 return Ok(Value::Null);
             }
+            Task::Meshes {
+                device,
+                key,
+                enabled,
+                ..
+            } => {
+                if !devices_allowed
+                    || !roles.contains_key(device)
+                    || key.is_some() != enabled.is_some()
+                {
+                    return Err(DENIED.into());
+                }
+                return self
+                    .device_meshes(Some(device.clone()), key.clone(), *enabled)
+                    .await;
+            }
             Task::Relocate { .. }
             | Task::Access { .. }
             | Task::ClaimOptions
@@ -1508,7 +1536,7 @@ fn allowed(task: &Task, role: &str, fixed: bool) -> bool {
         Task::Claim { .. } => role == "available",
         Task::Browse | Task::Probe => true,
         Task::Relocate { .. } | Task::Access { .. } | Task::Attach { .. } => false,
-        Task::ClaimOptions | Task::ClaimById { .. } => false,
+        Task::ClaimOptions | Task::ClaimById { .. } | Task::Meshes { .. } => false,
     }
 }
 
@@ -1542,6 +1570,18 @@ mod tests {
             ("screen".into(), "member".into()),
         ])
     }
+    #[test]
+    fn mesh_switches_are_pinned_to_the_selected_fleet_and_cannot_carry_a_config() {
+        let home = fleet(1);
+        let mut wire = json!({"op":"meshes","destination":home.fleet,"device":"screen","key":"games","enabled":true});
+        let task: Task = serde_json::from_value(wire.clone()).unwrap();
+        assert!(task.check_destination(&home).is_ok());
+        assert!(task.check_destination(&fleet(2)).is_err());
+        assert!(!allowed(&task, "owner", false));
+        wire["config"] = json!({"network_id":"private"});
+        assert!(serde_json::from_value::<Task>(wire).is_err());
+    }
+
     #[test]
     fn mutual_management_requires_two_independent_grants() {
         let mut a = Book::default();

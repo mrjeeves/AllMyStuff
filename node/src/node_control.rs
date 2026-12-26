@@ -1805,23 +1805,12 @@ pub async fn dispatch(
             daemon_request(client, Request::RosterList { network }).await
         }
         "mesh_network_id_generate" => daemon_request(client, Request::NetworkIdGenerate).await,
-        "mesh_network_add" => {
-            let config: Value = try_arg!(arg(a, "config"));
-            if ["id", "network_id"].iter().any(|k| {
-                config
-                    .get(*k)
-                    .and_then(Value::as_str)
-                    .is_some_and(crate::mesh::managed_network)
-            }) {
-                return DispatchOut::Err(
-                    "Use Fleet manager bridges in Networking to change this mesh.".into(),
-                );
-            }
-            sync_after(
-                mesh,
-                daemon_request(client, Request::NetworkAdd { config }).await,
-            )
-            .await
+        "mesh_network_add" => json_result(mesh.add_mesh(try_arg!(arg(a, "config"))).await),
+        "device_meshes" => {
+            let node: Option<String> = try_arg!(opt(a, "node"));
+            let key: Option<String> = try_arg!(opt(a, "key"));
+            let enabled: Option<bool> = try_arg!(opt(a, "enabled"));
+            json_result(mesh.device_meshes(node, key, enabled).await)
         }
         "mesh_network_update" => {
             let config: Value = try_arg!(arg(a, "config"));
@@ -1885,69 +1874,7 @@ pub async fn dispatch(
             }
             out
         }
-        "mesh_network_remove" => {
-            let network: String = try_arg!(arg(a, "network"));
-            if crate::mesh::managed_network(&network) {
-                return DispatchOut::Err(
-                    "Use Fleet manager bridges in Networking to change this mesh.".into(),
-                );
-            }
-            // A disabled network is no longer present in the daemon: its full
-            // config is parked in `DisabledNetworks`. Leaving one therefore
-            // means deleting that parked config, not asking the daemon to
-            // remove a network it cannot see. Keep Local protected even when
-            // the caller used its config id instead of its wire id.
-            if disabled.contains(&network) {
-                let parked = disabled.list().into_iter().find(|config| {
-                    config.get("id").and_then(Value::as_str) == Some(network.as_str())
-                        || config.get("network_id").and_then(Value::as_str)
-                            == Some(network.as_str())
-                });
-                if parked
-                    .as_ref()
-                    .and_then(|config| config.get("network_id").and_then(Value::as_str))
-                    == Some(LOCAL_CLAIM_NETWORK_ID)
-                {
-                    return DispatchOut::Err(
-                        "the Local network can't be left — switch it off instead".into(),
-                    );
-                }
-                let Some(config) = disabled.take(&network) else {
-                    return DispatchOut::Err(format!(
-                        "couldn't remove disabled network '{network}'"
-                    ));
-                };
-                tracing::info!(
-                    network_id = config
-                        .get("network_id")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or_default(),
-                    "forgot disabled network"
-                );
-                return DispatchOut::Json(Value::Null);
-            }
-            // The local claim network can't be left, only switched on and
-            // off (`network_set_enabled`) — a remove would be undone by the
-            // next ownership check anyway, since the node re-joins it
-            // whenever it isn't deliberately parked.
-            if network == LOCAL_CLAIM_NETWORK_ID {
-                return DispatchOut::Err(
-                    "the Local network can't be left — switch it off instead".into(),
-                );
-            }
-            sync_after(
-                mesh,
-                daemon_request(
-                    client,
-                    Request::NetworkRemove {
-                        network,
-                        purge: false,
-                    },
-                )
-                .await,
-            )
-            .await
-        }
+        "mesh_network_remove" => json_result(mesh.delete_mesh(try_arg!(arg(a, "network"))).await),
         // The non-destructive twin of remove+re-add: redial signaling and
         // renegotiate ICE in place. Deliberately *not* wrapped in `sync_after`
         // — the network stays joined, so there's no prune / re-subscribe to do
@@ -2236,16 +2163,12 @@ pub async fn dispatch(
         "disabled_networks" => DispatchOut::Json(Value::Array(disabled.list())),
         "network_set_enabled" => {
             let network: String = try_arg!(arg(a, "network"));
-            if crate::mesh::managed_network(&network) {
-                return DispatchOut::Err(
-                    "Use Fleet manager bridges in Networking to change this mesh.".into(),
-                );
-            }
-            if mesh.is_fleet_network(&network) {
-                return DispatchOut::Err("Use Fleet Venues to change fleet connectivity.".into());
-            }
             let enabled: bool = try_arg!(arg(a, "enabled"));
-            network_set_enabled(mesh, client, disabled, network, enabled).await
+            json_result(
+                mesh.device_meshes(None, Some(network), Some(enabled))
+                    .await
+                    .map(|_| ()),
+            )
         }
 
         other => DispatchOut::Err(format!("unknown node command: {other}")),
@@ -2255,7 +2178,7 @@ pub async fn dispatch(
 /// One daemon round trip, unwrapped into a `DispatchOut`: `!ok` → `Err`,
 /// else the response data (or `null`) as JSON. Mirrors the GUI's
 /// `unwrap_response`.
-async fn daemon_request(client: &Arc<ControlClient>, req: Request) -> DispatchOut {
+pub(crate) async fn daemon_request(client: &Arc<ControlClient>, req: Request) -> DispatchOut {
     match client.request(&req).await {
         Ok(resp) if resp.ok => DispatchOut::Json(resp.data.unwrap_or(Value::Null)),
         Ok(resp) => DispatchOut::Err(resp.error.unwrap_or_else(|| "(no error message)".into())),
@@ -2279,7 +2202,7 @@ async fn sync_after(mesh: &Arc<Mesh>, out: DispatchOut) -> DispatchOut {
 /// take the parked config, hand it back to the daemon, sync (re-park on
 /// failure). Disable: snapshot the full config from `config_show`, park it,
 /// leave the daemon, sync (un-park on failure).
-async fn network_set_enabled(
+pub(crate) async fn network_set_enabled(
     mesh: &Arc<Mesh>,
     client: &Arc<ControlClient>,
     disabled: &Arc<DisabledNetworks>,

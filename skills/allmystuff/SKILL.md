@@ -61,11 +61,32 @@ Review the preview's `installing` list, version and visibility. For an authorize
 
 ### Continue on another device
 
-Have the app save and restore progress through `localStorage` (256 KiB per installation). AMS keeps it local by default. Sync copies **all** saved keys to devices in this fleet. Keep secrets out of page storage. Chat invitations, exports and multiplayer rooms exclude these saves.
+Choose storage by workload. Use `localStorage` for small settings and checkpoints (256 KiB per installation), `indexedDB` for structured records and `ams.storage` for binary data, maps and large saves. AMS gives each Home installation private storage on desktop and web. Updates retain it. A separate installation and a shared app package start fresh. Both sync switches are off by default. Neither is suitable for secrets.
+
+**Small checkpoints** use `localStorage`. Sync copies all its keys to your fleet.
 
 1. Close the app. Run `apps sync ID --json` on the source. Check `available`, `enabled`, `pending` and `conflict`. If the user wants fleet sync, preview `apps sync ID --mode on --dry-run` and apply with `apps sync ID --mode on --yes`.
 2. Open the same Home installation on the other device and choose the source save. You can also enable sync in **Settings → Apps → the app** or use the same CLI command there. Confirm the actual position after reopening. Fleet peers must connect for changes to arrive.
 3. If saves diverge, show the devices and times from `choices`. Confirm which save to keep before using `apps sync ID --mode on --use SAVE --dry-run` with its exact `id`, then replace `--dry-run` with `--yes`. To stop future syncing on this device use `apps sync ID --mode off --yes`. Existing copies remain.
+
+### Save worlds, files and databases
+
+For large games, split the world into regions. Use `await ams.storage.write("regions/0.bin", bytes)` to replace a file. Pass a third argument for a byte offset to update only part. Use `await ams.storage.read(path, offset, length)` for a Uint8Array or `blob` to avoid allocating the whole file. Also available are `readText`, `list`, `stat`, `remove` and `estimate`. Use relative paths without hidden components. Wait for writes or IndexedDB transaction completion and handle quota and offline errors. Databases are saved as units, so use region files for large, frequently edited data. Leave `__ams_db__/` to AMS.
+
+Run `apps data ID --json` on each device. Inspect `files`, `used`, `cached`, `limitMiB`, `enabled`, `pending` and `conflicts`. Close the game before changing versions. Preview the following actions. With authorization, replace `--dry-run` with `--yes` and recheck status.
+
+| Goal | Command |
+| --- | --- |
+| Enable file and database sync on the source and destination | `apps data ID --action sync --mode on --dry-run` |
+| Stop future file syncing here and leave existing copies | `apps data ID --action sync --mode off --dry-run` |
+| Choose a conflicting version after confirming the path, device and time | `apps data ID --action sync --mode on --use VERSION --dry-run` |
+| Download before going offline | `apps data ID --action cache --dry-run` or add `--path PATH` |
+| Set an app-specific budget, or use `auto` for available space | `apps data ID --action quota --limit-mib 4096 --dry-run` |
+| Back up a file to a new local destination | `apps data ID --action export --path PATH --out NEWFILE --dry-run` |
+| Replace a file from a local backup | `apps data ID --action import --path PATH --file FILE --dry-run` |
+| Delete a file, including across synced copies | `apps data ID --action remove --path PATH --dry-run` |
+
+Sync exposes the file index and data to the fleet. Keep a device holding the data online until the destination has fetched it. Confirm `cached` equals `used` before going offline. Resolve conflicts with a fresh version ID. Never choose by timestamp alone. `apps storage` manages app packages separately.
 
 ### Start a game with a friend
 

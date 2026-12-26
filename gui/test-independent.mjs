@@ -103,6 +103,17 @@ test("two cold offline PWAs pair by QR, using cached assets and real data channe
     const p = await fresh(t,url,pool);
     const {page,context} = p;
     await install(p);
+    await p.hand.locator("body").evaluate(async()=>{
+      const bytes=new Uint8Array(1048577);
+      bytes[1048576]=91;
+      await ams.storage.write("maps/reef",bytes);
+      await new Promise((resolve,reject)=>{
+        const req=indexedDB.open("maps",1);
+        req.onupgradeneeded=()=>req.result.createObjectStore("levels").put("coral","name");
+        req.onsuccess=()=>{req.result.close();resolve();};
+        req.onerror=()=>reject(req.error);
+      });
+    });
     // Simulate partial eviction. An online launch must repair the missing
     // object before marking the installation ready again.
     await page.evaluate(async()=>{
@@ -130,6 +141,16 @@ test("two cold offline PWAs pair by QR, using cached assets and real data channe
     await context.route("**/*",route=>route.abort());
     await context.setOffline(false);
     await button("High Tide").click();
+    const saved=next.frameLocator('iframe[title="High Tide"]').locator("body");
+    assert.equal(await saved.evaluate(async()=>(await ams.storage.read("maps/reef",1048576,1))[0]),91);
+    assert.equal(await saved.evaluate(()=>new Promise((resolve,reject)=>{
+      const req=indexedDB.open("maps",1);
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>{
+        const value=req.result.transaction("levels").objectStore("levels").get("name");
+        value.onsuccess=()=>{resolve(value.result);req.result.close();};
+      };
+    })),"coral");
     await button("Play together").click();
     await next.getByText("More ways to connect").click();
     p.attempts.length=0;

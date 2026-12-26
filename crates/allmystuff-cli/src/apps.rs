@@ -62,6 +62,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         | "install"
                         | "storage"
                         | "sync"
+                        | "data"
                         | "room"
                 ) =>
             {
@@ -80,6 +81,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html" | "dir" | "icon")
                     | ("storage", "limit-mib")
+                    | ("data", "action" | "limit-mib" | "mode" | "use" | "path" | "out" | "file")
                     | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
                     | ("room", "action" | "request" | "code" | "data" | "fleet") => {
@@ -114,7 +116,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         "inspect" | "widget" | "cache" | "bind" | "launch" | "share" | "update" | "edit"
         | "hide" | "show" | "remove" | "program" | "template" | "setup" | "room" | "export"
-        | "receive" | "sync" => {
+        | "receive" | "sync" | "data" => {
             let missing = match op {
                 "receive" => "Use a card key from apps inbox.",
                 "template" => "Supply a template name. See apps help template.",
@@ -125,6 +127,40 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         _ => {
             return Err("Unknown command or unexpected argument. See allmystuff apps --help".into())
+        }
+    }
+    if op == "data" {
+        let action = req["action"].as_str().unwrap_or("status");
+        let fields = &["limit-mib", "mode", "use", "path", "out", "file"];
+        let allowed: &[&str] = match action {
+            "status" => &[],
+            "cache" => &["path"],
+            "quota"
+                if req["limit-mib"].as_str().is_some_and(|n| {
+                    n == "auto" || n.parse::<u64>().is_ok_and(|v| v > 0 && v < (1 << 33))
+                }) =>
+            {
+                &["limit-mib"]
+            }
+            "sync"
+                if matches!(req["mode"].as_str(), Some("on" | "off"))
+                    && (req["mode"] == "on" || req["use"].is_null()) =>
+            {
+                &["mode", "use"]
+            }
+            "remove" if req["path"].is_string() => &["path"],
+            "export" if req["path"].is_string() && req["out"].is_string() => &["path", "out"],
+            "import" if req["path"].is_string() && req["file"].is_string() => &["path", "file"],
+            _ => return Err("Check data arguments. See apps data --help.".into()),
+        };
+        if fields
+            .iter()
+            .any(|f| !allowed.contains(f) && !req[*f].is_null())
+        {
+            return Err("Unexpected app data argument.".into());
+        }
+        if action != "status" && req["dry-run"] != true && req["yes"] != true {
+            return Err("Review with --dry-run, then confirm with --yes".into());
         }
     }
     let storage_change = op == "storage" && (req["clean"] == true || req["limit-mib"].is_string());
@@ -415,7 +451,32 @@ fn execute(args: &[String]) -> Result<Value, String> {
             return bundle::pack(&request, dest, preview);
         }
     }
-    if request["op"] == "export" {
+    let data_export = request["op"] == "data" && request["action"] == "export";
+    let mut staged = None;
+    if request["op"] == "data" && request["action"] == "import" {
+        use std::io::Write;
+        let mut file = std::fs::File::open(request["file"].as_str().ok_or("Missing input.")?)
+            .map_err(|e| e.to_string())?;
+        let meta = file.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("Choose a regular input file.".into());
+        }
+        request["file"] = Value::Null;
+        request["bytes"] = json!(meta.len());
+        if !preview {
+            // Reuse the existing read-only package bridge. It only opens
+            // magic-prefixed files. Remove our wrapper after the command.
+            let mut temp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+            temp.write_all(b"AMSAPP2\n").map_err(|e| e.to_string())?;
+            if std::io::copy(&mut file, &mut temp).map_err(|e| e.to_string())? != meta.len() {
+                return Err("Input changed.".into());
+            }
+            temp.flush().map_err(|e| e.to_string())?;
+            request["inputPath"] = json!(temp.path());
+            staged = Some(temp);
+        }
+    }
+    if request["op"] == "export" || data_export {
         if let Some(path) = out.as_ref().and_then(Value::as_str) {
             let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
             request["outputPath"] = json!(absolute);
@@ -427,12 +488,13 @@ fn execute(args: &[String]) -> Result<Value, String> {
     } else {
         desktop(request)?
     };
+    drop(staged);
     if let Some(path) = out
         .as_ref()
         .and_then(Value::as_str)
         .filter(|_| response["ok"] == true)
     {
-        if response["result"]["page"]["bundle"].is_object() {
+        if data_export || response["result"]["page"]["bundle"].is_object() {
             if !preview && !response["exportBytes"].is_u64() {
                 return Err("Incomplete app export.".into());
             }
@@ -584,6 +646,15 @@ mod tests {
         assert!(command("room a --action choose --request abc").is_ok());
         assert!(command("room a --action start").is_ok());
         assert!(command("room a --action nearby").is_ok());
+        assert!(command("data a --action quota --limit-mib auto --yes").is_ok());
+        assert!(command("data a --action quota --limit-mib 0 --yes").is_err());
+        assert!(command("data a --action sync --mode on --dry-run").is_ok());
+        assert!(command("data a --action sync --mode off --use abc --yes").is_err());
+        assert!(command("data a --action export --path planet --out world.dat --yes").is_ok());
+        assert!(command("data a --action import --path planet --file world.dat --dry-run").is_ok());
+        assert!(command("data a --action cache --yes").is_ok());
+        assert!(command("data a --action remove --path world").is_err());
+        assert!(command("data a --action status --out file").is_err());
         let request = "1234567890abcdef1234567890abcdef";
         assert!(command("room a --action turns --fleet fleet:table").is_ok());
         assert!(command("room a --action turns --fleet own").is_err());

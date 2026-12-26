@@ -15,7 +15,7 @@ import { starterKeys } from "./quick-access";
 import type { Widget } from "./widget-grid";
 import { cachedBundle, checkSpace, storageReport, setQuota, importPackage, getBundle } from "./bundle-cache";
 import { readNativePackage, stageNativePackage, discardPackage } from "./native-package";
-import { envelope, MiB } from "./app-bundle";
+import { checkPath, envelope, MiB } from "./app-bundle";
 import { builtInKey, appOptions } from "./app-options.svelte";
 import { appIds, pages } from "./task-navigation";
 import { memberKey } from "./app-layout";
@@ -34,6 +34,7 @@ import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 
 type Request = RoomRequest & {
+  path?:string; bytes?:number; inputPath?:string;
   bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
   service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string; "clear-folder"?: boolean;
@@ -394,6 +395,49 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const record = find(req.id);
   if (!record) throw Error("Unknown app ID. Run apps list.");
   const current = () => active() && find(req.id) === record;
+  if(op==="data"){
+    if(!record.app.page)throw Error("Select a self-contained app.");
+    const volume=library.data(record,fleet,device);
+    const status=await volume.status();
+    const action=String(req.action??"status");
+    if(action==="status")return status;
+    const path=req.path;
+    if(path!==undefined)checkPath(path);
+    const existing=status.files.find(f=>f.path===path);
+    if(["remove","export"].includes(action) && !existing)throw Error("Choose an existing path from apps data ID.");
+    if(action==="import" && (!path || !Number.isSafeInteger(req.bytes) || req.bytes!<0))throw Error("Supply a file and path.");
+    if(action==="sync" && (!status.available || !["on","off"].includes(req.mode??"") ||
+        (req.use && (req.mode!=="on" || !status.conflicts.flat().some(c=>c.id===req.use)))))
+      throw Error("Review the fleet and available versions with apps data ID.");
+    const mib=req["limit-mib"]==="auto" ? null : Number(req["limit-mib"]);
+    if(action==="quota" && mib!==null && (!Number.isInteger(mib)||mib<1||mib*MiB<status.used))
+      throw Error("Choose a positive limit above current usage, or auto.");
+    if(!["quota","sync","cache","import","export","remove"].includes(action))throw Error("Unknown data operation.");
+    if(preview)return {...status,action,path,requestedMiB:action==="quota"?mib:undefined,
+      mode:req.mode,use:req.use,incoming:req.bytes,replacing:action==="import" && !!existing};
+    if(!current() || !req.yes)throw Error("Review with --dry-run and confirm with --yes.");
+    if(action==="quota")await volume.quota(mib);
+    if(action==="sync")await volume.sync(req.mode==="on",req.use);
+    if(action==="cache"){await volume.sync();await volume.cache(path);}
+    if(action==="remove")await volume.request({action,path,expected:existing!.revision});
+    if(action==="import"){
+      if(!req.inputPath)throw Error("Missing input file.");
+      await volume.request({action:"write",path,expected:existing?.revision},{
+        size:req.bytes!,part:async pos=>new Blob([await invoke<ArrayBuffer>("app_package_read",{
+          path:req.inputPath,offset:pos+8,size:req.bytes!+8})])});
+    }
+    if(action==="export"){
+      if(!req.withFile)throw Error("Supply --out FILE.");
+      const blob=await volume.request({action:"read",path,expected:existing!.revision});
+      if(!(blob instanceof Blob))throw Error("File unavailable.");
+      const {token}=await stageNativePackage(blob);
+      if(!current()){await discardPackage(token);throw Error("App changed.");}
+      return {path,bytes:blob.size,__stage:token};
+    }
+    if(action==="import" || action==="remove")await volume.flush();
+    if(!current())throw Error("App changed.");
+    return volume.status();
+  }
   if (op === "sync") {
     if (!record.app.page) throw Error("Only self-contained apps can sync saved progress.");
     const saves = library.progress(record,fleet,device);

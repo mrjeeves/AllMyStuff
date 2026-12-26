@@ -3,6 +3,7 @@ import { canPreview, clearSnapshot, snapshotKey } from "./widget-snapshot";
 import { windowRefresh } from "./window-refresh";
 import { canonicalNodeId } from "./device-presence";
 import { pageStorage, savePrefix } from "./page-saves";
+import { appData, dataArea, sharedBlock } from "./app-data";
 import {
   savedLayouts,
   projectHome,
@@ -222,6 +223,19 @@ export class AppLibrary {
   }
   private source: CanvasRecord[] = [];
   private saves = $state.raw<CanvasRecord[]>([]);
+  data(record:Installation, fleet:string|null, device:string) {
+    const epoch=this.generation;
+    const current=()=>this.scope===(fleet??"") && this.ready && !this.error && this.generation===epoch &&
+      !!record.app.page && this.installed.includes(record);
+    return appData(record,fleet??"",device,{
+      actor:canonicalNodeId(device),
+      records:()=>current()?this.saves:[],
+      commit:changes=>{
+        if(!current())throw Error("App or fleet changed.");
+        return this.commit(changes);
+      }
+    },current);
+  }
   progress(record: Installation, fleet: string | null, device: string) {
     const epoch = this.generation;
     const current = () => !!fleet && this.scope === fleet && this.ready && !this.error &&
@@ -361,7 +375,12 @@ export class AppLibrary {
     return JSON.parse(localStorage.getItem(localKey) ?? "[]");
   }
   connect(scope: string, browser: boolean, device?: HomeDevice, localId = device?.id ?? "local") {
-    const disconnectBundles=connectBundles(scope,localId,()=>this.installed,!!device);
+    const disconnectBundles=connectBundles(scope,localId,()=>this.installed,!!device,async(area,id)=>{
+      const valid=()=>this.ready && this.scope===scope && this.installed.some(r=>r.app.page && dataArea(r)===area);
+      if(!valid())return;
+      const blob=await sharedBlock(scope,localId,area,id);
+      return valid()?blob:undefined;
+    });
     this.choiceKey = selectionKey(localId);
     this.source = [];
     this.saves = [];

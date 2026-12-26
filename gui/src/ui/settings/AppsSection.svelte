@@ -4,6 +4,7 @@
   import { memberKey } from "../../app-layout";
   import type { Item } from "../tasks/catalog";
   import AppConnections from "./AppConnections.svelte";
+  import AppData from "./AppData.svelte";
   import { sharedFolders } from "../../app-folders";
   import { isMobile } from "../../tauri";
   import { appIds, windowApp, pages, type BuiltIn } from "../../task-navigation";
@@ -301,12 +302,13 @@
               : sync.enabled && sync.conflict ? "Open the app to choose which save to keep."
               : sync.enabled && sync.pending ? "Saved here. Sync pending."
               : sync.enabled ? "Resume on your other devices. Turning this off leaves existing copies in your fleet."
-              : "Shares this app’s saved data with all devices in your fleet."}</small>
+                : "Continue on another device. Files and databases have a separate switch."}</small>
           </span>
           <input type="checkbox" role="switch" aria-label="Sync progress with my fleet"
             checked={sync.enabled} disabled={busy || !sync.available}
             onchange={e=>syncProgress(e.currentTarget.checked)} />
         </label>
+        {#key record}<AppData {library} {record}/>{/key}
       {:else if record.app.view === "room"}
         <label class="row"
           ><span>New rooms across the fleet</span>

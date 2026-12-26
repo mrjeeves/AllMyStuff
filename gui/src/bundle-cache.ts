@@ -183,10 +183,18 @@ export const openBundle = async (ref: BundleRef, progress?: (done: number) => vo
 // then request bounded slices from one replica. Unsolicited data is ignored.
 // Allow room for base64 expansion and the mesh envelope under 64 KiB.
 const part = 32 * 1024;
-type Packet = { id: string; hash: string; index: number; data?: string };
+type Packet = { id: string; hash: string; index: number; data?: string; area?: string };
 type Incoming = { scope: string; peer: string; packet: Packet };
 const receivers = new Map<string, (msg: Incoming) => void>();
-function download(s: Session, ref: BundleRef, progress?: (n: number) => void): Promise<Content> {
+export async function fetchAppBlock(scope:string,area:string,sha256:string,bytes:number) {
+  const s=session;
+  if(!scope || scope!==s.scope || !area || bytes<1 || bytes>MiB) throw Error("App data unavailable.");
+  const {archive}=await download(s,{sha256,bytes,unpacked:bytes,files:1},undefined,area);
+  check(s);
+  if(await hashBlob(archive)!==sha256)throw Error("Received damaged app data. Retry with the original device online.");
+  return archive;
+}
+function download(s: Session, ref: BundleRef, progress?: (n: number) => void, area?:string): Promise<Content> {
   if (!s.scope) throw Error("Reinstall the original .amsapp on this device.");
   const id = crypto.randomUUID(),
     hash = ref.sha256;
@@ -206,7 +214,7 @@ function download(s: Session, ref: BundleRef, progress?: (n: number) => void): P
       else resolve({ ref, archive: new Blob(parts) });
     }
     function send(index: number) {
-      void sendBundle(s.scope, source, { id, hash, index }).catch(() =>
+      void sendBundle(s.scope, source, { id, hash, index, area }).catch(() =>
         end("Couldn’t reach the fleet. Try again."),
       );
     }
@@ -214,7 +222,8 @@ function download(s: Session, ref: BundleRef, progress?: (n: number) => void): P
       clearTimeout(timer);
       timer = setTimeout(() => {
         if (s !== session || ++retries > 2) {
-          end("Open AMS on a device that has this version, then retry.");
+          end(area ? "This file isn’t cached here. Open AMS on a device with a copy, then retry." :
+            "Open AMS on a device that has this version, then retry.");
           return;
         }
         if (!source) send(-1);
@@ -228,7 +237,7 @@ function download(s: Session, ref: BundleRef, progress?: (n: number) => void): P
         return;
       }
       const { index, data } = packet;
-      if (packet.hash !== hash || (source && source !== peer)) return;
+      if (packet.hash !== hash || packet.area!==area || (source && source !== peer)) return;
       if (!source && index === -1 && data === "ready") source = peer;
       else if (source && pending.has(index) && typeof data === "string" && data.length <= 65536) {
         try {
@@ -259,7 +268,8 @@ function download(s: Session, ref: BundleRef, progress?: (n: number) => void): P
   });
 }
 
-export function connectBundles(scope: string, device: string, installed: () => Installation[], serve = true) {
+export function connectBundles(scope: string, device: string, installed: () => Installation[], serve = true,
+  savedBlock?:(area:string,hash:string)=>Promise<Blob|undefined>) {
   const s = (session = { scope, prefix: JSON.stringify([device, scope]) + "/", installed });
   drafts.clear();
   let stop: (() => void) | undefined;
@@ -270,6 +280,20 @@ export function connectBundles(scope: string, device: string, installed: () => I
     if (typeof id !== "string" || id.length > 64 || !Number.isSafeInteger(index) || index < -1) return;
     if (data !== undefined) {
       receivers.get(id)?.({ scope, peer, packet });
+      return;
+    }
+    const {area}=packet;
+    if (area!==undefined) {
+      if (!serve || !savedBlock || serving>=16 || typeof area!=="string" || !/^[a-f0-9]{64}$/.test(area) ||
+          typeof hash!=="string" || !/^[a-f0-9]{64}$/.test(hash) || index>=MiB/part) return;
+      serving++;
+      try {
+        const blob=await savedBlock(area,hash);
+        if(!blob || index*part>=blob.size)return;
+        const data=index<0 ? "ready" : btoa(String.fromCharCode(...new Uint8Array(
+          await blob.slice(index*part,(index+1)*part).arrayBuffer())));
+        if (s===session)await sendBundle(scope,peer,{id,hash,index,data,area});
+      } finally { serving--; }
       return;
     }
     const ref = installed().find((r) => r.app.page?.bundle?.sha256 === hash)?.app.page?.bundle;

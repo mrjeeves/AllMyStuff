@@ -8,8 +8,8 @@ export const saveLimit = 256 * 1024;
 export const savePrefix = ":page-save/v1/";
 const chunk = 5550; // 7400 base64 characters within an 8 KiB app preference.
 const utf8 = new TextEncoder();
-const hash = (s: string) => bytesToHex(sha256(utf8.encode(s)));
-const writer = (device: string) => hash(device).slice(0, 24);
+export const hash = (s: string) => bytesToHex(sha256(utf8.encode(s)));
+export const writer = (device: string) => hash(device).slice(0, 24);
 
 function validSave(value: unknown): value is string {
   if (typeof value !== "string" || value.length > saveLimit || utf8.encode(value).length > saveLimit) return false;
@@ -22,8 +22,8 @@ function validSave(value: unknown): value is string {
 
 // One bounded slot per writing device, independent of package version and Home
 // layout. Causal history, not wall time, decides whether play has diverged.
-type Clock = Record<string, number>;
-type Revision = { digest: string; clock: Clock; at: number };
+export type Clock = Record<string, number>;
+export type Revision = { digest: string; clock: Clock; at: number };
 type Save = Revision & { value: string; actor: string };
 type Preference = { enabled?: boolean; base?: Revision };
 export type SaveChoice = { id: string; device: string; at: number; local: boolean; cleared: boolean };
@@ -33,16 +33,16 @@ export type SaveHost = {
   commit: (changes: CanvasMutation[]) => Promise<void>;
 };
 
-function validRevision(r: Revision) {
+export function validRevision(r: Revision) {
   return typeof r.digest === "string" && /^[a-f0-9]{64}$/.test(r.digest) &&
     Number.isSafeInteger(r.at) && r.at > 0 && r.at <= 8640000000000000 &&
     r.clock && typeof r.clock === "object" && !Array.isArray(r.clock) &&
     Object.entries(r.clock).every(([id,n]) => /^[a-f0-9]{24}$/.test(id) && Number.isSafeInteger(n) && n > 0);
 }
-function covers(a: Clock, b: Clock) {
+export function covers(a: Clock, b: Clock) {
   return Object.entries(b).every(([id,n]) => (a[id] ?? 0) >= n);
 }
-function merge(clocks: Clock[]) {
+export function merge(clocks: Clock[]) {
   const result: Clock = {};
   for (const clock of clocks) for (const [id,n] of Object.entries(clock))
     result[id] = Math.max(result[id] ?? 0, n);

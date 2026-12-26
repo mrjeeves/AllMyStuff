@@ -12,6 +12,7 @@
   import type { connectRoom, RoomState, RoomRoute } from "../../app-room";
   import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
   import type { SaveChoice } from "../../page-saves";
+  import { dataName } from "../../app-data";
   import AppIcon from "./AppIcon.svelte";
   import { app } from "../../store.svelte";
   import { deviceLock } from "../../device-lock.svelte";
@@ -38,6 +39,25 @@
   // TasksWorkspace keys AppSession by device, fleet, installation and app.
   // Pin the local checkpoint to this frame until the user closes it.
   const storage = untrack(() => library.progress(record, app.fleetNetworkId, app.localId));
+  const volume = untrack(() => library.data(record,app.fleetNetworkId,app.localId));
+  let conflicts=$state.raw<Awaited<ReturnType<typeof volume.pin>>>([]);
+  let filesReady=false;
+  async function resolveFile(use?:string){
+    if(saving||blocked)return;
+    saving=true;error="";
+    try{
+      await volume.sync(!!use,use);
+      conflicts=await volume.pin();
+    }catch(e){error=String(e);conflicts=await volume.pin().catch(()=>conflicts);}
+    finally{saving=false;}
+  }
+  let volumeTimer:ReturnType<typeof setTimeout>|undefined;
+  let requests=0,closed=false;
+  function flushFiles(){
+    clearTimeout(volumeTimer);
+    volumeTimer=undefined;
+    void volume.flush().catch(()=>error="Files saved locally. Reopen this app to retry sync.");
+  }
   let checkpoint = "";
   let initial = $state("[]");
   let choices = $state.raw<SaveChoice[]>();
@@ -133,6 +153,23 @@
     port = channel.port1;
     port.onmessage = ({data}) => {
       if (!library.installed.includes(record) || deviceLock.locked) return;
+      if(data?.file && Number.isSafeInteger(data.id)){
+        const reply=data.id;
+        if(turns || !filesReady || requests>=64){
+          port?.postMessage({reply,error:turns?"Private storage is unavailable in a Chat turn.":
+              !filesReady?"App storage unavailable. Reopen to retry.":"Too many file requests."});
+          return;
+        }
+        requests++;
+        void volume.request(data.file).then(value=>{
+          if(data.file.action==="write" || data.file.action==="remove"){
+            if(closed)flushFiles();
+            else volumeTimer??=setTimeout(flushFiles,800);
+          }
+          if(!deviceLock.locked && library.installed.includes(record))port?.postMessage({reply,value});
+        }).catch(e=>port?.postMessage({reply,error:String(e)})).finally(()=>requests--);
+        return;
+      }
       if (data?.ready===true) frameReady=true;
       if (page.multiplayer && data?.turns===true) {
         supportsTurns=true;
@@ -376,7 +413,11 @@
     const stopListening=page.multiplayer ? listenForPlayer(checkPlayer) : undefined;
     // Chat games start in an isolated frame with only their shared position.
     if (turns) choices=[];
-    else if (canEmbedWebApp()) void storage.open().then(options => {
+    else if (canEmbedWebApp()) void (async()=>{
+      try {await volume.sync();} catch(e){error="Couldn’t sync app files. "+String(e);}
+      try {conflicts=await volume.pin();filesReady=true;} catch(e){error="Storage unavailable. "+String(e);}
+      return storage.open();
+    })().then(options => {
       initial = checkpoint = storage.read();
       choices = options;
     }).catch(() => {
@@ -384,13 +425,14 @@
       initial = checkpoint = storage.read();
       choices = [];
     });
-    const finish = () => { if (flushTimer) flush(); };
+    const finish = () => { if (flushTimer) flush(); if(volumeTimer)flushFiles(); };
     const hidden = () => { if (document.hidden) finish(); else if (!blocked) void turns?.refresh(); };
     document.addEventListener("visibilitychange",hidden);
     window.addEventListener("pagehide",finish);
     return ()=>{
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",finish);
+      closed=true;
       port?.close();
       stopListening?.();
       turns?.close();
@@ -501,7 +543,22 @@
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if choices?.length}
+  {#if conflicts.length}
+    <section class="resume" aria-label="Conflicting app files">
+      <AppIcon id={appIcon(record.app)} size={50}/>
+      <h3>Which version do you want to keep?</h3>
+      <p>{dataName(conflicts[0][0].path)} · This choice replaces other versions in your fleet.</p>
+      {#each conflicts[0] as choice}
+        {@const name=app.isMe(choice.device) ? "This device" : app.machineByAnyId(choice.device)?.label || choice.device.slice(0,10)}
+        <button class="btn choice" disabled={saving} onclick={()=>resolveFile(choice.id)}>
+          <Icon name="monitorPhone" size={22}/>
+          <span>{name}<small>{choice.removed ? "Deleted" : bytesLabel(choice.bytes)} · {new Date(choice.at).toLocaleString()}</small></span>
+          <Icon name="next" size={17}/>
+        </button>
+      {/each}
+      <button class="btn" disabled={saving} onclick={()=>resolveFile()}>Turn off file sync here</button>
+    </section>
+  {:else if choices?.length}
     <section class="resume" aria-label="Saved progress">
       <AppIcon id={appIcon(record.app)} size={50} />
       <h3>{choices.length > 1 ? "Which save do you want to keep?" : "Continue on this device?"}</h3>

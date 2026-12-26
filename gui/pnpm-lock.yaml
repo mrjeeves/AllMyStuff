@@ -63,6 +63,12 @@ importers:
       '@tauri-apps/cli':
         specifier: ^2
         version: 2.11.2
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      fake-indexeddb:
+        specifier: 6.2.9
+        version: 6.2.9
       playwright-core:
         specifier: 1.66.1
         version: 1.66.1
@@ -599,6 +605,10 @@ packages:
       '@typescript-eslint/types':
         optional: true
 
+  fake-indexeddb@6.2.9:
+    resolution: {integrity: sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg==}
+    engines: {node: '>=18'}
+
   fdir@6.5.0:
     resolution: {integrity: sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg==}
     engines: {node: '>=12.0.0'}
@@ -1111,6 +1121,8 @@ snapshots:
   esrap@2.2.11:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
+
+  fake-indexeddb@6.2.9: {}
 
   fdir@6.5.0(picomatch@4.0.4):
     optionalDependencies:

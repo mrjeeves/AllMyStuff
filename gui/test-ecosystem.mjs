@@ -32,11 +32,13 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.route("**/src/app-library.svelte.ts*",async route=>{
       const response=await route.fetch();
       const body=await response.text();
-      await route.fulfill({response,body:body+"\nconst testConnect=AppLibrary.prototype.connect;AppLibrary.prototype.connect=function(...args){window.testLibrary=this;if(args[0]==='progress')args[1]=true;return testConnect.apply(this,args);};"});
+      await route.fulfill({response,body:body+"\nconst testConnect=AppLibrary.prototype.connect;AppLibrary.prototype.connect=function(...args){window.testLibrary=this;if(args[0]==='progress'){args[1]=true;args[2]={id:args[3],name:()=>args[3],belongs:()=>true};}return testConnect.apply(this,args);};"});
     });
     p.on("pageerror",e=>{errors.push(e.message);console.error(e.message);});
-    await p.goto(server.resolvedUrls.local[0]);
-    await p.waitForFunction(()=>window.testLibrary?.ready,null,{timeout:15000}).catch(async e=>{
+    // CI builds the native fixture while Vite transforms its first page.
+    // Wait for library readiness rather than every unrelated load event.
+    await p.goto(server.resolvedUrls.local[0],{waitUntil:"commit"});
+    await p.waitForFunction(()=>window.testLibrary?.ready,null,{timeout:90000}).catch(async e=>{
       console.error((await p.locator("body").innerText()).slice(-480)); throw e;
     });
     p.setDefaultTimeout(8500);
@@ -159,6 +161,157 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const exported=await run(pc,"export",{id});
     assert.equal(exported.page.html,html);
     assert.equal(exported.page.sync,undefined);
+    // File bytes and structured databases use a separate opt-in. These
+    // requests exercise the actual opaque frame on both rendering paths.
+    const data=(p,action="status",options={})=>run(p,"data",{id,action,...options});
+    const files=(p,fn,...args)=>frame(p).locator("body").evaluate(fn,args);
+    const active=async p=>{await run(p,"launch",{id});await frame(p).locator("body").waitFor();};
+    const enable=(p,mode="on")=>data(p,"sync",{mode,yes:true});
+    await active(pc);
+    assert.equal((await data(pc)).enabled,false);
+    assert.equal((await data(pc,"quota",{"limit-mib":"1",...dry})).limitMiB,null);
+    await data(pc,"quota",{"limit-mib":"1",yes:true});
+    await files(pc,async()=>{
+      await ams.storage.write("world/region",new Uint8Array([42]));
+      try{await ams.storage.write("world/region",new Uint8Array(1048577));throw Error("Quota not enforced");}
+      catch(e){if(!String(e).includes("quota exceeded"))throw e;}
+      if((await ams.storage.read("world/region"))[0]!==42)throw Error("Lost old save");
+    });
+    await assert.rejects(files(pc,()=>ams.storage.write("../other","bad")),/relative/);
+    await data(pc,"quota",{"limit-mib":"auto",yes:true});
+    if(process.env.AMS_LARGE_SAVE){
+      // Repeated terrain exercises a 1 GiB logical file without asking
+      // a developer machine to allocate a gigabyte of unique disk data.
+      const gib=1024**3;
+      const started=Date.now();
+      await files(pc,async()=>{
+        const cell=new Blob([new Uint8Array(1048576).fill(19)]);
+        await ams.storage.write("benchmark",new Blob(Array(1024).fill(cell)));
+        await ams.storage.write("benchmark",new Uint8Array([73]),1024**3-1);
+      });
+      await leave(pc);
+      await active(pc);
+      assert.equal(await files(pc,async()=>(await ams.storage.stat("benchmark")).bytes),gib);
+      assert.deepEqual(await files(pc,async()=>Array.from(await ams.storage.read("benchmark",1024**3-2,2))),[19,73]);
+      assert.equal(await files(pc,()=>ams.storage.remove("benchmark")),true);
+      console.log("1 GiB file, end patch, reopen, read and remove passed in",Date.now()-started,"ms");
+    }
+    await files(pc,async()=>{
+      const bytes=new Uint8Array(3*1048576+9);
+      bytes[1048576]=8;bytes[2097152]=9;bytes[3145728]=10;
+      await ams.storage.write("world/region",bytes);
+      await ams.storage.write("world/region",new Uint8Array([3,4]),1048575);
+      await ams.storage.write("world/name","Home");
+      await new Promise((resolve,reject)=>{
+        const req=indexedDB.open("scores",1);
+        req.onupgradeneeded=()=>{
+          const store=req.result.createObjectStore("wins",{keyPath:"id",autoIncrement:true});
+          store.createIndex("title","name");
+        };
+        req.onerror=()=>reject(req.error);
+        req.onsuccess=()=>{
+          const tx=req.result.transaction("wins","readwrite");
+          tx.objectStore("wins").add({name:"Sapphire",payload:new Uint16Array([3,500]),made:new Date(50)});
+          tx.oncomplete=()=>{req.result.close();resolve();};
+          tx.onabort=()=>reject(tx.error);
+        };
+      });
+    });
+    const database=p=>files(p,()=>new Promise((resolve,reject)=>{
+      const req=indexedDB.open("scores",1);
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>{
+        const result=req.result.transaction("wins").objectStore("wins").index("title").get("Sapphire");
+        result.onsuccess=()=>{const row=result.result;resolve([row.id,row.payload[1],row.made.getTime()]);req.result.close();};
+      };
+    }));
+    await leave(pc);
+    await active(pc);
+    assert.deepEqual(await database(pc),[1,500,50]);
+    assert.equal((await data(phone)).files.length,0);
+    await enable(pc);
+    await phone.waitForFunction(()=>window.testLibrary.saves.filter(r=>r.id.includes("/data/")).length>=6);
+    assert.equal((await enable(phone)).cached,0);
+    await active(phone);
+    assert.deepEqual(await files(phone,async()=>Array.from(await ams.storage.read("world/region",1048575,2))),[3,4]);
+    assert.equal((await data(phone)).cached,2*1048576);
+    assert.deepEqual(await database(phone),[1,500,50]);
+    await data(phone,"cache",{yes:true});
+    const cached=await data(phone);
+    assert.equal(cached.cached,cached.used);
+    await files(pc,()=>ams.storage.write("world/region",new Uint8Array([61]),1048577));
+    await leave(pc);
+    await phone.waitForFunction(()=>window.testLibrary.saves.some(r=>r.value?.path==="world/region" && Object.values(r.value.clock)[0]>=4));
+    await leave(phone);
+    await active(phone);
+    const delta=await data(phone);
+    assert.equal(delta.used-delta.cached,1048576);
+    assert.equal(await files(phone,async()=>(await ams.storage.read("world/region",1048577,1))[0]),61);
+    for(const p of [pc,phone])await p.evaluate(()=>window.transport.reconcile("progress",[]));
+    assert.equal(await files(phone,()=>ams.storage.readText("world/name")),"Home");
+    await active(pc);
+    for(const [p,text] of [[pc,"North"],[phone,"South"]]){
+      await files(p,(_body,[name])=>ams.storage.write("world/name",name),text);
+      await leave(p);
+      await p.waitForFunction(async id=>!(await window.run("data",{id})).pending,id);
+    }
+    await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
+    await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+    await pc.waitForFunction(async id=>(await window.run("data",{id})).conflicts.length===1,id);
+    const options=(await data(pc)).conflicts[0];
+    assert.equal(options.length,2);
+    await run(pc,"launch",{id});
+    await pc.getByRole("heading",{name:"Which version do you want to keep?"}).waitFor();
+    assert.equal(await pc.locator(".page-app iframe").count(),0);
+    await leave(pc);
+    const choose={mode:"on",use:options.find(v=>v.device==="phone").id,yes:true};
+    await data(pc,"sync",choose);
+    assert.equal((await data(pc)).files.find(f=>f.path==="world/name").cached,5);
+    for(const p of [pc,phone])await p.evaluate(()=>window.transport.reconcile("progress",[]));
+    await assert.rejects(data(pc,"sync",choose),/Review/);
+    await active(pc);
+    assert.equal(await files(pc,()=>ams.storage.readText("world/name")),"South");
+    await leave(pc);
+    await enable(pc,"off");
+    await pc.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    const toggle=pc.getByRole("switch",{name:"Sync files and databases"});
+    await toggle.waitFor();
+    assert.equal(await toggle.isChecked(),false);
+    await pc.locator(".box summary").filter({hasText:"App data"}).click();
+    await pc.getByText(/Database · scores/).waitFor();
+    if(process.env.AMS_DATA_SHOT){
+      await pc.locator(".box .file").last().scrollIntoViewIfNeeded();
+      await pc.screenshot({path:process.env.AMS_DATA_SHOT});
+    }
+    const path="world/offline.bin";
+    await assert.rejects(data(pc,"import",{path,bytes:2}),/confirm/);
+    await pc.evaluate(()=>{
+      // Mock the system file picker boundary only. Keep the real CLI
+      // renderer, file index and native binary transfer chunk sizes.
+      window.savedChunks=[];
+      window.__TAURI_INTERNALS__={invoke:async (cmd,args)=>{
+        if(cmd==="app_package_read"){
+          if(args.path!=="test-staging"||args.offset<8)throw Error("Wrong source");
+          const bytes=new Uint8Array(Math.min(1048576,args.size-args.offset));
+          bytes.fill(args.offset===8?31:127);
+          return bytes.buffer;
+        }
+        if(cmd==="app_package_stage"){
+          if(args.data)window.savedChunks.push(atob(args.data));
+          return {token:"test-token"};
+        }
+        throw Error("Unexpected native operation "+cmd);
+      }};
+    });
+    await data(pc,"import",{path,bytes:1048589,inputPath:"test-staging",yes:true});
+    assert.equal((await data(pc,"export",{path,yes:true,withFile:true})).__stage,"test-token");
+    assert.deepEqual(await pc.evaluate(()=>{
+      delete window.__TAURI_INTERNALS__;
+      const saved=window.savedChunks.join("");
+      return [saved.length,saved.charCodeAt(0),saved.charCodeAt(saved.length-1)];
+    }),[1048589,31,127]);
+    await data(pc,"remove",{path,yes:true});
+    assert.equal((await data(pc)).files.some(f=>f.path===path),false);
     await phone.close(); await pc.close();
   });
   await t.test("Fetch only on demand from an online fleet replica and reuse offline",async()=>{

@@ -3,7 +3,7 @@
   import type { Installation } from "../../fleet-apps";
   import PlayFriends from "./PlayFriends.svelte";
   import { playerTag } from "../../room-players";
-  import type { RoomRoute, RoomState } from "../../app-room";
+  import { recentRoom, type RoomRoute, type RoomState } from "../../app-room";
   import Icon from "./Icon.svelte";
   import InviteCode from "./InviteCode.svelte";
 
@@ -28,15 +28,7 @@
   const game=$derived(!!record.app.page);
   const results=$derived(search?.players??[]);
   const sources = {local:"Local network", nearby:"Possibly nearby", online:"Online"};
-  const recent = $derived.by(() => {
-    try {
-      const scope = JSON.stringify([record.app.id,record.app.version,record.mode]);
-      const last = JSON.parse(sessionStorage.getItem("ams.room.last." + scope) ?? "null");
-      const age = Date.now() - last?.at;
-      if (age >= 0 && age < 3600000 && /^\d{9}$/.test(last.code)) return last.code as string;
-    } catch { /* Optional shortcut. */ }
-    return "";
-  });
+  const recent = $derived(recentRoom(record));
   function scan(text:string) {
     const digits = text.slice(-9);
     if (!/^\d{9}$/.test(digits) || text !== "ams://app/" + record.app.id + "/join/" + digits)

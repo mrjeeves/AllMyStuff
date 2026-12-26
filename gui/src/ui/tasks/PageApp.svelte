@@ -10,7 +10,7 @@
   import type { AppSurface } from "../../app-host";
   import InviteCode from "./InviteCode.svelte";
   import RoomOptions from "./RoomOptions.svelte";
-  import type { connectRoom, RoomState, RoomRoute } from "../../app-room";
+  import { gameSession, type connectRoom, type RoomState, type RoomRoute } from "../../app-room";
   import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
   import type { SaveChoice } from "../../page-saves";
   import { dataName } from "../../app-data";
@@ -95,14 +95,18 @@
   const active = $derived(room && !room.ended);
   const review = $derived(active && room?.review);
   const connected = $derived(room?.connected ?? 0);
-  const target=untrack(()=>takePlay(record,link));
+  // A fresh one-shot Chat ticket can arrive while the game is already open.
+  const target=$derived.by(()=>{
+    const ticket=link;
+    return untrack(()=>takePlay(record,ticket));
+  });
   const limit=$derived(page.players ?? 8);
   let seats=$state.raw<Seat[]>([]);
   let guest=$state.raw<Guest>(), guestName=$state("");
   let picking=$state(false), sending=$state(false);
-  let launchedPlay=false, frameReady=$state(false);
+  let launchedPlay:typeof target, frameReady=$state(false);
   const participants=$derived(room?.peers?.map((p,i)=>({...p,
-    name:seats.find(s=>s.id===p.id)?.title || (!i && guestName) || playerTag(p.id).name})) ?? []);
+    name:seats.find(s=>s.id===p.id)?.title || (!i && !room?.session?.epoch && guestName) || playerTag(p.id).name})) ?? []);
   // Use the same wire memberships as Devices, never the editable device
   // names or a shared internet address. Private workflow rooms don't count.
   const pairs = $derived.by(() => {
@@ -179,6 +183,7 @@
   });
   function sync() {
     post("state",{connected:room?.lobby ? 0 : room?.connected ?? 0, members:room?.ended || room?.lobby ? 0 : room?.members ?? 0});
+    if (page.dropIn && !turns) post("session",gameSession(room));
   }
   // Replace only the sandbox. The app session owns the room, turn handoff,
   // files and pending save sync, all of which must survive a page reload.
@@ -254,9 +259,12 @@
         catch { error = "Couldn’t save progress on this device. Check available storage."; }
         return;
       }
-      if (typeof data !== "string" || data.length>4096 || blocked || !active) return;
+      if (blocked || !active) return;
+      const directed=page.dropIn && typeof data?.player==="string";
+      const wire=directed ? data.wire : data;
+      if (typeof wire !== "string" || wire.length>4096) return;
       try {
-        if (!session?.broadcast(JSON.parse(data))) post("error","No connected peer or room is busy.");
+        if (!session?.broadcast(JSON.parse(wire),directed ? data.player : undefined)) post("error","No connected peer or room is busy.");
       } catch { post("error","Could not send that message."); }
     };
     frame.contentWindow?.postMessage("ams.page/v1","*",[channel.port2]);
@@ -314,13 +322,18 @@
         picking=false;
         seats=[]; guestName="";
         guest=action==="join" ? req.guest : undefined;
-        session = surface.start(action, req.code ?? "", state=>{room=state; if (!state.search) sync();},
+        session = surface.start(action, req.code ?? "", state=>{
+          room=state;
+          if (state.hosting) guest=undefined;
+          if (!state.search) sync();
+        },
           (from,data)=>post("message",{from,data}),nearby,!!req.lobby);
       } else if (action==="leave") session?.leave();
       else if (action==="accept" || action==="decline") session?.answer(action==="accept");
       else if (action==="send" && !session?.broadcast(req.data)) throw Error("Room busy. Try again.");
     }
     return {action, status:room?.status ?? "Offline", connected:room?.lobby ? 0 : room?.connected ?? 0,
+      ...(page.dropIn ? {dropIn:true,session:gameSession(room)} : {}),
       ready:frameReady, supportsTurns, live, members:room?.members ?? 0, lobby:!!room?.lobby,
       players:participants.map(p=>({name:p.name,connected:p.connected})),
       waiting:active ? waiting.map(s=>s.title) : [], qr:room?.qr,
@@ -366,7 +379,8 @@
       if (current()) {
         seats=[...seats.filter(s=>s.thread!==key),{...sent,expires:Date.now()+10*60_000}];
         picking=false;
-        controls?.showPopover();
+        if (page.dropIn && !review) controls?.hidePopover();
+        else controls?.showPopover();
       }
       return {...plan,sent:true,packageBytes:sent.packageBytes};
     } catch (e) {
@@ -418,8 +432,8 @@
     return ()=>clearTimeout(retry);
   });
   $effect(()=>{
-    if(!frameReady || !controls || !target || blocked || launchedPlay)return;
-    launchedPlay=true;
+    if(!frameReady || !controls || !target || blocked || launchedPlay===target)return;
+    launchedPlay=target;
     controls.showPopover();
     untrack(()=>{
       if(!target)return;
@@ -530,7 +544,8 @@
     </div>
   {:else if !turns && page.multiplayer && canEmbedWebApp() && choices?.length === 0}
     <button use:movable class="float room" class:active aria-label="Play together" title="Play together" popovertarget="game-room">
-      {#if suggest}<b class="mesh-hint">Stay connected?</b>{/if}
+      {#if room?.reconnecting}<b class="mesh-hint" role="status">Reconnecting…</b>
+      {:else if suggest}<b class="mesh-hint">Stay connected?</b>{/if}
       <span><Icon name="users" size={19} /></span>
     </button>
     <div id="game-room" popover="auto" bind:this={controls}>
@@ -561,7 +576,7 @@
               <div class="seat"><Icon name="game"/>You<small>{room.hosting ? "Host" : "Playing"}</small></div>
               {#each participants as p (p.id)}
                 <div class="seat"><span class="presence" class:online={p.connected}></span>{p.name}
-                  <small>{p.connected ? room.lobby ? "Ready" : "Connected" : "Connecting…"}</small>
+                  <small>{p.connected ? room.lobby ? "Ready" : p.id===room.session?.host ? "Host" : "Connected" : room.reconnecting ? "Reconnecting…" : "Connecting…"}</small>
                 </div>
                 {#if p.connected && p.mesh && !room.lobby}
                   {@const mesh = p.mesh}

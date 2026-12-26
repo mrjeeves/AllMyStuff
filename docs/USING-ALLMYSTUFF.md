@@ -116,6 +116,13 @@ Both Create and Install let you choose access on this device before
 you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.
 
+In a game that supports [drop-in play](APPS.md#drop-in-play), open **Play
+together** and invite a friend while you play. They choose **Join game** in
+Chat. If a player loses their connection, AMS retries automatically. If
+you leave and the others keep playing, reopen **Play together** and choose
+**Reconnect** within an hour or ask for another invitation. A new connection
+needs approval.
+
 - **Quick access widgets** sit among the apps on Home. You start with two
   small cards. **Get help** shows your Connect Number. **App Status** lets
   you review devices ready to claim and available updates. It offers

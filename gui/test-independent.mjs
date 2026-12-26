@@ -35,9 +35,10 @@ async function fresh(t,url,relay) {
   await page.waitForFunction(()=>navigator.serviceWorker.controller && document.documentElement.dataset.amsOffline==="ready");
   return {page,context,attempts,button,hand:page.frameLocator('iframe[title="High Tide"]')};
 }
-async function install({page,button}) {
+async function install({page,button},dropIn=false) {
   const source = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
   const game = JSON.parse(await source("high-tide.json"));
+  if (dropIn) game.page.dropIn=true;
   game.page.html = await source("high-tide.html");
   for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
   await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
@@ -48,6 +49,122 @@ async function play(a,b) {
   await b.hand.locator("#hand button").first().click();
   await a.hand.getByText("Your point!").waitFor();
 }
+
+test("drop-in play keeps the page and room through late joins, link repair, handoff and rejoin", async t => {
+  const url=await serveBundle(t), pool=relay("myownmesh.com");
+  async function player() {
+    const p=await fresh(t,url,pool);
+    const {page,button}=p;
+    const game={format:"ams.app/v1",id:"example.dropin",name:"Flight",icon:"game:lagoon",version:"1.0.0",
+      visibility:"private",view:"page",desktop:"main-if-open",page:{multiplayer:true,players:6,dropIn:true,
+        html:'<body><script>window.log=[];window.events=[];ams.on("session",s=>{window.current=s;events.push(s)});ams.on("message",m=>log.push(m));</script></body>'}};
+    for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
+    await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
+    for (const label of ["Review invitation","Install & open"]) await button(label).click();
+    const body=page.frameLocator('iframe[title="Flight"]').locator("body");
+    const frame=await (await page.locator('iframe[title="Flight"]').elementHandle()).contentFrame();
+    await frame.waitForFunction(()=>window.current?.phase==="solo");
+    await body.evaluate(()=>{window.quest=37;});
+    return {...p, frame, info:()=>frame.evaluate(()=>current), open:async()=>{
+      await button("Play together").click();
+      await page.getByText("More ways to connect").click();
+    }, ready:n=>frame.waitForFunction(n=>current.players.length===n && current.players.every(p=>p.connected),n)};
+  }
+  const [a,b,c]=await Promise.all([player(),player(),player()]);
+  await a.open();
+  await a.button("Host").click();
+  const copy=p=>p.page.locator("#game-room").getByText(/Copy link · \d{9}/);
+  const code=(await copy(a).textContent()).match(/\d{9}/)[0];
+  async function accept(host,guest) {
+    await Promise.all([host.button("Accept").click(),guest.button("Accept").click()]);
+    await Promise.all([host,guest].map(p=>p.page.locator("#game-room:popover-open").waitFor({state:"hidden"})));
+  }
+  async function join(p) {
+    await p.open();
+    await p.page.getByLabel("Room number").fill(code);
+    await p.button("Join").click();
+    await accept(a,p);
+  }
+  await join(b);
+  await Promise.all([a.ready(2),b.ready(2)]);
+  const first=await a.info(), second=await b.info();
+  assert.deepEqual(Object.keys(first).sort(),["epoch","host","id","me","phase","players"]);
+  assert.equal(first.host,first.me);
+  assert.equal(first.id,second.id);
+  assert.equal(first.phase,"live");
+  assert.equal(await a.button("Start game").count(),0);
+  await a.page.evaluate(()=>window.rtc.find(pc=>pc.connectionState==="connected").close());
+  for (const p of [a,b]) {
+    await p.frame.waitForFunction(()=>events.some(e=>e.phase==="reconnecting") && current.phase==="live");
+    await p.ready(2);
+  }
+  assert.deepEqual(await b.info(),second);
+  await join(c);
+  await Promise.all([a.ready(3),b.ready(3),c.ready(3)]);
+  const third=await c.info();
+  await a.frame.evaluate(id=>{ams.sendTo(id,{world:9});ams.send("after");},third.me);
+  for (const p of [b,c]) await p.frame.waitForFunction(()=>log.some(m=>m.data==="after"));
+  assert.deepEqual(await b.frame.evaluate(()=>log.map(m=>m.data)),["after"]);
+  assert.deepEqual(await c.frame.evaluate(()=>log[0]),{from:first.me,data:{world:9}});
+  await a.button("Play together").click();
+  await a.button("Leave").click();
+  await Promise.all([b.ready(2),c.ready(2)]);
+  for (const p of [b,c]) {
+    const s=await p.info();
+    assert.equal(s.id,first.id);
+    assert.equal(s.epoch,1);
+    assert.equal(s.host,second.me);
+  }
+  await a.button("Reconnect · "+code).click();
+  await accept(b,a);
+  for (const p of [a,b,c]) {
+    await p.ready(3);
+    assert.equal((await p.info()).host,second.me);
+    assert.equal(await p.frame.evaluate(()=>quest),37);
+  }
+  assert.notEqual((await a.info()).me,first.me);
+  // Also lose a host without a departure frame. Advance the silence
+  // deadline on both survivors while keeping real peer channels running.
+  await b.page.close();
+  await Promise.all([a,c].map(async p=>{
+    await p.frame.waitForFunction(()=>current.phase==="reconnecting");
+    await p.page.evaluate(()=>{
+      const now=Date.now;
+      Date.now=()=>now()+90_000;
+    });
+    await p.ready(2);
+    const s=await p.info();
+    assert.equal(s.id,first.id);
+    assert.equal(s.host,third.me);
+    assert.equal(s.epoch,2);
+  }));
+  await c.frame.evaluate(()=>ams.send({world:10}));
+  await a.frame.waitForFunction(()=>log.some(m=>m.data.world===10));
+  const reopened=await b.context.newPage();
+  await reopened.goto(url);
+  for (const name of ["Flight","Play together"]) await reopened.getByRole("button",{name,exact:true}).first().click();
+  await reopened.getByRole("button",{name:"Reconnect · "+code,exact:true}).waitFor();
+  assert.equal(await reopened.evaluate(()=>rtc.length),0);
+});
+
+test("drop-in matched pairs can recover without making a private room or repeating consent", async t=>{
+  const url=await serveBundle(t), pool=relay("myownmesh.com","nearby");
+  const [a,b]=await Promise.all([0,1].map(async()=>{
+    const p=await fresh(t,url,pool);
+    await install(p,true);
+    await p.button("Play nearby").click();
+    return p;
+  }));
+  await a.page.locator("#game-room .choice").first().click();
+  await b.button("Accept").click();
+  for (const p of [a,b]) await p.hand.getByText("Paired!").waitFor();
+  await b.page.evaluate(()=>rtc.find(pc=>pc.connectionState==="connected").close());
+  for (const p of [a,b]) {
+    await p.page.waitForFunction(()=>rtc.length>1 && rtc.at(-1).connectionState==="connected");
+    assert.equal(await p.page.locator("#game-room").getByText(/Copy link/).count(),0);
+  }
+  await play(a,b);
+});
 
 test("Home refreshes open AMS tabs while an app refresh replaces just its sandbox", async t => {
   const url = await serveBundle(t);
@@ -642,7 +759,7 @@ test("game mesh is optional, mutual, and not suggested again on the next match",
     await a.button("Leave").click();
     for (const p of players) await p.button("Find a match").waitFor();
   };
-  await Promise.all(players.map(install));
+  await Promise.all(players.map(p=>install(p)));
   await find();
   for (const p of players) await p.button("Join mesh").waitFor();
   await a.button("Join mesh").click();

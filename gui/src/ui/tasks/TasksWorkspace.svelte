@@ -602,7 +602,8 @@
       {/key}
     {:else if page === "userApp"}
       {#if launched}
-        {#key JSON.stringify([app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,launched.attachments,app.taskLocation.filter])}
+        {#key JSON.stringify([app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,launched.attachments,
+          launched.app.page?.dropIn && !app.taskLocation.filter?.startsWith("turn-") ? undefined : app.taskLocation.filter])}
           <AppSession back={standalone ? undefined : back} link={app.taskLocation.filter} record={launched} {library} {resources}/>
         {/key}
       {:else}

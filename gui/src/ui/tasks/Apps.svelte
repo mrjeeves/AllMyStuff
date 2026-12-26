@@ -382,7 +382,10 @@
       if (canMap) appOptions.set(mapKey(record), "map", mapOnOpen);
       if (canMount) appOptions.set(mapKey(record), "mount", mountOnOpen);
       if (appOptions.error) throw Error(appOptions.error);
-      if (!replacing) library.reveal = memberKey(record);
+      if (!replacing) {
+        library.reveal = memberKey(record);
+        if (record.source==="copy") app.toast("ok",record.app.name+" installed");
+      }
       else app.toast("ok", record.app.name + " updated to v" + record.app.version);
       if(reconnecting && reconnecting.id===record.app.id)library.forgetPrevious(reconnecting.scope,reconnecting.id);
       if (shareNext && creating && !open && mayShare(record)) {

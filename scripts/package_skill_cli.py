@@ -33,6 +33,9 @@ def check(cli, archive, work):
                 f"Missing desktop app workflow for {verb}")
         focused = apps(verb, "--help", "--json")
         require(focused["commands"][verb] == commands[verb], f"Inconsistent help for {verb}")
+    for action in ("alerts", "read", "retry", "dismiss", "status", "updates", "approve", "install"):
+        require(f"catalog --action {action}" in sharing and action in commands["catalog"]["usage"],
+                f"Catalog workflow missing for {action}")
 
     # Read the example lines from the ZIP. Only allow the two local operations
     # and fixture paths, never arbitrary shell text or a command that sends a message.

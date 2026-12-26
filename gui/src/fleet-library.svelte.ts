@@ -1,4 +1,7 @@
 import { app } from "./store.svelte";
+import { tick, untrack } from "svelte";
+import { notifications } from "./notifications.svelte";
+import { content, notify, type AppNotice } from "./notifications";
 import { inbox } from "./chat.svelte";
 import { appRecipients } from "./app-sharing";
 import { deviceLock } from "./device-lock.svelte";
@@ -10,11 +13,11 @@ import { envelope, hashBlob } from "./app-bundle";
 import { checkSpace, getBundle, importPackage } from "./bundle-cache";
 
 type Frame = Route & {data:string};
-type Page = Route & {items:Listing[]; title:string; nonce:string; complete:boolean};
-type Approval = Route & {id:string; nonce:string; title:string; record:Installation; expires:number};
+type Page = Route & {items:Listing[]; previous?:Listing[]; title:string; nonce:string; complete:boolean};
+type Approval = Route & {id:string; ref:string; nonce:string; title:string; record:Installation; expires:number};
 type Lease = Approval & {file:Blob; busy:boolean};
 type Download = Offer & {
-  nonce:string; title:string; state:"Starting"|"Requested"|"Downloading"|"Verifying"|"Ready"|"Declined"|"Failed";
+  ref:string; nonce:string; title:string; state:"Starting"|"Requested"|"Downloading"|"Verifying"|"Ready"|"Declined"|"Failed";
   expires:number; size:number; done:number; parts:Blob[]; hash?:string; entry?:Installation; previous?:Installation; error?:string;
 };
 const ttl=10*60_000, block=32768, burst=4;
@@ -22,8 +25,18 @@ const same=(a:Route,b:Route)=>a.thread===b.thread && a.device===b.device;
 const ticket=()=>crypto.randomUUID();
 const key=(r:Route,nonce:string)=>JSON.stringify([r.thread,r.device,nonce]);
 const bytes=(s:string)=>new TextEncoder().encode(s).length;
-const notice=(text:string)=>app.toast("info",text,{actions:[{label:"App Library",action:"open_library",primary:true}]});
 const finished=(j:Download)=>["Ready","Declined","Failed"].includes(j.state);
+const releaseKey=(a:Offer)=>JSON.stringify([a.device,a.item.id,a.item.version]);
+
+function viewing(ref:string) {
+  if (app.taskLocation.page!=="library" || app.settingsOpen || document.hidden ||
+      !document.hasFocus() || document.querySelector("dialog[open]")) return false;
+  const row=document.getElementById("library-alert-"+ref);
+  if (!row) return false;
+  const rect=row.getBoundingClientRect();
+  const x=rect.left+rect.width/2, y=rect.top+Math.min(26,rect.height/2);
+  return row.contains(document.elementFromPoint(x,y));
+}
 
 // Only a currently routable, direct fleet conversation can serve a library.
 // The peer and thread come from the authenticated transport on both platforms.
@@ -35,21 +48,73 @@ export function visibleRoutes() {
 }
 
 class FleetLibrary {
-  private library?:AppLibrary;
+  private library=$state.raw<AppLibrary>();
   private scope="";
   private pages=$state.raw<Page[]>([]);
   private leases=new Map<string,Lease>();
   private preparing=new Set<string>();
   private requested=new Map<string,number>();
   private scanUntil=0;
+  private checkAfter=0;
+  private announced=new Set<string>();
+  private releases=new Set<string>();
+  private updateAlert?:AppNotice;
+  updateCount=$state(0);
   private pending=new Map<string,number>();
   requests=$state.raw<Approval[]>([]);
   jobs=$state.raw<Download[]>([]);
   scanning=$state(false);
   fleets=$derived.by(()=>{
     const routes=visibleRoutes();
-    return combineListings(this.pages.filter(p=>routes.some(r=>same(r,p))),this.library?.installed??[]);
+    const pages=this.pages.filter(p=>routes.some(r=>same(r,p)));
+    // Keep a focused update row mounted during an automatic refresh.
+    return combineListings(pages.map(p=>this.scanning && !p.complete && p.previous ?
+      {...p,items:p.previous} : p),this.library?.installed??[]);
   });
+  private updates=$derived(this.fleets.flatMap(f=>f.apps.filter(a=>a.availability.state==="update")));
+
+  // Keep just the current actions in the ordinary notification history. Dismissing
+  // or reading the history row never changes the transfer or approves a request.
+  private syncAlerts() {
+    const next:AppNotice[]=[];
+    if (notifications.prefs.apps && this.unlocked()) {
+      for (const r of this.requests) next.push({kind:"app",event:"request",id:r.ref,sender:r.title,
+        name:r.record.app.name,version:r.record.app.version});
+      for (const j of this.jobs) {
+        if (!finished(j)) continue;
+        next.push({kind:"app",id:j.ref,sender:j.title,name:j.item.name,version:j.item.version,
+          event:j.state==="Ready"?"ready":j.state==="Failed"?"failed":"declined",
+          approved:j.item.visibility==="requestable"});
+      }
+      // A scan arrives in pages. Do not announce partial counts, or re-announce
+      // the same releases every minute while App Library is open.
+      if (!this.scanning) {
+        const releases=new Set(this.updates.map(releaseKey));
+        this.updateCount=releases.size;
+        const added=[...releases].some(id=>!this.releases.has(id));
+        if (!releases.size) this.updateAlert=undefined;
+        else if (added) {
+          this.updateAlert={kind:"app",id:ticket(),sender:"",name:"",event:"updates",count:releases.size};
+        } else if (this.updateAlert && releases.size<this.releases.size) {
+          this.updateAlert.count=releases.size;
+          notifications.reduceAppUpdates(this.updateAlert.id,content(this.updateAlert,false).title);
+        }
+        this.releases=releases;
+      }
+      if (this.updateAlert) next.push(this.updateAlert);
+    } else {
+      this.releases.clear();
+      this.updateCount=0;
+      this.updateAlert=undefined;
+    }
+    const ids=new Set(next.map(n=>n.id));
+    for (const ref of this.announced) if (!ids.has(ref)) notifications.retireApp(ref);
+    for (const n of next) {
+      if (this.announced.has(n.id) || viewing(n.event==="updates"?"updates":n.id)) continue;
+      notify(n);
+    }
+    this.announced=ids;
+  }
 
   private unlocked() {
     return this.library?.ready && !this.library.error && this.library.policy===deviceLock.policy &&
@@ -70,6 +135,8 @@ class FleetLibrary {
   private clear() {
     this.scope=this.identity();
     this.jobs=[]; this.requests=[]; this.pages=[]; this.scanning=false;
+    this.checkAfter=0;
+    this.syncAlerts();
     this.leases.clear(); this.preparing.clear(); this.requested.clear(); this.pending.clear();
   }
   private maintain() {
@@ -81,13 +148,13 @@ class FleetLibrary {
     if (this.scanning && (this.scanUntil<=now || this.pages.every(p=>p.complete))) this.scanning=false;
     for (const [k,lease] of this.leases) if (!this.active(lease)) this.leases.delete(k);
     for (const [k,at] of this.requested) if (at<=now) this.requested.delete(k);
-    if (this.requests.length) this.requests=this.requests.filter(r=>!!this.active(r));
+    if (this.requests.some(r=>!this.active(r))) this.requests=this.requests.filter(r=>!!this.active(r));
     for (const j of this.jobs) {
       if (finished(j)) continue;
       if (!this.eligible(j) || now>=j.expires) this.fail(j,"The request expired or the fleet disconnected.");
       else if (j.state==="Downloading" && now>=(this.pending.get(j.nonce)??Infinity)) this.pull(j);
     }
-    if (this.jobs.length) this.jobs=this.jobs.filter(j=>!finished(j) || j.expires>now);
+    if (this.jobs.some(j=>finished(j) && j.expires<=now)) this.jobs=this.jobs.filter(j=>!finished(j) || j.expires>now);
   }
   connect(library:AppLibrary) {
     this.library=library;
@@ -106,17 +173,38 @@ class FleetLibrary {
       window.addEventListener("allmystuff://chat-library",listener);
       stop=()=>window.removeEventListener("allmystuff://chat-library",listener);
     }
-    const interval=setInterval(()=>this.maintain(),1000);
-    return ()=>{closed=true;stop?.();clearInterval(interval);this.library=undefined;this.clear();};
+    const observe=$effect.root(()=>{
+      $effect(()=>{
+        void this.requests; void this.jobs; void this.scanning; void this.updates;
+        void notifications.prefs.apps; void deviceLock.locked;
+        // Let the row render first, including when the user is already reviewing it.
+        untrack(()=>void tick().then(()=>{if (!closed) this.syncAlerts();}));
+      });
+    });
+    const interval=setInterval(()=>{
+      this.maintain();
+      if (!this.scanning && Date.now()>=this.checkAfter && this.unlocked() &&
+          notifications.prefs.apps && app.taskLocation.page!=="library") this.scan(true);
+    },1000);
+    return ()=>{closed=true;observe();stop?.();clearInterval(interval);this.library=undefined;this.clear();};
   }
-  scan() {
+  scan(publishersOnly=false) {
     this.maintain();
     if (!this.unlocked()) return;
-    const routes=visibleRoutes();
+    const publishers=new Set(this.library!.installed.filter(r=>r.source==="copy").map(r=>r.receivedFrom));
+    const routes=visibleRoutes().filter(r=>!publishersOnly || publishers.has(r.device));
+    if (publishersOnly && !routes.length) {
+      this.checkAfter=Date.now()+15_000;
+      return;
+    }
+    this.checkAfter=Date.now()+5*60_000;
     this.scanning=!!routes.length;
     this.scanUntil=Date.now()+6000;
-    this.pages=routes.map(route=>({...route,nonce:ticket(),items:[],complete:false}));
-    for (const p of this.pages) void this.browse(p);
+    const pages=routes.map(route=>({...route,nonce:ticket(),items:[],complete:false,
+      previous:this.pages.find(p=>p.complete && same(route,p))?.items}));
+    const keep=publishersOnly ? this.pages.filter(p=>p.complete && !routes.some(r=>same(p,r))) : [];
+    this.pages=[...keep,...pages];
+    for (const p of pages) void this.browse(p);
   }
   private async browse(p:Page) {
     try { await this.send(p,{type:"list",nonce:p.nonce,offset:p.items.length}); }
@@ -132,11 +220,20 @@ class FleetLibrary {
     const old=this.jobs.find(j=>j.thread===offer.thread && j.item.id===offer.item.id);
     if (old && !finished(old)) throw Error("A request is already in progress.");
     if (this.jobs.filter(j=>!finished(j)).length>=4) throw Error("Wait for another download to finish.");
-    const j:Download={...offer,previous,title:route.title,nonce:ticket(),state:"Starting",parts:[],done:0,size:0,expires:Date.now()+20_000};
+    const j:Download={...offer,previous,title:route.title,ref:ticket(),nonce:ticket(),state:"Starting",parts:[],done:0,size:0,expires:Date.now()+20_000};
     this.jobs=[j,...this.jobs.filter(other=>other!==old)];
     const {id,version,visibility}=j.item;
     void this.send(j,{type:"get",nonce:j.nonce,id,version,visibility}).catch(e=>this.fail(j,e.message));
     return j.nonce;
+  }
+  retryOffer(nonce:string) {
+    const j=this.jobs.find(j=>j.nonce===nonce && j.state==="Failed");
+    if (!j || j.expires<=Date.now()) throw Error("Choose a failed download.");
+    const offer=this.fleets.find(f=>f.thread===j.thread)?.apps.find(a=>
+      releaseKey(a)===releaseKey(j) && a.item.visibility===j.item.visibility);
+    if (!offer || !this.eligible(j) || this.library!.installed.find(r=>r.app.id===j.item.id)!==j.previous)
+      throw Error("The fleet or app changed. Refresh App Library and review the listing.");
+    return offer;
   }
   review(nonce:string) {
     const job=this.jobs.find(j=>j.nonce===nonce && j.state==="Ready");
@@ -183,6 +280,7 @@ class FleetLibrary {
     } finally {this.preparing.delete(k);}
   }
   private fail(j:Download,message:string) {
+    if (!this.jobs.includes(j) || finished(j)) return;
     j.parts=[]; j.entry=undefined; j.state="Failed"; j.error=message; j.expires=Date.now()+ttl;
     this.pending.delete(j.nonce);
     this.jobs=[...this.jobs];
@@ -216,6 +314,7 @@ class FleetLibrary {
           !Array.isArray(msg.items) || msg.items.length>40 || offset+msg.items.length>1024) return;
       page.items=page.items.concat(msg.items.map(readListing));
       page.complete=!msg.more || !msg.items.length;
+      if (page.complete) page.previous=undefined;
       this.pages=[...this.pages];
       if (!page.complete) await this.browse(page);
       if (this.pages.every(p=>p.complete)) this.scanning=false;
@@ -225,7 +324,7 @@ class FleetLibrary {
       const record=this.library!.installed.find(r=>r.app.id===msg.id);
       if (!record || !published(record) || record.app.version!==msg.version || record.app.visibility!==msg.visibility)
         return this.send(route,{type:"unavailable",nonce});
-      const r={...route,record,nonce,id:ticket(),expires:Date.now()+ttl};
+      const r={...route,record,nonce,id:ticket(),ref:ticket(),expires:Date.now()+ttl};
       const revision=key(r,JSON.stringify([record.app.id,record.app.version]));
       if (this.requests.some(q=>same(q,r) && (q.record===record || q.nonce===nonce)) || this.leases.has(k) ||
           this.preparing.has(k) || this.requests.length>=32 || this.requested.has(revision))
@@ -233,7 +332,6 @@ class FleetLibrary {
       this.requested.set(revision,Date.now()+5000);
       if (record.app.visibility==="public") return this.offer(r);
       this.requests=[...this.requests,r];
-      notice(route.title+" requested "+record.app.name);
       return this.send(route,{type:"pending",nonce});
     }
     if (type==="done") {
@@ -310,7 +408,6 @@ class FleetLibrary {
     if (j.previous) planSharedUpdate(j.previous,j.entry);
     j.state="Ready"; j.expires=Date.now()+ttl;
     this.jobs=[...this.jobs];
-    if (app.taskLocation.page!=="library") notice(j.item.name+(j.previous?" update":"")+" is ready to review.");
   }
 }
 

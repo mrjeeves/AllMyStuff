@@ -86,7 +86,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("data", "action" | "limit-mib" | "mode" | "use" | "path" | "out" | "file")
                     | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
-                    | ("catalog", "action" | "fleet" | "request")
+                    | ("catalog", "action" | "fleet" | "request" | "mode")
                     | ("make-mine", "name" | "publisher" | "tags" | "icon" | "visibility")
                     | ("room", "action" | "request" | "code" | "data" | "fleet" | "group") => {
                         req[flag] = json!(value)
@@ -117,7 +117,20 @@ fn parse(args: &[String]) -> Result<Value, String> {
             let action = req["action"].as_str().unwrap_or("browse");
             let fleet = req["fleet"].is_string();
             let ticket = req["request"].is_string();
+            if action != "alerts" && !req["mode"].is_null() {
+                return Err("Only catalog --action alerts takes --mode.".into());
+            }
             let valid = match action {
+                "alerts" => {
+                    positional.is_none()
+                        && !ticket
+                        && !fleet
+                        && match req["mode"].as_str() {
+                            None => req["yes"].is_null(),
+                            Some("on" | "off") => req["yes"] == true || req["dry-run"] == true,
+                            _ => false,
+                        }
+                }
                 "browse" | "updates" | "status" => {
                     positional.is_none()
                         && !ticket
@@ -125,7 +138,9 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         && (!fleet || action != "status")
                 }
                 "get" | "request" => positional.is_some() && fleet && !ticket,
-                "approve" | "decline" | "install" => positional.is_none() && !fleet && ticket,
+                "approve" | "decline" | "install" | "retry" | "dismiss" | "read" => {
+                    positional.is_none() && !fleet && ticket
+                }
                 _ => false,
             };
             if !valid {
@@ -652,6 +667,31 @@ mod tests {
             "sync cards --fleet other --yes",
         ] {
             assert!(command(args).is_err(), "{args}");
+        }
+    }
+    #[test]
+    fn catalog_alerts_are_local_and_changes_need_an_explicit_target() {
+        for command_line in [
+            "catalog --action alerts",
+            "catalog --action alerts --mode off --dry-run",
+            "catalog --action alerts --mode on --yes",
+            "catalog --action retry --request job --dry-run",
+            "catalog --action dismiss --request job --yes",
+            "catalog --action read --request 123 --yes",
+        ] {
+            assert!(command(command_line).is_ok(), "{command_line}");
+        }
+        for command_line in [
+            "catalog --action alerts --fleet f",
+            "catalog --action alerts --mode off",
+            "catalog --action alerts --mode all --yes",
+            "catalog --action alerts --yes",
+            "catalog --action approve --request token --mode on --yes",
+            "catalog --action read --yes",
+            "catalog --action retry --fleet f --yes",
+            "catalog --action dismiss --yes",
+        ] {
+            assert!(command(command_line).is_err(), "{command_line}");
         }
     }
     #[test]

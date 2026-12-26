@@ -89,6 +89,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         const {loadBrowserCore}=await import("/src/browser/browser-presence.ts");
         const {createChat}=await import("/src/browser/browser-chat.ts");
         const {fleetLibrary}=await import("/src/fleet-library.svelte.ts");
+        const {notifications}=await import("/src/notifications.svelte.ts");
+        await notifications.useDevice("test-"+ids[i]);
+        window.alerts=notifications;
         window.store=fleetLibrary;
         window.peerInbox=inbox;
         const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
@@ -131,6 +134,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
     });
     const catalog=(p,action,extra={})=>run(p,"catalog",{action,...extra});
+    const alerts=p=>catalog(p,"alerts");
+    const alertFor=async(p,event)=>pollUntil(async()=>(await alerts(p)).items.find(a=>a.event===event),Boolean,event+" alert");
+    const cleared=(p,event)=>pollUntil(()=>alerts(p),s=>!s.items.some(a=>a.event===event),event+" cleared");
+    assert.equal((await catalog(guest,"alerts",{mode:"off",...dry})).enabled,false);
+    assert.equal((await alerts(guest)).enabled,true);
     const first=await catalog(guest,"browse");
     assert.deepEqual(first.map(f=>f.title),["Cloud Harbor","North Studio"]);
     assert.deepEqual(first[0].apps.map(a=>a.name),["Crew Planner","Daybreak"]);
@@ -155,16 +163,31 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const {requests:[request]}=await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"one approval");
     assert.equal(request.id,"example.crew");
     assert.ok(!await host.evaluate(()=>traffic.some(m=>m.type==="offer"||m.type==="chunk")));
-    await open(host);
-    await host.getByRole("button",{name:/North Studio/}).waitFor();
-    if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-approval.png"});
-    await host.getByRole("button",{name:"Approve",exact:true}).click();
+    const prompt=await alertFor(host,"request");
+    assert.equal(prompt.request,request.request);
+    assert.match(prompt.body,/Sky Club wants Crew Planner/);
+    assert.equal(await host.evaluate(token=>JSON.stringify(alerts.log).includes(token),prompt.request),false);
+    await catalog(host,"read",{request:prompt.alert,...dry});
+    assert.equal((await alertFor(host,"request")).read,false);
+    await catalog(host,"read",{request:prompt.alert,yes:true});
+    assert.equal((await alertFor(host,"request")).read,true);
+    await host.getByRole("button",{name:/^Notifications/}).first().click();
+    const bell=host.getByRole("region",{name:"Recent notifications"});
+    await bell.getByRole("button",{name:"Decline"}).waitFor();
+    if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-bell.png"});
+    await guest.bringToFront();
+    await guest.evaluate(()=>Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>true}));
+    await bell.getByRole("button",{name:"Approve",exact:true}).click();
+    await cleared(host,"request");
+    await host.keyboard.press("Escape");
     const ready=async id=>pollUntil(async()=>(await catalog(guest,"status")).downloads.find(j=>j.id===id),
       job=>{
         assert.notEqual(job?.state,"Failed",job?.error);
         return job?.state==="Ready";
       },"verified "+id);
     const approved=await ready("example.crew");
+    await guest.getByRole("region",{name:"App downloads"}).getByText(/Ready/).waitFor();
+    assert.equal((await alerts(guest)).items.length,0,"no duplicate for a visible ready row");
     await assert.rejects(catalog(host,"approve",{request:request.request,yes:true}));
     const preview=await catalog(guest,"install",{request:approved.request,...dry});
     assert.equal(preview.record.source,"copy");
@@ -182,15 +205,54 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const before=(await run(guest,"inspect",{id:"example.flight"})).record;
     assert.equal((await catalog(studio,"browse")).some(f=>f.title==="Sky Club"),false);
     const ask={id:"example.crew",fleet:thread(0,2)};
+    await host.evaluate(()=>window.alerts.set("previews",false));
     await catalog(studio,"request",{...ask,yes:true});
     const incoming=(await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"second request")).requests[0];
+    const hidden=await alertFor(host,"request");
+    assert.doesNotMatch(hidden.body,/North Studio|Crew Planner/);
+    await host.getByRole("button",{name:/^Notifications/}).first().click();
+    await bell.getByRole("button",{name:"Review",exact:true}).waitFor();
+    assert.equal(await bell.getByRole("button",{name:"Approve"}).count(),0);
+    await bell.getByRole("button",{name:"Review",exact:true}).click();
+    await host.locator('[id^="library-alert-"]:focus').getByText(/North Studio wants Crew Planner/).waitFor();
+    await host.getByRole("button",{name:/North Studio/}).waitFor();
+    if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-approval.png"});
     await catalog(host,"decline",{request:incoming.request,yes:true});
+    await cleared(host,"request");
+    await host.evaluate(()=>window.alerts.set("previews",true));
     await pollUntil(()=>catalog(studio,"status"),s=>s.downloads[0]?.state==="Declined","decline");
+    const declined=await alertFor(studio,"declined");
+    await catalog(studio,"dismiss",{request:declined.request,yes:true});
+    await cleared(studio,"declined");
     const get={id:"example.board",fleet:thread(1,2)};
     await assert.rejects(catalog(guest,"request",{...get,yes:true}));
-    await catalog(guest,"get",{...get,yes:true});
+    await guest.evaluate(()=>{
+      const send=peerInbox.catalog;
+      peerInbox.catalog=(...args)=>{
+        if (JSON.parse(args[2]).type!=="get") return send(...args);
+        peerInbox.catalog=send;
+        return false;
+      };
+    });
+    const broken=await catalog(guest,"get",{...get,yes:true});
+    assert.equal((await alertFor(guest,"failed")).request,broken.request);
+    assert.equal((await catalog(guest,"retry",{request:broken.request,...dry})).state,"Failed");
+    const again=await catalog(guest,"retry",{request:broken.request,yes:true});
+    assert.notEqual(again.request,broken.request);
+    await cleared(guest,"failed");
     const folder=await ready("example.board");
+    const installAlert=await alertFor(guest,"ready");
+    assert.equal(installAlert.request,folder.request);
+    // Service worker activation routes by history ID and cannot perform an install.
+    await guest.evaluate(id=>window.alerts.openById(Number(id)),installAlert.alert);
+    await guest.locator('[id^="library-alert-"]:focus').getByText("Storyboard").waitFor();
+    assert.equal((await run(guest,"list")).length,2);
     await catalog(guest,"install",{request:folder.request,yes:true});
+    await cleared(guest,"ready");
+    await run(guest,"launch",{id:"example.flight"});
+    await catalog(guest,"alerts",{mode:"off",yes:true});
+    assert.equal((await alerts(guest)).enabled,false);
+    await catalog(guest,"alerts",{mode:"on",yes:true});
     assert.ok((await run(guest,"storage")).used>=60000);
     assert.equal((await catalog(host,"browse")).some(f=>f.title==="Sky Club"),false);
     // Publish directly to the original archive. No new invitations are sent.
@@ -202,7 +264,12 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await revise(host,"example.crew","1.1.0","<h1>New plan</h1>");
     await add(studio,"example.flight","Another Daybreak","public",["Flying"]);
     await revise(studio,"example.flight","9.0.0","<h1>Wrong publisher</h1>");
+    await guest.evaluate(()=>{window.store.checkAfter=0;});
+    const grouped=await alertFor(guest,"updates");
+    assert.equal(grouped.title,"2 app updates available");
+    assert.equal((await alerts(guest)).updates,2);
     const changes=await catalog(guest,"updates");
+    assert.equal((await alertFor(guest,"updates")).alert,grouped.alert);
     assert.deepEqual(changes.map(f=>f.title),["Cloud Harbor"]);
     // A second replica in the same fleet must not mask a pinned sender.
     // Compare local edits against the last publisher version, even if an
@@ -223,8 +290,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(changes[0].apps.map(a=>[a.name,a.availability.from,a.version]),[
       ["Crew Planner","1.0.0","1.1.0"],["Daybreak","1.0.0","1.10.0"]]);
     await assert.rejects(catalog(guest,"get",{id:"example.flight",fleet:thread(1,2),yes:true}),/No compatible update/);
-    await open(guest);
+    await guest.evaluate(id=>window.alerts.openById(Number(id)),grouped.alert);
     const updates=panel.getByRole("region",{name:"Available updates"});
+    await guest.locator("#library-alert-updates:focus").waitFor();
     await updates.getByRole("button",{name:"Request update"}).waitFor();
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     if (process.env.AMS_FLEET_SHOT) {
@@ -245,6 +313,10 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const after=(await run(guest,"inspect",{id:"example.flight"})).record;
     assert.equal(after.instance,before.instance);
     assert.equal(after.app.version,"1.10.0");
+    const remaining=await alertFor(guest,"updates");
+    assert.equal(remaining.alert,grouped.alert);
+    assert.equal(remaining.read,true);
+    assert.equal(remaining.title,"App update available");
     await open(guest);
     await updates.getByRole("button",{name:"Request update"}).click();
     const pending=(await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"new approval")).requests[0];
@@ -253,6 +325,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const upgrade=await ready("example.crew");
     await catalog(guest,"install",{request:upgrade.request,yes:true});
     assert.deepEqual(await catalog(guest,"updates"),[]);
+    await cleared(guest,"updates");
+    assert.equal((await alerts(guest)).updates,0);
     await updates.waitFor({state:"detached"});
     assert.equal((await run(guest,"list")).length,3);
     await assert.rejects(run(guest,"make-mine",{id:"example.crew",visibility:"public",yes:true}),/public, independent/);

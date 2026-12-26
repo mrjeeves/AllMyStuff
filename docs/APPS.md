@@ -235,9 +235,23 @@ bindings, private saves and service or drive access. Check the definition
 for embedded secrets before publishing it. Use **Share app** for a hosted
 connection or a game invitation. Room discovery remains separate.
 
+### App Library notifications
+
+While AMS is open, the bell shows new requests with **Approve** and
+**Decline**. Select a notification to review the item in App Library.
+Approval sends one copy. The recipient can review the verified download
+before installing. Declines stay in the bell without a system banner.
+**Retry** starts a new download and asks again if approval is required.
+
+AMS checks reachable publishers of installed copies for updates. The App
+Library badge counts available updates and the bell groups them together.
+You can turn these alerts off in **Settings → Notifications → App Library**.
+You can still browse and respond in App Library. Opening a notification
+marks it read. Resolving the request clears it.
+
 For CLI access, start with `allmystuff apps catalog --json`. The
 [sharing guide](../skills/allmystuff/references/sharing-and-maintaining-apps.md#browse-connected-fleets)
-covers requests, decisions and installing a download.
+covers notifications, requests, decisions and installing a download.
 
 **Public** never publishes a port or grants access. The host still controls
 each service and folder. Plan authentication, capacity and request limits

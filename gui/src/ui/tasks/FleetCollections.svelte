@@ -59,7 +59,7 @@
   {@const job=downloads.find(j=>sameRelease(j,a))}
   {@const ask=a.item.visibility==="requestable"}
   {@const info=a.availability}
-  <article class="row">
+  <article class="row" tabindex="-1" id={publisher && job ? "library-alert-"+job.ref : undefined}>
     <AppIcon id={a.item.icon??"code:lagoon"} size={54}/>
     <div class="info"><strong>{a.item.name}</strong>
       {#if publisher}<small>{publisher}</small>
@@ -76,8 +76,10 @@
     </div>
     {#if info.state==="conflict"}<small class="explain">ID already in use</small>
     {:else if info.state==="installed" || info.state==="newer"}<small>Installed</small>
-    {:else if publisher && job && !job.error && job.state!=="Declined"}
+    {:else if publisher && job}
       {#if job.entry}<button class="pill yes" onclick={()=>review(job.nonce)}>Review</button>{/if}
+      {#if job.state==="Failed"}<button class="pill" onclick={()=>run(()=>store.request(store.retryOffer(job.nonce)))}>Retry</button>{/if}
+      {#if job.state==="Declined"}<button class="pill" onclick={()=>run(()=>store.request(a))}>Request again</button>{/if}
       <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>store.dismiss(job.nonce)}><Icon name="close" size={16}/></button>
     {:else if job?.entry}<button class="pill" onclick={()=>review(job.nonce)}>Review</button>
     {:else}
@@ -94,7 +96,7 @@
   <section aria-label="App requests">
     <h2>Requests <small>{store.requests.length}</small></h2>
     {#each store.requests as r}
-      <div class="row box">
+      <div class="row box" id={"library-alert-"+r.ref} tabindex="-1">
         <AppIcon id={r.record.app.icon??"code:lagoon"} size={44}/>
         <div class="info"><strong>{r.title} wants {r.record.app.name}</strong>
           <small>One copy · v{r.record.app.version} · No service or drive access</small>
@@ -111,20 +113,21 @@
   <section aria-label="App downloads">
     <h2>Downloads</h2>
     {#each separateDownloads as j (j.nonce)}
-      <div class="row box">
+      <div class="row box" id={"library-alert-"+j.ref} tabindex="-1">
         <AppIcon id={j.item.icon??"code:lagoon"} size={42}/>
         <div class="info"><strong>{j.item.name}</strong>
           <small role="status">{j.title} · v{j.item.version} · {j.error || (j.state==="Requested" ? "Waiting for approval" : j.state)}
             {j.state==="Downloading" && j.size ? Math.floor(j.done*100/j.size)+"%" : ""}</small>
         </div>
         {#if j.entry}<button class="pill yes" onclick={()=>review(j.nonce)}>Review</button>{/if}
+        {#if j.state==="Failed"}<button class="pill" onclick={()=>run(()=>store.request(store.retryOffer(j.nonce)))}>Retry</button>{/if}
         <button class="icon" aria-label={"Dismiss "+j.item.name} onclick={()=>store.dismiss(j.nonce)}><Icon name="close" size={16}/></button>
       </div>
     {/each}
   </section>
 {/if}
 {#if !selected && showUpdates && updates.length}
-  <section aria-label="Available updates">
+  <section aria-label="Available updates" id="library-alert-updates" tabindex="-1">
     <h2>Updates <small>{updates.length}</small></h2>
     <div class="grid">
       {#each updates as {offer,title}}{@render appRow(offer,title)}{/each}
@@ -182,6 +185,7 @@
 {/if}
 
 <style>
+  [id^="library-alert-"]:focus {outline:2px solid var(--accent);outline-offset:2px;border-radius:1em}
   section {margin:1.1rem 0 1.4rem;min-width:0}
   h2,h3,p {margin:0}
   h2 {font-size:1.38rem;letter-spacing:-.032em;overflow-wrap:anywhere}

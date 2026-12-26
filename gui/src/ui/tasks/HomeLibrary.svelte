@@ -38,6 +38,17 @@
   let query = $state("");
   let filter = $state("All");
   let selectedFleet=$state("");
+  $effect(()=>{
+    const location=app.taskLocation;
+    if (location.page!=="library" || !location.selected) return;
+    selectedFleet=query="";
+    filter="All";
+    void tick().then(()=>{
+      const row=document.getElementById("library-alert-"+location.selected);
+      row?.focus({preventScroll:true});
+      row?.scrollIntoView({block:"center"});
+    });
+  });
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");

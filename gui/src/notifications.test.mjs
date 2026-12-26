@@ -7,6 +7,24 @@ const message = { kind: "chat", thread: "fleet:studio", id: "one", sender: "Sam"
 const request = { kind: "request", id: "secret-id", sender: "Alex", control: true };
 const line = { ...message, at: now, author: "them" };
 
+test("App Library uses its own notification preference and redacts previews",()=>{
+  const gate=new NoticeGate();
+  const event={kind:"app",event:"request",id:"local-ref",sender:"Sky Club",name:"Crew Planner",version:"1.2"};
+  assert.equal(preferences('{"chat":false}',false).apps,true);
+  assert.equal(gate.accept({...event,id:"off"},{...defaults,apps:false},""),false);
+  assert.ok(gate.accept(event,{...defaults,approvals:false,chat:false},""));
+  assert.equal(gate.accept(event,defaults,""),false);
+  const item=historyItem(event,77,now,true);
+  assert.match(item.body,/Sky Club wants Crew Planner v1.2/);
+  assert.equal(item.appRef,event.id);
+  assert.deepEqual(redact(item),historyItem(event,77,now,false));
+  assert.doesNotMatch(JSON.stringify(content(event,false)),/Sky Club|Crew Planner|local-ref/);
+  assert.ok(gate.banner(event,defaults,now));
+  assert.equal(gate.banner({...event,event:"declined"},defaults,now),false);
+  assert.equal(content({...event,event:"updates",count:5},true).title,"5 app updates available");
+  assert.equal(content({...event,event:"ready",approved:true},true).title,"App request approved");
+});
+
 test("a snapshot, a receipt and older synchronized history stay quiet", () => {
   const incoming = (lines, previous = [], changed = [line.thread]) =>
     incomingLines(lines, previous, new Set(changed), "me", new Set(["me","laptop"]), now);

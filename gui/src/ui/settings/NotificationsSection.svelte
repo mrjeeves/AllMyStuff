@@ -31,6 +31,7 @@
     ["chat", "Chat", "New messages from fleets and groups."],
     ["supportChat", "Support messages", "Messages from a technician or someone you’re helping."],
     ["approvals", "Fleet and Support requests", "Fleet connection requests, Support requests and Support decisions."],
+    ["apps", "App Library", "App requests, downloads and available updates while AMS is open."],
   ] as const;
   function toggle(node: HTMLInputElement, key: keyof Preferences) {
     const next = node.checked;
@@ -82,7 +83,7 @@
     {#if alerts.web.closed || browserPush.state.plan?.removing}<BrowserPush />{/if}
   {/if}
   <div class="block">
-    {@render option("previews", "Show message previews", "Include the sender and message text, even on the lock screen if your system allows it. Turning this off also removes text from saved previews.")}
+    {@render option("previews", "Show message previews", "Include senders, messages and app names, even on the lock screen if your system allows it. Turning this off also removes details from saved previews.")}
     <div class="example">
       <strong>Alex · Studio</strong>
       <span>{alerts.prefs.previews ? "Can you check the new mix?" : "New message"}</span>

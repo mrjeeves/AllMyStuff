@@ -119,7 +119,8 @@ hosted access, a client for someone else’s server and an independent copy.
 Open **App Library** and choose a [fleet library](APPS.md#fleet-libraries)
 to browse apps from people you can reach. Choose **Get** to download a
 public app or **Request** to ask for a copy, then **Review** before installing.
-Publishers approve or decline requests in App Library. In **Create app** or
+Publishers can approve or decline a request from the bell or App Library.
+An approval lets you review and install the copy. In **Create app** or
 **Edit app**, choose **Private** to stay off other fleets’ shelves, or
 **Requestable** or **Public** to appear there. Add tags to organize apps
 automatically.

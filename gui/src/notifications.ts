@@ -1,6 +1,13 @@
 import type { ChatLine } from "./chat";
 
+// Only a random, device-local reference is saved. A notification is never
+// authority to send a copy or to install anything.
+export type AppNotice = {
+  kind:"app"; event:"request"|"ready"|"declined"|"failed"|"updates";
+  id:string; sender:string; name:string; version?:string; count?:number; approved?:boolean;
+};
 export type Notice =
+  | AppNotice
   | { kind: "security"; id: string; sender: string; until: number }
   | { kind: "chat"; id: string; thread: string; sender: string; text: string; context?: string; at?:number }
   | { kind: "supportChat"; id: string; peer: string; sender: string; text: string }
@@ -9,7 +16,7 @@ export type Notice =
   | { kind: "approved" | "declined"; id: string; sender: string };
 
 export const notificationPrefsKey = "ams.notifications.v1";
-export const defaults = { enabled: true, chat: true, supportChat: true, approvals: true, previews: true };
+export const defaults = { enabled: true, chat: true, supportChat: true, approvals: true, apps:true, previews: true };
 export type Preferences = typeof defaults;
 
 export function preferences(raw: string | null, desktop: boolean): Preferences {
@@ -86,6 +93,23 @@ function clean(raw: string, max: number) {
 export function content(event: Notice, preview: boolean) {
   const name = clean(event.sender, 60) || "Someone";
   switch (event.kind) {
+    case "app": {
+      const label=clean(event.name,48)+(event.version?" v"+clean(event.version,40):"");
+      if (event.event==="updates") {
+        const count=event.count??1;
+        return {title:count===1?"App update available":count+" app updates available",
+          body:"Review updates in App Library."};
+      }
+      const titles={request:"App request",ready:event.approved?"App request approved":"Ready to install",
+        declined:"App request declined",failed:"App download failed"};
+      const body={
+        request:name+" wants "+label+". One copy only.",
+        ready:label+" from "+name+" is ready to review.",
+        declined:name+" declined your request for "+label+".",
+        failed:"Retry "+label+" from "+name+"."
+      };
+      return {title:titles[event.event],body:preview ? body[event.event] : "Open App Library for details."};
+    }
     case "security": return { title:event.until ? "PIN lockout" : "Failed unlock", body: (preview ? name + " · " : "") + "Review in Security." };
     case "fleetRequest":
       return { title: "Fleet connection request", body: "Review the request in AllMyStuff → Sharing." };
@@ -110,11 +134,13 @@ export const pageSize = 50;
 export type HistoryItem = {
   id: number; at: number; read: 0 | 1; kind: Notice["kind"] | "test";
   title: string; body: string; thread?: string; peer?: string; messageId?: string; bannerId?: number;
+  appEvent?:AppNotice["event"]; appRef?:string; appHidden?:boolean;
 };
 
 export function historyItem(event: Notice, id: number, at: number, preview: boolean): HistoryItem {
   return {
     id, at, read: 0, kind: event.kind, ...content(event, preview),
+    ...(event.kind==="app" ? {appRef:event.id,appEvent:event.event,appHidden:!preview} : {}),
     ...(event.kind === "chat" ? { thread: event.thread, messageId: event.id } : {}),
     ...(event.kind === "security" ? { messageId:event.id } : {}),
     ...(event.kind === "supportChat" ? { peer: event.peer } : {}),
@@ -129,6 +155,8 @@ export function readAlerts(rows: HistoryItem[], counts: Map<string,number>, seen
 }
 
 export function redact(item: HistoryItem): HistoryItem {
+  if (item.kind==="app" && item.appEvent!=="updates" && !item.appHidden)
+    return {...item,body:"Open App Library for details.",appHidden:true};
   return (item.kind === "chat" || item.kind === "supportChat") && item.body !== "New message"
     ? { ...item, body: "New message" } : item;
 }
@@ -146,7 +174,8 @@ export class NoticeGate {
   private alerted = new Map<string,number>();
 
   accept(event: Notice, prefs: Preferences, reading: string) {
-    const category = event.kind === "chat" || event.kind === "supportChat" ? event.kind : "approvals";
+    const category = event.kind === "app" ? "apps" :
+      event.kind === "chat" || event.kind === "supportChat" ? event.kind : "approvals";
     const scope = event.kind === "chat" ? event.thread : event.kind === "supportChat" ? event.peer : "";
     const key = JSON.stringify([event.kind, scope, event.id]);
     if (this.seen.has(key)) return false;
@@ -158,8 +187,9 @@ export class NoticeGate {
   // The OS switch and burst limit only affect banners. Keep the local inbox useful even in quiet mode.
   banner(event: Notice, prefs: Preferences, now: number) {
     if (!prefs.enabled) return false;
+    if (event.kind==="app" && event.event==="declined") return false;
     // Bound banner bursts across threads. Never crowd out an approval with chat.
-    if (event.kind === "chat" || event.kind === "supportChat") {
+    if (event.kind === "chat" || event.kind === "supportChat" || event.kind==="app") {
       this.recent = this.recent.filter(t => now - t < 10_000);
       if (this.recent.length >= 5) return false;
       if(event.kind==="chat") {

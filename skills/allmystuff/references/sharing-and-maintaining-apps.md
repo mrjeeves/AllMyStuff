@@ -10,6 +10,18 @@ Use `apps library` for local icons and `apps catalog --json` to browse live flee
 2. Check `apps catalog --action status --json`. Incoming requests and downloads have separate tokens. On the publishing device, preview `apps catalog --action approve --request TOKEN --dry-run` or use `decline`. Verify the fleet, app and version. Confirm only an authorized decision with `--yes`. Approval releases one independent copy. It grants no resource access.
 3. On the receiving device, wait for **Ready**. Review `apps catalog --action install --request TOKEN --dry-run`. Verify the source, version and any replacement before using `--yes`. A download alone leaves Home unchanged. Requests expire after ten minutes. If the connection goes away, browse again.
 
+### Handle a notification
+
+Start with `apps catalog --action alerts --json` for this device's App Library notifications. Use `apps catalog --action status --json` for the live work, including items already visible in App Library and requests with alerts turned off. Check the current fleet, app ID and version before acting. The bell and CLI resolve the same request.
+
+- **Request or ready download** — use the item's `request` token with the decision or install step above. Approval sends a copy. Installation is a separate decision.
+- **Failed download** — preview `apps catalog --action retry --request TOKEN --dry-run`. Retrying starts a new transfer and may ask the publisher again. After confirmation use the new token. If the listing changed, browse again.
+- **Cancel or discard** — preview `apps catalog --action dismiss --request TOKEN --dry-run` for a download, including a decline. This cancels any transfer still in progress.
+- **Updates** — one alert covers the available versions. Use `apps catalog --action updates --json` to review each one. A newer original for **Make my own** appears only in the library and `inspect`.
+- **Mark read** — use `apps catalog --action read --request ALERT_ID --dry-run` with the item's `alert` value. This leaves the request pending.
+
+To change only App Library alerts on this device, preview `apps catalog --action alerts --mode off --dry-run` or use `--mode on`. Replace `--dry-run` with `--yes` for an authorized change. This leaves system banners, Chat and other notification choices alone.
+
 ## Make my own
 
 Use **Edit app** to keep an installation and its saves. Use **Make my own** when the user wants a second app with independent updates. Start with `apps inspect ID --json`. Check `canMakeMine`. This works on the fleet’s originals and installed public copies. Install an eligible public app through the catalog first if needed. A private or requestable copy or a hosted connection stays under the sender’s sharing rules.

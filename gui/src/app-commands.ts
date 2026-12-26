@@ -35,6 +35,7 @@ import { localManagers } from "./sharing-management.svelte";
 import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 import { fleetLibrary as store } from "./fleet-library.svelte";
+import { notifications } from "./notifications.svelte";
 import { newerOriginal } from "./app-catalog";
 
 type Request = RoomRequest & MineOptions & {
@@ -356,6 +357,33 @@ export async function appCommand(library: AppLibrary, req: Request) {
   let download:Installation|undefined;
   if (op==="catalog") {
     const action:string=req.action??"browse";
+    if (action==="alerts" && req.mode!==undefined) {
+      if (req.mode!=="on" && req.mode!=="off") throw Error("Choose on or off.");
+      const enabled=req.mode==="on";
+      if (!preview) {
+        if (!req.yes) throw Error("Confirm changing App Library notifications with --yes.");
+        await notifications.set("apps",enabled);
+        if (notifications.error) throw Error(notifications.error);
+      }
+      return {action,enabled};
+    }
+    if (action==="alerts" || action==="read") {
+      const rows=await notifications.appHistory();
+      if (!active()) throw Error("The current fleet changed.");
+      if (action==="read") {
+        const row=rows.find(i=>String(i.id)===req.request);
+        if (!row) throw Error("Choose an alert ID from catalog --action alerts.");
+        if (!preview) {
+          if (!req.yes) throw Error("Confirm marking the notification read with --yes.");
+          await notifications.change({action:"read",id:row.id});
+        }
+        return {action,alert:String(row.id),event:row.appEvent};
+      }
+      return {enabled:notifications.prefs.apps,banners:notifications.prefs.enabled,
+        updates:store.updateCount,historyUnavailable:notifications.storageError,
+        items:rows.map(i=>({alert:String(i.id),event:i.appEvent,at:i.at,read:!!i.read,title:i.title,body:i.body,
+          request:store.requests.find(r=>r.ref===i.appRef)?.id??store.jobs.find(j=>j.ref===i.appRef)?.nonce}))};
+    }
     if (action==="browse" || action==="updates") {
       store.scan();
       const until=Date.now()+6200;
@@ -381,6 +409,17 @@ export async function appCommand(library: AppLibrary, req: Request) {
       if (preview) return plan;
       if (!req.yes) throw Error("Confirm the download or request with --yes.");
       return {...plan,request:store.request(offer)};
+    }
+    if (action==="retry" || action==="dismiss") {
+      const j=store.jobs.find(j=>j.nonce===req.request);
+      if (!j) throw Error("Choose a download from catalog --action status.");
+      const offer=action==="retry"?store.retryOffer(j.nonce):undefined;
+      const plan={action,fleet:j.thread,id:j.item.id,version:j.item.version,state:j.state,visibility:j.item.visibility};
+      if (preview) return plan;
+      if (!req.yes) throw Error("Confirm the download action with --yes.");
+      if (offer) return {...plan,request:store.request(offer)};
+      store.dismiss(j.nonce);
+      return {...plan,dismissed:true};
     }
     if (action==="approve" || action==="decline") {
       const r=store.requests.find(r=>r.id===req.request);
@@ -423,7 +462,10 @@ export async function appCommand(library: AppLibrary, req: Request) {
     const saved = find(id);
     if (!active() || !saved || saved.instance !== instance)
       throw Error("Installation changed. Inspect the app before retrying.");
-    if (download) store.dismiss(req.request!);
+    if (download) {
+      store.dismiss(req.request!);
+      app.toast("ok",saved.app.name+(update?" updated to v"+saved.app.version:" installed"));
+    }
     return { ...describe(saved, library), installed: true, link, update };
   }
   // Declining an invitation never needs to fetch or install a game.

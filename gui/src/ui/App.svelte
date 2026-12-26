@@ -58,6 +58,7 @@
   import ProxyClaimReview from "./ProxyClaimReview.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
   import DeviceRequestPrompt from "./DeviceRequestPrompt.svelte";
+  import FleetRequestBanner from "./FleetRequestBanner.svelte";
   import CecApprovalPrompt from "./CecApprovalPrompt.svelte";
   import SupportModal from "./SupportModal.svelte";
   import KvmWifiModal from "./KvmWifiModal.svelte";
@@ -670,6 +671,9 @@
   {/if}
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
+  {/if}
+  {#if mainWindow && !deviceLock.locked}
+    <FleetRequestBanner />
   {/if}
   {#if mainWindow && app.direct.deviceRequests?.some(r => r.inbound && r.preview.intent !== "ask")}
     {@const invite = app.direct.deviceRequests.find(r => r.inbound && r.preview.intent !== "ask")}

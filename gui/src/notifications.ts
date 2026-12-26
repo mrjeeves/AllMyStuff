@@ -5,6 +5,7 @@ export type Notice =
   | { kind: "chat"; id: string; thread: string; sender: string; text: string; context?: string; at?:number }
   | { kind: "supportChat"; id: string; peer: string; sender: string; text: string }
   | { kind: "request"; id: string; sender: string; control: boolean }
+  | { kind: "fleetRequest"; id: string; sender: string }
   | { kind: "approved" | "declined"; id: string; sender: string };
 
 export const notificationPrefsKey = "ams.notifications.v1";
@@ -86,6 +87,8 @@ export function content(event: Notice, preview: boolean) {
   const name = clean(event.sender, 60) || "Someone";
   switch (event.kind) {
     case "security": return { title:event.until ? "PIN lockout" : "Failed unlock", body: (preview ? name + " · " : "") + "Review in Security." };
+    case "fleetRequest":
+      return { title: "Fleet connection request", body: "Review the request in AllMyStuff → Sharing." };
     case "request":
       return { title: "Support request", body: name + " wants to " +
         (event.control ? "view and control" : "view") + " this device. Review in AllMyStuff." };

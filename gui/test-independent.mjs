@@ -49,6 +49,79 @@ async function play(a,b) {
   await a.hand.getByText("Your point!").waitFor();
 }
 
+test("Connect Number delivers a fleet invitation across separate fleets", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com");
+  const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);
+  async function setup({page,button}, name) {
+    await button("Add device").click();
+    await page.getByRole("button",{name:/Other device/}).click();
+    await button("Start with just this computer").click();
+    await page.getByLabel("This computer’s name").fill(name+" PC");
+    await page.getByLabel("Your name",{exact:true}).fill(name);
+    await button("Start my fleet").click();
+    await button("Done").click();
+    await button("Sharing").click();
+    await button("Find a fleet").click();
+    return (await page.locator(".my-number b").innerText()).trim();
+  }
+  try {
+    const [,number] = await Promise.all([setup(a,"Casey"),setup(b,"Riley")]);
+    await b.page.locator("dialog[open]").last().getByRole("button",{name:"Close",exact:true}).click();
+    await b.button("Back").click();
+    // A number lookup can succeed even if the remote room's presence
+    // wasn't replayed. Don't wait for the next periodic announcement.
+    const room = await b.page.evaluate(async number => {
+      const core = await import("/app/runtime/ams-browser-core.js");
+      await core.default();
+      const codec = new core.BrowserVenue(core.browser_support_room(number.replace(/\s/g,"")), "test");
+      const [subscription] = codec.subscriptions(Math.floor(Date.now()/1000), true);
+      codec.free();
+      return JSON.parse(subscription)[2]["#r"][0];
+    },number);
+    assert.ok(pool.forgetPresence(room) > 0);
+    await a.page.getByLabel("Their Connect Number",{exact:true}).fill(number);
+    await a.button("Send request").click();
+    await a.page.getByText("Waiting for approval",{exact:true}).waitFor({timeout:15000});
+    await b.button("Review connection request").click();
+    assert.equal(await a.page.locator(".verification b").innerText(), await b.page.locator(".verification b").innerText());
+    await b.button("Connect fleets").click();
+    await a.page.getByText(/Connected to Riley/).waitFor();
+    await b.page.getByText(/Connected to Casey/).waitFor();
+    async function openChat({page,button}, other) {
+      await page.locator("dialog[open]").last().getByRole("button",{name:"Close",exact:true}).click();
+      if (await button("Back").isVisible()) await button("Back").click();
+      await button("Chat").click();
+      await page.locator("button.person").filter({hasText:other}).first().click();
+    }
+    await Promise.all([openChat(a,"Riley"), openChat(b,"Casey")]);
+    for (const [from,to,text] of [[a,b,"Hello Riley"],[b,a,"Hello Casey"]]) {
+      await from.page.getByRole("textbox",{name:"Message",exact:true}).fill(text);
+      await from.button("Send message").click();
+      await to.page.getByText(text,{exact:true}).first().waitFor();
+    }
+  } catch(e) {
+    for (const p of [a,b]) console.log(await p.page.locator("body").innerText(),await p.page.evaluate(()=>window.rtc.map(x=>x.connectionState)));
+    throw e;
+  }
+});
+
+test("a standalone fleet invitation can be reviewed later in Chat and declined", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com","nearby");
+  const [a,b] = await Promise.all([fresh(t,url,pool),fresh(t,url,pool)]);
+  await a.button("Devices").click();
+  await a.page.locator(".device-map .node").filter({hasText:"Possibly nearby"}).click();
+  await a.button("Connect a fleet").click();
+  await a.button("Send request").click();
+  await b.button("Review later in Chat or Sharing").click();
+  await a.page.getByText("Waiting for approval",{exact:true}).waitFor();
+  await b.button("Chat").click();
+  await b.button("Review connection request").click();
+  await b.button("Decline").click();
+  await a.page.getByText("Connection request declined.",{exact:true}).waitFor();
+  await a.page.getByLabel("Their Connect Number",{exact:true}).waitFor();
+  assert.equal(await b.button("Connect fleets").count(),0);
+});
+
 test("Local shows fresh browsers in Devices before pairing, in all three views, without granting access", async t => {
   const url = await serveBundle(t), pool = relay("myownmesh.com", "nearby");
   const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);

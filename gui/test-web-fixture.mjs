@@ -26,6 +26,13 @@ export function relay(host = "nos.lol", scope) {
   let online = true;
   return {
     seedPresence(event) { presence.set(event.pubkey, event); },
+    forgetPresence(room) {
+      const before = presence.size;
+      for (const [key,event] of presence) {
+        if (event.tags.some(([tag,value]) => tag === "r" && value === room)) presence.delete(key);
+      }
+      return before - presence.size;
+    },
     connect(socket) {
       if (!online || new URL(socket.url()).hostname !== host) return socket.close();
       const filters = new Map();

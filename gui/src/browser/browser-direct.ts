@@ -32,8 +32,10 @@ type Pending = ConnectionRequest & {
   reply: (message: unknown) => boolean;
   intro?: BrowserMeshSession;
   timer?: ReturnType<typeof setTimeout>;
+  dialTimer?: ReturnType<typeof setTimeout>;
 };
 type Frame = {
+  queued?: boolean;
   code?: string;
   expires?: number;
   token?: string;
@@ -210,10 +212,11 @@ export function connectChat(
         ({ticket,number,inbound,code,expires,accepting,preview,intent}):DeviceRequest =>
           ({ticket,number,inbound,code,expires,accepting,preview:{...preview,intent:intent!}})),
       requests: [...pending.values()].filter(r => !r.intent).map(
-        ({ ticket, number, inbound, code, expires, accepting, preview }) => ({
+        ({ ticket, number, inbound, received, code, expires, accepting, preview }) => ({
           ticket,
           number,
           inbound,
+          received,
           code,
           expires,
           accepting,
@@ -408,6 +411,7 @@ export function connectChat(
     if (pending.get(p.ticket) !== p) return;
     pending.delete(p.ticket);
     clearTimeout(p.timer);
+    clearTimeout(p.dialTimer);
     p.intro?.close();
     if (p.intent) deviceNotice = message;
     else notice = message;
@@ -428,7 +432,9 @@ export function connectChat(
       recent.set(p.peer, seconds()+30);
     }
     pending.set(p.ticket, p);
-    p.timer = setTimeout(() => finish(p, "Connection request expired."), Math.max(0, p.expires*1000-Date.now()));
+    p.timer = setTimeout(() => finish(p, !p.inbound && !p.intent && !p.received
+      ? "No confirmation. Check the number and keep AMS open on both devices."
+      : "Connection request expired."), Math.max(0, p.expires*1000-Date.now()));
     if (p.intent) deviceNotice = "";
     else notice = "";
     emit();
@@ -475,21 +481,33 @@ export function connectChat(
         (!msg.fleet && msg.count !== 1)
       )
         return;
-      queue({
-        peer,
-        ticket,
-        inbound,
-        reply,
-        number: protocol.number(peer),
-        code: core.browser_connection_code(ticket),
-        expires: seconds() + 180,
-        accepting: false,
-        preview: { name: clean(msg.name), device: clean(msg.device), count: msg.count, fleet: msg.fleet },
-      });
+      const existing = pending.get(ticket);
+      const queued = existing
+        ? existing.peer === peer && existing.inbound && !existing.intent && existing.expires > seconds()
+        : (!fleet || manager(me)) && queue({
+            peer, ticket, inbound, reply,
+            number: protocol.number(peer),
+            code: core.browser_connection_code(ticket),
+            expires: seconds() + 180,
+            accepting: false,
+            preview: { name: clean(msg.name), device: clean(msg.device), count: msg.count, fleet: msg.fleet },
+          });
+      reply({ type: "invite_receipt", ticket, queued });
       return;
     }
     const p = pending.get(ticket);
     if (!p || p.peer !== peer || p.inbound !== inbound || p.expires <= seconds()) return;
+    if (msg.type === "invite_receipt") {
+      // This only acknowledges delivery. Accept and confirm still validate both rosters.
+      if (inbound || p.intent || p.received || typeof msg.queued !== "boolean") return;
+      if (!msg.queued) {
+        finish(p, "That device can’t take a request right now. Try an owner or manager’s Connect Number.");
+        return;
+      }
+      p.received = true;
+      emit();
+      return;
+    }
     if (msg.type === "decline") {
       finish(p, p.intent === "ask" && !p.inbound
         ? "Request declined. Open Add device on your PC before trying again."
@@ -567,6 +585,9 @@ export function connectChat(
     };
     if (!queue(p)) throw Error("A request already exists or the request list is full.");
     let sent = false;
+    if (!intent) p.dialTimer = setTimeout(() => {
+      if (!sent) finish(p, "Couldn’t reach that device. Check the number and keep AMS open on both devices.");
+    }, 38000);
     p.intro = joinBrowserMesh(
       browserMeshConfig(protocol.room(digits), MYOWNMESH_SIGNALING),
       identity,
@@ -575,7 +596,13 @@ export function connectChat(
           if (phase === "idle") finish(p, "Connection closed.");
         },
         onDevices(list) {
-          if (pending.get(ticket) !== p || sent || !list.some((d) => d.id === peer)) return;
+          if (pending.get(ticket) !== p) return;
+          if (!list.some((d) => d.id === peer)) {
+            if (sent && !intent) finish(p, "Connection lost. Keep AMS open on both devices and try again.");
+            return;
+          }
+          if (sent) return;
+          clearTimeout(p.dialTimer);
           sent = reply(intent === "ask" ? {
             type:"join_request",ticket,device:local.devices[0].label,expires:p.expires,
           } : intent === "claim" ? {
@@ -599,7 +626,9 @@ export function connectChat(
             }
         },
       },
-      { targetPeer: peer },
+      // The directory already resolved the key. Dial it directly, even if the
+      // numbered room's announcement was missed. Keep the inbound peer filter.
+      { targetPeer: peer, directPeers: [peer] },
     );
   }
   async function action(args: Parameters<typeof sharingConnection>[0]) {
@@ -657,6 +686,7 @@ export function connectChat(
       pending.clear();
       for (const p of previous) {
         clearTimeout(p.timer);
+        clearTimeout(p.dialTimer);
         p.intro?.close();
       }
       for (const id of connections.keys()) stop(id);

@@ -159,8 +159,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await host.getByRole("button",{name:/North Studio/}).waitFor();
     if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-approval.png"});
     await host.getByRole("button",{name:"Approve",exact:true}).click();
-    const ready=async id=>(await pollUntil(()=>catalog(guest,"status"),
-      s=>s.downloads.some(j=>j.id===id && j.state==="Ready"),"verified "+id)).downloads.find(j=>j.id===id);
+    const ready=async id=>pollUntil(async()=>(await catalog(guest,"status")).downloads.find(j=>j.id===id),
+      job=>{
+        assert.notEqual(job?.state,"Failed",job?.error);
+        return job?.state==="Ready";
+      },"verified "+id);
     const approved=await ready("example.crew");
     await assert.rejects(catalog(host,"approve",{request:request.request,yes:true}));
     const preview=await catalog(guest,"install",{request:approved.request,...dry});
@@ -171,7 +174,12 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await panel.getByRole("button",{name:"Get",exact:true}).click();
     await ready("example.flight");
     await panel.getByRole("region",{name:"App downloads"}).getByRole("button",{name:"Review",exact:true}).first().click();
-    await guest.getByRole("button",{name:"Install & open",exact:true}).waitFor();
+    await guest.getByRole("button",{name:"Install & open",exact:true}).click();
+    const flight=guest.frameLocator('iframe[title="Daybreak"]').locator("h1");
+    await flight.evaluate(()=>localStorage.setItem("checkpoint","harbor"));
+    await guest.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
+      localStorage[k].includes("checkpoint")));
+    const before=(await run(guest,"inspect",{id:"example.flight"})).record;
     assert.equal((await catalog(studio,"browse")).some(f=>f.title==="Sky Club"),false);
     const ask={id:"example.crew",fleet:thread(0,2)};
     await catalog(studio,"request",{...ask,yes:true});
@@ -185,6 +193,68 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await catalog(guest,"install",{request:folder.request,yes:true});
     assert.ok((await run(guest,"storage")).used>=60000);
     assert.equal((await catalog(host,"browse")).some(f=>f.title==="Sky Club"),false);
+    // Publish directly to the original archive. No new invitations are sent.
+    const revise=async (p,id,version,html)=>{
+      const {record}=await run(p,"inspect",{id});
+      await run(p,"edit",{id,package:JSON.stringify({...record.app,version,page:{...record.app.page,html}})});
+    };
+    await revise(host,"example.flight","1.10.0","<h1>New flight</h1>");
+    await revise(host,"example.crew","1.1.0","<h1>New plan</h1>");
+    await add(studio,"example.flight","Another Daybreak","public",["Flying"]);
+    await revise(studio,"example.flight","9.0.0","<h1>Wrong publisher</h1>");
+    const changes=await catalog(guest,"updates");
+    assert.deepEqual(changes.map(f=>f.title),["Cloud Harbor"]);
+    // A second replica in the same fleet must not mask a pinned sender.
+    // Compare local edits against the last publisher version, even if an
+    // editor has given the local copy a much higher version number.
+    const selection=await guest.evaluate(async()=>{
+      const {combineListings}=await import("/src/app-catalog.ts");
+      const copy=window.testLibrary.installed.find(r=>r.app.id==="example.flight");
+      const edited={...copy,customizedFrom:copy.app.version,app:{...copy.app,version:"8.0.0"}};
+      const results=window.store.fleets.map(f=>f.apps.find(a=>a.item.id===copy.app.id))
+        .map(a=>({thread:"one",title:"One",device:a.device,items:[a.item]}));
+      const choose=r=>combineListings(results,[r])[0].apps[0].availability;
+      const forward=choose(edited);
+      results.reverse();
+      return [forward,choose(edited),choose({...copy,receivedFrom:undefined}),choose({...copy,source:"own"})];
+    });
+    const edit={state:"update",from:"8.0.0",replacesEdits:true};
+    assert.deepEqual(selection,[edit,edit,{state:"conflict"},{state:"conflict"}]);
+    assert.deepEqual(changes[0].apps.map(a=>[a.name,a.availability.from,a.version]),[
+      ["Crew Planner","1.0.0","1.1.0"],["Daybreak","1.0.0","1.10.0"]]);
+    await assert.rejects(catalog(guest,"get",{id:"example.flight",fleet:thread(1,2),yes:true}),/No compatible update/);
+    await open(guest);
+    const updates=panel.getByRole("region",{name:"Available updates"});
+    await updates.getByRole("button",{name:"Request update"}).waitFor();
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.AMS_FLEET_SHOT) {
+      await guest.waitForFunction(()=>window.demo.toasts.length===0);
+      await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-updates.png"});
+    }
+    await updates.getByRole("button",{name:"Update",exact:true}).click();
+    const revised=await ready("example.flight");
+    await updates.getByRole("button",{name:"Review"}).waitFor();
+    assert.equal(await panel.getByRole("button",{name:"Review",exact:true}).count(),1);
+    const plan=await catalog(guest,"install",{request:revised.request,...dry});
+    assert.deepEqual(plan.update,{from:"1.0.0",to:"1.10.0",replacesEdits:false,senderVerified:true});
+    assert.equal((await run(guest,"inspect",{id:"example.flight"})).record.app.version,"1.0.0");
+    await updates.getByRole("button",{name:"Review"}).click();
+    await guest.getByRole("button",{name:"Update & open",exact:true}).click();
+    await guest.frameLocator('iframe[title="Daybreak"]').getByText("New flight").waitFor();
+    assert.equal(await flight.evaluate(()=>localStorage.getItem("checkpoint")),"harbor");
+    const after=(await run(guest,"inspect",{id:"example.flight"})).record;
+    assert.equal(after.instance,before.instance);
+    assert.equal(after.app.version,"1.10.0");
+    await open(guest);
+    await updates.getByRole("button",{name:"Request update"}).click();
+    const pending=(await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"new approval")).requests[0];
+    assert.equal(pending.version,"1.1.0");
+    await catalog(host,"approve",{request:pending.request,yes:true});
+    const upgrade=await ready("example.crew");
+    await catalog(guest,"install",{request:upgrade.request,yes:true});
+    assert.deepEqual(await catalog(guest,"updates"),[]);
+    await updates.waitFor({state:"detached"});
+    assert.equal((await run(guest,"list")).length,3);
     await guest.evaluate(()=>{window.demo.direct={...window.demo.direct,links:[]};});
     assert.equal(await guest.evaluate(()=>window.store.fleets.length),0);
     await Promise.all(pages.map(p=>p.close()));

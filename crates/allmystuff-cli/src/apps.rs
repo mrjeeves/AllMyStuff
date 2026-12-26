@@ -116,11 +116,11 @@ fn parse(args: &[String]) -> Result<Value, String> {
             let fleet = req["fleet"].is_string();
             let ticket = req["request"].is_string();
             let valid = match action {
-                "browse" | "status" => {
+                "browse" | "updates" | "status" => {
                     positional.is_none()
                         && !ticket
                         && req["yes"].is_null()
-                        && (!fleet || action == "browse")
+                        && (!fleet || action != "status")
                 }
                 "get" | "request" => positional.is_some() && fleet && !ticket,
                 "approve" | "decline" | "install" => positional.is_none() && !fleet && ticket,
@@ -648,6 +648,8 @@ mod tests {
     fn catalog_requires_the_right_fleet_or_ticket() {
         assert!(command("catalog").is_ok());
         assert!(command("catalog --action status").is_ok());
+        assert!(command("catalog --action updates --fleet team").is_ok());
+        assert!(command("catalog --action updates --yes").is_err());
         assert!(command("catalog example.app --fleet team --action request --dry-run").is_ok());
         assert!(command("catalog example.app --fleet team --action get --yes").is_ok());
         assert!(command("catalog --action approve --request token --yes").is_ok());

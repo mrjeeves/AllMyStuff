@@ -135,7 +135,7 @@
     </div>
     {/if}
     {#if install}
-      <FleetCollections {library} {install} {term} bind:selected={selectedFleet} show={filter==="All"}/>
+      <FleetCollections {library} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>
     {/if}
     {#if !selectedFleet}
     <div class="filters" role="group" aria-label="Filter apps">

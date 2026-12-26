@@ -184,6 +184,27 @@ can review a completed download before installing or updating it. The
 request goes to the publishing device that answered the listing. Keep
 both apps connected. Pending approvals expire after ten minutes.
 
+### Update a copy from a fleet library
+
+Publish an update by editing your original. Keep the same app ID and type,
+increase the version and leave it Public or Requestable. Friends can pick up
+the latest version without another Chat card.
+
+Open **App Library** to check for updates, or refresh it while the original
+sender is online. **Updates** shows the publisher and version change for
+independent copies from that device, including copies received in Chat.
+Choose **Update** for a public app or **Request update** for a fresh approval.
+Choose **Review** to check the changes before applying them. Updating keeps
+the installation, Home placement, saved data and compatible connections.
+An update can read existing saves and replaces local edits to the app itself.
+
+AMS matches the original sending device and app ID. Another fleet or a
+different replica with the same ID cannot take over an installation.
+Files without a verified sender, hosted connections and your own originals
+stay out of Updates. Private revisions still need a direct invitation.
+
+### Organize and publish apps
+
 Use **Tags** to describe an app with up to twelve comma-separated labels,
 each up to 32 characters. For example, *Games, Flying, Multiplayer* appears
 under its most common category on that shelf. Choose any tag in a fleet

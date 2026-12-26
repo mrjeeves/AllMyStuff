@@ -11,7 +11,7 @@ const SECTIONS: &[Section] = &[
         ("list", "Find installed app IDs, versions, origins and delivery options."),
         ("inspect ID", "Check the definition, bindings, selected program and launch issues."),
         ("library", "Find Home IDs including built-ins, hidden icons, widgets and Quick launch."),
-        ("catalog [ID] [--action browse|get|request|status|approve|decline|install] [--fleet KEY] [--request TOKEN] [--yes]", "Browse online fleets and exchange portable apps with no resource grants."),
+        ("catalog [ID] [--action browse|updates|get|request|status|approve|decline|install] [--fleet KEY] [--request TOKEN] [--yes]", "Browse online fleets, check for updates and exchange portable apps with no resource grants."),
     ]),
     ("Build offline", &[
         ("template NAME [--out FILE]", "Start from page, high-tide, last-light, davinci-server or davinci-client."),
@@ -79,7 +79,7 @@ fn guidance(name: &str) -> &'static str {
         "export" => "Use a fresh filename. A portable export omits device settings, connections and saves. Validate the saved file. For editable metadata use record.app from inspect.",
         "remove" => "Use hide for a layout change. Use remove only to uninstall a user app everywhere. Preview before confirming with --yes.",
         "cache" | "storage" => "Keep AMS open on a fleet device with this version for first download. Check storage before changing the limit. The limit covers total compressed storage and each expanded app. Use --yes for a storage change. Cleaning preserves installed versions and saves.",
-        "catalog" => "Browse first with apps catalog --json. Use catalog ID --fleet KEY --action get for public apps or request for requestable ones. Check catalog --action status for incoming requests and ready downloads. Use catalog --action approve, decline or install with --request TOKEN. Preview each change with --dry-run then confirm with --yes.",
+        "catalog" => "Browse with apps catalog --json or check for newer copies from original senders with catalog --action updates. Use catalog ID --fleet KEY --action get for public apps or request for requestable ones. Check catalog --action status for incoming requests and ready downloads. Use catalog --action approve, decline or install with --request TOKEN. Preview each change with --dry-run then confirm with --yes.",
         _=>"",
     }
 }

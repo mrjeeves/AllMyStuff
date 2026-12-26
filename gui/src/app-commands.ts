@@ -354,25 +354,28 @@ export async function appCommand(library: AppLibrary, req: Request) {
   let download:Installation|undefined;
   if (op==="catalog") {
     const action:string=req.action??"browse";
-    if (action==="browse") {
+    if (action==="browse" || action==="updates") {
       store.scan();
       const until=Date.now()+6200;
       while (store.scanning && active() && Date.now()<until) await new Promise(resolve=>setTimeout(resolve,80));
       if (!active()) throw Error("The current fleet changed.");
       return store.fleets.filter(f=>!req.fleet || req.fleet===f.thread).map(f=>({
-        fleet:f.thread,title:f.title,apps:f.apps.map(({item:{icon:_icon,...item}})=>item)
-      }));
+        fleet:f.thread,title:f.title,apps:f.apps.filter(a=>action==="browse" || a.availability.state==="update")
+          .map(({item:{icon:_icon,...item},availability})=>({...item,availability}))
+      })).filter(f=>f.apps.length);
     }
     if (action==="status") return {
       requests:store.requests.map(r=>({request:r.id,fleet:r.thread,title:r.title,id:r.record.app.id,version:r.record.app.version})),
       downloads:store.jobs.map(j=>({request:j.nonce,fleet:j.thread,title:j.title,id:j.item.id,version:j.item.version,
-        state:j.state,bytes:j.done,total:j.size,error:j.error}))
+        state:j.state,bytes:j.done,total:j.size,error:j.error,availability:j.availability}))
     };
     if (action==="get" || action==="request") {
       const offer=store.fleets.find(f=>f.thread===req.fleet)?.apps.find(a=>a.item.id===req.id);
       if (!offer || (offer.item.visibility==="public")!==(action==="get"))
         throw Error("Browse first. Use get for public apps and request for apps that need approval.");
-      const plan={action,fleet:offer.thread,id:offer.item.id,version:offer.item.version,grants:[]};
+      if (offer.availability.state!=="available" && offer.availability.state!=="update")
+        throw Error("No compatible update from this source. Check catalog --action updates.");
+      const plan={action,fleet:offer.thread,id:offer.item.id,version:offer.item.version,grants:[],availability:offer.availability};
       if (preview) return plan;
       if (!req.yes) throw Error("Confirm the download or request with --yes.");
       return {...plan,request:store.request(offer)};
@@ -387,8 +390,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
       return {...plan,answered:true};
     }
     if (action!=="install") throw Error("Unknown catalog action.");
-    download=store.jobs.find(j=>j.nonce===req.request && j.state==="Ready")?.entry;
-    if (!download) throw Error("Choose a ready download with catalog --action status.");
+    download=store.review(req.request??"");
   }
   if (op === "validate" || op === "install" || op === "create" || op === "receive" || download) {
     if (!download && op !== "receive" && !req.package) throw Error("Missing package.");

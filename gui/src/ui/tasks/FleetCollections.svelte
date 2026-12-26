@@ -8,8 +8,8 @@
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
 
-  let {library,install,term,show,selected=$bindable("")}:{
-    library:AppLibrary;install:(entry:Installation)=>void;term:string;show:boolean;selected:string;
+  let {library,install,term,show,showUpdates,selected=$bindable("")}:{
+    library:AppLibrary;install:(entry:Installation)=>void;term:string;show:boolean;showUpdates:boolean;selected:string;
   }=$props();
   let tag=$state(""),error=$state("");
   const routes=$derived(JSON.stringify(visibleRoutes()));
@@ -17,17 +17,25 @@
   const downloads=$derived(store.jobs.map(j=>({...j})));
   const matches=(a:Listing)=>[a.name,a.description,a.id,...a.tags].some(v=>v?.toLocaleLowerCase().includes(term));
   const fleets=$derived(store.fleets.filter(f=>f.title.toLocaleLowerCase().includes(term) || f.apps.some(a=>matches(a.item))));
+  const updates=$derived(fleets.flatMap(f=>f.apps.filter(a=>a.availability.state==="update" &&
+    (matches(a.item) || f.title.toLocaleLowerCase().includes(term))).map(offer=>({offer,title:f.title}))));
+  const sameRelease=(a:Offer,b:Offer)=>a.device===b.device && a.thread===b.thread &&
+    a.item.id===b.item.id && a.item.version===b.item.version && a.item.visibility===b.item.visibility;
+  const separateDownloads=$derived(!selected && showUpdates
+    ? downloads.filter(j=>!updates.some(u=>sameRelease(u.offer,j))) : downloads);
   const available=$derived(fleet?.apps.filter(a=>fleet.title.toLocaleLowerCase().includes(term)||matches(a.item))??[]);
   const tags=$derived(categories(available,a=>a.item.tags));
   const filtered=$derived(tags.find(t=>t.label===tag)?.items);
   const groups=$derived(filtered ? [{label:tag,items:filtered}] : shelves(available,a=>a.item.tags));
-  const installed=(offer:Offer)=>library.installed.some(r=>r.app.id===offer.item.id && r.receivedFrom===offer.device && r.app.version===offer.item.version);
+  const installed=(offer:Offer)=>library.installed.some(r=>r.app.id===offer.item.id && r.receivedFrom===offer.device &&
+    (r.customizedFrom??r.app.version)===offer.item.version);
   function choose(thread:string) {selected=thread;tag=error="";}
   function run(fn:()=>unknown) {
     error="";
     void Promise.resolve().then(fn).catch(e=>error=e instanceof Error?e.message:String(e));
   }
   function refresh() { store.scan(); }
+  function review(nonce:string) { run(()=>install(store.review(nonce))); }
   $effect(()=>{
     void routes;
     if (library.ready) {
@@ -47,6 +55,40 @@
   });
 </script>
 
+{#snippet appRow(a:Offer, publisher?:string)}
+  {@const job=downloads.find(j=>sameRelease(j,a))}
+  {@const ask=a.item.visibility==="requestable"}
+  {@const info=a.availability}
+  <article class="row">
+    <AppIcon id={a.item.icon??"code:lagoon"} size={54}/>
+    <div class="info"><strong>{a.item.name}</strong>
+      {#if publisher}<small>{publisher}</small>
+      {:else if a.item.description}<small>{a.item.description}</small>{/if}
+      {#if info.state==="update"}
+        <small>{info.replacesEdits?"Edited copy":"v"+info.from} → v{a.item.version}</small>
+        {#if publisher && job}
+          <small role="status">{job.error || (job.state==="Requested" ? "Waiting for approval" : job.state)}
+            {job.state==="Downloading" && job.size ? Math.floor(job.done*100/job.size)+"%" : ""}</small>
+        {/if}
+      {:else}
+        <small>{ask?"Approval required":"Public"} · v{a.item.version}</small>
+      {/if}
+    </div>
+    {#if info.state==="conflict"}<small class="explain">ID already in use</small>
+    {:else if info.state==="installed" || info.state==="newer"}<small>Installed</small>
+    {:else if publisher && job && !job.error && job.state!=="Declined"}
+      {#if job.entry}<button class="pill yes" onclick={()=>review(job.nonce)}>Review</button>{/if}
+      <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>store.dismiss(job.nonce)}><Icon name="close" size={16}/></button>
+    {:else if job?.entry}<button class="pill" onclick={()=>review(job.nonce)}>Review</button>
+    {:else}
+      {@const busy=job && !job.error && job.state!=="Declined"}
+      {@const label=info.state==="update" ? (ask?"Request update":"Update") : (ask?"Request":"Get")}
+      <button class="pill" class:yes={!ask} disabled={!!busy}
+        onclick={()=>run(()=>store.request(a))}>{busy?job.state:label}</button>
+    {/if}
+  </article>
+{/snippet}
+
 {#if error}<p role="alert">{error}</p>{/if}
 {#if store.requests.length}
   <section aria-label="App requests">
@@ -65,20 +107,28 @@
     {/each}
   </section>
 {/if}
-{#if downloads.length}
+{#if separateDownloads.length}
   <section aria-label="App downloads">
     <h2>Downloads</h2>
-    {#each downloads as j (j.nonce)}
+    {#each separateDownloads as j (j.nonce)}
       <div class="row box">
         <AppIcon id={j.item.icon??"code:lagoon"} size={42}/>
         <div class="info"><strong>{j.item.name}</strong>
-          <small role="status">{j.title} · {j.error || (j.state==="Requested" ? "Waiting for approval" : j.state)}
+          <small role="status">{j.title} · v{j.item.version} · {j.error || (j.state==="Requested" ? "Waiting for approval" : j.state)}
             {j.state==="Downloading" && j.size ? Math.floor(j.done*100/j.size)+"%" : ""}</small>
         </div>
-        {#if j.entry}<button class="pill yes" onclick={()=>run(()=>install(j.entry!))}>Review</button>{/if}
+        {#if j.entry}<button class="pill yes" onclick={()=>review(j.nonce)}>Review</button>{/if}
         <button class="icon" aria-label={"Dismiss "+j.item.name} onclick={()=>store.dismiss(j.nonce)}><Icon name="close" size={16}/></button>
       </div>
     {/each}
+  </section>
+{/if}
+{#if !selected && showUpdates && updates.length}
+  <section aria-label="Available updates">
+    <h2>Updates <small>{updates.length}</small></h2>
+    <div class="grid">
+      {#each updates as {offer,title}}{@render appRow(offer,title)}{/each}
+    </div>
   </section>
 {/if}
 {#if selected}
@@ -97,24 +147,7 @@
       {#each groups as group}
         <h3>{group.label}</h3>
         <div class="grid">
-          {#each group.items as a}
-            {@const job=downloads.find(j=>j.thread===selected && j.item.id===a.item.id)}
-            {@const ask=a.item.visibility==="requestable"}
-            <article class="row">
-              <AppIcon id={a.item.icon??"code:lagoon"} size={54}/>
-              <div class="info"><strong>{a.item.name}</strong>
-                {#if a.item.description}<small>{a.item.description}</small>{/if}
-                <small>{ask?"Approval required":"Public"} · v{a.item.version}</small>
-              </div>
-              {#if installed(a)}<small>Installed</small>
-              {:else if job?.entry}<button class="pill" onclick={()=>run(()=>install(job.entry!))}>Review</button>
-              {:else}
-                {@const busy=job && !job.error && job.state!=="Declined"}
-                <button class="pill" class:yes={!ask} disabled={!!busy}
-                  onclick={()=>run(()=>store.request(a))}>{busy?job.state:ask?"Request":"Get"}</button>
-              {/if}
-            </article>
-          {/each}
+          {#each group.items as a}{@render appRow(a)}{/each}
         </div>
       {:else}<p>No matching apps</p>{/each}
     {:else}
@@ -176,6 +209,7 @@
   .info strong {font-size:1.02rem;letter-spacing:-.017em}
   small {color:var(--ink-soft);font-size:.84rem;display:block;margin-top:.22rem}
   .title small {flex:none}
+  .explain {max-width:7rem;text-align:right}
   .grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));column-gap:1.7rem}
   article {border-top:1px solid var(--line);padding:.95rem 0}
   .box {margin-top:.5rem;flex-wrap:wrap}
@@ -190,5 +224,10 @@
     .row {gap:.48rem}
     .pill {font-size:.81rem;padding:.58rem .72rem}
     .buttons {margin-left:auto}
+  }
+  @container (max-width:19rem) {
+    article.row {flex-wrap:wrap}
+    article .info {min-width:7rem}
+    article .pill {margin-left:auto}
   }
 </style>

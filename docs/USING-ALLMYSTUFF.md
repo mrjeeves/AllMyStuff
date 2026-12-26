@@ -123,6 +123,11 @@ Publishers approve or decline requests in App Library. In **Create app** or
 **Requestable** or **Public** to appear there. Add tags to organize apps
 automatically.
 
+Check **App Library → Updates** for new versions from the original sender.
+Choose **Update** or **Request update**, then review the new version before
+applying it. Your Home icon and saves stay in place. Local edits to the
+software are replaced.
+
 - **Quick access widgets** sit among the apps on Home. You start with two
   small cards. **Get help** shows your Connect Number. **App Status** lets
   you review devices ready to claim and available updates. It offers

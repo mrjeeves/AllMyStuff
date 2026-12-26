@@ -29,20 +29,42 @@ export function readListing(raw:unknown):Listing {
 }
 
 export type Route = {thread:string; device:string};
-export type Offer = Route & {item:Listing};
+type Availability =
+  | {state:"available"|"installed"|"newer"|"conflict"}
+  | {state:"update";from:string;replacesEdits:boolean};
+export type Offer = Route & {item:Listing; availability:Availability};
 export type Storefront = {thread:string; title:string; apps:Offer[]};
-export function combineListings(pages:(Route & {title:string;items:Listing[]})[]) {
+
+// A catalog never proves ownership of an installed ID. Use the authenticated
+// sender saved at install, including for independent copies received by Chat.
+function availability(current:Installation|undefined, device:string, item:Listing):Availability {
+  if (!current) return {state:"available"};
+  if (current.source!=="copy" || current.receivedFrom!==device) return {state:"conflict"};
+  const order=compareVersions(item.version,current.customizedFrom??current.app.version);
+  if (order>0) return {state:"update",from:current.app.version,replacesEdits:!!current.customizedFrom};
+  return {state:order===0?"installed":"newer"};
+}
+
+export function combineListings(pages:(Route & {title:string;items:Listing[]})[], installed:Installation[]) {
   const fleets=new Map<string, Storefront>();
+  const local=new Map(installed.map(r=>[r.app.id,r]));
   for (const {thread,device,title,items} of pages) {
     if (!items.length) continue;
     const fleet=fleets.get(thread) ?? {thread,title,apps:[] as Offer[]};
     for (const item of items) {
       const i=fleet.apps.findIndex(a=>a.item.id===item.id);
       const old=fleet.apps[i];
-      if (old && (compareVersions(item.version,old.item.version)<0 ||
-          (item.version===old.item.version && device>=old.device))) continue;
-      if (old) fleet.apps[i]={thread,device,item};
-      else fleet.apps.push({thread,device,item});
+      const current=local.get(item.id);
+      if (old) {
+        // Don't let another replica mask the sender that can actually update us.
+        const pinned=current?.receivedFrom;
+        const preference=Number(device===pinned)-Number(old.device===pinned);
+        const order=preference || compareVersions(item.version,old.item.version);
+        if (order<0 || (!order && device>=old.device)) continue;
+      }
+      const offer={thread,device,item,availability:availability(current,device,item)};
+      if (old) fleet.apps[i]=offer;
+      else fleet.apps.push(offer);
     }
     fleet.apps.sort((a,b)=>a.item.name.localeCompare(b.item.name));
     fleets.set(thread,fleet);

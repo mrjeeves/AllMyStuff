@@ -4,7 +4,7 @@ import { appRecipients } from "./app-sharing";
 import { deviceLock } from "./device-lock.svelte";
 import { isTauri } from "./tauri";
 import { combineListings, listing, published, readListing, type Route, type Listing, type Offer } from "./app-catalog";
-import { parsePackage, type Installation } from "./fleet-apps";
+import { parsePackage, planSharedUpdate, type Installation } from "./fleet-apps";
 import type { AppLibrary } from "./app-library.svelte";
 import { envelope, hashBlob } from "./app-bundle";
 import { checkSpace, getBundle, importPackage } from "./bundle-cache";
@@ -15,7 +15,7 @@ type Approval = Route & {id:string; nonce:string; title:string; record:Installat
 type Lease = Approval & {file:Blob; busy:boolean};
 type Download = Offer & {
   nonce:string; title:string; state:"Starting"|"Requested"|"Downloading"|"Verifying"|"Ready"|"Declined"|"Failed";
-  expires:number; size:number; done:number; parts:Blob[]; hash?:string; entry?:Installation; error?:string;
+  expires:number; size:number; done:number; parts:Blob[]; hash?:string; entry?:Installation; previous?:Installation; error?:string;
 };
 const ttl=10*60_000, block=32768, burst=4;
 const same=(a:Route,b:Route)=>a.thread===b.thread && a.device===b.device;
@@ -48,7 +48,7 @@ class FleetLibrary {
   scanning=$state(false);
   fleets=$derived.by(()=>{
     const routes=visibleRoutes();
-    return combineListings(this.pages.filter(p=>routes.some(r=>same(r,p))));
+    return combineListings(this.pages.filter(p=>routes.some(r=>same(r,p))),this.library?.installed??[]);
   });
 
   private unlocked() {
@@ -125,14 +125,26 @@ class FleetLibrary {
   request(offer:Offer) {
     const route=this.eligible(offer);
     if (!route || !this.fleets.some(f=>f.apps.includes(offer))) throw Error("Refresh this fleet’s library.");
+    const previous=this.library!.installed.find(r=>r.app.id===offer.item.id);
+    if (offer.availability.state==="conflict") throw Error("This ID belongs to another installation. Check the original sender.");
+    if (offer.availability.state!=="available" && offer.availability.state!=="update")
+      throw Error("You already have this version or a newer one.");
     const old=this.jobs.find(j=>j.thread===offer.thread && j.item.id===offer.item.id);
     if (old && !finished(old)) throw Error("A request is already in progress.");
     if (this.jobs.filter(j=>!finished(j)).length>=4) throw Error("Wait for another download to finish.");
-    const j:Download={...offer,title:route.title,nonce:ticket(),state:"Starting",parts:[],done:0,size:0,expires:Date.now()+20_000};
+    const j:Download={...offer,previous,title:route.title,nonce:ticket(),state:"Starting",parts:[],done:0,size:0,expires:Date.now()+20_000};
     this.jobs=[j,...this.jobs.filter(other=>other!==old)];
     const {id,version,visibility}=j.item;
     void this.send(j,{type:"get",nonce:j.nonce,id,version,visibility}).catch(e=>this.fail(j,e.message));
     return j.nonce;
+  }
+  review(nonce:string) {
+    const job=this.jobs.find(j=>j.nonce===nonce && j.state==="Ready");
+    if (!job?.entry || job.expires<=Date.now()) throw Error("Choose a ready download.");
+    if (!this.unlocked() || this.scope!==this.identity() ||
+        this.library!.installed.find(r=>r.app.id===job.item.id)!==job.previous)
+      throw Error("The installation changed. Dismiss this download and check for updates again.");
+    return job.entry;
   }
   dismiss(id:string) {
     const job=this.jobs.find(j=>j.nonce===id);
@@ -171,7 +183,7 @@ class FleetLibrary {
     } finally {this.preparing.delete(k);}
   }
   private fail(j:Download,message:string) {
-    j.parts=[]; j.state="Failed"; j.error=message; j.expires=Date.now()+ttl;
+    j.parts=[]; j.entry=undefined; j.state="Failed"; j.error=message; j.expires=Date.now()+ttl;
     this.pending.delete(j.nonce);
     this.jobs=[...this.jobs];
   }
@@ -214,10 +226,11 @@ class FleetLibrary {
       if (!record || !published(record) || record.app.version!==msg.version || record.app.visibility!==msg.visibility)
         return this.send(route,{type:"unavailable",nonce});
       const r={...route,record,nonce,id:ticket(),expires:Date.now()+ttl};
+      const revision=key(r,JSON.stringify([record.app.id,record.app.version]));
       if (this.requests.some(q=>same(q,r) && (q.record===record || q.nonce===nonce)) || this.leases.has(k) ||
-          this.preparing.has(k) || this.requests.length>=32 || this.requested.has(key(r,record.app.id)))
+          this.preparing.has(k) || this.requests.length>=32 || this.requested.has(revision))
         return this.send(route,{type:"unavailable",nonce});
-      this.requested.set(key(r,record.app.id),Date.now()+5000);
+      this.requested.set(revision,Date.now()+5000);
       if (record.app.visibility==="public") return this.offer(r);
       this.requests=[...this.requests,r];
       notice(route.title+" requested "+record.app.name);
@@ -292,9 +305,12 @@ class FleetLibrary {
     const body=await importPackage(file,validate);
     if (!this.eligible(j) || !this.jobs.includes(j) || j.state!=="Verifying") throw Error("Fleet changed.");
     j.entry={...validate(body),receivedFrom:j.device};
+    // Check the complete definition, including type and compatible bindings,
+    // before exposing Review. Both installers repeat this at apply time.
+    if (j.previous) planSharedUpdate(j.previous,j.entry);
     j.state="Ready"; j.expires=Date.now()+ttl;
     this.jobs=[...this.jobs];
-    if (app.taskLocation.page!=="library") notice(j.item.name+" is ready to review.");
+    if (app.taskLocation.page!=="library") notice(j.item.name+(j.previous?" update":"")+" is ready to review.");
   }
 }
 

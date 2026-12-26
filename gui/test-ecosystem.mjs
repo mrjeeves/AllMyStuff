@@ -520,6 +520,24 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(await deal.evaluate(el=>getComputedStyle(el).color),"rgb(3, 7, 11)");
     assert.match(await deal.evaluate(el=>getComputedStyle(el).backgroundImage),/blob:/);
     await phone.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:")&&localStorage[k].includes("cards")));
+    // A headerless, packaged phone app uses the same refresh flow. Only
+    // connection and update services are stand-ins in this offline fixture.
+    await phone.evaluate(async () => {
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      registerBrowserBackend({network_reconnect:()=>window.reconnected=true});
+      window.demo.browserWorkspace={
+        refreshDevice(){}, refreshStorage(){}, refreshCatalog(){},
+        updates:{current:"fixture",check:()=>({id:"fixture"})},
+      };
+    });
+    const previousFrame = await phone.locator('iframe[title="Packaged Cards"]').elementHandle();
+    await phone.getByRole("button",{name:"Refresh",exact:true}).tap();
+    await previousFrame.waitForElementState("hidden");
+    await deal.waitFor();
+    await phone.locator(".refresh-panel .check.done").getByText("This window",{exact:true}).waitFor();
+    assert.equal(await phone.evaluate(()=>window.reconnected),true);
+    assert.match(await deal.evaluate(el=>getComputedStyle(el).backgroundImage),/blob:/);
+    await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
     assert.equal((await run(phone,"storage",{clean:true,yes:true})).used,ref.bytes);
     const current=(await run(owner,"inspect",{id})).record;
     const revised={...current.app,name:"Card Table",version:"1.0.1"};
@@ -1457,7 +1475,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const exit=viewer.getByRole("button",{name:"Back",exact:true});
     await exit.waitFor();
     assert.equal(await phone.locator(".tasks .app-title, .page-app header").count(),0);
-    assert.deepEqual(await viewer.getByRole("button").evaluateAll(nodes=>nodes.map(n=>n.ariaLabel)),["Back"]);
+    assert.deepEqual(await viewer.getByRole("button").evaluateAll(nodes=>nodes.map(n=>n.ariaLabel)),["Back","Refresh"]);
+    const reload = viewer.getByRole("button",{name:"Refresh",exact:true});
     if(process.env.AMS_SPIDER_SHOT) {
       await delay(1800); // Let the deal finish before capturing the table.
       await phone.screenshot({path:process.env.AMS_SPIDER_SHOT});
@@ -1469,6 +1488,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(tab.height,44);
     assert.equal(tab.x,0);
     assert.equal(tab.y,50+82);
+    assert.equal((await reload.boundingBox()).y,tab.y+44);
     assert.equal((await viewer.locator("iframe").boundingBox()).y,50);
     await exit.hover({position:{x:10,y:22}});
     await phone.mouse.down();
@@ -1480,6 +1500,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await phone.setViewportSize({width:844,height:320});
     await phone.waitForFunction(()=>innerHeight===320);
     assert.ok((await exit.boundingBox()).y+44<=320);
+    assert.ok((await reload.boundingBox()).y+44<=320);
     assert.deepEqual(await viewer.locator("iframe").boundingBox(),await viewer.boundingBox());
     await phone.setViewportSize({width:390,height:844});
     assert.equal(await page(phone).locator("body").evaluate(()=>localStorage.getItem("test")),null);

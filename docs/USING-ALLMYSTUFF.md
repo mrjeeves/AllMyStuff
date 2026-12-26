@@ -74,11 +74,17 @@ disconnected, the window opens on an available display.
 Services uses the main window when it is open. On a phone or in the web app,
 use the title bar’s **Back** button to return.
 
-Use **Refresh** just left of **Minimize** in a popout to run the usual AMS
-device and connection checks and refresh the contents of that window.
+On **Home**, **Refresh** runs the device and connection checks once and
+refreshes all open AMS windows on this device. In the web app, this includes
+other AMS tabs in the same browser profile.
+
+Inside an app, **Refresh** runs the usual checks and reloads just that
+window’s contents. In a popout, look just left of **Minimize**. In a
+full-screen phone game, look below **Back**. Drag either control to move both.
 On systems with native window buttons, look in the app header. For example,
 Files rereads the current folder, Terminal repaints the active shell, and
-Remote Control requests a fresh video frame. Other windows keep their place.
+Remote Control requests a fresh video frame. Embedded and self-contained
+apps reload their pages. Save your work first if the app has unsaved changes.
 
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.

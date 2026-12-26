@@ -6,7 +6,7 @@
   import WhatsChanged from "./WhatsChanged.svelte";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
-  import { onAmsRefresh } from "../window-refresh";
+  import { onAmsRefresh, windowRefresh } from "../window-refresh";
   import WindowBar from "./WindowBar.svelte";
   import RefreshButton from "./RefreshButton.svelte";
   import { onMount, setContext, untrack } from "svelte";
@@ -129,6 +129,15 @@
     }
   });
   onMount(() => mainWindow ? startNotifications() : undefined);
+  onMount(() => windowRefresh.connect(isTauri(), async () => {
+    if (app.refreshing) return;
+    try {
+      if (app.browserWorkspace) app.browserWorkspace.refreshCatalog();
+      else if (isTauri()) await app.refreshSession();
+    } finally {
+      await windowRefresh.run();
+    }
+  }, () => app.toast("warn", "Couldn’t refresh this window.")));
   const usesInbox = mainWindow || appTarget === "rooms" || appTarget === "userApp";
   onMount(() => usesInbox ? inbox.connect() : undefined);
   if (usesInbox) onAmsRefresh(async () => { await inbox.refresh(); });
@@ -560,7 +569,7 @@
           aria-label="Help & tips" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
         </button>
-        <RefreshButton />
+        <RefreshButton allWindows={mainWindow && isHome(taskPage) && !app.settingsOpen} />
         <button class="btn device" onclick={() => app.openTask("device")} title="This Device" aria-label="This Device"
           aria-current={app.settingsOpen && app.settingsTab === "device" ? "page" : undefined}>
           <Icon name={isMobile() ? "Phones" : "device"} size={19}/>

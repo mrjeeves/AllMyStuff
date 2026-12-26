@@ -3,6 +3,7 @@ import test from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { newRefreshFlow, runRefresh, summarizeRefresh } from "./refresh-flow.ts";
 import { WindowRefresh } from "./window-refresh.ts";
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 
 const ok = async () => true;
 const jobs = { scan: ok, inventory: ok, meshes: ok, devices: ok, updates: ok, alwaysOn: ok };
@@ -33,6 +34,59 @@ test("window hooks follow the device read even on partial failure and stay busy 
   assert.equal(summarizeRefresh(flow).busy, false);
   assert.equal(summarizeRefresh(flow).failed, true);
   assert.deepEqual(warnings, ["Device scan", "This window"]);
+});
+
+test("desktop Home sends one redraw to each open popout without echoing or repeating the network checks", async t => {
+  globalThis.window = {crypto:globalThis.crypto};
+  const listeners = new Map(), windows = new Set();
+  mockIPC((cmd, args) => {
+    if (cmd === "plugin:event|listen") {
+      listeners.set(args.handler, args.event);
+      return args.handler;
+    }
+    if (cmd === "plugin:event|unlisten") return listeners.delete(args.eventId);
+    assert.equal(cmd, "plugin:event|emit");
+    for (const [id,event] of listeners) {
+      if (event === args.event) window.__TAURI_INTERNALS__.runCallback(id, args);
+    }
+  });
+  t.after(async () => {
+    for (const close of windows) close();
+    await settle();
+    clearMocks();
+    delete globalThis.window;
+  });
+  const calls = [], errors = [];
+  function open(name) {
+    const view = new WindowRefresh();
+    view.subscribe(() => calls.push(name));
+    const close = view.connect(true, () => view.run(), e => errors.push(e));
+    windows.add(close);
+    return {view,close:() => { windows.delete(close); close(); }};
+  }
+  const home = open("home"), app = open("app"), files = open("files"), closed = open("closed");
+  await import("@tauri-apps/api/event");
+  await settle();
+  closed.close();
+  assert.equal(listeners.size, 3);
+  await app.view.run();
+  assert.deepEqual(calls, ["app"]);
+  calls.length = 0;
+  let checks = 0;
+  const flow = newRefreshFlow(true);
+  await runRefresh(flow, {...jobs, allWindows:true, meshes:async () => { checks++; },
+    view:() => home.view.run(true)}, assert.fail, 0);
+  await settle();
+  assert.equal(flow.view.label, "All windows");
+  assert.equal(checks, 1);
+  assert.deepEqual(calls.sort(), ["app","files","home"]);
+  assert.deepEqual(errors, []);
+  files.close();
+  calls.length = 0;
+  home.view.subscribe(() => { throw Error("local hook failed"); });
+  await assert.rejects(home.view.run(true), AggregateError);
+  await settle();
+  assert.deepEqual(calls.sort(), ["app","home"]);
 });
 
 test("closing a view cancels its pending hook and prevents future calls", async () => {

@@ -157,8 +157,9 @@ Within each fleet, look for **Online**, **Offline · KVM attached**, and
 KVM. The two cards appear together. **Offline** starts collapsed, even for
 one device. Select the count to show or hide those cards.
 
-Select a card to inspect a device. The gear menu holds actions that don't
-fit on the card. **Support** on your own card opens the Support page. On a
+Select a card to inspect a device. The gear holds available fleet actions,
+**Refresh details** and **Forget this node**. Other actions appear directly
+on the card. **Support** on your own card opens the Support page. On a
 remote computer, it shows that computer's Connect Number and, when permitted,
 **Pre-approve**. Check the name before approving a request.
 
@@ -777,7 +778,7 @@ Storage, retries, and traffic budgets are documented in
 ### Browse a device directly
 
 To browse a computer you own or manage in your fleet, open **Devices**,
-select the gear on its card, and choose **Files**. If someone shared a
+then choose **Files** on its card. If someone shared a
 specific folder or drive with you, use [Drives](#map-a-drive-or-folder) to
 mount that resource. That share does not provide a whole-computer browser.
 
@@ -1451,8 +1452,8 @@ same desktop input, so coordinate before using the mouse or keyboard.
 
 ### Approve a support request
 
-In **Devices**, open the gear menu on this computer or an eligible PC or
-KVM in your fleet and select **Support**. The dialog
+In **Devices**, select **Support** on the card for an eligible PC or
+KVM in your fleet. The remote approval dialog
 shows **that device’s Connect Number**. Share it with the person helping you, approve
 or decline a pending request, or choose **Approve current or next request**.
 With no request pending this opens a five-minute wait for one request.
@@ -1545,7 +1546,7 @@ prompt** gives you a message you can paste into your agent.
 To start from an agent before installing the app, paste this prompt:
 
 ```text
-Install the AllMyStuff skill from https://allmystuff.works/SKILL.md for this agent. If already installed, compare it with the source and preserve local edits. Once loaded, check which devices I can reach from here. Ask before installing software or changing access.
+Install the AllMyStuff skill from https://allmystuff.works/SKILL.md for this agent, including its linked reference guides. Compare any existing copy and preserve local edits. Then check which devices I can reach from here. Ask before installing software or changing access.
 ```
 
 Reload skills or start a new agent session if needed. Run the agent on the
@@ -1553,9 +1554,9 @@ computer with AllMyStuff access. An agent running in a cloud workspace may
 have no way to reach the app on your computer.
 
 **Already installed?** The desktop installer leaves existing copies alone.
-Use **Copy setup prompt** to compare the path shown under **Agents** with
-the [published skill](https://allmystuff.works/SKILL.md).
-Review any personal changes before updating.
+Use **Copy setup prompt** to compare the folder shown under **Agents** with
+the [published skill](https://allmystuff.works/SKILL.md) and its linked
+guides. Review any personal changes before updating the folder together.
 
 ### Install from an agent
 
@@ -1599,8 +1600,14 @@ the shorter name below.
 
 **Manual install**
 
-Download [SKILL.md](https://allmystuff.works/SKILL.md) and save it as
-`allmystuff/SKILL.md` in your agent’s skills directory.
+For offline access to every guide, download the standalone
+`allmystuff-skill-<version>.zip` and its matching checksum from the
+[AMS release](https://github.com/mrjeeves/AllMyStuff/releases/latest).
+Verify the checksum and extract the `allmystuff` folder into your agent's
+skills directory. Keep `references/` beside `SKILL.md`. The desktop
+installer also includes these guides. A single-file install from
+[the website](https://allmystuff.works/SKILL.md) can read missing guides
+online from the public AMS repository.
 These are the default personal paths used by **Settings → Apps → Agents**. If you
 customized the agent's home, use the path shown in the app.
 

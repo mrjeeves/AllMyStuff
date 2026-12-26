@@ -6,6 +6,24 @@ use std::path::{Path, PathBuf};
 
 const SKILL: &[u8] = include_bytes!("../../../skills/allmystuff/SKILL.md");
 const SKILL_PATH: &str = "allmystuff/SKILL.md";
+// Embed only the reviewed guides. The test below checks this list against the source directory.
+macro_rules! guides {
+    ($($name:literal),+ $(,)?) => {
+        &[$(($name, include_bytes!(concat!("../../../skills/allmystuff/references/", $name)) as &[u8])),+]
+    };
+}
+const GUIDES: &[(&str, &[u8])] = guides![
+    "installation-and-pairing.md",
+    "fleets-and-access.md",
+    "devices-and-remote-control.md",
+    "files-drives-and-services.md",
+    "creating-apps.md",
+    "sharing-and-maintaining-apps.md",
+    "multiplayer-and-game-storage.md",
+    "chat-and-support.md",
+    "meshes-and-networking.md",
+    "troubleshooting.md",
+];
 const HARNESSES: [AgentHarness; 7] = [
     AgentHarness::Codex,
     AgentHarness::ClaudeCode,
@@ -150,16 +168,43 @@ fn executable_on_path(name: &str) -> bool {
 }
 
 fn write_skill(path: &Path) -> std::io::Result<()> {
+    if path.try_exists()? {
+        return Ok(());
+    }
     let parent = path
         .parent()
         .expect("the skill destination has a directory");
     fs::create_dir_all(parent)?;
+    let references = parent.join("references");
+    fs::create_dir_all(&references)?;
+    if references.canonicalize()? != parent.canonicalize()?.join("references") {
+        return Err(std::io::Error::other("Unexpected skill references path"));
+    }
+    // Publish the discoverable entry point last. A retry can reuse a partial
+    // install, but must never replace a guide the user has edited.
+    for (name, bytes) in GUIDES {
+        write_new(&references.join(name), bytes)?;
+    }
+    write_new(path, SKILL)
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().expect("skill file has a directory");
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    staged.write_all(SKILL)?;
+    staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
     match staged.persist_noclobber(path) {
         Ok(_) => Ok(()),
-        Err(err) if err.error.kind() == ErrorKind::AlreadyExists && path.is_file() => Ok(()),
+        Err(err) if err.error.kind() == ErrorKind::AlreadyExists => {
+            if path.symlink_metadata()?.is_file() && fs::read(path)? == bytes {
+                Ok(())
+            } else {
+                Err(std::io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("Preserved existing file at {}", path.display()),
+                ))
+            }
+        }
         Err(err) => Err(err.error),
     }
 }
@@ -204,9 +249,45 @@ mod tests {
         write_skill(&path).unwrap();
         assert_eq!(fs::read(&path).unwrap(), SKILL);
 
+        let refs = path.parent().unwrap().join("references");
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/allmystuff/references");
+        for file in fs::read_dir(source).unwrap() {
+            let file = file.unwrap();
+            if file.path().extension().is_some_and(|ext| ext == "md") {
+                assert_eq!(
+                    fs::read(refs.join(file.file_name())).unwrap(),
+                    fs::read(file.path()).unwrap()
+                );
+            }
+        }
         fs::write(&path, "personal additions").unwrap();
+        fs::write(refs.join(GUIDES[0].0), "personal guide").unwrap();
         write_skill(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "personal additions");
+        assert_eq!(
+            fs::read_to_string(refs.join(GUIDES[0].0)).unwrap(),
+            "personal guide"
+        );
+    }
+
+    #[test]
+    fn partial_install_keeps_local_edits_and_only_publishes_a_complete_skill() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(SKILL_PATH);
+        let refs = path.parent().unwrap().join("references");
+        fs::create_dir_all(&refs).unwrap();
+        let conflict = refs.join(GUIDES[1].0);
+        fs::write(&conflict, "mine").unwrap();
+        assert_eq!(
+            write_skill(&path).unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read_to_string(&conflict).unwrap(), "mine");
+        assert!(!path.exists());
+        fs::remove_file(conflict).unwrap();
+        write_skill(&path).unwrap();
+        assert_eq!(fs::read(path).unwrap(), SKILL);
     }
 
     #[test]

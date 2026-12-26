@@ -12,6 +12,7 @@ from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = "skills/allmystuff/SKILL.md"
+GUIDES = Path(SKILL).parent / "references"
 MARKETPLACE = "allmystuff-tools"
 SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 
@@ -19,6 +20,31 @@ SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def guides(root, body):
+    """Only ship local guides named by the entry point. Never archive a directory blindly."""
+    folder = root / GUIDES
+    require(folder.is_dir() and not folder.is_symlink(), "Missing or linked references folder")
+    paths = set()
+    for link in re.findall(r"\]\(([^)]+)\)", body):
+        if link.startswith(("https://", "#")):
+            continue
+        require(re.fullmatch(r"references/[a-z0-9]+(?:-[a-z0-9]+)*\.md", link),
+                f"Invalid local guide link: {link}")
+        paths.add(link)
+    require(paths, "No guides linked from SKILL.md")
+    files = {}
+    for link in sorted(paths):
+        path = folder.parent / link
+        require(path.is_file() and not path.is_symlink() and path.resolve().parent == folder.resolve(),
+                f"Missing or linked guide: {link}")
+        text = path.read_text(encoding="utf-8")
+        require(text.strip(), f"Empty guide: {link}")
+        files[link] = text.encode()
+    for path in folder.glob("*.md"):
+        require(f"references/{path.name}" in files, f"Unlinked guide: {path.name}")
+    return files
 
 
 def packages(root, tag=None):
@@ -38,6 +64,7 @@ def packages(root, tag=None):
     require(0 < len(description) <= 1024 and description[0].isalpha()
             and not any(s in description for s in ("\n", ": ", " #", "<", ">")),
             "Expected a plain one-line skill description")
+    documents = {"SKILL.md": skill.encode(), **guides(root, body)}
 
     claude = json.loads(read("skills/.claude-plugin/plugin.json"))
     codex = json.loads(read("skills/.codex-plugin/plugin.json"))
@@ -74,11 +101,12 @@ def packages(root, tag=None):
         return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
 
     license_text = read("LICENSE").encode()
-    shared = {SKILL: skill.encode(), "LICENSE": license_text}
+    standalone = {f"allmystuff/{path}": data for path, data in documents.items()}
+    shared = {f"skills/{path}": data for path, data in standalone.items()}
     return version, {
-        "skill": {"allmystuff/SKILL.md": skill.encode(), "allmystuff/LICENSE": license_text},
-        "claude": {**shared, ".claude-plugin/plugin.json": manifest(claude)},
-        "openai": {**shared, "plugin.json": manifest(portable), "assets/icon.png": icon},
+        "skill": {**standalone, "allmystuff/LICENSE": license_text},
+        "claude": {**shared, "LICENSE": license_text, ".claude-plugin/plugin.json": manifest(claude)},
+        "openai": {**shared, "LICENSE": license_text, "plugin.json": manifest(portable), "assets/icon.png": icon},
     }
 
 

@@ -3,11 +3,12 @@
 import hashlib
 import json
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from package_skill import ROOT, SKILL, build, packages
+from package_skill import GUIDES, ROOT, SKILL, build, guides, packages
 
 
 class SkillTests(unittest.TestCase):
@@ -20,19 +21,24 @@ class SkillTests(unittest.TestCase):
             build(ROOT, out)
             self.assertEqual(first, {p.name: p.read_bytes() for p in out.iterdir()})
             self.assertEqual(len(first), 6)
+            sources = [ROOT / SKILL, *(ROOT / GUIDES).glob("*.md")]
             layouts = {
-                "skill": {"allmystuff/SKILL.md", "allmystuff/LICENSE"},
-                "claude": {SKILL, "LICENSE", ".claude-plugin/plugin.json"},
-                "openai": {SKILL, "LICENSE", "plugin.json", "assets/icon.png"},
+                "skill": {"allmystuff/LICENSE"},
+                "claude": {"LICENSE", ".claude-plugin/plugin.json"},
+                "openai": {"LICENSE", "plugin.json", "assets/icon.png"},
             }
             for kind, paths in layouts.items():
+                base = ROOT / "skills" if kind == "skill" else ROOT
+                documents = {p.relative_to(base).as_posix(): p.read_text(encoding="utf-8")
+                             for p in sources}
+                paths.update(documents)
                 archive = out / f"allmystuff-{kind}-{version}.zip"
                 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
                 self.assertEqual(first[archive.name + ".sha256"], f"{digest}  {archive.name}\n".encode())
                 with ZipFile(archive) as z:
                     self.assertCountEqual(z.namelist(), paths)
-                    skill = next(p for p in paths if p.endswith("SKILL.md"))
-                    self.assertEqual(z.read(skill).decode(), (ROOT / SKILL).read_text(encoding="utf-8"))
+                    for path, text in documents.items():
+                        self.assertEqual(z.read(path).decode(), text)
                     if kind != "skill":
                         data = json.loads(z.read(next(p for p in paths if p.endswith("plugin.json"))))
                         self.assertEqual(data["version"], version)
@@ -43,6 +49,27 @@ class SkillTests(unittest.TestCase):
                         for field in ("logo", "composerIcon"):
                             self.assertIn(ext["interface"][field].removeprefix("./"), paths)
 
+    def test_reference_boundaries(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            ref = root / GUIDES / "example.md"
+            ref.parent.mkdir(parents=True)
+            ref.write_bytes(b"# Example\r\n")
+            ref.with_suffix(".bak").write_bytes(b"private working copy")
+            body = "[Guide](references/example.md)"
+            self.assertEqual(guides(root, body), {"references/example.md": b"# Example\n"})
+            for extra in ("references/../SKILL.md", "references/missing.md", "/tmp/other.md",
+                          "references/example.bak", "references/sub/nested.md"):
+                with self.subTest(link=extra), self.assertRaises(ValueError):
+                    guides(root, body + f" [Broken]({extra})")
+            orphan = ref.with_name("orphan.md")
+            orphan.write_text("Unlisted")
+            with self.assertRaisesRegex(ValueError, "Unlinked"):
+                guides(root, body)
+            ref.write_text(" ")
+            with self.assertRaisesRegex(ValueError, "Empty"):
+                guides(root, body)
+
     def test_wrong_release_tag(self):
         with self.assertRaisesRegex(ValueError, "Expected tag"):
             packages(ROOT, "v0.0.0-invalid")
@@ -50,6 +77,7 @@ class SkillTests(unittest.TestCase):
     def test_metadata_drift(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
+            copytree(ROOT / GUIDES, root / GUIDES)
             files = ["Cargo.toml", SKILL, "skills/.claude-plugin/plugin.json",
                      "skills/.codex-plugin/plugin.json", ".claude-plugin/marketplace.json",
                      ".agents/plugins/marketplace.json"]

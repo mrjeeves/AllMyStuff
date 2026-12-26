@@ -106,7 +106,7 @@ test("HTML, metadata and inline cards have independent byte budgets", () => {
 
 const app = { format: "ams.app/v1", visibility: "public", id: "studio.notes", name: "Notes", view: "checklist" };
 test("the agent skill's private Review recipe imports with its Chat route and no host bindings", () => {
-  const skill = readFileSync(new URL("../../skills/allmystuff/SKILL.md", import.meta.url), "utf8");
+  const skill = readFileSync(new URL("../../skills/allmystuff/references/creating-apps.md", import.meta.url), "utf8");
   const recipe = skill.match(/```json\r?\n(\{[^\x60]*"ams\.app\/v1"[^\x60]*\})\r?\n```/);
   assert.ok(recipe);
   const review = parsePackage(recipe[1]);

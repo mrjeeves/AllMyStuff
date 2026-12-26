@@ -20,7 +20,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     root:fileURLToPath(new URL(".",import.meta.url)),
     server:{host:"127.0.0.1",port:5498,strictPort:false,open:false,hmr:false,watch:null},
     cacheDir:"node_modules/.vite-ecosystem",
-    optimizeDeps:{entries:["index.html"]},
+    // The guest opens browser Chat lazily. Prebundle its dependencies
+    // before the first page so Vite never reloads a live invitation.
+    optimizeDeps:{entries:["index.html","src/browser/browser-chat.ts"]},
   });
   await server.listen();
   t.after(()=>server.close());

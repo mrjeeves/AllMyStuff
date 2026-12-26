@@ -40,28 +40,28 @@ In Devices, open the gear next to a managed fleet to jump to its roster. AMS che
 
 ## Use a manager for Chat delivery
 
-On the managed phone or browser, open **Settings → Notifications**. Allow
-notifications, turn on **Chat when the app is closed**, and look under
-**Send from → External managers**. Choose the fleet and the computer listed
-after “via”, then select **Use manager**. Automatic uses your own computers.
+Your fleet computers and eligible direct external managers can relay
+Chat and turn-based games automatically. Leave **Settings → Notifications
+→ Send from** on **Automatic** to include them in closed-app alerts.
+Choosing one sender limits alerts to that sender. Chat still works with
+alerts turned off.
 
-The two computers hosting the direct management link need updated AMS and
-an enabled bridge. Keep both running for new alerts. The manager's computer
-gets this browser's push address and sends a generic Chat alert. It can see
-device IDs, timing and message sizes. This feature gives it no Chat keys or
-permission to speak as you.
+For example, both you and a friend have played a game in Chat. Your
+phone goes offline. If the two of you have a route to your manager, your
+friend can leave the next move there. Open AMS when you're back online
+to pick it up on the same game card.
 
-The manager can hold up to 64 encrypted copies for this browser, available
-for up to three days. If the browser and manager can reach each other over
-an existing Chat connection, the browser can collect those messages even
-after the first computer goes offline. Otherwise it catches up through its
-own fleet. A receipt from the manager never marks your messages delivered.
+Open the web app with the existing management link online to learn the
+route. A previously introduced friend needs a current delivery address
+and a Chat connection to the relay to send while your PC is asleep.
+Otherwise ordinary Chat catches up when a route returns. Removing the
+grant stops new handoffs when the relay learns of the change.
 
-Choose **Automatic** to switch back, or turn off closed-app Chat alerts to
-revoke the browser subscription. Removing management stops new handoffs.
-After moving the bridge, choose the new sender explicitly. This covers
-Chat, including call invitations and game moves. Support approvals, PIN
-alerts and other device notifications keep their usual delivery rules.
+A paired sender gets a push address for generic alerts. A relay can see
+device IDs, timing and sizes. It can hold up to 64 sealed copies for each
+browser and link for up to three days. Friends using that route can see
+the relay’s device ID. Relaying gives nobody a new place in the conversation.
+[Delivery details](CHAT.md#automatic-chat-relays) explain the checks.
 
 ## Move a bridge to another computer
 

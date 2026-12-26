@@ -9,13 +9,14 @@ import { gamesInChat, moveText, turnId } from "./src/game-turns.ts";
 
 for (const mesh of [true,false]) test("phones take turns through both PCs over "+(mesh?"mesh Chat":"an established fleet link"),async t=>{
   const server=await createServer({root:fileURLToPath(new URL(".",import.meta.url)),
-    server:{host:"127.0.0.1",port:0,hmr:false,watch:null},cacheDir:"node_modules/.vite-turns",optimizeDeps:{entries:["index.html"]}});
+    server:{host:"127.0.0.1",port:0,hmr:false,watch:null},cacheDir:"node_modules/.vite-turns",
+    optimizeDeps:{entries:["index.html","src/browser/browser-chat.ts"]}});
   await server.listen();
   t.after(()=>server.close());
   const browser=await chromium.launch({channel:process.env.AMS_TEST_BROWSER||"chrome"});
   t.after(()=>browser.close());
   let thread;
-  const ids=["a","b","c","d"].map(c=>c.repeat(51)+"a");
+  const ids=(mesh?["a","b","c","d"]:["a","b","c","d","e"]).map(c=>c.repeat(51)+"a");
   const pages=await Promise.all(ids.map(()=>browser.newPage()));
   const errors=[];
   let link=[];
@@ -53,7 +54,7 @@ for (const mesh of [true,false]) test("phones take turns through both PCs over "
         ids.forEach((id,n)=>{
           // In mesh Chat the only visible device of the other fleet is its PC.
           if (mesh && n!==(i^1) && n!==(i<2?2:1)) return;
-          if(n!==i) peers[id]={name:id[0],thread:(n^1)===i?"own":thread,online:link.includes(n)&&link.includes(i)};
+          if(n!==i) peers[id]={name:id[0],thread:i===4 || n===4?"fleet:helper":(n^1)===i?"own":thread,online:link.includes(n)&&link.includes(i)};
         });
         window.book={space:"test",me:ids[i],name:ids[i][0],owner:true,device:"test",inFleet:true,peers,
           mesh_id:mesh?proof(ids[i],key):undefined};
@@ -72,10 +73,10 @@ for (const mesh of [true,false]) test("phones take turns through both PCs over "
   if (!mesh) {
     // Direct links require prior introductions for known authors. Exchange keys
     // before starting a game, then never connect the phones during play.
-    link=[0,1,2,3];
+    link=[0,1,2,3,4];
     await Promise.all(pages.map(p=>p.evaluate(l=>window.connect(l),link)));
     const start=Date.now();
-    for (const p of pages) while ((await p.evaluate(async()=>(await window.chat.action({action:"list"})).securePeers.length))!==3) {
+    for (const p of pages) while ((await p.evaluate(async()=>(await window.chat.action({action:"list"})).securePeers.length))!==4) {
       if (Date.now()-start>9000) throw Error("Chat keys did not settle");
       await new Promise(resolve=>setTimeout(resolve,50));
     }
@@ -144,7 +145,7 @@ for (const mesh of [true,false]) test("phones take turns through both PCs over "
       window.connect([0,2]);
       await window.chat.receive(ids[2],thread,outer,"test");
       if ((await read()).length) throw Error("Accepted an unselected provider");
-      browserPush.mailbox=peer=>peer===ids[2]?{host:ids[1],manager:peer,bridge}:undefined;
+      browserPush.mailboxes=peer=>peer===ids[2]?[{host:ids[1],manager:peer,bridge}]:[];
       window.chat.resume();
       return window.capture;
     },{ids,bridge,outer:await wrap([]),thread});
@@ -163,6 +164,71 @@ for (const mesh of [true,false]) test("phones take turns through both PCs over "
     },{ids,outgoing:captured.outgoing});
     assert.ok(replies.some(r=>r.type==="push" && r.action==="pull" && r.value==="1".repeat(32)));
     assert.ok(!replies.some(r=>r.type==="saved" || JSON.stringify(r).includes("Private handoff")));
+
+    // A fifth device manages the first fleet. Discover it while the phone
+    // and its friend are online. Turn browser notifications off throughout.
+    const ticket="7".repeat(32);
+    await pages[0].evaluate(()=>{window.capture=undefined;});
+    await connect(0,3);
+    await pages[0].evaluate(async({ids,bridge,ticket})=>{
+      const {browserPush}=await import("/src/browser/browser-push.svelte.ts");
+      delete browserPush.mailboxes;
+      const host=ids[1];
+      browserPush.connect({network_id:"home",members:[{device:host,role:"owner"},{device:ids[0],role:"member"}]},
+        [host],window.chat.channel,(peer,name,msg)=>{
+          queueMicrotask(()=>browserPush.receive(peer,name,{type:"push",request:msg.request,action:"providers",
+            value:JSON.stringify([{peer:ids[4],bridge,ticket,name:"Manager"}])}));
+          return true;
+        });
+      await browserPush.discover(host);
+      browserPush.connect({network_id:"home",members:[{device:host,role:"owner"},{device:ids[0],role:"member"}]},
+        [],window.chat.channel,()=>false);
+      if(browserPush.state.plan)throw Error("Chat required Web Push");
+    },{ids,bridge,ticket});
+    await pages[3].waitForFunction(peer=>localStorage.getItem("ams.chat.offers/v1/test")?.includes(peer),ids[4]);
+    // The two PCs and receiving phone are now offline. Only the sender and
+    // receiving phone's manager can communicate. Capture the encrypted hop.
+    await connect(3,4);
+    const other=turnId();
+    const fresh={...move,game:other,id:other};
+    const outgoingMove=moveText(fresh);
+    await pages[3].evaluate(async(input)=>{
+      window.capture=[];
+      await window.chat.action(input);
+    },{action:"send",thread,text:outgoingMove});
+    await pages[3].waitForFunction(id=>window.capture.some(m=>m.peer===id && m.packet.type==="sealed_v2"),ids[4]);
+    const outgoing=await pages[3].evaluate(()=>window.capture);
+    const drop=await pages[4].evaluate(async({outgoing,ids})=>{
+      const {openChatKeys}=await import("/src/browser/browser-chat-keys.ts");
+      const keys=await openChatKeys(window.book);
+      return outgoing.filter(m=>m.peer===ids[4] && m.packet.type==="sealed_v2")
+        .map(m=>keys.open(ids[3],"test",m.packet)).find(m=>m.action==="drop");
+    },{outgoing,ids});
+    assert.equal(drop?.manager,ids[0]);
+    assert.ok(!JSON.stringify(drop).includes(ticket));
+    const [expiry,tag]=drop.key.split(".");
+    const {createHmac}=await import("node:crypto");
+    assert.equal(createHmac("sha256",ticket).update("ams.drop/v1/"+ids[3]+"/"+expiry).digest("base64url"),tag);
+    assert.ok(!JSON.stringify(drop).includes(other));
+    await pages[0].evaluate(()=>{window.capture=[];});
+    await connect(0,4);
+    const pulls=await pages[0].evaluate(()=>window.capture);
+    const delivery=await pages[4].evaluate(async({ids,bridge,pulls,drop})=>{
+      const {openChatKeys}=await import("/src/browser/browser-chat-keys.ts");
+      const keys=await openChatKeys(window.book);
+      const req=pulls.filter(m=>m.peer===ids[4] && m.packet.type==="sealed_v2")
+        .map(m=>keys.open(ids[0],"test",m.packet)).findLast(r=>r.action==="pull");
+      return keys.seal(ids[0],"test",{type:"push",action:"envelope",request:req.request,key:"9".repeat(32),
+        manager:ids[1],bridge,value:JSON.stringify({origin:ids[3],packet:JSON.parse(drop.value)})});
+    },{ids,bridge,pulls,drop});
+    for(let i=0;i<2;i++)await pages[0].evaluate(args=>window.chat.receive(...args),[ids[4],"fleet:helper",delivery,"test"]);
+    const received=(await read(pages[0])).filter(l=>l.text===outgoingMove);
+    assert.equal(received.length,1);
+    assert.equal(received[0].author,ids[3]);
+    const resumed=gamesInChat(received,new Set(ids.slice(0,2)),true);
+    assert.equal(resumed.cards.size,1);
+    assert.deepEqual([...resumed.cards.values()][0].move,fresh);
+    assert.equal((await read(pages[4])).length,0);
   }
   assert.deepEqual(errors,[]);
 });

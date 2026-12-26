@@ -8,13 +8,14 @@ type Send = (peer:string, channel:string, data:unknown)=>boolean;
 type Reply = { action:string; value?:string };
 type Worker = (slot:string)=>Promise<ServiceWorkerRegistration | undefined>;
 
-// Keep manager selections outside the home roster and outside Automatic.
+// Manager routes participate in automatic delivery without joining the home roster.
 // Scope the selection to the signer, pinned gateway and bridge generation.
 export function managedSender(key:string) {
   const match=/^relay:([a-z2-7]{52}):([a-z2-7]{52}):(ams-mgr-[A-Za-z0-9_-]{32})$/.exec(key);
   return match ? {host:match[1],manager:match[2],bridge:match[3]} : undefined;
 }
 type Provider = {key:string;name:string};
+const mailboxKey="ams.chat.relays.v1";
 
 class PushTimeout extends Error {}
 
@@ -64,7 +65,7 @@ function stored(): Plan | undefined {
 }
 
 export function initialPushState() {
-  return {plan:stored(), providers:[] as Provider[], confirmedManager:"", busy:false, phase:"", error:""};
+  return {plan:stored(), providers:[] as Provider[], direct:[] as string[], confirmedManager:"", busy:false, phase:"", error:""};
 }
 
 // One opt-in per fleet. Every PC signs with its own key and gets its own
@@ -77,6 +78,16 @@ export class FleetPush {
   private members=new Set<string>();
   private signers=new Set<string>();
   private discovered=new Set<string>();
+  private checking=new Set<string>();
+  private refreshed=new Map<string,number>();
+  private mail=new Set<string>();
+  private addresses=new Map<string,{ticket:string;expires:number}>();
+  onRoutes?:()=>void;
+  private remember() {
+    try {
+      localStorage.setItem(mailboxKey,JSON.stringify({fleet:this.fleet,keys:[...this.mail],addresses:[...this.addresses]}));
+    } catch { /* Keep using authenticated routes in this session. */ }
+  }
   private online=new Set<string>();
   private channel="";
   private send?:Send;
@@ -100,11 +111,25 @@ export class FleetPush {
     if (this.fleet!==fleet?.network_id) {
       this.cancel();
       this.state.providers=[];
+      this.state.direct=[];
       this.discovered.clear();
+      this.refreshed.clear();
       this.fleet=fleet?.network_id;
+      this.mail.clear();
+      this.addresses.clear();
+      try {
+        const saved=JSON.parse(localStorage.getItem(mailboxKey)??"null");
+        if(this.fleet && saved?.fleet===this.fleet && Array.isArray(saved.keys))
+          for(const key of saved.keys)if(typeof key==="string" && managedSender(key))this.mail.add(key);
+        if(this.fleet && saved?.fleet===this.fleet && Array.isArray(saved.addresses))
+          for(const [key,value] of saved.addresses)if(this.mail.has(key) && value?.expires>Date.now() &&
+              /^[a-f0-9]{32}$/.test(value.ticket))this.addresses.set(key,value);
+      } catch { /* Relearn on the next signed contact. */ }
     }
     this.members=new Set(fleet?.members.map(m=>m.device));
     this.signers=new Set(fleet?.members.filter(m=>m.role==="owner"||m.role==="controller").map(m=>m.device));
+    for(const key of this.mail)if(!this.eligible(key)){this.mail.delete(key);this.remember();}
+    this.state.direct=this.state.direct.filter(key=>this.mail.has(key));
     const prior=this.online;
     this.online=new Set(online.filter(id=>this.members.has(id)));
     for (const host of this.discovered) if (!this.signers.has(host) || !this.online.has(host)) this.discovered.delete(host);
@@ -161,26 +186,50 @@ export class FleetPush {
       if (managedSender(key) && !this.members.has(row.peer) && !providers.some(p=>p.key===key))
         providers.push({key,name:row.name.slice(0,64) || "External manager"});
     }
-    this.discovered.add(host);
-    this.state.providers=providers;
-    const only=this.state.plan?.only;
-    if (only && managedSender(only)?.host===host) {
-      if (this.reachable(only) && !this.tried.has(only)) this.verify.add(only);
-      this.schedule();
+    for(const row of rows){
+      if(!row || typeof row.ticket!=="string" || !/^[a-f0-9]{32}$/.test(row.ticket))continue;
+      const key=["relay",host,row.peer,row.bridge].join(":");
+      if(providers.some(p=>p.key===key))this.addresses.set(key,{ticket:row.ticket,expires:Date.now()+72*3600000});
     }
+    this.discovered.add(host);
+    this.refreshed.set(host,Date.now());
+    this.state.providers=providers;
+    for(const key of this.mail)if(managedSender(key)?.host===host)this.mail.delete(key);
+    for(const {key} of providers)if(managedSender(key)?.host===host){
+      this.mail.add(key);
+      if(!this.state.plan?.senders.some(s=>s.peer===key))this.tried.delete(key);
+      if(!this.tried.has(key))this.verify.add(key);
+    }
+    for(const key of this.addresses.keys())if(!this.mail.has(key))this.addresses.delete(key);
+    this.remember();
+    this.onRoutes?.();
+    if(this.state.plan)this.schedule();
   }
 
-  mailbox(peer:string) {
-    const plan=this.state.plan;
-    if (!plan || plan.fleet!==this.fleet || plan.removing || !this.allowed() ||
-        !plan.senders.some(s=>s.peer===plan.only) || !this.eligible(plan.only)) return;
-    const route=managedSender(plan.only);
-    return route?.manager===peer ? route : undefined;
+  // Chat pickup is independent of OS notification permission and preferred
+  // push sender. Only a signed grant from this fleet can introduce a route.
+  mailboxes(peer?:string) {
+    return [...this.mail].filter(key=>this.eligible(key)).map(key=>managedSender(key)!)
+      .filter(r=>!peer || r.manager===peer);
+  }
+
+  onlineManagers(online:Set<string>){
+    const direct=[...this.mail].filter(key=>this.eligible(key) && online.has(managedSender(key)!.manager));
+    if(this.state.direct.join()!==direct.join())this.state.direct=direct;
+  }
+
+  addressesForChat(){
+    return [...this.addresses].flatMap(([key,row])=>this.mail.has(key) && this.eligible(key) &&
+      row.expires>Date.now() ? [{manager:managedSender(key)!.manager,ticket:row.ticket}] : []);
   }
 
   // The signed Chat key can arrive after the presence event.
   ready(peer:string) {
-    if (!this.discovered.has(peer)) void this.discover(peer);
+    if(this.signers.has(peer) && this.online.has(peer) && !this.checking.has(peer) &&
+        (!this.discovered.has(peer) || Date.now()-(this.refreshed.get(peer)??0)>60000)) {
+      this.checking.add(peer);
+      void this.discover(peer).finally(()=>this.checking.delete(peer));
+    }
     if (!this.online.has(peer) || !this.state.plan || this.tried.has(peer)) return;
     // A provider can expire a sender on the PC while the phone still has
     // a subscription. Verify its signing key once per signed connection.
@@ -472,9 +521,9 @@ export class FleetPush {
     const generation=this.generation;
     if (plan.removing || plan.fleet!==this.fleet || (plan.only && !this.eligible(plan.only)) || !this.allowed())
       return this.stop();
-    await this.prune(s=>this.eligible(s.peer) && (plan.only ? s.peer===plan.only : this.members.has(s.peer)));
+    await this.prune(s=>this.eligible(s.peer) && (!plan.only || s.peer===plan.only));
     if (generation!==this.generation) return;
-    const candidates=(plan.only ? [plan.only] : [...this.online]).filter(id=>this.reachable(id) &&
+    const candidates=(plan.only ? [plan.only] : [...this.online,...this.state.providers.map(p=>p.key)]).filter(id=>this.reachable(id) &&
       !this.tried.has(id) && (this.verify.has(id) || !this.state.plan?.senders.some(s=>s.peer===id)));
     const results=await Promise.allSettled(candidates.map(id=>this.pair(plan.fleet,id)));
     const timeout=results.find(r=>r.status==="rejected" && r.reason instanceof PushTimeout);

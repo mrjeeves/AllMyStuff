@@ -16,8 +16,8 @@
     supported, fleet: app.fleetNetworkId, online: app.webFleetPeers, push,
   }));
   const ready = $derived(status.severity === "ready");
-  const sender = $derived(push.plan?.senders.find(s => app.webFleetPeers.includes(s.peer) || push.providers.some(p=>p.key===s.peer))?.peer);
-  const manager = $derived(push.providers.find(p=>p.key===sender));
+  const sender = $derived(push.plan?.senders.find(s => app.webFleetPeers.includes(s.peer) || push.direct.includes(s.peer) || push.providers.some(p=>p.key===s.peer))?.peer);
+  const manager = $derived(sender?.startsWith("relay:"));
   const optedOut = $derived(!alerts.prefs.chat || !alerts.web.closed || push.plan?.removing);
   const waiting = $derived(permission === "granted" && alerts.prefs.enabled && !!push.plan);
   let request: AbortController | undefined;
@@ -48,7 +48,7 @@
       <strong>{computer(sender)}</strong>
       <span>● {manager ? "Paired" : "Online"}</span>
     </div>
-    <p>{manager ? "Keep both computers on the management link online for new alerts." : "Keep this PC awake, online and running AllMyStuff. Your phone needs internet too."}</p>
+    <p>{manager ? "Your external manager can relay Chat and game alerts." : "Keep this PC awake, online and running AllMyStuff. Your phone needs internet too."}</p>
   {:else if permission === "install"}
     <h2>Open the Home Screen app</h2>
     <p>Tap the AllMyStuff icon. If asked, link the app to your PC again.</p>

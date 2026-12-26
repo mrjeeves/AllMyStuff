@@ -53,7 +53,7 @@
   <small>Choose what appears under the bell and in This Device. History stays on this device.</small>
   <div class="block">
     {@render option("enabled", "Show system notifications", app.browserWorkspace
-      ? "Allow alerts on this device, including Chat from paired fleet PCs when enabled."
+      ? "Allow alerts on this device, including Chat and game turns from paired senders when enabled."
       : "Show alerts outside the app while AllMyStuff is running.")}
     {#each options as item}
       {@render option(item[0], item[1], item[2])}

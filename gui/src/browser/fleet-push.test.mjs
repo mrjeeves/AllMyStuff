@@ -38,7 +38,7 @@ function fixture(saved, wrap=worker=>worker) {
   return {push,state,db,active,removed,sent,send,connect,settle,revoke:()=>{permission=false}};
 }
 
-test("only explicit managed pairing sends a subscription over its pinned home PC",async()=>{
+test("automatic includes managers, keeps the home PC and permits pickup with notifications off",async()=>{
   const {push,state,active,settle}=fixture();
   const host="a".repeat(52),manager="b".repeat(52),bridge="ams-mgr-"+"c".repeat(32);
   const key=["relay",host,manager,bridge].join(":");
@@ -61,32 +61,72 @@ test("only explicit managed pairing sends a subscription over its pinned home PC
   assert.equal(calls.length,0);
   await push.discover(host);
   assert.deepEqual(state.providers,[{key,name:"Helper"}]);
+  assert.equal(active.size,0);
+  assert.deepEqual(push.mailboxes(manager),[{manager,host,bridge}]);
   await push.enable();
-  assert.deepEqual(state.plan.senders.map(s=>s.peer),[host]);
-  assert.equal(push.mailbox(manager),undefined);
-  assert.ok(!calls.some(m=>m.manager));
+  assert.deepEqual(new Set(state.plan.senders.map(s=>s.peer)),new Set([host,key]));
+  assert.equal(active.size,2);
   await push.enable(key);
   assert.equal(state.confirmedManager,key);
   assert.deepEqual(state.plan.senders.map(s=>s.peer),[key]);
   assert.equal(active.size,1);
   assert.ok(calls.some(m=>m.action==="subscribe" && m.manager===manager && m.bridge===bridge));
-  assert.equal(push.mailbox(host),undefined);
+  assert.deepEqual(push.mailboxes(host),[]);
   push.connect(fleet,[],channel,send);
   await settle();
   assert.equal(state.confirmedManager,"");
-  assert.deepEqual(push.mailbox(manager),{manager,host,bridge});
+  assert.deepEqual(push.mailboxes(manager),[{manager,host,bridge}]);
   push.connect(fleet,[host],channel,send);
   await push.discover(host);
   await settle();
   assert.equal(state.confirmedManager,key);
   assert.equal(calls.filter(m=>m.action==="subscribe" && m.manager===manager).length,2);
+  await push.remove();
+  assert.equal(active.size,0);
+  assert.deepEqual(push.mailboxes(manager),[{manager,host,bridge}]);
   providers=[];
   push.connect(fleet,[host],channel,send);
   await push.discover(host);
   await settle();
-  assert.equal(push.mailbox(manager),undefined);
+  assert.deepEqual(push.mailboxes(manager),[]);
   assert.equal(active.size,0);
   assert.equal(state.plan,undefined);
+});
+
+test("automatic adds two late managers, revokes one and keeps the other across a cold relaunch",async()=>{
+  const {push,state,active,settle,db}=fixture();
+  const host="a".repeat(52),one="b".repeat(52),two="c".repeat(52);
+  const bridge="ams-mgr-"+"d".repeat(32);
+  const fleet={network_id:"home",members:[{device:host,role:"owner"}]};
+  let rows=[{peer:one,bridge,name:"One"},{peer:two,bridge:"ams-mgr-"+"e".repeat(32),name:"Two"}];
+  const send=(peer,name,msg)=>{
+    queueMicrotask(()=>push.receive(peer,name,{...msg,
+      action:msg.action==="providers"?"providers":msg.action==="prepare"?"key":"enabled",
+      value:msg.action==="providers"?JSON.stringify(rows):"A".repeat(87)}));
+    return true;
+  };
+  push.connect(fleet,[host],channel,send);
+  await push.enable();
+  assert.equal(active.size,1);
+  await push.discover(host);
+  await settle();
+  assert.equal(active.size,3);
+  assert.equal(push.mailboxes().length,2);
+  rows=rows.slice(1);
+  await push.discover(host);
+  await settle();
+  assert.equal(active.size,2);
+  assert.deepEqual(push.mailboxes(one),[]);
+  assert.ok(state.plan.senders.some(s=>s.peer===host));
+  await push.enable(host);
+  assert.equal(active.size,1);
+  assert.equal(push.mailboxes(two).length,1);
+  assert.ok(db.has("ams.chat.relays.v1"));
+  const reopened=new FleetPush(initialPushState(),async()=>undefined,()=>false);
+  reopened.connect(fleet,[],channel,send);
+  assert.equal(reopened.mailboxes(two).length,1);
+  reopened.connect({network_id:"other",members:fleet.members},[],channel,send);
+  assert.deepEqual(reopened.mailboxes(),[]);
 });
 
 test("skipping a prompt or timing out ignores a late permission grant",async t=>{

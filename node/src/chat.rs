@@ -1377,7 +1377,7 @@ impl Mesh {
                 let Some(current) = mesh.upgrade() else {
                     return;
                 };
-                let more = match current.chat_send_page(&peer).await {
+                let more = match current.chat_send_page(&peer, failures == 0).await {
                     Ok(more) => more,
                     Err(e) => {
                         tracing::debug!("chat delivery deferred: {e}");
@@ -1409,7 +1409,7 @@ impl Mesh {
         });
     }
 
-    async fn chat_send_page(&self, peer: &str) -> Result<bool, String> {
+    async fn chat_send_page(self: &Arc<Self>, peer: &str, first: bool) -> Result<bool, String> {
         let book = self.chat_book()?;
         let Some(r) = book.peers.get(peer) else {
             return Ok(false);
@@ -1430,6 +1430,9 @@ impl Mesh {
         let changes = self.chat.with(|db| sync::page(db, &book, peer))?;
         let pending = !lines.is_empty() || !changes.is_empty();
         if !lines.is_empty() {
+            if first {
+                self.relay_unanswered(&book, peer, &lines);
+            }
             self.chat_wire(peer, &r.network, Wire::Lines { lines })
                 .await?;
         }

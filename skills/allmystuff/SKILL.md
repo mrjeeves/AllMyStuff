@@ -257,7 +257,9 @@ Choose **Chat → My devices**, a fleet or a group. Fleet conversations reach bo
 
 A call can share screen, camera, microphone or files temporarily. Offer only the requested capabilities.
 
-For closed-browser Chat alerts, check **Settings → Notifications**, browser permission and the paired Always On sender. **Automatic** uses the browser’s own fleet. If the user wants an existing external manager to relay Chat, choose it under **Send from → External managers** and confirm **Use manager** on that browser. Keep both bridge computers online for new alerts. The manager receives the push address and temporary encrypted copies. Pickup while the home PC sleeps requires an existing Chat route to the manager. Never grant management just to enable push. Browser permission and sender choice belong to that browser.
+Chat messages and game turns use fleet computers and eligible direct external managers automatically. A closed browser needs notification permission and **Settings → Notifications → Chat when the app is closed** for alerts. **Send from → Automatic** includes both kinds of sender. A specific sender limits alerts only. Never create a management grant to fix notifications.
+
+For a delayed turn, inspect the original conversation and the existing management link. Open the browser with that link online to refresh the relay address. A friend with prior Chat keys and a current route to the manager can leave a sealed move while the home PC sleeps. Check the same game card after reconnecting. A relay copy is not a delivery receipt. Keep the original outbox intact and avoid sending the move twice.
 
 A venue supplies connection servers. A mesh supports discovery. A fleet links your devices across venues. Discovery grants no access. Remote OS and service authentication still apply.
 

@@ -73,6 +73,8 @@ test("a manager offer alone does not confirm the bridge",()=>{
   assert.equal(status({push}).severity,"partial");
   assert.equal(status({push:{...push,confirmedManager:key}}).severity,"ready");
   assert.equal(status({push:{...push,confirmedManager:key,providers:[]}}).severity,"partial");
+  assert.equal(status({online:[],push:{...push,providers:[],direct:[key]}}).severity,"ready");
+  assert.equal(status({online:[],push:{...push,plan:{...push.plan,only:""},providers:[],direct:[key]}}).severity,"ready");
 });
 
 test("permission and installation lead to the appropriate next action", () => {

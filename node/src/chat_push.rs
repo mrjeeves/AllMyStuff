@@ -1,5 +1,5 @@
 //! Optional wake-ups for a browser on the signed home roster or through an
-//! explicitly selected external manager. One restricted
+//! eligible external manager. One restricted
 //! VAPID key per pairing. The provider gets an empty POST, never a Chat frame.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
@@ -75,14 +75,7 @@ fn pair(
     key: &str,
 ) -> anyhow::Result<(&'static str, Option<String>)> {
     anyhow::ensure!(sibling(book, peer));
-    let reply = pair_slot(db, &book.space, peer, action, value, key)?;
-    if reply.0 == "enabled" {
-        db.execute(
-            "DELETE FROM delivery_sender WHERE space=? AND phone=?",
-            params![book.space, peer],
-        )?;
-    }
-    Ok(reply)
+    pair_slot(db, &book.space, peer, action, value, key)
 }
 
 pub(super) fn pair_slot(
@@ -212,6 +205,8 @@ impl Mesh {
             return;
         }
         if msg.action == "pull"
+            || msg.action == "drop"
+            || msg.action == "offer"
             || msg.action == "providers"
             || msg.manager.is_some()
             || msg.bridge.is_some()
@@ -264,17 +259,28 @@ impl Mesh {
         if ids.is_empty() {
             return;
         }
-        let Ok(items) = self.chat.with(|db| {
+        let items = self.chat.with(|db| {
             let mut items = HashMap::<String, Vec<String>>::new();
             for id in ids {
-                for peer in targets(db, &book.space, id)? {
+                let mut peers=targets(db,&book.space,id)?;
+                // Muting alerts must not prevent delivery of the Chat itself.
+                let mut q=db.prepare_cached(
+                    "SELECT d.peer FROM delivery d WHERE d.space=? AND d.id=? AND d.done=0 AND
+                     EXISTS(SELECT 1 FROM delivery_sender s WHERE s.space=d.space AND s.phone=d.peer)"
+                )?;
+                for p in q.query_map(params![book.space,id],|r|r.get::<_,String>(0))?{
+                    let phone=p?;
+                    if !peers.contains(&phone){peers.push(phone);}
+                }
+                for peer in peers {
                     if sibling(book, &peer) {
                         items.entry(peer).or_default().push(id.clone());
                     }
                 }
             }
             Ok(items)
-        }) else {
+        });
+        let Ok(items) = items else {
             return;
         };
         for (peer, ids) in items {
@@ -347,9 +353,18 @@ impl Mesh {
         if book.space != space || !sibling(&book, peer) {
             return Ok(false);
         }
-        if let Some(sent) = self.delegate_batch(&book, peer, batch).await? {
-            return Ok(sent);
+        let (local, relayed) = tokio::join!(
+            self.wake_local(space, peer, batch),
+            self.delegate_batch(&book, peer, batch)
+        );
+        if matches!(local, Ok(true)) || matches!(relayed, Ok(true)) {
+            return Ok(true);
         }
+        local?;
+        relayed
+    }
+
+    async fn wake_local(&self, space: &str, peer: &str, batch: &Batch) -> anyhow::Result<bool> {
         let Some((raw, secret)) = self
             .chat
             .with(|db| {
@@ -358,7 +373,7 @@ impl Mesh {
                 }
                 Ok(db
                     .query_row(
-                        "SELECT endpoint,secret FROM web_push WHERE space=?1 AND peer=?2",
+                        "SELECT endpoint,secret FROM web_push WHERE space=?1 AND peer=?2 AND endpoint IS NOT NULL",
                         params![space, peer],
                         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
                     )
@@ -396,13 +411,10 @@ impl Mesh {
             .await?;
         if matches!(result.status().as_u16(), 404 | 410) {
             let _ = self.chat.with(|db| {
-                let removed = db.execute(
+                db.execute(
                     "DELETE FROM web_push WHERE space=?1 AND peer=?2 AND endpoint=?3",
                     params![space, peer, raw],
                 )?;
-                if removed > 0 {
-                    delivery::forget(db, space, peer)?;
-                }
                 Ok(())
             });
         }

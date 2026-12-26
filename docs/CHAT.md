@@ -60,21 +60,35 @@ A Support card includes a Connect Number and still needs normal session approval
    or running old software. A changed pinned key fails closed. There is no
    automatic trust reset on reinstall.
 
-## Optional manager delivery
+## Automatic Chat relays
 
-A browser can [choose a direct external manager](external-managers.md#use-a-manager-for-chat-delivery)
-to send generic wake-ups and temporarily hold encrypted Chat. Its own
-computer checks the signed roster, grant, bridge and pending outbox at
-handoff. The gateway accepts only the pinned bridge for that grant.
-Each copy is sealed for one phone under the bridge-specific
-`ams.delivery/v1/` context. A second authenticated Chat route can carry
-that sealed copy back to the phone. It cannot install keys or carry
-control commands. The browser checks its selected gateway, outstanding
-request, home PC signature and ordinary Chat author and conversation rules.
+[Direct external managers](external-managers.md#use-a-manager-for-chat-delivery)
+join the same automatic pool as fleet computers. With Chat notifications
+enabled, each eligible sender gets its own restricted Web Push subscription.
+Picking a specific sender affects alerts only. Turning alerts off leaves
+Chat and game delivery working.
 
-Copies expire after 72 hours. Expired rows are cleared when opening the
-archive and during queue operations. The queue holds at most 64 entries per
-subscription and 1,024 per archive. Copies over 64 KiB stay on the regular
+A signed home computer reports its direct grants. The management gateway
+checks the current link and role at handoff and pickup. Normal pending Chat
+can travel as copies sealed for the browser. An authenticated Chat connection
+to the gateway lets the browser collect them later. The browser verifies
+the original computer and applies normal Chat policy to each line.
+
+For new one-to-one messages and moves while that computer sleeps, the gateway
+also issues a temporary write-only address tied to the phone and link.
+The browser can give a pinned correspondent in an existing conversation
+the relay device ID and a sender-specific address over encrypted Chat.
+Forwarding that address to a different device does not let it post. Both people need
+a route to that relay and prior Chat key introductions. The sender seals
+the line for the phone. The gateway sees the sending and receiving devices,
+timing and size. The address allows no retrieval, enrollment, pairing or
+receipt. The recipient checks the pinned sender and conversation again.
+An offline sender or a missing route can delay delivery. The regular outbox
+remains authoritative.
+
+Copies and sender addresses expire after 72 hours. AMS refreshes routes
+when the browser reconnects to the management link. The queue holds at most 64 entries per
+mailbox and 1,024 per archive. Copies over 64 KiB stay on the regular
 path. A pickup token removes only a cached copy. Ordinary Chat keeps its
 own outbox and delivery receipts. See [delivery](../node/src/chat_delivery.rs)
 and [bridge checks](../node/src/mesh/management/delivery.rs).

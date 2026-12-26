@@ -5,10 +5,11 @@ use super::*;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::mesh) enum Delivery {
+    Mailbox,
     Prepare,
     Subscribe { endpoint: String, public: String },
     Unsubscribe,
-    Deposit { packets: Vec<Value> },
+    Deposit { packets: Vec<Value>, notify: bool },
 }
 
 impl Link {

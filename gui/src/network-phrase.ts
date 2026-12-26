@@ -19,6 +19,8 @@
 // Short, plain, easy-to-say words. Order/grammar don't matter — these are
 // just tokens to combine. Kept ≤8 chars so five of them stay well under the
 // 64-char network-id limit.
+// Keep these words in order. Both ends of an ams.mesh/1 game connection
+// use the same six indices to suggest the same readable mesh name.
 const WORDS = (
   "amber anchor apple arbor ash aspen autumn azure badger bamboo beacon beaver " +
   "birch bishop bison blossom bonsai boulder brave breeze bridge brook bronze " +
@@ -48,6 +50,12 @@ export function generateNetworkPhrase(count = 5): string {
     out.push(WORDS[Math.floor(Math.random() * WORDS.length)]);
   }
   return out.join("-");
+}
+
+export function gameNetworkPhrase(seed: string): string {
+  const words = Array.from({length:6}, (_, i) =>
+    WORDS[parseInt(seed.slice(i * 4, i * 4 + 4),16) % WORDS.length]);
+  return "play-" + words.join("-");
 }
 
 /** Fold a typed network name to the canonical id the daemon stores and hashes:

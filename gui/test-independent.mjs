@@ -285,6 +285,77 @@ test("Support QR fills the number and the recipient must still approve over fall
   await a.button("End session").waitFor();
 });
 
+test("game mesh is optional, mutual, and not suggested again on the next match",async t=>{
+  const url=await serveBundle(t), pool=relay("myownmesh.com","nearby");
+  const players=await Promise.all([fresh(t,url,pool),fresh(t,url,pool)]);
+  const [a,b]=players;
+  const history=p=>p.page.evaluate(async()=>{
+    const sdk=await import("/app/runtime/ams-browser.js");
+    return (await sdk.loadBrowserMeshHistory()).enabled.map(row=>row.mesh);
+  });
+  const find=async()=>{
+    await Promise.all(players.map(p=>p.button("Find a match").click()));
+    const tag = (await b.page.locator("#game-room .searching small").innerText()).replace("You’re ","");
+    await a.page.getByRole("button",{name:tag+" Possibly nearby Play",exact:true}).last().click();
+    await b.button("Accept").click();
+    for (const p of players) {
+      await p.page.locator(".room.active").waitFor();
+      await p.page.locator("#game-room").waitFor({state:"hidden"});
+      await p.button("Play together").click();
+      await p.button("Leave").waitFor();
+    }
+  };
+  const leave=async()=>{
+    await a.button("Leave").click();
+    for (const p of players) await p.button("Find a match").waitFor();
+  };
+  await Promise.all(players.map(install));
+  await find();
+  for (const p of players) await p.button("Join mesh").waitFor();
+  await a.button("Join mesh").click();
+  await b.button("Join together").waitFor();
+  for (const p of players) assert.deepEqual(await history(p),[]);
+  await b.button("Not now").click();
+  for (const p of players) {
+    await p.page.locator(".mesh-offer").waitFor({state:"hidden"});
+    assert.deepEqual(await history(p),[]);
+  }
+  await leave();
+  await find();
+  // One local save fails. Retrying must use the proposal the other player
+  // already joined, without pausing the game or creating a second mesh.
+  await a.page.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(value,key){
+      if (key==="mesh-history" && value.enabled?.some(row=>row.mesh.startsWith("play-"))) {
+        IDBObjectStore.prototype.put=put;
+        this.transaction.abort();
+        return;
+      }
+      return put.apply(this,arguments);
+    };
+  });
+  await b.button("Join mesh").click();
+  await a.button("Join together").click();
+  await b.page.getByText("You joined. The other player couldn’t connect.").waitFor();
+  assert.deepEqual(await history(a),[]);
+  await a.button("Retry").click();
+  for (const p of players) await p.page.locator(".mesh-connected").waitFor();
+  const meshes=await history(a);
+  assert.equal(meshes.length,1);
+  assert.match(meshes[0],/^play(-[a-z]+){6}$/);
+  assert.deepEqual(await history(b),meshes);
+  await leave();
+  await find();
+  for (const p of players) {
+    await p.page.locator(".mesh-connected").waitFor();
+    assert.equal(await p.page.locator(".mesh-offer").count(),0);
+    assert.deepEqual(await history(p),meshes);
+    await p.button("Close game room").click();
+  }
+  await play(a,b);
+});
+
 test("Find a match lists nearby players once, with no IP lookup or RTC until both agree",async t=>{
   const url=await serveBundle(t), pool=relay("myownmesh.com", "nearby");
   const players=await Promise.all([0,1,2].map(async()=>{

@@ -103,6 +103,8 @@ Use the main AMS window for CLI sessions. `apps list --json` shows multiplayer g
 
 Set `page.multiplayer` to `true`. Optional `page.players` accepts 2–8. Both players need the same ID and version. Listen with `ams.on("state", handler)` for `connected` and `members` and `ams.on("message", handler)` for `{from,data}`. Validate moves. Send JSON up to 4096 bytes with `ams.send(data)`. A room exchanges app messages without giving members fleet access. For a working example, generate `apps template high-tide --out duel.amsapp`, validate, create and launch `ams.examples.high-tide`.
 
+During a live game, **Play together → Stay connected?** offers a saved mesh when AMS can't confirm a shared active custom mesh. Both players must opt in. A game invitation alone never authorizes joining a mesh. If one device fails to join, choose **Retry** there while the game is open to reuse the same mesh.
+
 Use `apps room ID` with these actions. Only send authorized moves with `--action send --data JSON`.
 
 - For a room link, QR or number use `--action host` then `--action status`. Join with `--action join --code NUMBER`.

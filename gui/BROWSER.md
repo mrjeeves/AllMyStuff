@@ -69,6 +69,10 @@ Open the web app online once in the browser or installed Home Screen app you'll 
 
 In **Game room**, choose **Go Online** to see other players. Pick one and wait for their approval. **Possibly nearby** is an estimate from MyOwnMesh. The browser does not contact the LAN bridge. Use **Private room** for an invitation or room number.
 
+During a live game, **Play together** checks each connected player for a shared active custom mesh. Both players see **Stay connected?** when AMS can't confirm one. Local discovery, a fleet and the temporary game room don't count. Choose **Join mesh** on one device and **Join together** on the other to save the same new mesh through the public venue. You can find each other in Devices after the game. **Not now** dismisses the suggestion for this connection. The game keeps running either way.
+
+The check runs between updated AMS clients over the established game channel. It uses temporary comparison tags for memberships visible in Devices. The game page receives no device identifiers, mesh names or connection decisions. A mesh gives players visibility in Devices without granting fleet or resource access. Manage the saved mesh in **Settings → Networking**.
+
 For a two-player game without an AMS computer or internet, open the same game on both devices. Under **Game room → Play offline**, choose **Create offline QR** on one device and **Join offline** on the other. Scan the invitation and then the reply. Keep both codes private. The network must allow direct connections.
 
 ## Chat mesh cards

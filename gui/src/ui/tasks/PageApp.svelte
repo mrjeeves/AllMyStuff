@@ -19,6 +19,9 @@
   import { inbox } from "../../chat.svelte";
   import { TurnSession, playTurns, opponents } from "../../turn-session.svelte";
   import { validTurnId } from "../../game-turns";
+  import { canonicalNodeId } from "../../device-presence";
+  import { meshCardText, shareableMesh } from "../../mesh-card";
+  import { PUBLIC_VENUE_ID } from "../../venues";
 
   import type { AppLibrary } from "../../app-library.svelte";
   import { watchWidget } from "../../widget-snapshot";
@@ -99,6 +102,35 @@
   let launchedPlay=false, frameReady=$state(false);
   const participants=$derived(room?.peers?.map((p,i)=>({...p,
     name:seats.find(s=>s.id===p.id)?.title || (!i && guestName) || playerTag(p.id).name})) ?? []);
+  // Use the same wire memberships as Devices, never the editable device
+  // names or a shared internet address. Private workflow rooms don't count.
+  const pairs = $derived.by(() => {
+    const me = canonicalNodeId(app.localId);
+    const active = new Set(app.discoveryMeshes.filter(m => m.on && !m.local && shareableMesh(m.key)).map(m=>m.key));
+    const keys = new Set<string>();
+    for (const node of app.catalog.nodes) {
+      const id = canonicalNodeId(node.id);
+      if (me === id || node.kind === "this") continue;
+      for (const key of node.networkIds ?? []) {
+        if (active.has(key)) keys.add(JSON.stringify([key,...[me,id].sort()]));
+      }
+    }
+    return [...keys].sort();
+  });
+  $effect(() => {
+    if (blocked || room?.lobby) return;
+    for (const p of participants) if (p.connected) p.mesh?.compare(pairs);
+  });
+  const suggest = $derived(participants.some(p => p.connected && p.mesh?.offer && !p.mesh.interested));
+  const meshBlock = $derived(!app.backendConnected ? "Reconnect to AMS first." :
+    !app.isVenueActive(PUBLIC_VENUE_ID) ? "Turn on the public venue in Networking first." : "");
+  async function joinMesh(name: string) {
+    if (blocked) throw Error("Unlock AMS to join.");
+    if (meshBlock) throw Error(meshBlock);
+    await app.acceptMeshCard(meshCardText(name));
+    if (!app.discoveryMeshes.some(m => m.key === name && m.on))
+      throw Error("Couldn’t confirm the mesh. Check Networking.");
+  }
   const waiting=$derived(seats.filter(s=>!s.id));
   $effect(()=>{
     if (!active || !waiting.length) return;
@@ -467,6 +499,7 @@
     </div>
   {:else if !turns && page.multiplayer && canEmbedWebApp() && choices?.length === 0}
     <button use:movable class="float room" class:active aria-label="Play together" title="Play together" popovertarget="game-room">
+      {#if suggest}<b class="mesh-hint">Stay connected?</b>{/if}
       <span><Icon name="users" size={19} /></span>
     </button>
     <div id="game-room" popover="auto" bind:this={controls}>
@@ -499,6 +532,33 @@
                 <div class="seat"><span class="presence" class:online={p.connected}></span>{p.name}
                   <small>{p.connected ? room.lobby ? "Ready" : "Connected" : "Connecting…"}</small>
                 </div>
+                {#if p.connected && p.mesh && !room.lobby}
+                  {@const mesh = p.mesh}
+                  {#if mesh.offer}
+                    <section class="mesh-offer" aria-label={"Stay connected with "+p.name}>
+                      <strong><Icon name="mesh" size={18}/>Stay connected?</strong>
+                      <small>Both players can join a new mesh to find each other in Devices after this game. No fleet access is granted.</small>
+                      {#if meshBlock || mesh.error}<small role="alert">{meshBlock || mesh.error}</small>{/if}
+                      <div class="row">
+                        {#if mesh.busy}<small role="status">Joining…</small>
+                        {:else}
+                          {#if mesh.interested && !mesh.error}
+                            <small role="status">Waiting for {p.name}…</small>
+                          {:else}
+                            <button class="btn primary" disabled={!!meshBlock} onclick={()=>mesh.agree(joinMesh)}>
+                              {mesh.error ? "Retry" : mesh.invited ? "Join together" : "Join mesh"}
+                            </button>
+                          {/if}
+                          <button class="btn" onclick={()=>mesh.skip()}>{mesh.interested ? "Cancel" : "Not now"}</button>
+                        {/if}
+                      </div>
+                    </section>
+                  {:else if mesh.joined || mesh.shared}
+                    <small class="mesh-connected"><Icon name="mesh" size={15}/>Shared mesh{mesh.joined ? " · "+mesh.proposal : ""}</small>
+                  {:else if mesh.waiting}
+                    <small role="status">{mesh.peerFailed ? "You joined. The other player couldn’t connect." : "You joined. Waiting for the other player…"}</small>
+                  {/if}
+                {/if}
               {/each}
             {/if}
             {#each waiting as s (s.thread)}
@@ -635,6 +695,17 @@
     content:""; position:absolute; top:5px; right:3px; border-radius:50%;
     width:9px; height:9px; background:#55e6ad; border:1px solid #191728;
   }
+  .mesh-hint {
+    position:absolute; right:31px; padding:.55rem .7rem; white-space:nowrap; font-size:.82rem;
+    border-radius:1rem; background:#172035ef; color:#a6eaff; animation:hint 8s forwards;
+  }
+  .page-app:has(#game-room:popover-open) .mesh-hint {display:none}
+  @keyframes hint {0%,85% {opacity:1} 100% {opacity:0;visibility:hidden}}
+  .mesh-offer {display:grid; gap:.55rem; padding:.8rem; border-radius:.9rem; background:#4acbff12; border:1px solid #4acbff45}
+  .mesh-offer strong,.mesh-connected {display:flex;gap:.4rem;align-items:center;color:#92dcff}
+  .mesh-offer small {line-height:1.4}
+  .mesh-offer button {flex:1;justify-content:center}
+  .mesh-offer small[role=alert] {color:var(--warn)}
   #game-room {
     --room-top:calc(var(--title-inset,0px) + var(--game-tab-top) + var(--game-tab-size));
     margin:0; inset:var(--room-top) calc(env(safe-area-inset-right) + 8px) auto auto;

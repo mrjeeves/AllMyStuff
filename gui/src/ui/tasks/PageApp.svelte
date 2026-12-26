@@ -604,14 +604,16 @@
   .choice span {flex:1; min-width:0; overflow-wrap:anywhere;}
   .choice small {display:block; margin-top:.15rem;}
   .page-app {
+    --game-tab-size:44px;
+    --game-tab-top:calc(var(--safe-top) + 38px + var(--game-tab-size));
     position:relative; isolation:isolate; height:100%; min-height:0; overflow:auto;
     display:flex; flex-direction:column; flex:1;
     padding:var(--safe-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   .float {
     position:absolute; z-index:1;
-    top:clamp(var(--safe-top), var(--tab-top, calc(var(--safe-top) + 38px)), 100% - 44px - env(safe-area-inset-bottom));
-    display:grid; place-items:center; width:44px; height:44px;
+    top:clamp(var(--safe-top), var(--tab-top, var(--game-tab-top)), 100% - var(--game-tab-size) - env(safe-area-inset-bottom));
+    display:grid; place-items:center; width:var(--game-tab-size); height:var(--game-tab-size);
     background:transparent; border:0; padding:0; touch-action:none; user-select:none;
   }
   .back {left:env(safe-area-inset-left); justify-items:start;}
@@ -634,9 +636,10 @@
     width:9px; height:9px; background:#55e6ad; border:1px solid #191728;
   }
   #game-room {
-    margin:0; inset:calc(var(--safe-top) + var(--title-inset,0px) + 82px) calc(env(safe-area-inset-right) + 8px) auto auto;
+    --room-top:calc(var(--title-inset,0px) + var(--game-tab-top) + var(--game-tab-size));
+    margin:0; inset:var(--room-top) calc(env(safe-area-inset-right) + 8px) auto auto;
     width:min(24rem,calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right)));
-    max-height:calc(100dvh - var(--safe-top) - var(--title-inset,0px) - 92px - env(safe-area-inset-bottom));
+    max-height:calc(100dvh - var(--room-top) - 10px - env(safe-area-inset-bottom));
     overflow:auto; padding:1rem; background:var(--surface); color:var(--ink);
     border:1px solid var(--line); border-radius:1rem; box-shadow:0 .6rem 2rem #0006;
   }

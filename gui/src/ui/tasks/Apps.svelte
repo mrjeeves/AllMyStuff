@@ -55,6 +55,7 @@
   import type { RecoveryGroup } from "../../fleet-recovery";
   import { readInstallation } from "../../fleet-apps";
   import { memberKey } from "../../app-layout";
+  import IconProgress from "./IconProgress.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
 
@@ -590,7 +591,10 @@
     {#if incoming}
       {@const def = incoming.app}
       <div class="identity">
-        <AppIcon id={appIcon(def)} size={46} />
+        <span class="review-icon">
+          <AppIcon id={appIcon(def)} size={46} />
+          {#if busy && !installedInstance}<IconProgress job={{phase:replacing ? "Updating" : "Installing"}} />{/if}
+        </span>
         <div>
           <h3>{def.name}</h3>
           {#if gameRoom}
@@ -1499,6 +1503,7 @@
     margin: 0 0 0.15em;
     font-size: 1.22em;
   }
+  .review-icon { position:relative; display:flex; flex:none; }
   .identity div {
     min-width: 0;
   }

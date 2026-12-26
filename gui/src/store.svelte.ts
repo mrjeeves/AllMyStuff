@@ -1,4 +1,5 @@
 import { retireSavedRooms } from "./chat-call";
+import { startActivity } from "./app-activity";
 import { reserveViewer, type WebVideo } from "./browser/browser-windows";
 import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // The single source of UI truth. Holds the graph catalog plus the
@@ -159,6 +160,7 @@ import {
   meshRosterRemove,
   onOwned,
   onOwnership,
+  onMeshesChanged,
   onUpdateChecked,
   onRoom,
   onRoomLocal,
@@ -2089,8 +2091,12 @@ class AppStore {
       // appearing/vanishing) actually shows up on the mesh pills, not just
       // the "<name>'s fleet" grouping.
       if (renamed || fleetMeshChanged) {
-        void this.refreshNetworks().then(() => this.syncMeshGraph());
+        void this.refreshNetworkLists().then(() => this.syncMeshGraph());
       }
+    });
+    await onMeshesChanged(change => {
+      this.reconcileMeshPreference(change.key, change.deleted, change.enabled);
+      void Promise.all([this.refreshNetworkLists(), this.loadNetworkConfigs()]).then(() => this.syncMeshGraph());
     });
     await onOwnership((o) => {
       const who = this.catalog.nodes.find((n) => sameMachine(n.id, o.from))?.label ?? "A device";
@@ -9691,6 +9697,21 @@ class AppStore {
     return this.venuesForNetwork(mesh.key, mesh.configId);
   }
 
+  // A sibling can switch a mesh while this window is open. A deletion
+  // must also retire the venue assignments of the previous incarnation.
+  reconcileMeshPreference(key:string, deleted=false, enabled?:boolean) {
+    if (deleted) {
+      delete this.networkVenues[key];
+      delete this.meshSwitches[key];
+      this.persistNetworkVenues();
+    } else if (enabled !== undefined && this.meshSwitches[key]) {
+      const state = this.meshSwitches[key];
+      state.paused = !enabled;
+      if (enabled && this.networkVenues[key]?.every(id=>state.off.includes(id))) state.off = [];
+    } else return;
+    saveMeshSwitches(this.meshSwitches);
+  }
+
   switchesFor(mesh: MeshRow): MeshSwitches {
     // An older, already parked mesh must stay off until explicitly enabled.
     return this.meshSwitches[mesh.key] ?? { off: [], unlocked: [], paused: !mesh.on };
@@ -11023,6 +11044,7 @@ class AppStore {
    *  "Relaunch now" prompt rather than claiming it's already live. */
   async applyUpdate() {
     if (!isTauri()) return;
+    const job = startActivity("settings", "Updating");
     this.updateBusy = true;
     try {
       const r = await updateApply();
@@ -11033,6 +11055,7 @@ class AppStore {
     } catch (e) {
       this.toast("warn", `Couldn't apply update: ${errMsg(e)}`);
     } finally {
+      job.end();
       this.updateBusy = false;
     }
   }
@@ -11043,6 +11066,7 @@ class AppStore {
   async relaunchUpdate() {
     if (this.browserWorkspace) {
       if (this.updateBusy) return;
+      const job = startActivity("settings", "Updating");
       this.updateBusy = true;
       const abort = new AbortController();
       const timeout = setTimeout(() => abort.abort(), 15_000);
@@ -11051,6 +11075,7 @@ class AppStore {
       } catch (error) {
         this.toast("warn", `Couldn't reload the app: ${errMsg(error)}`);
       } finally {
+        job.end();
         clearTimeout(timeout);
         this.updateBusy = false;
       }
@@ -11061,12 +11086,15 @@ class AppStore {
       return;
     }
     this.updateBusy = true;
+    const job = startActivity("settings", "Updating");
     try {
       await updateRelaunch();
       // On success the process is already restarting; we won't reach here.
     } catch (e) {
       this.toast("warn", `Couldn't relaunch to update: ${errMsg(e)}`);
       this.updateBusy = false;
+    } finally {
+      job.end();
     }
   }
 

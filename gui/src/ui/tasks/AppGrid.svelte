@@ -17,6 +17,8 @@
   import { app } from "../../store.svelte";
   import { validGroupName, pageLayout, type AppGroup } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
+  import IconProgress from "./IconProgress.svelte";
+  import { activities, activityLabel, compactLabel, previews } from "../../app-activity";
   import Icon from "./Icon.svelte";
   import SyncPage from "./SyncPage.svelte";
   import SavedLayouts from "./SavedLayouts.svelte";
@@ -115,7 +117,16 @@
       group:{id,name,members:items.map(item=>item.key)}};
   }));
   const ordered = $derived(library.arrange(naturalCards));
-  const cards = $derived([...ordered,...previous]);
+  // Only project a new installation into the display. It cannot be launched,
+  // arranged, pinned or included in a synced page before the commit succeeds.
+  const installing = $derived.by(() => {
+    const items: Tile[] = [];
+    for (const [key, preview] of previews) {
+      if (!byKey.has(key)) items.push({ key, ...preview, run:() => {} });
+    }
+    return items;
+  });
+  const cards = $derived([...ordered,...previous,...installing]);
   const free = $derived(unpinned.filter((t) => !grouped.has(t.key)));
   const folder = $derived(cards.find((t): t is Folder => "group" in t && t.key === opened));
   const current = $derived(folder?.group);
@@ -147,7 +158,7 @@
     sync.open({
       index: page,
       frame: visible.frame,
-      apps: visible.apps,
+      apps: visible.apps.filter(item => "group" in item || byKey.has(item.key)),
       natural: naturalCards,
       widgets: visible.widgets,
       pins: board?.pins ?? [],
@@ -1194,6 +1205,10 @@
 {#snippet icons(items: (Tile | Folder)[], slots: Map<Tile | Folder, number>)}
   {#each items as card (card.key)}
     {@const local = "group" in card && card.local}
+    {@const pending = !("group" in card) && !byKey.has(card.key)}
+    {@const job = "group" in card
+      ? card.items.map(item => activities.get(item.key)).find(Boolean)
+      : activities.get(card.key)}
     {@const slot = slots.get(card)!}
     <button
       class="tile"
@@ -1205,22 +1220,25 @@
       class:after={drag?.over === card.key && drag.side === "after"}
       class:held={drag?.key === card.key}
       aria-label={"group" in card ? card.title + " group" : card.title}
+      aria-busy={job ? true : undefined}
       aria-describedby={"app-detail-" + card.key}
-      data-app={local ? undefined : card.key}
+      data-app={local || pending ? undefined : card.key}
       inert={!!placing}
-      disabled={arranging && !opened && (local || library.automatic || busy)}
+      disabled={pending || (arranging && !opened && (local || library.automatic || busy))}
       aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
-      data-drop={local ? undefined : card.key}
+      data-drop={local || pending ? undefined : card.key}
       onclick={() => activate(card)}
-      aria-keyshortcuts={local ? undefined : "Shift+F10"}
-      title={"sharing" in card && !active ? card.sharing?.caption || undefined : undefined}
+      aria-keyshortcuts={local || pending ? undefined : "Shift+F10"}
+      title={job ? card.title + " · " + activityLabel(job) : "sharing" in card && !active ? card.sharing?.caption || undefined : undefined}
     >
       <span class="tile-face">
         <span class="art">
           {#if "group" in card}
             {@render folderArt(card)}
+            {#if job}<IconProgress {job}/>{/if}
           {:else}
             <AppIcon id={card.icon} size={58} />
+            {#if job}<IconProgress {job}/>{/if}
             {#if card.sharing?.kind}
               <AppBadge kind={card.sharing.kind} caption={card.sharing.caption} corner />
             {/if}
@@ -1230,10 +1248,13 @@
             {:else}<b>{card.badge}</b>{/if}
           {/if}
         </span>
-        <strong>{card.title}</strong><small id={"app-detail-" + card.key}>{card.detail}</small>
+        <strong>{#if job && !("group" in card)}
+          <span class="full-name">{card.title}</span><span class="short-phase">{compactLabel(job)}</span>
+        {:else}{card.title}{/if}</strong>
+        <small id={"app-detail-" + card.key}>{job ? activityLabel(job) : card.detail}</small>
       </span>
     </button>
-    {#if arranging && !opened && !local && !placing && !moving && !drag}
+    {#if arranging && !opened && !local && !pending && !placing && !moving && !drag}
       <button
         class="minus"
         style:grid-column={slot % layout.columns + 1}
@@ -1346,6 +1367,7 @@
       }}
     >
       {#each contents as tile (tile.key)}
+        {@const job = activities.get(tile.key)}
         <button
           class="tile"
           class:over={drag?.over === tile.key}
@@ -1354,18 +1376,20 @@
           data-drop={tile.key}
           disabled={naming || (arranging && (library.automatic || busy))}
           aria-pressed={arranging && !library.automatic ? selected?.key === tile.key : undefined}
-          aria-label={tile.title}
+          aria-label={job ? tile.title + ", " + activityLabel(job) : tile.title}
+          aria-busy={job ? true : undefined}
+          title={job && tile.title + " · " + activityLabel(job)}
           onclick={() => activate(tile)}
           aria-keyshortcuts={folder?.local ? undefined : "Shift+F10"}
           oncontextmenu={itemMenu}
         >
           <span class="tile-face">
             <span class="art"
-              ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}
+              ><AppIcon id={tile.icon} size={52} />{#if job}<IconProgress {job}/>{/if}{#if tile.badge}<b>{tile.badge}</b>{/if}
               {#if tile.sharing?.kind}
                 <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={22} />
               {/if}</span
-            ><strong>{tile.title}</strong>
+            ><strong>{job ? compactLabel(job) : tile.title}</strong>
           </span>
         </button>
       {/each}
@@ -1669,6 +1693,13 @@
   }
   .tile strong {
     font-size: 1.08em;
+  }
+  .short-phase { display:none; white-space:nowrap; }
+  .pages.compact .full-name { display:none; }
+  .pages.compact .short-phase { display:inline; }
+  @container app-cell (height < 132px) {
+    .full-name { display:none; }
+    .short-phase { display:inline; }
   }
   .tile:focus-visible {
     outline: none;
@@ -2262,6 +2293,8 @@
   }
 
   @container launcher (width < 500px) or (height < 550px) {
+    .full-name { display:none; }
+    .short-phase { display:inline; }
     .pages .grid {
       grid-template-rows: repeat(var(--rows), minmax(104px, 1fr));
       min-height: 0;

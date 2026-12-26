@@ -1,16 +1,18 @@
 import type { ConnectionState, ConnectionSide } from "../tauri";
 import type { Grant, OwnedRoster } from "../types";
+import type { DeviceMesh } from "../tauri";
 import type { ManagedPage } from "../managed-controls.svelte";
 import type { RouteModule } from "./browser-route-transport";
 
 type MeshSources = NonNullable<ConnectionState["meshSources"]>;
 type Report = { type:"inventory"; id:string; grants:Grant[] }
   | { type:"mesh_inventory"; entries:MeshSources[string] };
-type Read = { kind:string; gateway:string; route:string[]; task:{op:string} };
+type Read = { kind:string; gateway:string; route:string[]; task:{op:string;device?:string;destination?:string;key?:string;enabled?:boolean} };
 type Pending = {
   gateway:string;
   home:boolean;
-  finish:(page?:ManagedPage, error?:string)=>void;
+  meshes?:boolean;
+  finish:(page?:ManagedPage|DeviceMesh[], error?:string)=>void;
 };
 
 // The caller only passes traffic from the authenticated private fleet session.
@@ -82,15 +84,18 @@ export function browserFleetSharing(me:string, core:RouteModule,
 
   async function manage(input:unknown) {
     const req = input as Read;
+    const meshes = req?.task?.op==="meshes" && typeof req.task.device==="string" &&
+      typeof req.task.destination==="string" && (req.task.key===undefined && req.task.enabled===undefined ||
+        typeof req.task.key==="string" && typeof req.task.enabled==="boolean");
     if (req?.kind!=="manage" || !gateways.has(req.gateway) || !Array.isArray(req.route) ||
         !(req.route.length===0 && req.task?.op==="browse" ||
-          req.route.length===1 && req.task?.op==="probe" && typeof req.route[0]==="string")) {
+          req.route.length===1 && (req.task?.op==="probe" || meshes) && typeof req.route[0]==="string")) {
       throw Error("Only direct fleet access can be reviewed from this browser.");
     }
     const ticket = nonce();
     const wire = core.browser_management_read(fleetId,ticket,req.route[0]);
     if (!wire) throw Error("Invalid fleet or destination.");
-    return new Promise<ManagedPage>((resolve,reject)=>{
+    return new Promise<ManagedPage|DeviceMesh[]>((resolve,reject)=>{
       const finish:Pending["finish"] = (page,error) => {
         clearTimeout(timer);
         pending.delete(ticket);
@@ -98,9 +103,14 @@ export function browserFleetSharing(me:string, core:RouteModule,
         else reject(Error(error || "Could not verify fleet access."));
       };
       const timer = setTimeout(()=>finish(undefined,"Fleet did not respond."), 20000);
-      pending.set(ticket,{gateway:req.gateway,home:!req.route.length,finish});
+      pending.set(ticket,{gateway:req.gateway,home:!req.route.length,meshes,finish});
       try {
-        if (!send(req.gateway,channel,JSON.parse(wire))) finish(undefined,"Fleet device is offline.");
+        const message=JSON.parse(wire);
+        if (meshes) {
+          const {device,destination,key,enabled}=req.task;
+          message.body.task={op:"meshes",device,destination,key,enabled};
+        }
+        if (!send(req.gateway,channel,message)) finish(undefined,"Fleet device is offline.");
       } catch { finish(undefined,"Fleet device is offline."); }
     });
   }
@@ -110,6 +120,14 @@ export function browserFleetSharing(me:string, core:RouteModule,
     const msg = value as {kind?:string; nonce?:string};
     const call = msg?.kind==="reply" && msg.nonce && pending.get(msg.nonce);
     if (!call || call.gateway!==peer || !gateways.has(peer)) return true;
+    if (call.meshes) {
+      const result=(value as {result?:{Ok?:unknown;Err?:string}}).result;
+      const rows=result?.Ok;
+      if (Array.isArray(rows) && rows.every(r=>typeof r?.key==="string" && typeof r.label==="string" && typeof r.on==="boolean")) {
+        call.finish(rows.map(({key,label,on,pending})=>({key,label,on,...(pending===true?{pending:true}:{})})));
+      } else call.finish(undefined,result?.Err);
+      return true;
+    }
     const wire = core.browser_management_reply(JSON.stringify(value));
     if (!wire) call.finish();
     else {

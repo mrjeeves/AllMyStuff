@@ -66,7 +66,7 @@ const actions = [
   ["palette", "Icon and colors"], ["chat", "Fleet Chat"], ["share", "Manage Sharing"],
   ["remote", "Remote control"], ["power", "Power"], ["wifi", "Wi-Fi"], ["sites", "Sites"],
   ["link", "Attach"], ["terminal", "Terminal"], ["support", "Support"], ["drives", "Drives"],
-  ["media", "Insert Media via KVM"], ["files", "Files"],
+  ["media", "Insert Media via KVM"], ["files", "Files"], ["meshes", "Meshes"], ["update", "Update"],
   ["refresh", "Refresh details"], ["restartApp", "Restart app"],
   ["restartDevice", "Restart device"], ["forget", "Forget this node"],
 ] as const;
@@ -80,7 +80,7 @@ export function cardTargets(id: string, appliance: string | null, pc: {
   palette: boolean; chat: boolean; share: boolean;
   remote: boolean; terminal: boolean; files: boolean; sites: boolean;
   drives: boolean; support: boolean; restartApp: boolean; restartDevice: boolean;
-  forget: boolean; wifi: boolean; link: boolean;
+  forget: boolean; wifi: boolean; link: boolean; meshes?: boolean; update?: boolean;
 }, fallbackScreen: boolean) {
   const targets: Partial<Record<DeviceAction, string>> = { refresh: id };
   for (const [key, enabled] of Object.entries(pc)) {
@@ -95,8 +95,12 @@ export function cardTargets(id: string, appliance: string | null, pc: {
 
 // Keep the gear reachable even before the first ResizeObserver delivery.
 // Dimensions are unzoomed CSS pixels, as are the card measurements.
-export function actionBar(available: Partial<Record<DeviceAction, string | boolean>>, width: number, touch: boolean) {
+export function actionBar(available: Partial<Record<DeviceAction, string | boolean>>, width: number, touch: boolean, expanded = false) {
   const actions = actionOrder.filter(k => available[k]);
+  if (expanded) {
+    const settings = (key: DeviceAction) => key === "refresh" || key === "forget";
+    return { visible: actions.filter(k => !settings(k)), overflow: actions.filter(settings) };
+  }
   // The gear lives in the identity row. The strip has its full width,
   // with a 2px gap between adjacent 22px buttons and no trailing gap.
   const count = touch ? 0 : Math.max(0, Math.floor((width + 2) / 24));

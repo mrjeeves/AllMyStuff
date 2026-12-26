@@ -1,5 +1,7 @@
 import { hashBlob, MiB, packAssets, splitBundle, unpack, type Content, type SourceFile } from "./app-bundle";
 import type { BundleRef, Installation } from "./fleet-apps";
+import { startActivity } from "./app-activity";
+import { memberKey } from "./app-layout";
 import { onBundle, sendBundle } from "./tauri";
 
 type Row = { key: string; archive: Blob; bytes: number };
@@ -168,13 +170,25 @@ export async function getBundle(ref: BundleRef, progress?: (done: number) => voi
   if ((await audit(s)).used + ref.bytes > quotaMiB() * MiB)
     throw Error("App storage is full. Clear unused packages or raise the limit in App Library.");
   check(s);
-  const downloaded = await download(s, ref, progress);
-  await unpack(downloaded, quotaMiB() * MiB, false);
-  check(s);
-  if (!live(s).has(key(s, ref))) throw Error("App changed during download.");
-  await audit(s, downloaded);
-  check(s);
-  return downloaded;
+  // A package can back several installed apps. Only a real cache miss starts
+  // a transfer. Never flag unrelated save blocks or local cache reads.
+  const jobs = s.installed().filter(r => r.app.page?.bundle?.sha256 === ref.sha256)
+    .map(r => startActivity(memberKey(r), "Downloading"));
+  try {
+    const downloaded = await download(s, ref, done => {
+      jobs.forEach(job => job.update("Downloading", done, ref.bytes));
+      progress?.(done);
+    });
+    jobs.forEach(job => job.update("Verifying"));
+    await unpack(downloaded, quotaMiB() * MiB, false);
+    check(s);
+    if (!live(s).has(key(s, ref))) throw Error("App changed during download.");
+    await audit(s, downloaded);
+    check(s);
+    return downloaded;
+  } finally {
+    jobs.forEach(job => job.end());
+  }
 }
 export const openBundle = async (ref: BundleRef, progress?: (done: number) => void) =>
   unpack(await getBundle(ref, progress), quotaMiB() * MiB);

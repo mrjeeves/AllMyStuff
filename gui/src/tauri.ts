@@ -1654,6 +1654,12 @@ export async function kvmMeshRemove(
   await requiredInvoke("kvm_mesh_remove", { node, networkId });
 }
 
+export async function onMeshesChanged(refresh: (change: { key: string; deleted?: boolean; enabled?: boolean }) => void) {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return managedUnlisten(await listen<Parameters<typeof refresh>[0]>("allmystuff://meshes", event => refresh(event.payload)));
+}
+
 /** Ownership feedback from the mesh — a `claimed` / `declined` reply to a
  *  claim we sent. No-op listener in web mode. */
 export async function onOwnership(
@@ -3843,6 +3849,10 @@ export const meshNetworkAdd = (config: unknown) =>
 
 export const meshNetworkUpdate = (config: unknown) =>
   invokeReq<unknown>("mesh_network_update", { config });
+
+export type DeviceMesh = { key: string; label: string; on: boolean; pending?: boolean };
+export const deviceMeshes = (node: string, key?: string, enabled?: boolean) =>
+  invokeReq<DeviceMesh[]>("device_meshes", { node, key, enabled });
 
 export const meshNetworkRemove = (network: string) =>
   invokeReq<unknown>("mesh_network_remove", { network });

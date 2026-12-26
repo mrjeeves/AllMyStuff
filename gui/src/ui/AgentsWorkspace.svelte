@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { startActivity } from "../app-activity";
   import { agentHarnesses, agentSetupPrompt, agentSkillSource, type AgentHarnessId, type AgentSkillIntegration } from "../agent-skills";
   import { agentSkillIntegrations, clipboardWrite, installAgentSkill, isMobile, isTauri, openExternal } from "../tauri";
 
@@ -32,6 +33,7 @@
     if (checking || installing) return;
     const request = ++version;
     installing = id;
+    const job = startActivity("agents", "Installing");
     notice = "";
     error = "";
     try {
@@ -44,6 +46,7 @@
     } catch (reason) {
       if (request === version) error = String(reason);
     } finally {
+      job.end();
       if (request === version) installing = null;
     }
   }

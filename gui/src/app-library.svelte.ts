@@ -56,7 +56,8 @@ import {
 import { appIds } from "./task-navigation";
 import type { CanvasMutation } from "./tauri";
 import type { CanvasRecord } from "./files-canvas";
-import { canBundle, companionState, readInstallation, type Installation } from "./fleet-apps";
+import { appIcon, canBundle, companionState, readInstallation, type Installation } from "./fleet-apps";
+import { connectActivity, startActivity } from "./app-activity";
 
 // The frontend receives the current fleet’s app document only.
 // No app data is executed on receipt. A checklist entry is a separate
@@ -375,6 +376,7 @@ export class AppLibrary {
     return JSON.parse(localStorage.getItem(localKey) ?? "[]");
   }
   connect(scope: string, browser: boolean, device?: HomeDevice, localId = device?.id ?? "local") {
+    const disconnectActivity = connectActivity(scope, localId);
     const disconnectBundles=connectBundles(scope,localId,()=>this.installed,!!device,async(area,id)=>{
       const valid=()=>this.ready && this.scope===scope && this.installed.some(r=>r.app.page && dataArea(r)===area);
       if(!valid())return;
@@ -463,6 +465,7 @@ export class AppLibrary {
       this.layout = new Map();
       this.ready = false;
       disconnectBundles();
+      disconnectActivity();
       stop?.();
       window.removeEventListener("storage", sync);
       unsubscribe();
@@ -626,21 +629,31 @@ export class AppLibrary {
   async install(value: Installation, selected: string[] = [], previous?: Installation) {
     const epoch = this.generation;
     const { instance, changes } = this.planInstall(value, selected, previous);
-    await this.apply(changes);
-    // A notification can supersede the write's snapshot, and a peer
-    // update can supersede that read. Follow only newly started reads.
-    let pending: Promise<void> | undefined;
-    while (
-      epoch === this.generation &&
-      this.refreshing !== pending &&
-      !this.installed.some((r) => r.instance === instance && r !== previous)
-    ) {
-      pending = this.refreshing;
-      await pending;
+    const jobs = changes.map(({ value }) => {
+      const record = value as Installation;
+      return previous && previous.app.id === record.app.id
+        ? startActivity(memberKey(previous), "Updating")
+        : startActivity(memberKey(record), "Installing", { title: record.app.name, icon: appIcon(record.app) });
+    });
+    try {
+      await this.apply(changes);
+      // A notification can supersede the write's snapshot, and a peer
+      // update can supersede that read. Follow only newly started reads.
+      let pending: Promise<void> | undefined;
+      while (
+        epoch === this.generation &&
+        this.refreshing !== pending &&
+        !this.installed.some((r) => r.instance === instance && r !== previous)
+      ) {
+        pending = this.refreshing;
+        await pending;
+      }
+      if (epoch !== this.generation || !this.installed.some(r => r.instance === instance && r.app.id === value.app.id &&
+          r.app.version === value.app.version)) throw Error("The installation changed. Review it again.");
+      return instance;
+    } finally {
+      jobs.forEach(job => job.end());
     }
-    if (epoch !== this.generation || !this.installed.some(r => r.instance === instance && r.app.id === value.app.id &&
-        r.app.version === value.app.version)) throw Error("The installation changed. Review it again.");
-    return instance;
   }
   save(value: Installation) {
     return this.write(value.app.id, readInstallation(value));
@@ -671,7 +684,8 @@ export class AppLibrary {
       edits.push(...widgetEdits(this.widgets, keep).map(([name, value]) => change(name, value)));
     }
     if (group && group.members.length === 2) edits.push(...forgetPosition(this.layout, group.id));
-    return this.apply([...edits, change(id, null)]);
+    const job = key && startActivity(key, "Removing");
+    return this.apply([...edits, change(id, null)]).finally(() => { if (job) job.end(); });
   }
   edit(app: string, id: string, value: { text: string; done: boolean } | null) {
     return this.write(app + ":" + id, value);

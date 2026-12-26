@@ -13,6 +13,7 @@ export function meshAddress(config: NetworkConfigFull, previous?: BrowserMeshAdd
   if (!relays.length) throw new Error("This mesh needs a WebSocket venue the browser can reach.");
   return {
     mesh: config.network_id,
+    label: config.label ?? previous?.label,
     // The original relay is part of legacy storage keys. Never move a roster
     // just because its venue assignment changed.
     relay: previous?.relay ?? relays[0], relays,

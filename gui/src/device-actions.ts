@@ -5,7 +5,7 @@ import { isAppNode, type MeshNode } from "./types";
 
 export function deviceActions(n: MeshNode, preview = true, width = 0, menuOnly = true,
   managerFor: (node: MeshNode, attached?: boolean) => unknown = () => undefined,
-  attachmentRoute: (node: MeshNode) => unknown = () => undefined) {
+  attachmentRoute: (node: MeshNode) => unknown = () => undefined, expanded = false, delegatedMeshes = false) {
   const cons = app.consoleAccess(n);
   const kvm = app.isKvm(n);
   const st = app.standingOf(n);
@@ -23,6 +23,9 @@ export function deviceActions(n: MeshNode, preview = true, width = 0, menuOnly =
     && (!n.online || !remote) && (preview || app.consoleAccess(appliance).remote);
   const targets = cardTargets(n.id, appliance?.id ?? null, {
     palette: canStyle(n), chat: contact, share: contact,
+    meshes: expanded && (st.self || delegatedMeshes || (n.online && ((st.inFleet && app.canManageFleet) ||
+      (!kvm && !!app.managedAccess(n.id))))),
+    update: expanded && (allowed || app.canUpdateAllMyStuff(n)),
     remote, wifi: allowed,
     sites: !!cons.sites || (canConnect && (app.sitesSupported(n) || kvm) && !!n.sites?.length),
     link: allowed || !!attachmentRoute(n),
@@ -35,7 +38,7 @@ export function deviceActions(n: MeshNode, preview = true, width = 0, menuOnly =
     restartDevice: !kvm && (canConnect || app.canRestartDevice(n)),
     forget: n.kind !== "this" && !app.isMe(n.id),
   }, fallbackScreen);
-  const bar = actionBar(targets, width, menuOnly);
+  const bar = actionBar(targets, width, menuOnly, expanded);
   const hasMenu = bar.overflow.length > 0 || allowed || app.canUpdateAllMyStuff(n);
   return { ...bar, powerId: targets.power, targets, st, hasMenu, canConnect };
 }

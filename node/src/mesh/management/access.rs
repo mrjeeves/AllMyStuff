@@ -120,6 +120,9 @@ impl Sessions {
             })
             .map(|l| l.access.clone())
     }
+    pub(in crate::mesh) fn mesh_access_room(&self, peer: &str, hosting: bool) -> Option<String> {
+        self.endpoint(peer, hosting).map(|access| access.room())
+    }
     pub(in crate::mesh) fn authorized(&self, peer: &str) -> bool {
         self.live.lock().values().any(|l| {
             l.last.elapsed() < LEASE
@@ -609,7 +612,11 @@ mod tests {
         assert!(mesh.sender_may_drive(peer, DrivePlane::Input));
         assert!(mesh.end_access("outsider", &a.session).await.is_err());
         assert!(sessions.authorized(peer));
+        assert_eq!(sessions.mesh_access_room(peer, true), Some(a.room()));
+        assert_eq!(sessions.mesh_access_room(peer, false), None);
+        assert_eq!(sessions.mesh_access_room("outsider", true), None);
         sessions.live.lock().get_mut(&a.session).unwrap().last = Instant::now() - LEASE;
+        assert_eq!(sessions.mesh_access_room(peer, true), None);
         assert!(!sessions.authorized(peer));
         assert!(!sessions.permits(&a.room(), peer));
         assert!(!mesh.sender_may_open_folder(peer, "media"));

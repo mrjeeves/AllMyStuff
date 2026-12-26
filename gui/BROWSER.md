@@ -102,7 +102,7 @@ against both Tauri and the node dispatcher.
 
 | Status | Area | Browser behavior | Desktop and node names |
 | --- | --- | --- | --- |
-| Connected | Identity and meshes | Browser identity, mesh configuration, venues, relay connections and remembered peers. Export downloads a JSON file. | `mesh_identity`, `mesh_identity_set_label`, `mesh_config_show`, `mesh_networks`, `mesh_network_add`, `mesh_network_remove`, `mesh_network_update`, `mesh_network_export_file`, `mesh_peers`, `mesh_roster_list`, `mesh_roster_remove`, `network_set_enabled`, `disabled_networks`, `forget_node` |
+| Connected | Identity and meshes | Browser identity, fleet-wide mesh additions and deletions, per-device switches, venues, relay connections and remembered peers. Export downloads a JSON file. | `mesh_identity`, `mesh_identity_set_label`, `mesh_config_show`, `mesh_networks`, `device_meshes`, `mesh_network_add`, `mesh_network_remove`, `mesh_network_update`, `mesh_network_export_file`, `mesh_peers`, `mesh_roster_list`, `mesh_roster_remove`, `network_set_enabled`, `disabled_networks`, `forget_node` |
 | Adapted | App launch and public rooms | The browser reads a constrained launch recommendation over an approved service route and uses the WebAssembly MyOwnMesh venue codec for temporary app rooms. | `app_launch_hint`, `app_room_codec` |
 | Adapted | Refresh and status | The browser owns its live catalog. Reconnect can renew the indicated peer or network. | `network_reconnect`, `mesh_status`, `session_snapshot` |
 | Connected | Fleet membership | The owner enters the browser claim code. WASM verifies the signed roster and the browser can leave. | `set_claimable`, `owned_roster`, `fleet_leave` |

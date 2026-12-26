@@ -229,6 +229,7 @@ pub struct Mesh {
     hub_observations: hub_observations::Exchange,
     canvas: CanvasStore,
     apps: apps::Library,
+    mesh_catalog: mesh_catalog::Catalog,
     /// Fleet-wide operational storage allocation and durability policy. This
     /// is intentionally separate from canvas layout metadata.
     storage_plan: StoragePlanStore,
@@ -2413,6 +2414,7 @@ async fn paced_gap(gap: std::time::Duration) {
 }
 
 mod apps;
+pub(crate) mod mesh_catalog;
 
 impl Mesh {
     pub fn new(client: Arc<ControlClient>, sink: Arc<dyn UiSink>) -> Arc<Self> {
@@ -2484,6 +2486,7 @@ impl Mesh {
             storage_root_retries: Mutex::new(Default::default()),
             canvas: CanvasStore::load(),
             apps: apps::Library::default(),
+            mesh_catalog: Default::default(),
             drive_mounts: DriveMounts::new(),
             smb_hosts: crate::smb_drives::SmbHosts::default(),
             drive_pull_tokens: Mutex::new(HashMap::new()),
@@ -4893,7 +4896,10 @@ impl Mesh {
                 if channel != management::CHANNEL {
                     return;
                 }
-            } else if !matches!(channel, CHANNEL_CONTROL | CHANNEL_PRESENCE | CHANNEL_MEDIA) {
+            } else if !matches!(
+                channel,
+                CHANNEL_CONTROL | CHANNEL_PRESENCE | CHANNEL_MEDIA | mesh_catalog::CHANNEL
+            ) {
                 return;
             }
         }
@@ -4912,6 +4918,16 @@ impl Mesh {
                     | CHANNEL_MEDIA
             )
         {
+            return;
+        }
+        if channel == mesh_catalog::CHANNEL {
+            if !self.is_fleet_network(&network) && !management::reserved(&network) {
+                return;
+            }
+            let mesh = self.clone();
+            crate::spawn(async move {
+                mesh.receive_mesh_catalog(&from, &network, payload).await;
+            });
             return;
         }
         if channel == management::CHANNEL {
@@ -5323,6 +5339,7 @@ impl Mesh {
                         }
                         self.ownership_check(Some(&from), Some(&network)).await;
                         self.probe_apps(&from, &network, true).await;
+                        self.probe_mesh_catalog(&from, &network, true).await;
                         self.sync_files_canvas_to(&from, &network).await;
                         self.sync_storage_plan_to(&from, &network).await;
                         // (The old "re-beacon the help room at whoever just
@@ -5336,6 +5353,7 @@ impl Mesh {
                         // patches lost during that partition still heal without
                         // repeatedly shipping the whole canvas.
                         self.probe_apps(&from, &network, false).await;
+                        self.probe_mesh_catalog(&from, &network, false).await;
                         self.probe_files_canvas_to(&from, &network).await;
                         self.probe_storage_plan_to(&from, &network).await;
                     }
@@ -14661,6 +14679,7 @@ impl Mesh {
             CHANNEL_ROOMS,
             CHANNEL_FILES_CANVAS,
             apps::CHANNEL,
+            mesh_catalog::CHANNEL,
             CHANNEL_FLEET_STORAGE,
             // CEC Support rides the same engine on its own channels; subscribing
             // everywhere is harmless (they're empty on non-CEC meshes) and means

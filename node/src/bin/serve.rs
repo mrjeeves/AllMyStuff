@@ -252,8 +252,16 @@ fn ensure_launchd_file_limit() -> std::io::Result<()> {
 
 #[path = "serve/connect.rs"]
 mod connect;
+#[path = "serve/devices.rs"]
+mod devices;
 
 fn main() -> ExitCode {
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("meshes" | "devices")
+    ) {
+        return devices::command();
+    }
     if std::env::args().nth(1).as_deref() == Some("connect") {
         return connect::command();
     }

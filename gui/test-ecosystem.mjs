@@ -56,6 +56,74 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
   const a=await device();
+  await t.test("Home follows real installs, updates, failures and popout activity without saving temporary icons",async()=>{
+    const p=await device();
+    await p.setViewportSize({width:1280,height:900});
+    const id="test.home-progress";
+    const game={format:"ams.app/v1",id,name:"Card Table",icon:"game:lagoon",version:"1.0.0",
+      visibility:"public",view:"page",desktop:"main-if-open",page:{html:"<p>Deal</p>",multiplayer:false}};
+    const tile=p.locator('.pages button[aria-label="Card Table"]');
+    // Stop only the write. Exercise the real command validation, plan, UI, and cleanup.
+    const hold=(op,args)=>p.evaluate(([op,args])=>{
+      const library=window.testLibrary, commit=library.commit;
+      library.commit=async function(...edits) {
+        library.commit=commit;
+        if (!await new Promise(resolve=>window.releaseWrite=resolve)) throw Error("Test cancelled");
+        return commit.apply(this,edits);
+      };
+      window.result=window.run(op,args).then(()=>"ok",e=>e.message);
+    },[op,args]);
+    const finish=ok=>p.evaluate(ok=>{window.releaseWrite(ok);return window.result;},ok);
+    const file={package:JSON.stringify(game)};
+    await run(p,"create",{...file,...dry});
+    assert.equal(await tile.count(),0);
+    await hold("create",file);
+    await tile.locator('[data-activity="Installing"]').waitFor();
+    assert.ok(await tile.isDisabled());
+    assert.equal(await tile.getAttribute("data-app"),null);
+    assert.equal(await finish(false),"Test cancelled");
+    await tile.waitFor({state:"detached"});
+    await hold("create",file);
+    await tile.locator('[data-activity="Installing"]').waitFor();
+    assert.equal(await finish(true),"ok");
+    await tile.locator("[data-activity]").waitFor({state:"detached"});
+    assert.ok(await tile.isEnabled());
+    const key=await tile.getAttribute("data-app");
+    const [popout]=await Promise.all([p.waitForEvent("popup"),p.evaluate(()=>{window.open(location.href);})]);
+    await popout.locator('.pages button[aria-label="Card Table"]').waitFor();
+    await popout.evaluate(async key=>{
+      const {startActivity}=await import("/src/app-activity.ts");
+      window.download=startActivity(key,"Downloading");
+      window.download.update("Downloading",5,8);
+    },key);
+    const partial='[data-activity="Downloading"][data-percent="62"]';
+    await tile.locator(partial).waitFor();
+    await p.setViewportSize({width:390,height:844});
+    await tile.getByText("62%",{exact:true}).waitFor();
+    await p.setViewportSize({width:1280,height:900});
+    await tile.getByText("Card Table",{exact:true}).waitFor();
+    await hold("edit",{id,package:JSON.stringify({...game,version:"1.1.0"})});
+    await tile.locator('[data-activity="Updating"]').waitFor();
+    assert.equal(await finish(false),"Test cancelled");
+    await tile.locator(partial).waitFor();
+    assert.equal(await tile.getAttribute("data-app"),key);
+    await p.evaluate(key=>window.testLibrary.saveGroup(undefined,"Games",[key,"devices"]),key);
+    const folder=p.locator('.pages button[aria-label="Games group"]');
+    await folder.locator(partial).waitFor();
+    await folder.click();
+    await p.locator(".inside").locator(partial).waitFor();
+    await p.keyboard.press("Escape");
+    await p.evaluate(key=>window.testLibrary.pin(0,key),key);
+    await p.locator(".dock").locator(partial).waitFor();
+    assert.equal(await p.locator(".pages [data-activity]").count(),0);
+    await popout.close();
+    await p.locator(".dock [data-activity]").waitFor({state:"detached"});
+    await hold("remove",{id,yes:true});
+    await p.locator('.dock [data-activity="Removing"]').waitFor();
+    assert.equal(await finish(true),"ok");
+    await p.locator("[data-activity]").waitFor({state:"detached"});
+    await p.close();
+  });
   await t.test("Opt in to fleet progress, resume on a phone and bring a move back",async()=>{
     const pc=await device(),phone=await device(true);
     const id="test.progress";
@@ -348,15 +416,22 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       window.records.push({app:{page:{bundle:ref}}});
       return ref;
     });
-    await client.evaluate(ref=>window.records.push({app:{page:{bundle:ref}}}),ref);
+    await client.evaluate(ref=>window.records.push({app:{id:"cards",page:{bundle:ref}},instance:"phone"}),ref);
     await owner.evaluate(ref=>{
       window.transport.receive("outside","allmystuff/apps/v1",{kind:"bundle",packet:{index:0,hash:ref.sha256,id:"request"}});
     },ref);
     assert.equal(chunks,0);
     const loaded=await client.evaluate(async ref=>{
-      const result=await window.cache.openBundle(ref);
+      const {activities}=await import("/src/app-activity.ts");
+      const samples=[];
+      const result=await window.cache.openBundle(ref,done=>{
+        const job=activities.get("user:cards:phone");
+        samples.push(job?.phase==="Downloading" && job.percent===Math.floor(done*100/ref.bytes));
+      });
+      if (samples.length<8 || samples.includes(false) || activities.size) throw Error("Incorrect package progress");
       window.transport.reconcile("our-fleet",[]);
-      return [result.assets.get("data.bin").size,(await window.cache.openBundle(ref)).html];
+      const cached=await window.cache.openBundle(ref,()=>{throw Error("Unexpected download");});
+      return [result.assets.get("data.bin").size,cached.html];
     },ref);
     assert.deepEqual(loaded,[390000,"<h1>Ready</h1>"]);
     assert.ok(chunks>8);
@@ -1189,6 +1264,28 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     if(process.env.AMS_GAME_ROOM_SHOT)await phone.screenshot({path:process.env.AMS_GAME_ROOM_SHOT});
     await phone.close();
   });
+  await t.test("Game tabs clear the top corners and the Play together menu fits after rotation",async()=>{
+    const phone=await device(true);
+    await run(phone,"create",file);
+    await run(phone,"launch",{id});
+    const viewer=phone.locator(".page-app"), play=viewer.getByRole("button",{name:"Play together",exact:true});
+    await play.waitFor();
+    for (const [width,height] of [[390,844],[844,320]]) {
+      await phone.setViewportSize({width,height});
+      const frame=await viewer.locator("iframe").boundingBox();
+      const back=await viewer.getByRole("button",{name:"Back",exact:true}).boundingBox();
+      const tab=await play.boundingBox();
+      assert.equal(back.y,frame.y+82);
+      assert.equal(tab.y,back.y);
+      await play.tap();
+      const menu=viewer.locator("#game-room");
+      await menu.waitFor();
+      const box=await menu.boundingBox();
+      assert.ok(box.y>=tab.y+tab.height && box.y+box.height<=height);
+      await menu.getByRole("button",{name:"Close game room"}).tap();
+    }
+    await phone.close();
+  });
   await t.test("Install, isolate and play without fleet permissions",async()=>{
     for(const extra of [{requests:{"device.name":"No"}},{client:{kind:"binary"}},{setup:{}},{page:{...game.page,players:1}}])
       await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,...extra})}));
@@ -1358,7 +1455,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const tab=await exit.boundingBox();
     assert.equal(tab.width,44);
     assert.equal(tab.height,44);
-    assert.ok(tab.x===0 && tab.y>=50 && tab.y<100);
+    assert.equal(tab.x,0);
+    assert.equal(tab.y,50+82);
     assert.equal((await viewer.locator("iframe").boundingBox()).y,50);
     await exit.hover({position:{x:10,y:22}});
     await phone.mouse.down();

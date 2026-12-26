@@ -7,6 +7,8 @@
   import type { AppGroup } from "../../app-layout";
   import type { AppTile } from "./catalog";
   import AppIcon from "./AppIcon.svelte";
+  import IconProgress from "./IconProgress.svelte";
+  import { activities, activityLabel } from "../../app-activity";
   import Icon from "./Icon.svelte";
 
   let { library, tiles, fleet, shareApp, editApp, open, page = false }: {
@@ -138,11 +140,13 @@
         {@const record = tile.sharing?.record}
         {@const hidden = library.hidden.has(tile.key)}
         {@const self = tile.key === "library"}
+        {@const job = activities.get(tile.key)}
         <div class="entry" class:expanded={expanded===tile.key}>
-          <button class="launch" aria-label={tile.title} disabled={busy} onclick={self ? () => toggleManage(tile.key) : tile.run}>
-            <AppIcon id={tile.icon} size={54}/>
+          <button class="launch" aria-label={job ? tile.title + ", " + activityLabel(job) : tile.title} aria-busy={job ? true : undefined}
+            disabled={busy} onclick={self ? () => toggleManage(tile.key) : tile.run}>
+            <span class="face"><AppIcon id={tile.icon} size={54}/>{#if job}<IconProgress {job}/>{/if}</span>
             <span><strong>{tile.title}</strong>
-              <small>{subtitle(tile)}</small>
+              <small>{job ? activityLabel(job) : subtitle(tile)}</small>
               {#if record || hidden || library.shortcuts.includes(tile.key)}
                 <small class="meta">{record ? "v"+record.app.version+" · " : ""}{location(tile.key)}</small>
               {/if}
@@ -269,6 +273,7 @@
   .entry::after {position:absolute;content:"";bottom:0;left:4.15rem;right:0;height:1px;background:var(--line)}
   .launch {gap:.8rem;min-width:0;flex:1;background:none;border:0;text-align:left;color:inherit;font:inherit;padding:0;}
   .launch>span {min-width:0;overflow-wrap:anywhere;}
+  .face { position:relative; display:flex; flex:none; }
   .launch strong {display:block;font-size:1.04em;letter-spacing:-.015em;font-weight:650;}
   small {display:block;margin-top:.19rem;color:var(--ink-soft);font-size:.85em;line-height:1.28}
   .launch small {display:-webkit-box;line-clamp:2;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

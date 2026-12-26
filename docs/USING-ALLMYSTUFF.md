@@ -116,6 +116,24 @@ Both Create and Install let you choose access on this device before
 you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.
 
+Open **App Library** and choose a [fleet library](APPS.md#fleet-libraries)
+to browse apps from people you can reach. Choose **Get** to download a
+public app or **Request** to ask for a copy, then **Review** before installing.
+Publishers can approve or decline a request from the bell or App Library.
+An approval lets you review and install the copy. In **Create app** or
+**Edit app**, choose **Private** to stay off other fleets’ shelves, or
+**Requestable** or **Public** to appear there. Add tags to organize apps
+automatically.
+
+Check **App Library → Updates** for new versions from the original sender.
+Choose **Update** or **Request update**, then review the new version before
+applying it. Your Home icon and saves stay in place. Local edits to the
+software are replaced.
+
+Want a version of your own? Open **••• → Make my own** on an installed
+public copy or one of your originals. Give it a name and choose **Create
+my app**. Both apps stay installed with separate saves and updates.
+
 In a game that supports [drop-in play](APPS.md#drop-in-play), open **Play
 together** and invite a friend while you play. They choose **Join game** in
 Chat. If a player loses their connection, AMS retries automatically. If

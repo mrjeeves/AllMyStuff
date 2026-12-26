@@ -66,7 +66,8 @@ async function show(item: HistoryItem) {
   const data = { title, body };
   if (desktop) {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("show_os_notification", { id, ...data, supportPeer: peer ?? null, chatAlert: item.kind==="chat" ? item.id : null });
+    // Both kinds need a withdrawable OS banner tagged with the local history ID.
+    await invoke("show_os_notification", { id, ...data, supportPeer: peer ?? null, chatAlert: item.kind==="chat" || item.kind==="app" ? item.id : null });
   } else if (isTauri()) {
     const plugin = await import("@tauri-apps/plugin-notification");
     plugin.sendNotification({ id, ...data });
@@ -128,11 +129,45 @@ class Notifications {
   private pending: HistoryChange[] = [];
   private lastId = 0;
   private presenting = new Map<number,Promise<void>>();
+  private appItems = new Map<string,HistoryItem>();
+
+  reduceAppUpdates(ref:string,title:string) {
+    const item=this.appItems.get(ref);
+    if (item?.appEvent!=="updates") return;
+    void this.change({action:"updateCount",id:item.id,title});
+    if (item.bannerId!=null) void this.dismiss([item]);
+  }
+
+  retireApp(ref:string) {
+    const item=this.appItems.get(ref);
+    if (!item) return;
+    this.appItems.delete(ref);
+    void this.change({action:"remove",id:item.id});
+    if (item.bannerId!=null) void this.dismiss([item]);
+  }
+
+  // Read the actual rows so retention, dismissal, redaction and read state
+  // apply to the CLI exactly as they do to the bell, including older pages.
+  async appHistory() {
+    const db=this.db;
+    if (!db || !this.appItems.size) return [];
+    const store=db.transaction("history").objectStore("history");
+    const rows=await Promise.all([...this.appItems.values()].map(({id})=>
+      new Promise<HistoryItem|undefined>((resolve,reject)=>{
+        const req=store.get(id);
+        req.onsuccess=()=>resolve(req.result);
+        req.onerror=()=>reject(req.error);
+      })));
+    if (this.db!==db) return [];
+    return rows.filter((i):i is HistoryItem=>!!i?.appRef && this.appItems.get(i.appRef)?.id===i.id)
+      .map(i=>this.prefs.previews?i:redact(i)).sort((a,b)=>b.id-a.id);
+  }
 
   async useDevice(device: string) {
     if (isTauri() && device === "this") device = "";
     if (this.device === device) return;
     const generation = ++this.generation;
+    if (this.device) for (const ref of this.appItems.keys()) this.retireApp(ref);
     this.db?.close();
     this.db = undefined;
     if (this.device) {
@@ -149,7 +184,7 @@ class Notifications {
       if (generation !== this.generation) { db.close(); return; }
       this.db = db;
       const changes = this.pending.splice(0);
-      await Promise.all([...changes, { action: "trim" } as const]
+      await Promise.all([{action:"resetApps"} as const, ...changes, { action: "trim" } as const]
         .map(change => changeHistory(db, change, this.limit)));
       if (this.db === db) await this.page(0);
     } catch {
@@ -260,7 +295,9 @@ class Notifications {
       return;
     }
     app.settingsOpen = false;
-    if (item.kind === "security") {
+    if (item.kind === "app") {
+      app.openTask("library", undefined, item.appEvent==="updates"?"updates":item.appRef);
+    } else if (item.kind === "security") {
       app.openTask("security", undefined, item.messageId);
     } else if (item.kind === "fleetRequest") {
       app.openTask("sharing");
@@ -331,8 +368,9 @@ class Notifications {
       && gate.banner(event, this.prefs, item.at);
     if(item.kind==="chat"){
       if(!inbox.readWindow)delete item.messageId;
-      if(banner)item.bannerId=++next;
     }
+    if (item.appRef) this.appItems.set(item.appRef,{...item,title:"",body:""});
+    if (banner && (item.kind==="chat" || item.kind==="app")) item.bannerId=++next;
     const generation=this.generation;
     const done=this.change({action:"add",item}).then(()=>{
       return banner && generation===this.generation ? this.deliver(item) : undefined;
@@ -348,6 +386,7 @@ class Notifications {
     try {
       await permission(false);
       if (!this.prefs.enabled || generation !== this.generation) return;
+      if (item.appRef && (!this.prefs.apps || !this.appItems.has(item.appRef))) return;
       await show(this.prefs.previews ? item : redact(item));
       this.error = "";
     } catch (e) { this.error = String(e); }

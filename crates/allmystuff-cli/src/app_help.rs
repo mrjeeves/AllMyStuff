@@ -11,6 +11,7 @@ const SECTIONS: &[Section] = &[
         ("list", "Find installed app IDs, versions, origins and delivery options."),
         ("inspect ID", "Check the definition, bindings, selected program and launch issues."),
         ("library", "Find Home IDs including built-ins, hidden icons, widgets and Quick launch."),
+        ("catalog [ID] [--action browse|updates|get|request|status|approve|decline|install|retry|dismiss|alerts|read] [--fleet KEY] [--request TOKEN] [--mode on|off] [--yes]", "Browse online fleets, manage App Library alerts and exchange portable apps with no resource grants."),
     ]),
     ("Build offline", &[
         ("template NAME [--out FILE]", "Start from page, high-tide, last-light, davinci-server or davinci-client."),
@@ -37,6 +38,7 @@ const SECTIONS: &[Section] = &[
     ]),
     ("Maintain an installation", &[
         ("edit ID --file FILE [connections]", "Revise an original or independent copy at a newer version."),
+        ("make-mine ID [--name NAME] [--publisher NAME] [--tags LIST] [--icon KEY] [--visibility private|requestable|public] [--dry-run|--yes]", "Make my own. Start a separate app at version 1.0.0 with credit to the original."),
         ("update ID --file FILE [connections]", "Replace an owned original in place."),
         ("export ID [--out FILE]", "Save a portable copy when allowed. Packages with assets need --out."),
         ("remove ID --yes", "Uninstall across the fleet. Data and resource grants remain."),
@@ -62,7 +64,8 @@ Supply the full list for each changed group of slots. Binding grants no access."
 
 fn guidance(name: &str) -> &'static str {
     match name {
-        "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source before choosing edit, update or receive. Use library for built-in IDs.",
+        "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
+        "make-mine" => "Choose your own original or an installed public copy. Defaults to private. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
         "library" | "hide" | "show" | "widget" => "Use an ID from apps library. Verify the layout there after saving. Choose Make Widget on the Home icon for interactive placement.",
         "template" => "Choose a stable ID, name, version and visibility in the manifest before creating an original. Check for an existing ID first.\n  allmystuff apps template page --out game.json",
         "pack" => "Put only shareable files in the folder and keep output outside it. Use a static build and relative paths. Save the original sources for updates. With --out, both inputs produce an AMSAPP2 binary file. Without --out, a small single HTML page can still return legacy inline JSON.\n  allmystuff apps pack game.json --dir ./game --out game.amsapp\n  allmystuff apps pack game.json --html game.html --icon icon.png --out game.amsapp",
@@ -78,6 +81,7 @@ fn guidance(name: &str) -> &'static str {
         "export" => "Use a fresh filename. A portable export omits device settings, connections and saves. Validate the saved file. For editable metadata use record.app from inspect.",
         "remove" => "Use hide for a layout change. Use remove only to uninstall a user app everywhere. Preview before confirming with --yes.",
         "cache" | "storage" => "Keep AMS open on a fleet device with this version for first download. Check storage before changing the limit. The limit covers total compressed storage and each expanded app. Use --yes for a storage change. Cleaning preserves installed versions and saves.",
+        "catalog" => "Browse with apps catalog --json or check for newer copies from original senders with catalog --action updates. Use catalog ID --fleet KEY --action get for public apps or request for requestable ones.\n  --action status lists all live requests and downloads, even if alerts are off. Use --request TOKEN with approve, decline, install, retry (new request) or dismiss (cancel or discard a download).\n  --action alerts lists local App Library notifications. Add --mode on|off to change this category. Use --action read --request ALERT_ID to mark one read without deciding it.\nPreview each change with --dry-run then confirm with --yes.",
         _=>"",
     }
 }
@@ -191,7 +195,7 @@ mod tests {
     fn focused_help_and_discovery_agree() {
         let index = render(None).unwrap();
         let entries = index["commands"].as_object().unwrap();
-        assert_eq!(entries.len(), 29);
+        assert_eq!(entries.len(), 31);
         for (name, detail) in entries {
             let one = render(Some(name)).unwrap();
             assert_eq!(one["commands"][name], *detail);

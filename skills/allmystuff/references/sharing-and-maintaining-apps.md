@@ -2,6 +2,34 @@
 
 Run `allmystuff apps` on the unlocked desktop. Check `apps list --json` and `apps inspect ID --json` for origin, instance, version, delivery and issues. An original (`own`) and independent copy (`copy`) are editable. A sender-connected installation (`hosted` or `client`) keeps the sender's connections and receives their updates. On another device in the same fleet find the synced icon and complete local setup instead of installing again.
 
+## Browse connected fleets
+
+Use `apps library` for local icons and `apps catalog --json` to browse live fleet libraries. Only reachable fleets with listed originals appear. This uses a direct encrypted AMS connection. Both sides need compatible versions with AMS open and unlocked. Private apps travel only by invitation.
+
+1. Choose the fleet key and exact app ID from the browse result. Preview `apps catalog ID --fleet KEY --action get --dry-run` for public apps or `apps catalog ID --fleet KEY --action request --dry-run` for requestable apps. Replace `--dry-run` with `--yes` for an authorized download or request.
+2. Check `apps catalog --action status --json`. Incoming requests and downloads have separate tokens. On the publishing device, preview `apps catalog --action approve --request TOKEN --dry-run` or use `decline`. Verify the fleet, app and version. Confirm only an authorized decision with `--yes`. Approval releases one independent copy. It grants no resource access.
+3. On the receiving device, wait for **Ready**. Review `apps catalog --action install --request TOKEN --dry-run`. Verify the source, version and any replacement before using `--yes`. A download alone leaves Home unchanged. Requests expire after ten minutes. If the connection goes away, browse again.
+
+### Handle a notification
+
+Start with `apps catalog --action alerts --json` for this device's App Library notifications. Use `apps catalog --action status --json` for the live work, including items already visible in App Library and requests with alerts turned off. Check the current fleet, app ID and version before acting. The bell and CLI resolve the same request.
+
+- **Request or ready download** — use the item's `request` token with the decision or install step above. Approval sends a copy. Installation is a separate decision.
+- **Failed download** — preview `apps catalog --action retry --request TOKEN --dry-run`. Retrying starts a new transfer and may ask the publisher again. After confirmation use the new token. If the listing changed, browse again.
+- **Cancel or discard** — preview `apps catalog --action dismiss --request TOKEN --dry-run` for a download, including a decline. This cancels any transfer still in progress.
+- **Updates** — one alert covers the available versions. Use `apps catalog --action updates --json` to review each one. A newer original for **Make my own** appears only in the library and `inspect`.
+- **Mark read** — use `apps catalog --action read --request ALERT_ID --dry-run` with the item's `alert` value. This leaves the request pending.
+
+To change only App Library alerts on this device, preview `apps catalog --action alerts --mode off --dry-run` or use `--mode on`. Replace `--dry-run` with `--yes` for an authorized change. This leaves system banners, Chat and other notification choices alone.
+
+## Make my own
+
+Use **Edit app** to keep an installation and its saves. Use **Make my own** when the user wants a second app with independent updates. Start with `apps inspect ID --json`. Check `canMakeMine`. This works on the fleet’s originals and installed public copies. Install an eligible public app through the catalog first if needed. A private or requestable copy or a hosted connection stays under the sender’s sharing rules.
+
+1. Preview `apps make-mine ID --name "My Table" --tags "Cards,Games" --icon game:lagoon --visibility private --dry-run --json`. Omit tags and icon to inherit them. Use `--publisher` for the new app’s optional public byline. Review the source credit in `record.app.basedOn`, embedded addresses and the intended audience. The default is private.
+2. Replace `--dry-run` with `--yes` for an authorized creation. Capture **the returned ID**, since the preview ID is temporary. Confirm both entries with `apps list --json`. The new one starts at 1.0.0 as `own`, with separate saves and no inherited bindings or grants. Set up its local resources if needed.
+3. Edit, publish or share using the new ID. Use a higher version and keep the credit. Run `apps catalog --json` then `apps inspect NEW_ID --json` to see `newerOriginal` when a newer source version is visible. That version is informational. Updates to the original never replace the new app.
+
 ## Send the right invitation
 
 Use `apps fleets --json` for the exact recipient key. Private apps require a verified fleet conversation. Check the installed app's `delivery` options. Preview `apps share ID --fleet KEY --mode MODE --dry-run --json` with one of these modes.
@@ -28,7 +56,9 @@ Inspect the exact ID first. Keep the installation, app type and ID. Increase the
 
 - **Change a name, icon or description.** Save only `result.record.app` from `apps inspect ID --json` as a UTF-8 JSON file. Edit that definition, preserving a packaged page's complete `page.bundle` unchanged. Preview `apps edit ID --file revised.json --dry-run --json`. That descriptor works only for the same installation. For a portable file, use `export`.
 - **Change the software.** Rebuild from the source with `apps pack`. Use `apps update ID --file next.amsapp --dry-run` for an original or `apps edit ID --file next.amsapp --dry-run` for an independent copy. Keep a received copy's visibility. For a changed service or drive slot, supply the new bindings in the same save. To replace a Files shortcut with a required drive, add the drive to the definition and use `--clear-folder --drive KEY`. Compare `previous` and `record` before applying.
-- **Deliver a revision.** Re-share the new version from the original sending device. On the receiver, preview the new card or file. Check `update.from`, `update.to`, `update.replacesEdits` and `update.senderVerified`. Existing Chat senders must match. Older installations may lack a sender record. Flag replaced edits and the new version's ability to read local saves. Never uninstall to bypass a conflict.
+- **Publish a revision.** A Public or Requestable original appears in the fleet library at its new version. Keep the original sending device online. Send a new card for private apps and hosted connections.
+- **Find updates.** Run `apps catalog --action updates --json` on the receiver. Optionally limit the scan with `--fleet KEY`. This matches independent copies by app ID and verified sender, including copies from Chat. Review `availability.from`, `version` and `availability.replacesEdits`. Follow the catalog steps above using `get` or a fresh `request` for this version, then preview `install` with the ready token.
+- **Apply a revision.** Check `update.from`, `update.to`, `update.replacesEdits` and `update.senderVerified` on the install preview. Existing Chat senders must match. Older installations may lack a sender record. Flag replaced edits and the new version's ability to read local saves. Never uninstall to bypass a conflict.
 
 Verify one installed row, the same instance, the intended version, compatible bindings and actual saved content. Check launch setup again after changes.
 

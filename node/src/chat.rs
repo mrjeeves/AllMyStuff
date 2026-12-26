@@ -112,6 +112,10 @@ enum Wire {
     Play {
         data: String,
     },
+    // Direct, transient App Library traffic. Never enter history or the outbox.
+    AppCatalog {
+        data: String,
+    },
     Changes {
         changes: Vec<sync::Change>,
     },
@@ -1053,15 +1057,19 @@ impl Mesh {
         let book = self.chat_book()?;
         let action = args["action"].as_str().unwrap_or_default();
         match action {
-            "play" => {
+            "play" | "app_catalog" => {
+                let library = action == "app_catalog";
                 let peer = args["device"].as_str().unwrap_or_default();
                 let data = args["value"].as_str().unwrap_or_default();
                 let route = book.peers.get(peer).ok_or("Player unavailable")?;
                 if route.thread == OWN
                     || args["thread"] != route.thread
                     || data.is_empty()
-                    || data.len() > 768
-                    || !data.is_ascii()
+                    || if library {
+                        data.len() > 65_536
+                    } else {
+                        data.len() > 768 || !data.is_ascii()
+                    }
                     || self
                         .chat
                         .with(|db| secure::signing(db, &book, peer))?
@@ -1069,8 +1077,12 @@ impl Mesh {
                 {
                     return Err("Use an established Chat connection".into());
                 }
-                self.chat_wire(peer, &route.network, Wire::Play { data: data.into() })
-                    .await?;
+                let wire = if library {
+                    Wire::AppCatalog { data: data.into() }
+                } else {
+                    Wire::Play { data: data.into() }
+                };
+                self.chat_wire(peer, &route.network, wire).await?;
                 return Ok(json!(true));
             }
             "read_window" => return self.chat.read_window(&book, args),
@@ -1574,6 +1586,14 @@ impl Mesh {
         match wire {
             Wire::Fetch { .. } => return Ok(()),
             Wire::Push(msg) => self.pair_browser(&book, peer, network, msg),
+            Wire::AppCatalog { data } => {
+                if route.thread != OWN && data.len() <= 65_536 {
+                    self.sink.emit(
+                        "allmystuff://chat-library",
+                        json!({"device":peer,"thread":route.thread,"data":data}),
+                    );
+                }
+            }
             Wire::Play { data } => {
                 if route.thread != OWN && data.len() <= 768 && data.is_ascii() {
                     self.sink.emit(

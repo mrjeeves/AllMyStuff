@@ -3,6 +3,7 @@
   import { tick } from "svelte";
   import { app } from "../store.svelte";
   import { notifications as alerts } from "../notifications.svelte";
+  import { fleetLibrary } from "../fleet-library.svelte";
   import { pageSize, redact } from "../notifications";
   import Icon from "./tasks/Icon.svelte";
   import BrowserNotificationAccess from "./BrowserNotificationAccess.svelte";
@@ -20,6 +21,10 @@
   const previewLimit = 3;
   const log = $derived(alerts.log);
   const entries = $derived(compact ? log.recent : log.rows);
+  async function act(fn:()=>unknown) {
+    try {await fn();}
+    catch (e) {app.toast("warn",e instanceof Error?e.message:String(e));}
+  }
   const pages = $derived(Math.ceil(log.total / pageSize));
   const stamp = new Intl.DateTimeFormat(undefined, { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
 
@@ -110,16 +115,19 @@
   {#if alerts.storageError}
     <p role="alert">Couldn’t update local notification history. Check available storage.</p>
   {:else if !entries.length}
-    {#if !rows.length}<p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet. Chat and Support alerts will appear here."}</p>{/if}
+    {#if !rows.length}<p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet."}</p>{/if}
   {:else}
     <div class="list" bind:this={list} class:archive={!compact}>
       {#each entries as entry (entry.id)}
         {@const item = alerts.prefs.previews ? entry : redact(entry)}
         {@const chat = item.kind === "chat"}
-        <div class="row" class:unread={!item.read}>
+        {@const library = item.kind==="app"}
+        {@const request = library && item.appEvent==="request" && fleetLibrary.requests.find(r=>r.ref===item.appRef)}
+        {@const failed = library && item.appEvent==="failed" && fleetLibrary.jobs.find(j=>j.ref===item.appRef && j.state==="Failed")}
+        <div class="row" class:library class:unread={!item.read}>
           <button class="open" onclick={() => { close(); alerts.open(item); }}>
             <span class="glyph" class:chat class:test={item.kind === "test"}>
-              <Icon name={chat ? "rooms" : item.kind === "test" ? "bell" : item.kind === "security" ? "shield" : "support"} size={17}/>
+              <Icon name={library ? "apps" : chat ? "rooms" : item.kind === "test" ? "bell" : item.kind === "security" ? "shield" : "support"} size={17}/>
             </span>
             <span class="message">
               <span class="meta">
@@ -133,6 +141,18 @@
           {#if !compact}
             <button class="icon dismiss" aria-label={"Dismiss notification from " + item.title}
               title="Dismiss notification" onclick={() => alerts.change({action:"remove",id:item.id})}>×</button>
+          {/if}
+          {#if library && item.appEvent!=="declined"}
+            <div class="choices">
+              {#if request && !item.appHidden}
+                <button class="btn small" onclick={()=>act(()=>fleetLibrary.decide(request,false))}>Decline</button>
+                <button class="btn small primary" onclick={()=>act(()=>fleetLibrary.decide(request,true))}>Approve</button>
+              {:else if failed && !item.appHidden}
+                <button class="btn small" onclick={()=>act(()=>fleetLibrary.request(fleetLibrary.retryOffer(failed.nonce)))}>Retry</button>
+              {:else}
+                <button class="btn small" onclick={()=>{close();alerts.open(item);}}>{item.appEvent==="updates"?"View updates":"Review"}</button>
+              {/if}
+            </div>
           {/if}
         </div>
       {/each}
@@ -190,6 +210,9 @@
   .compact .list { max-height:none; }
   .archive .body { white-space:normal; overflow-wrap:anywhere; }
   .row { gap:.18em; padding:0 .22em; border-radius:var(--r-sm); }
+  .row.library {flex-wrap:wrap}
+  .library .body {white-space:normal;overflow-wrap:anywhere}
+  .choices {display:flex;flex:1 0 100%;justify-content:flex-end;gap:.5em;padding:0 .4em .6em;box-sizing:border-box}
   .row + .row { margin-top:.22em; }
   .unread { background:color-mix(in srgb, var(--accent-soft) 55%,transparent); }
   .row:hover,.row:focus-within { background:var(--surface-2); }

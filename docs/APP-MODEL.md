@@ -41,10 +41,12 @@ gives the recipient an independent copy to set up with their own server and fold
 ## Who can share the app
 
 Direct invitations are the default. A private app stays with its creating fleet and
-the fleets it invites directly. A public app can circulate. Recipients of
+the fleets it invites directly. A requestable app is listed for visible
+fleets and requires approval for each copy. Public originals are available
+to download from the creating fleet. Recipients of
 a connected public app can pass on the original connection details while the
 host keeps control of access and capacity. The sharing rule is independent
-of how the app connects. See [Public and Private apps](APPS.md#public-and-private-apps).
+of how the app connects. See [Fleet libraries](APPS.md#fleet-libraries).
 
 ## Four choices in Create
 

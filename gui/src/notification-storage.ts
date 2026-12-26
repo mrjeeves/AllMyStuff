@@ -17,10 +17,11 @@ export function openHistory(device: string): Promise<IDBDatabase> {
 
 export type HistoryChange =
   | { action: "add"; item: HistoryItem }
+  | { action: "updateCount"; id:number; title:string }
   | { action: "remove" | "read"; id: number }
   | { action: "thread"; thread: string }
   | { action: "receipts"; ids: number[] }
-  | { action: "trim" | "clear" | "clearRead" | "readAll" | "redact" };
+  | { action: "trim" | "clear" | "clearRead" | "readAll" | "redact" | "resetApps" };
 
 // Use the unread conversation index, independently of the visible history page.
 export function chatAlerts(db: IDBDatabase, threads: Iterable<string>): Promise<HistoryItem[]> {
@@ -65,6 +66,15 @@ export function changeHistory(db: IDBDatabase, change: HistoryChange, limit: num
       case "trim": trim(store, limit); return;
       case "clear": store.clear(); return;
       case "remove": store.delete(change.id); return;
+      case "updateCount": {
+        // Never recreate a dismissed alert or mark a smaller group unread.
+        const row=store.get(change.id);
+        row.onsuccess=()=>{
+          const item:HistoryItem|undefined=row.result;
+          if (item?.appEvent==="updates") store.put({...item,title:change.title});
+        };
+        return;
+      }
       case "receipts":
         for(const id of change.ids) {
           const request=store.get(id);
@@ -77,13 +87,16 @@ export function changeHistory(db: IDBDatabase, change: HistoryChange, limit: num
     }
     const rows = change.action === "read" ? store.openCursor(change.id)
       : change.action === "thread" ? store.index("conversation").openCursor([change.thread, 0])
-      : change.action === "redact" ? store.openCursor()
+      : change.action === "redact" || change.action === "resetApps" ? store.openCursor()
       : store.index("read").openCursor(change.action === "clearRead" ? 1 : 0);
     rows.onsuccess = () => {
       const cursor = rows.result;
       if (!cursor) return;
       const item: HistoryItem = cursor.value;
-      if (change.action === "clearRead") cursor.delete();
+      if (change.action === "resetApps") {
+        // Catalog transfers live only for the current device session.
+        if (item.kind==="app") cursor.delete();
+      } else if (change.action === "clearRead") cursor.delete();
       else if (change.action === "redact") {
         const hidden = redact(item);
         if (hidden !== item) cursor.update(hidden);

@@ -88,6 +88,7 @@
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
   import { storage } from "../../browser/browser-health.svelte";
   import { notifications } from "../../notifications.svelte";
+  import { fleetLibrary } from "../../fleet-library.svelte";
   const toolbox = useToolboxAlerts();
   const health = $derived.by(() => {
     if (!app.browserWorkspace) return toolbox;
@@ -166,7 +167,8 @@
       title: pages[id],
       icon: id,
       detail: appDetails[id],
-      badge: id === "rooms" ? inbox.total : id === "security" && deviceLock.missing.length ? 1 : 0,
+      badge: id === "rooms" ? inbox.total : id === "library" ? fleetLibrary.updateCount :
+        id === "security" && deviceLock.missing.length ? 1 : 0,
       run: () => launchBuiltIn(id),
     })),
     ...userApps.map((item) => ({

@@ -26,7 +26,22 @@ export type Setup = {
   apps: { app: Definition; optional: boolean }[];
 };
 export type Attachments = { services: Binding[]; drives: FolderRef[] };
-export type Visibility = "private" | "public";
+export type Visibility = "private" | "requestable" | "public";
+
+export function appTags(value:unknown):string[] {
+  if (value===undefined) return [];
+  if (!Array.isArray(value) || value.length>12) throw Error("Use up to 12 app tags.");
+  const seen=new Set<string>(), tags:string[]=[];
+  for (const input of value) {
+    if (typeof input!=="string" || /[\p{Cc}\p{Cf},]/u.test(input)) throw Error("Invalid app tag.");
+    const tag=input.normalize("NFC").trim().replace(/^#+/,"").trim().replace(/\s+/g," ");
+    if (!tag || tag.length>32) throw Error("Use 1–32 characters per app tag.");
+    const key=tag.toLowerCase();
+    if (!seen.has(key)) tags.push(tag);
+    seen.add(key);
+  }
+  return tags;
+}
 export type Audience = { from: string; to: string };
 
 // Packages can use a catalog symbol and palette or a bounded inline PNG.
@@ -144,9 +159,12 @@ export function customIcon(icon: string) {
 }
 
 export const appIcon = (def: Definition) => def.icon ?? def.client?.kind ?? (def.page ? "code:lagoon" : def.view);
-export const visibilityLabel = (def: Definition) => (def.visibility === "public" ? "Public" : "Private");
+export const visibilityLabel = (def: Definition) =>
+  def.visibility === "public" ? "Public" : def.visibility === "requestable" ? "Requestable" : "Private";
 export const mayShare = (record: Installation) =>
   record.source === "own" || record.app.visibility === "public";
+export const canMakeMine = (record: Installation) =>
+  record.source === "own" || (record.source === "copy" && record.app.visibility === "public");
 export const canBundle = (record: Installation, visibility: Visibility) =>
   mayShare(record) &&
   (visibility === "private" || record.app.visibility === "public") &&
@@ -155,8 +173,12 @@ export const canBundle = (record: Installation, visibility: Visibility) =>
   !record.folder &&
   record.source !== "hosted" &&
   record.source !== "client";
+export type AppCredit = { id:string; name:string; version:string; publisher:string };
 export type Definition = {
+  // Portable credit for the source app. Never use this as proof of identity.
+  basedOn?: AppCredit;
   visibility?: Visibility;
+  tags?: string[];
   icon?: string;
   setup?: Setup;
   format: "ams.app/v1";
@@ -182,9 +204,10 @@ export type Installation = {
   mode: Mode;
   source: Share | "own";
   instance?: string;
-  // Local installation metadata. Neither field is accepted from a package.
+  // Installation metadata. Never accepted from an app definition or exported.
   receivedFrom?: string;
   customizedFrom?: string;
+  originalSender?: string;
   binding?: Binding;
   folder?: FolderRef;
   attachments?: Attachments;
@@ -475,6 +498,7 @@ export function readApp(raw: unknown): Definition {
     "description",
     "version",
     "publisher",
+    "basedOn",
     "requests",
     "desktop",
     "view",
@@ -486,16 +510,26 @@ export function readApp(raw: unknown): Definition {
     "stun",
     "setup",
     "visibility",
+    "tags",
     "icon",
   ]);
-  if (a.visibility !== undefined && a.visibility !== "public" && a.visibility !== "private")
+  if (a.visibility !== undefined && a.visibility !== "public" && a.visibility !== "private" && a.visibility !== "requestable")
     return invalid("visibility");
+  const tags=appTags(a.tags);
   if (a.icon !== undefined && (typeof a.icon !== "string" || !(iconStyle(a.icon) || customIcon(a.icon))))
     return invalid("icon");
   const requests = fields(a.requests ?? {}, ["fleet.name", "device.name"]);
   for (const key of Object.keys(requests)) label(requests[key], 140, "reason for " + key);
   const id = label(a.id, 80, "id");
   if (a.format !== "ams.app/v1" || !appIdPattern.test(id)) return invalid("format or id");
+  let basedOn: AppCredit | undefined;
+  if (a.basedOn!==undefined) {
+    const base=fields(a.basedOn,["id","name","publisher","version"]);
+    const parent=label(base.id,80,"original ID"), version=label(base.version,40,"original version");
+    if (!appIdPattern.test(parent) || parent===id || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(version))
+      return invalid("original app");
+    basedOn={id:parent,name:label(base.name,48,"original name"),version,publisher:label(base.publisher,80,"original publisher",true)};
+  }
   const view = a.view;
   if (view !== "checklist" && view !== "service" && view !== "room" && view !== "connection" && view !== "page")
     return invalid("view");
@@ -566,7 +600,7 @@ export function readApp(raw: unknown): Definition {
   )
     return invalid("STUN address");
   const setup = a.setup === undefined ? undefined : readSetup(a.setup, id, client, view);
-  if (a.visibility === "public" && setup?.apps.some((c) => c.app.visibility !== "public"))
+  if ((a.visibility === "public" || a.visibility === "requestable") && setup?.apps.some((c) => c.app.visibility !== "public"))
     return invalid("companion. A public app can only include public apps.");
   const publisher = label(a.publisher, 80, "publisher", true);
   const version = label(a.version ?? "1.0.0", 40, "version");
@@ -575,6 +609,7 @@ export function readApp(raw: unknown): Definition {
     format: "ams.app/v1",
     id,
     publisher,
+    ...(basedOn ? {basedOn} : {}),
     requests: { ...requests },
     version,
     name: label(a.name, 48, "name"),
@@ -585,6 +620,7 @@ export function readApp(raw: unknown): Definition {
     client,
     ...(setup ? { setup } : {}),
     ...(a.visibility ? { visibility: a.visibility } : {}),
+    ...(tags.length ? {tags} : {}),
     ...(a.icon ? { icon: a.icon } : {}),
     signal,
     stun,
@@ -664,7 +700,7 @@ export function companionState(installed: Installation[], def: Definition) {
     : "conflict";
 }
 export function readInstallation(raw: unknown): Installation {
-  const { app, mode, source, binding, instance, folder, attachments, receivedFrom, customizedFrom } = fields(raw, [
+  const { app, mode, source, binding, instance, folder, attachments, receivedFrom, customizedFrom, originalSender } = fields(raw, [
     "app",
     "mode",
     "source",
@@ -672,6 +708,7 @@ export function readInstallation(raw: unknown): Installation {
     "instance",
     "receivedFrom",
     "customizedFrom",
+    "originalSender",
     "folder",
     "attachments",
   ]);
@@ -683,6 +720,8 @@ export function readInstallation(raw: unknown): Installation {
     return invalid("source");
   if (receivedFrom !== undefined && (source === "own" || typeof receivedFrom !== "string" ||
       !/^[A-Za-z0-9_-]{1,256}$/.test(receivedFrom))) return invalid("app sender");
+  if (originalSender !== undefined && (source !== "own" || !entry.basedOn || typeof originalSender !== "string" ||
+      !/^[A-Za-z0-9_-]{1,256}$/.test(originalSender))) return invalid("original sender");
   if (customizedFrom !== undefined && (source === "own" || typeof customizedFrom !== "string" ||
       customizedFrom.length > 40 || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(customizedFrom)))
     return invalid("customized version");
@@ -706,6 +745,7 @@ export function readInstallation(raw: unknown): Installation {
     source,
     instance,
     ...(receivedFrom ? { receivedFrom: receivedFrom as string } : {}),
+    ...(originalSender ? { originalSender: originalSender as string } : {}),
     ...(customizedFrom ? { customizedFrom: customizedFrom as string } : {}),
     binding: primary,
     ...(attachments !== undefined
@@ -784,7 +824,7 @@ export function privateCard(text: string) {
 }
 export type Parcel = {
   format: "ams.package/v1";
-  app: { id: string; name: string; version?: string; visibility: "private" | "public" };
+  app: { id: string; name: string; version?: string; visibility: Visibility };
   room?: string;
   size: number;
   sha256: string;
@@ -804,7 +844,7 @@ export function readParcel(text: string): Parcel | undefined {
     if (!Number.isSafeInteger(size) || size < 1 || typeof sha256 !== "string" ||
         !/^[a-f0-9]{64}$/.test(sha256) || !appIdPattern.test(label(app.id,80,"id")) ||
         text.split("\n",1)[0] !== "AMS app · " + label(app.name,48,"name")) return;
-    if (app.visibility === "private") {
+    if (app.visibility === "private" || app.visibility === "requestable") {
       if (![audience?.from, audience?.to].every(v => typeof v === "string" && /^[a-zA-Z0-9_-]{1,256}$/.test(v))) return;
     } else if (app.visibility !== "public" || audience !== undefined) return;
     return header;
@@ -849,7 +889,7 @@ function parsePackageBody(text: string, chat: boolean | "attachment", card = fal
   if (chat === true && app.page?.bundle) return invalid("package attachment required");
   if (length - contentSize(app) > maxPackage) throw Error("App metadata exceeds 6 KiB.");
   let audience: Audience | undefined;
-  if (invite && (invite.audience !== undefined || app.visibility === "private")) {
+  if (invite && (invite.audience !== undefined || app.visibility === "private" || app.visibility === "requestable")) {
     if (!chat || app.visibility === "public")
       return invalid("invitation. Open the private card in its original Chat.");
     const ids = fields(invite.audience, ["from", "to"]);
@@ -934,9 +974,38 @@ export function nextVersion(version: string) {
   return major + "." + minor + "." + (BigInt(patch) + BigInt(1));
 }
 
+export type MineOptions = {
+  name?:string; publisher?:string; visibility?:string; tags?:string; icon?:string;
+};
+
+export function myAppName(name:string) {
+  return ("My "+name).slice(0,48).replace(/[\uD800-\uDBFF]$/,"").trim();
+}
+
+// Start a new original from portable content only. New ID and instance keep
+// saves, multiplayer rooms, setup, widgets and future updates independent.
+export function makeMine(source:Installation, options:MineOptions={}) {
+  if (!canMakeMine(source)) throw Error("Choose your own app or a public, independent copy.");
+  const {app}=source;
+  const mode=app.network.preferred??app.network.supported[0];
+  return readInstallation({
+    source:"own", mode, originalSender:source.receivedFrom,
+    app:{
+      ...app, id:"local."+crypto.randomUUID(),version:"1.0.0",
+      name:options.name??myAppName(app.name),publisher:options.publisher??"",
+      visibility:options.visibility??"private",
+      tags:options.tags===undefined ? app.tags : options.tags.split(",").map(t=>t.trim()).filter(Boolean),
+      icon:options.icon===undefined ? app.icon : options.icon||undefined,
+      basedOn:{id:app.id,name:app.name,version:source.customizedFrom??app.version,publisher:app.publisher}
+    }
+  });
+}
+
 // Slot names and order matter. Never silently point a new requirement at
 // an old folder or service simply because it occupies the same position.
 export function replaceDefinition(previous: Installation, def: Definition) {
+  if (previous.source==="own" && previous.app.basedOn)
+    def={...def,basedOn:previous.app.basedOn};
   const slots = (d: Definition) => JSON.stringify([d.setup?.services, d.setup?.drives]);
   return readInstallation({
     ...previous, app: def,

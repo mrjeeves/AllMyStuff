@@ -107,6 +107,8 @@
     def ? (def.view === "connection" ? def.client!.kind : def.view) :
       initial && !(site && siteIsWeb(site)) ? "binary" : "browser"
   );
+  let tags = $state(def?.tags?.join(", ") ?? "");
+  let publisher = $state(def?.publisher ?? "");
   let visibility = $state<Visibility>(def?.visibility ?? "private"),
     icon = $state<string | undefined>(def?.icon);
   let program = $state(def?.client?.program ?? ""),
@@ -287,6 +289,7 @@
         attachments,
         source: original?.source ?? "own",
         receivedFrom: original?.receivedFrom,
+        originalSender: original?.originalSender,
         customizedFrom: original && original.source !== "own" ? original.customizedFrom ?? def?.version : undefined,
         instance: original?.instance,
         mode: kind === "page" && multiplayer ? "full_mesh" : kind==="room" && original ? original.mode : "hubs",
@@ -295,10 +298,12 @@
         app: {
           format: "ams.app/v1",
           version,
-          publisher: def?.publisher,
+          publisher,
+          basedOn: def?.basedOn,
           overview: def?.overview,
           network: kind==="room" ? def?.network : undefined,
           visibility,
+          tags: tags.split(",").map(s=>s.trim()).filter(Boolean),
           icon,
           setup,
           id: appId,
@@ -402,21 +407,27 @@
           {/each}
         </div>
       </fieldset>
+      {#if !original || original.source==="own"}
+        <label>Created by<input bind:value={publisher} maxlength="80" placeholder="Optional public name" /></label>
+      {/if}
+      <label>Tags<input bind:value={tags} placeholder="Games, Flying, Multiplayer" maxlength="406" />
+        <small>Separate tags with commas. App Library groups apps by tag.</small>
+      </label>
       <fieldset class="distribution forwarding" disabled={!!original && original.source !== "own"}>
-        <legend>Who can invite others?</legend>
+        <legend>App Library visibility</legend>
         <div class="modes">
-          {#each ["private", "public"] as v}
+          {#each ["private", "requestable", "public"] as v}
             <label class:selected={visibility === v}>
-              <input type="radio" name="visibility" aria-label={v === "private" ? "Private" : "Public"}
+              <input type="radio" name="visibility" aria-label={v === "private" ? "Private" : v==="requestable" ? "Requestable" : "Public"}
                 value={v} bind:group={visibility} />
-              <Icon name={v === "private" ? "lock" : "sharing"} size={16} />
-              {v === "private" ? "My fleet only" : "Anyone with the app"}
+              {v === "private" ? "Private" : v==="requestable" ? "Requestable" : "Public"}
             </label>
           {/each}
         </div>
         <small>{visibility === "private"
-          ? "You can invite friends directly. They can’t pass it on."
-          : "People can forward this app and its connection details. You still control access."}</small>
+          ? "Only people you send a share card to can get this app."
+          : visibility==="requestable" ? "Visible fleets can browse the app and ask you for a copy. You approve each request."
+          : "Visible fleets can download and share a copy. Service and drive access stay separate."}</small>
       </fieldset>
     </fieldset>
     <fieldset hidden={basics} disabled={basics}>
@@ -424,7 +435,7 @@
         <AppIcon id={icon ?? kind} size={42} />
         <div>
           <strong>{name || "Untitled app"}</strong><small
-            >{template.title} · {visibility === "private" ? "Private" : "Public"}</small
+            >{template.title} · {visibility === "private" ? "Private" : visibility==="requestable" ? "Requestable" : "Public"}</small
           >
         </div>
         {#if configurable && page !== "Launch" && name.trim() && !sourceMissing && !info.fixAt}
@@ -757,7 +768,7 @@
   .forwarding label { text-align: center; }
   .modes {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1.4fr 1fr;
     gap: 4px;
     border-radius: 14px;
     padding: 4px;

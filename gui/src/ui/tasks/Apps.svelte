@@ -382,7 +382,10 @@
       if (canMap) appOptions.set(mapKey(record), "map", mapOnOpen);
       if (canMount) appOptions.set(mapKey(record), "mount", mountOnOpen);
       if (appOptions.error) throw Error(appOptions.error);
-      if (!replacing) library.reveal = memberKey(record);
+      if (!replacing) {
+        library.reveal = memberKey(record);
+        if (record.source==="copy") app.toast("ok",record.app.name+" installed");
+      }
       else app.toast("ok", record.app.name + " updated to v" + record.app.version);
       if(reconnecting && reconnecting.id===record.app.id)library.forgetPrevious(reconnecting.scope,reconnecting.id);
       if (shareNext && creating && !open && mayShare(record)) {
@@ -473,7 +476,8 @@
 {#if !chatDialog}
   <AppShareOverview bind:this={appShares} {tiles} share={shareApp} />
   {#if libraryPage}
-    <HomeLibrary page {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId} />
+    <HomeLibrary page {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId}
+      install={entry=>{void show("Install app");review(entry);}} />
   {:else}
   <AppGrid
     {editApp}
@@ -605,7 +609,9 @@
           {/if}
           <small class="visibility"
             >{visibilityLabel(def)} · {def.visibility === "public"
-              ? "Recipients can share this app."
+              ? "Visible fleets can download and share copies."
+              : def.visibility==="requestable" && creating
+                ? "Visible fleets can request a copy. Your fleet approves each download."
               : creating
                 ? "Only your fleet can invite others."
                 : "You can’t share this app again."}</small
@@ -656,6 +662,9 @@
           </div>
         {/if}
         <AppCompatibility info={compatibility(def, scheme, !!incoming.folder)} review />
+      {/if}
+      {#if def.basedOn}
+        <p class="description">Based on {def.basedOn.name} v{def.basedOn.version}{def.basedOn.publisher?" by "+def.basedOn.publisher:""}</p>
       {/if}
       {#if def.description && !creating && (!def.client || def.description !== clientTitle(def.client))}<p
           class="description"

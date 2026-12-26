@@ -161,22 +161,102 @@ saved dock shortcuts keep their existing assignments.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.
 
-## Public and Private apps
+## Fleet libraries
 
-Under **Who can invite others?**, **My fleet only** keeps the app private.
-**Anyone with the app** lets recipients forward it. Neither choice lists
-the app anywhere. A chat room can
-still meet people outside your fleet even when its invitation is private.
+Open **App Library** to see fleets with apps available over your current
+connections. Pick a fleet to browse its shelves. Search by app, fleet or tag.
+Each card represents one fleet, even when several of its devices respond.
+AMS uses the same direct encrypted connections as Chat, including visible
+mesh peers. Both sides need compatible versions open and unlocked. Offline,
+blocked and disconnected fleets drop out of the browser.
 
-| Distribution | Who can pass it on | Typical use |
+Choose **App Library visibility** when creating or editing an original.
+
+| Visibility | What other fleets see | How to get a copy |
 | --- | --- | --- |
-| **Private** (default) | The creating fleet invites one fleet at a time in Chat. Recipients cannot forward, export, send a link from the app or bundle it in another app. | A studio’s Resolve database and media |
-| **Public** | Recipients can share again. A hosted app or connected client retains its original host and resource references. | A common local program or an online service prepared for new users |
+| **Private** (default) | No listing | The creator sends a share card directly. |
+| **Requestable** | A listing with **Request** | The publisher chooses **Approve** or **Decline** in App Library. Approval sends one copy. |
+| **Public** | A listing with **Get** | Download immediately. Recipients may share the app again. |
+
+This applies to existing public originals too. Only originals appear in
+your fleet’s catalog. Installing a copy does not publish it. A recipient
+can review a completed download before installing or updating it. The
+request goes to the publishing device that answered the listing. Keep
+both apps connected. Pending approvals expire after ten minutes.
+
+### Update a copy from a fleet library
+
+Publish an update by editing your original. Keep the same app ID and type,
+increase the version and leave it Public or Requestable. Friends can pick up
+the latest version without another Chat card.
+
+Open **App Library** to check for updates, or refresh it while the original
+sender is online. **Updates** shows the publisher and version change for
+independent copies from that device, including copies received in Chat.
+Choose **Update** for a public app or **Request update** for a fresh approval.
+Choose **Review** to check the changes before applying them. Updating keeps
+the installation, Home placement, saved data and compatible connections.
+An update can read existing saves and replaces local edits to the app itself.
+
+AMS matches the original sending device and app ID. Another fleet or a
+different replica with the same ID cannot take over an installation.
+Files without a verified sender, hosted connections and your own originals
+stay out of Updates. Private revisions still need a direct invitation.
+
+### Make my own
+
+In App Library open **••• → Make my own** on one of your original apps
+or an installed public copy. Choose a name, icon, tags, optional public
+byline and visibility. **Create my app** adds a separate original at
+v1.0.0. It defaults to Private. You can keep both icons side by side.
+To keep the same saves and installation instead, use **Edit app**.
+
+The new app includes the software and credits its source by name, app ID,
+version and publisher when provided. Credit is descriptive and grants no
+access. Check embedded addresses before publishing. Your new app gets its
+own updates, storage and settings. Set up any service and drive connections
+separately. A newer original may appear as a note in App Library. You
+decide which changes to bring over. Friends who install your version get
+their updates from you.
+
+Private and Requestable copies and sender-connected apps cannot be made
+into new originals this way. The same workflow is available from
+`allmystuff apps make-mine ID --dry-run --json`.
+
+### Organize and publish apps
+
+Use **Tags** to describe an app with up to twelve comma-separated labels,
+each up to 32 characters. For example, *Games, Flying, Multiplayer* appears
+under its most common category on that shelf. Choose any tag in a fleet
+to find all matching apps. Tags leave Home folders and layouts alone.
+
+The catalog supplies independent copies. A download excludes installation
+bindings, private saves and service or drive access. Check the definition
+for embedded secrets before publishing it. Use **Share app** for a hosted
+connection or a game invitation. Room discovery remains separate.
+
+### App Library notifications
+
+While AMS is open, the bell shows new requests with **Approve** and
+**Decline**. Select a notification to review the item in App Library.
+Approval sends one copy. The recipient can review the verified download
+before installing. Declines stay in the bell without a system banner.
+**Retry** starts a new download and asks again if approval is required.
+
+AMS checks reachable publishers of installed copies for updates. The App
+Library badge counts available updates and the bell groups them together.
+You can turn these alerts off in **Settings → Notifications → App Library**.
+You can still browse and respond in App Library. Opening a notification
+marks it read. Resolving the request clears it.
+
+For CLI access, start with `allmystuff apps catalog --json`. The
+[sharing guide](../skills/allmystuff/references/sharing-and-maintaining-apps.md#browse-connected-fleets)
+covers notifications, requests, decisions and installing a download.
 
 **Public** never publishes a port or grants access. The host still controls
 each service and folder. Plan authentication, capacity and request limits
 before distributing a server-backed app widely. AMS does not provision a
-load balancer. A public app may only bundle public companions.
+load balancer. Listed apps may only bundle public companions.
 
 Click the icon beside **App name**. Choose a symbol and color or **Upload icon**,
 then **Done**. **Reset** restores the built-in icon. Use a still PNG or JPEG
@@ -189,8 +269,9 @@ a `data:image/png;base64,` string. The PNG must be square, at most 192 × 192
 and 32 KiB decoded, 8-bit RGB or RGBA, non-interlaced, with only IHDR, IDAT
 and IEND chunks. The picker removes metadata. AMS rejects remote URLs,
 animation and SVG. The fleet stores identical image content once. Chat
-automatically makes a compact copy when necessary. Definitions use `"visibility":"private"` or
-`"visibility":"public"`. Unmarked apps keep their existing installation
+automatically makes a compact copy when necessary. Definitions use
+`"visibility":"private"`, `"visibility":"requestable"` or `"visibility":"public"`
+and optional `"tags":["Games","Flying"]`. Unmarked apps keep their existing installation
 and device setup and follow the private sharing rules.
 
 Open a new private invitation from its original Chat. AMS checks the sender
@@ -296,8 +377,8 @@ Use **Next** and **Back** or choose any numbered step. Your draft stays
 in place. If Review needs a missing field, it takes you to that page.
 
 1. **Basics** asks what the icon opens. Pick a name and icon or use the
-   suggested ones. Keep **My fleet only** to control invitations. Choose
-   **Anyone with the app** only if others should pass it on. Checklists and
+   suggested ones. Choose **Private** for direct invitations, **Requestable**
+   for approval or **Public** for free downloads. Checklists and
    chat rooms have a shorter **Setup** page.
 2. **Source** asks where it runs. Use **Web address** for a reachable
    HTTPS site or **Fleet service** for an existing service. For a desktop

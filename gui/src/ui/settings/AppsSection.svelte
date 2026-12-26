@@ -381,6 +381,8 @@
       <p>
         {visibilityLabel(record.app)} · {record.app.visibility === "public"
           ? "Anyone can share this app."
+          : record.app.visibility==="requestable" && record.source==="own"
+            ? "Your fleet approves each request in App Library."
           : record.source === "own"
             ? "Only your fleet can share it."
             : "Only the creator can share it."}

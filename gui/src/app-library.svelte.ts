@@ -56,7 +56,7 @@ import {
 import { appIds } from "./task-navigation";
 import type { CanvasMutation } from "./tauri";
 import type { CanvasRecord } from "./files-canvas";
-import { appIcon, canBundle, companionState, readInstallation, type Installation } from "./fleet-apps";
+import { appIcon, canBundle, companionState, contentSize, makeMine, maxPackage, readInstallation, type Installation, type MineOptions } from "./fleet-apps";
 import { connectActivity, startActivity } from "./app-activity";
 
 // The frontend receives the current fleet’s app document only.
@@ -625,6 +625,20 @@ export class AppLibrary {
         );
     }
     return { instance, changes };
+  }
+  async createMine(source:Installation, options:MineOptions, preview=false) {
+    if (!this.ready || !this.installed.includes(source)) throw Error("The original app changed. Open it again.");
+    const entry=makeMine(source,options);
+    if (new TextEncoder().encode(JSON.stringify(entry)).length-contentSize(entry.app)>maxPackage)
+      throw Error("The app details are too large. Shorten the name or tags.");
+    if (preview) {
+      this.planInstall(entry,[]);
+      return entry;
+    }
+    const instance=await this.install(entry);
+    const saved=this.installed.find(r=>r.app.id===entry.app.id && r.instance===instance);
+    if (!saved) throw Error("The app changed. Check App Library before trying again.");
+    return saved;
   }
   async install(value: Installation, selected: string[] = [], previous?: Installation) {
     const epoch = this.generation;

@@ -415,6 +415,11 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     }
     if(packet.type!=="sealed_v2" || !crypto.pins.has(peer))return;
     let payload=crypto.open(peer,network,packet);
+    if (payload?.type==="app_catalog") {
+      if (thread!=="own" && typeof payload.data==="string" && new TextEncoder().encode(payload.data).length<=65536)
+        window.dispatchEvent(new CustomEvent("allmystuff://chat-library",{detail:{device:peer,thread,data:payload.data}}));
+      return;
+    }
     if (payload?.type==="play") {
       if (thread!=="own" && typeof payload.data==="string" && payload.data.length<=768)
         window.dispatchEvent(new CustomEvent("allmystuff://chat-play",{detail:{device:peer,thread,data:payload.data}}));
@@ -578,6 +583,12 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     if (!scope) throw Error("Chat is starting");
     await opened;
     if(scope.space!==book.space)throw Error("Your connections changed. Try again.");
+    if(input.action==="app_catalog"){
+      if(!input.device || !input.thread || input.thread==="own" ||
+          scope.peers[input.device]?.thread!==input.thread || typeof input.value!=="string" ||
+          !input.value || new TextEncoder().encode(input.value).length>65536) return false;
+      return send(scope,input.device,{type:"app_catalog",data:input.value});
+    }
     if(input.action==="play"){
       if(!input.device || !input.thread || input.thread==="own" ||
           scope.peers[input.device]?.thread!==input.thread || typeof input.value!=="string" ||

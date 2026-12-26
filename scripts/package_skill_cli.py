@@ -22,11 +22,20 @@ def check(cli, archive, work):
     with ZipFile(archive) as package:
         base = "allmystuff/references/"
         creation = package.read(base + "creating-apps.md").decode()
+        sharing = package.read(base + "sharing-and-maintaining-apps.md").decode()
         games = package.read(base + "multiplayer-and-game-storage.md").decode()
 
     commands = apps("--help", "--json")["commands"]
     for verb in ("template", "pack"):
         require(commands[verb]["offline"], f"{verb} now requires a desktop")
+    for verb in ("make-mine", "catalog"):
+        require(not commands[verb]["offline"] and f"apps {verb}" in sharing,
+                f"Missing desktop app workflow for {verb}")
+        focused = apps(verb, "--help", "--json")
+        require(focused["commands"][verb] == commands[verb], f"Inconsistent help for {verb}")
+    for action in ("alerts", "read", "retry", "dismiss", "status", "updates", "approve", "install"):
+        require(f"catalog --action {action}" in sharing and action in commands["catalog"]["usage"],
+                f"Catalog workflow missing for {action}")
 
     # Read the example lines from the ZIP. Only allow the two local operations
     # and fixture paths, never arbitrary shell text or a command that sends a message.

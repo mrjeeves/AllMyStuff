@@ -66,6 +66,350 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("Fleet App Library browses verified peers, transfers public copies and gates requestable packages",async()=>{
+    const pages=await Promise.all([device(),device(true),device()]);
+    const ids=["a".repeat(52),"b".repeat(51)+"a","c".repeat(51)+"a"];
+    const names=["Cloud Harbor","Sky Club","North Studio"];
+    const [host,guest,studio]=pages;
+    const thread=(a,b)=>"fleet:pair-"+[a,b].sort().join("-");
+    for (const [i,p] of pages.entries()) {
+      await p.route(/\/ams-(browser-core|chat-v2)(_bg\.wasm|\.js)(\?.*)?$/,route=>{
+        const file=new URL(route.request().url()).pathname.split("/").at(-1);
+        return route.fulfill({path:fileURLToPath(new URL("./dist-browser/app/runtime/"+file,import.meta.url)),
+          contentType:file.endsWith(".js")?"text/javascript":"application/wasm"});
+      });
+      await p.exposeFunction("deliver",async (peer,packet)=>{
+        assert.ok(!JSON.stringify(packet).includes("app_catalog"));
+        const to=ids.indexOf(peer);
+        if(!pages[to].isClosed()) await pages[to].evaluate(({from,packet,thread})=>window.pair.receive(from,thread,packet,"test"),
+          {from:ids[i],thread:thread(i,to),packet});
+      });
+      await p.evaluate(async({ids,i,names})=>{
+        const {inbox}=await import("/src/chat.svelte.ts");
+        const {loadBrowserCore}=await import("/src/browser/browser-presence.ts");
+        const {createChat}=await import("/src/browser/browser-chat.ts");
+        const {fleetLibrary}=await import("/src/fleet-library.svelte.ts");
+        const {notifications}=await import("/src/notifications.svelte.ts");
+        await notifications.useDevice("test-"+ids[i]);
+        window.alerts=notifications;
+        window.store=fleetLibrary;
+        window.peerInbox=inbox;
+        const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+        const others=ids.map((key,j)=>({key,j,id:"pair-"+[i,j].sort().join("-")})).filter(p=>p.j!==i);
+        const lookup=window.demo.machineByAnyId.bind(window.demo);
+        window.demo.machineByAnyId=id=>ids.includes(id)?{id,online:true,label:names[ids.indexOf(id)]}:lookup(id);
+        window.demo.direct={...window.demo.direct,links:others.map(({key,j,id})=>({
+          id,local:side(window.demo.localId,names[i]),remote:side(key,names[j])
+        }))};
+        await inbox.refresh();
+        window.pair=createChat(await loadBrowserCore(),(peer,_route,_channel,data)=>{
+          void window.deliver(peer,typeof data==="function"?data("test"):data);return true;
+        },e=>window.fail=String(e),()=>undefined);
+        window.introduce=()=>window.pair.reconcile({me:ids[i],space:"test",name:"Test",device:"Test",inFleet:true,
+          peers:Object.fromEntries(others.map(({key,id,j})=>[key,{thread:"fleet:"+id,online:true,name:names[j]}]))});
+        window.traffic=[];
+        inbox.catalog=(thread,device,value)=>{
+          window.traffic.push(JSON.parse(value));
+          return window.pair.action({action:"app_catalog",thread,device,value});
+        };
+      },{ids,i,names});
+    }
+    await Promise.all(pages.map(p=>p.evaluate(()=>window.introduce())));
+    for (const p of pages) await pollUntil(()=>p.evaluate(()=>window.pair.action({action:"list"})),
+      s=>s.securePeers.length===2,"encrypted fleet routes");
+    const add=(p,id,name,visibility,tags,icon="game:lagoon")=>run(p,"create",{package:JSON.stringify({
+      id,name,visibility,tags,icon,publisher:"Aviator",format:"ams.app/v1",version:"1.0.0",view:"page",
+      page:{multiplayer:false,html:"<h1>Test flight</h1>"+"z".repeat(160000)}
+    })});
+    await add(host,"example.flight","Daybreak","public",["Games","Flying","games"]);
+    await add(host,"example.crew","Crew Planner","requestable",["Planning","Flying"],"calendar:indigo");
+    await add(host,"example.private","Secret notebook","private",["Secret"]);
+    await studio.evaluate(async()=>{
+      const {prepareFolder}=await import("/src/bundle-cache.ts");
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const bundle=await prepareFolder([{path:"index.html",file:new Blob(["<h1>Storyboard</h1>"])},
+        {path:"scene.bin",file:new Blob([crypto.getRandomValues(new Uint8Array(60000))])}]);
+      const app={format:"ams.app/v1",id:"example.board",name:"Storyboard",visibility:"public",tags:["Creative"],
+        icon:"book:sunset",view:"page",page:{html:"",bundle,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    });
+    const catalog=(p,action,extra={})=>run(p,"catalog",{action,...extra});
+    const alerts=p=>catalog(p,"alerts");
+    const alertFor=async(p,event)=>pollUntil(async()=>(await alerts(p)).items.find(a=>a.event===event),Boolean,event+" alert");
+    const cleared=(p,event)=>pollUntil(()=>alerts(p),s=>!s.items.some(a=>a.event===event),event+" cleared");
+    assert.equal((await catalog(guest,"alerts",{mode:"off",...dry})).enabled,false);
+    assert.equal((await alerts(guest)).enabled,true);
+    const first=await catalog(guest,"browse");
+    assert.deepEqual(first.map(f=>f.title),["Cloud Harbor","North Studio"]);
+    assert.deepEqual(first[0].apps.map(a=>a.name),["Crew Planner","Daybreak"]);
+    assert.deepEqual(first[0].apps[1].tags,["Games","Flying"]);
+    assert.ok(!JSON.stringify(first).includes("Test flight"));
+    await guest.evaluate(({thread,host})=>window.peerInbox.catalog(thread,host,JSON.stringify({
+      type:"get",nonce:crypto.randomUUID(),id:"example.private",visibility:"public",version:"1.0.0"
+    })),{thread:thread(0,1),host:ids[0]});
+    await pollUntil(()=>host.evaluate(()=>traffic.some(m=>m.type==="unavailable")),Boolean,"an unavailable reply");
+    assert.ok(!await host.evaluate(()=>traffic.some(m=>m.type==="offer"||m.type==="chunk"||JSON.stringify(m).includes("Secret"))));
+    const open=p=>p.evaluate(()=>window.demo.showTask({page:"library"}));
+    await open(guest);
+    const panel=guest.getByRole("region",{name:"App Library"});
+    await panel.getByRole("button",{name:/Cloud Harbor/}).waitFor();
+    if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-phone.png"});
+    await panel.getByRole("button",{name:/Cloud Harbor/}).click();
+    await panel.getByRole("button",{name:/Flying 2/}).click();
+    assert.equal(await panel.locator("article").count(),2);
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-detail.png"});
+    await panel.getByRole("button",{name:"Request",exact:true}).click();
+    const {requests:[request]}=await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"one approval");
+    assert.equal(request.id,"example.crew");
+    assert.ok(!await host.evaluate(()=>traffic.some(m=>m.type==="offer"||m.type==="chunk")));
+    const prompt=await alertFor(host,"request");
+    assert.equal(prompt.request,request.request);
+    assert.match(prompt.body,/Sky Club wants Crew Planner/);
+    assert.equal(await host.evaluate(token=>JSON.stringify(alerts.log).includes(token),prompt.request),false);
+    await catalog(host,"read",{request:prompt.alert,...dry});
+    assert.equal((await alertFor(host,"request")).read,false);
+    await catalog(host,"read",{request:prompt.alert,yes:true});
+    assert.equal((await alertFor(host,"request")).read,true);
+    await host.getByRole("button",{name:/^Notifications/}).first().click();
+    const bell=host.getByRole("region",{name:"Recent notifications"});
+    await bell.getByRole("button",{name:"Decline"}).waitFor();
+    if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-bell.png"});
+    await guest.bringToFront();
+    await guest.evaluate(()=>Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>true}));
+    await bell.getByRole("button",{name:"Approve",exact:true}).click();
+    await cleared(host,"request");
+    await host.keyboard.press("Escape");
+    const ready=async id=>pollUntil(async()=>(await catalog(guest,"status")).downloads.find(j=>j.id===id),
+      job=>{
+        assert.notEqual(job?.state,"Failed",job?.error);
+        return job?.state==="Ready";
+      },"verified "+id);
+    const approved=await ready("example.crew");
+    await guest.getByRole("region",{name:"App downloads"}).getByText(/Ready/).waitFor();
+    assert.equal((await alerts(guest)).items.length,0,"no duplicate for a visible ready row");
+    await assert.rejects(catalog(host,"approve",{request:request.request,yes:true}));
+    const preview=await catalog(guest,"install",{request:approved.request,...dry});
+    assert.equal(preview.record.source,"copy");
+    assert.equal(preview.record.app.visibility,"requestable");
+    assert.equal((await run(guest,"list")).length,0);
+    await catalog(guest,"install",{request:approved.request,yes:true});
+    await panel.getByRole("button",{name:"Get",exact:true}).click();
+    await ready("example.flight");
+    await panel.getByRole("region",{name:"App downloads"}).getByRole("button",{name:"Review",exact:true}).first().click();
+    await guest.getByRole("button",{name:"Install & open",exact:true}).click();
+    const flight=guest.frameLocator('iframe[title="Daybreak"]').locator("h1");
+    await flight.evaluate(()=>localStorage.setItem("checkpoint","harbor"));
+    await guest.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
+      localStorage[k].includes("checkpoint")));
+    const before=(await run(guest,"inspect",{id:"example.flight"})).record;
+    assert.equal((await catalog(studio,"browse")).some(f=>f.title==="Sky Club"),false);
+    const ask={id:"example.crew",fleet:thread(0,2)};
+    await host.evaluate(()=>window.alerts.set("previews",false));
+    await catalog(studio,"request",{...ask,yes:true});
+    const incoming=(await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"second request")).requests[0];
+    const hidden=await alertFor(host,"request");
+    assert.doesNotMatch(hidden.body,/North Studio|Crew Planner/);
+    await host.getByRole("button",{name:/^Notifications/}).first().click();
+    await bell.getByRole("button",{name:"Review",exact:true}).waitFor();
+    assert.equal(await bell.getByRole("button",{name:"Approve"}).count(),0);
+    await bell.getByRole("button",{name:"Review",exact:true}).click();
+    await host.locator('[id^="library-alert-"]:focus').getByText(/North Studio wants Crew Planner/).waitFor();
+    await host.getByRole("button",{name:/North Studio/}).waitFor();
+    if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-approval.png"});
+    await catalog(host,"decline",{request:incoming.request,yes:true});
+    await cleared(host,"request");
+    await host.evaluate(()=>window.alerts.set("previews",true));
+    await pollUntil(()=>catalog(studio,"status"),s=>s.downloads[0]?.state==="Declined","decline");
+    const declined=await alertFor(studio,"declined");
+    await catalog(studio,"dismiss",{request:declined.request,yes:true});
+    await cleared(studio,"declined");
+    const get={id:"example.board",fleet:thread(1,2)};
+    await assert.rejects(catalog(guest,"request",{...get,yes:true}));
+    await guest.evaluate(()=>{
+      const send=peerInbox.catalog;
+      peerInbox.catalog=(...args)=>{
+        if (JSON.parse(args[2]).type!=="get") return send(...args);
+        peerInbox.catalog=send;
+        return false;
+      };
+    });
+    const broken=await catalog(guest,"get",{...get,yes:true});
+    assert.equal((await alertFor(guest,"failed")).request,broken.request);
+    assert.equal((await catalog(guest,"retry",{request:broken.request,...dry})).state,"Failed");
+    const again=await catalog(guest,"retry",{request:broken.request,yes:true});
+    assert.notEqual(again.request,broken.request);
+    await cleared(guest,"failed");
+    const folder=await ready("example.board");
+    const installAlert=await alertFor(guest,"ready");
+    assert.equal(installAlert.request,folder.request);
+    // Service worker activation routes by history ID and cannot perform an install.
+    await guest.evaluate(id=>window.alerts.openById(Number(id)),installAlert.alert);
+    await guest.locator('[id^="library-alert-"]:focus').getByText("Storyboard").waitFor();
+    assert.equal((await run(guest,"list")).length,2);
+    await catalog(guest,"install",{request:folder.request,yes:true});
+    await cleared(guest,"ready");
+    await run(guest,"launch",{id:"example.flight"});
+    await catalog(guest,"alerts",{mode:"off",yes:true});
+    assert.equal((await alerts(guest)).enabled,false);
+    await catalog(guest,"alerts",{mode:"on",yes:true});
+    assert.ok((await run(guest,"storage")).used>=60000);
+    assert.equal((await catalog(host,"browse")).some(f=>f.title==="Sky Club"),false);
+    // Publish directly to the original archive. No new invitations are sent.
+    const revise=async (p,id,version,html)=>{
+      const {record}=await run(p,"inspect",{id});
+      await run(p,"edit",{id,package:JSON.stringify({...record.app,version,page:{...record.app.page,html}})});
+    };
+    await revise(host,"example.flight","1.10.0","<h1>New flight</h1>");
+    await revise(host,"example.crew","1.1.0","<h1>New plan</h1>");
+    await add(studio,"example.flight","Another Daybreak","public",["Flying"]);
+    await revise(studio,"example.flight","9.0.0","<h1>Wrong publisher</h1>");
+    await guest.evaluate(()=>{window.store.checkAfter=0;});
+    const grouped=await alertFor(guest,"updates");
+    assert.equal(grouped.title,"2 app updates available");
+    assert.equal((await alerts(guest)).updates,2);
+    const changes=await catalog(guest,"updates");
+    assert.equal((await alertFor(guest,"updates")).alert,grouped.alert);
+    assert.deepEqual(changes.map(f=>f.title),["Cloud Harbor"]);
+    // A second replica in the same fleet must not mask a pinned sender.
+    // Compare local edits against the last publisher version, even if an
+    // editor has given the local copy a much higher version number.
+    const selection=await guest.evaluate(async()=>{
+      const {combineListings}=await import("/src/app-catalog.ts");
+      const copy=window.testLibrary.installed.find(r=>r.app.id==="example.flight");
+      const edited={...copy,customizedFrom:copy.app.version,app:{...copy.app,version:"8.0.0"}};
+      const results=window.store.fleets.map(f=>f.apps.find(a=>a.item.id===copy.app.id))
+        .map(a=>({thread:"one",title:"One",device:a.device,items:[a.item]}));
+      const choose=r=>combineListings(results,[r])[0].apps[0].availability;
+      const forward=choose(edited);
+      results.reverse();
+      return [forward,choose(edited),choose({...copy,receivedFrom:undefined}),choose({...copy,source:"own"})];
+    });
+    const edit={state:"update",from:"8.0.0",replacesEdits:true};
+    assert.deepEqual(selection,[edit,edit,{state:"conflict"},{state:"conflict"}]);
+    assert.deepEqual(changes[0].apps.map(a=>[a.name,a.availability.from,a.version]),[
+      ["Crew Planner","1.0.0","1.1.0"],["Daybreak","1.0.0","1.10.0"]]);
+    await assert.rejects(catalog(guest,"get",{id:"example.flight",fleet:thread(1,2),yes:true}),/No compatible update/);
+    await guest.evaluate(id=>window.alerts.openById(Number(id)),grouped.alert);
+    const updates=panel.getByRole("region",{name:"Available updates"});
+    await guest.locator("#library-alert-updates:focus").waitFor();
+    await updates.getByRole("button",{name:"Request update"}).waitFor();
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.AMS_FLEET_SHOT) {
+      await guest.waitForFunction(()=>window.demo.toasts.length===0);
+      await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-updates.png"});
+    }
+    await updates.getByRole("button",{name:"Update",exact:true}).click();
+    const revised=await ready("example.flight");
+    await updates.getByRole("button",{name:"Review"}).waitFor();
+    assert.equal(await panel.getByRole("button",{name:"Review",exact:true}).count(),1);
+    const plan=await catalog(guest,"install",{request:revised.request,...dry});
+    assert.deepEqual(plan.update,{from:"1.0.0",to:"1.10.0",replacesEdits:false,senderVerified:true});
+    assert.equal((await run(guest,"inspect",{id:"example.flight"})).record.app.version,"1.0.0");
+    await updates.getByRole("button",{name:"Review"}).click();
+    await guest.getByRole("button",{name:"Update & open",exact:true}).click();
+    await guest.frameLocator('iframe[title="Daybreak"]').getByText("New flight").waitFor();
+    assert.equal(await flight.evaluate(()=>localStorage.getItem("checkpoint")),"harbor");
+    const after=(await run(guest,"inspect",{id:"example.flight"})).record;
+    assert.equal(after.instance,before.instance);
+    assert.equal(after.app.version,"1.10.0");
+    const remaining=await alertFor(guest,"updates");
+    assert.equal(remaining.alert,grouped.alert);
+    assert.equal(remaining.read,true);
+    assert.equal(remaining.title,"App update available");
+    await open(guest);
+    await updates.getByRole("button",{name:"Request update"}).click();
+    const pending=(await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"new approval")).requests[0];
+    assert.equal(pending.version,"1.1.0");
+    await catalog(host,"approve",{request:pending.request,yes:true});
+    const upgrade=await ready("example.crew");
+    await catalog(guest,"install",{request:upgrade.request,yes:true});
+    assert.deepEqual(await catalog(guest,"updates"),[]);
+    await cleared(guest,"updates");
+    assert.equal((await alerts(guest)).updates,0);
+    await updates.waitFor({state:"detached"});
+    assert.equal((await run(guest,"list")).length,3);
+    await assert.rejects(run(guest,"make-mine",{id:"example.crew",visibility:"public",yes:true}),/public, independent/);
+    await panel.getByRole("button",{name:"Manage Daybreak",exact:true}).click();
+    await panel.getByRole("button",{name:"Make my own"}).click();
+    const make=guest.getByRole("dialog",{name:"Make my own"});
+    assert.equal(await make.getByLabel("Private",{exact:true}).isChecked(),true);
+    await make.getByLabel("App name").fill("Night Flight");
+    await make.getByLabel("Created by").fill("Sky Club");
+    await make.getByLabel("Tags",{exact:true}).fill("Flight, Night");
+    await make.getByLabel("Public",{exact:true}).check();
+    await make.getByRole("button",{name:"Choose app icon"}).click();
+    await make.getByRole("button",{name:"Color indigo"}).click();
+    await make.getByRole("button",{name:"Done",exact:true}).click();
+    assert.ok(await make.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-mine.png"});
+    await make.getByRole("button",{name:"Create my app"}).click();
+    await make.waitFor({state:"detached"});
+    const mineId=(await run(guest,"list")).find(r=>r.name==="Night Flight").id;
+    const mine=(await run(guest,"inspect",{id:mineId})).record;
+    assert.equal(mine.source,"own");
+    assert.equal(mine.receivedFrom,undefined);
+    assert.notEqual(mine.app.id,after.app.id);
+    assert.notEqual(mine.instance,after.instance);
+    assert.equal(mine.app.version,"1.0.0");
+    assert.equal(mine.app.publisher,"Sky Club");
+    assert.equal(mine.app.icon,"game:indigo");
+    assert.deepEqual(mine.app.tags,["Flight","Night"]);
+    assert.deepEqual(mine.app.basedOn,{id:"example.flight",name:"Daybreak",publisher:"Aviator",version:"1.10.0"});
+    assert.ok(!JSON.stringify(await run(guest,"export",{id:mineId})).includes(ids[0]));
+    await run(guest,"launch",{id:mineId});
+    const night=guest.frameLocator('iframe[title="Night Flight"]').locator("h1");
+    assert.equal(await night.evaluate(()=>localStorage.getItem("checkpoint")),null);
+    await open(guest);
+    await run(guest,"launch",{id:"example.flight"});
+    assert.equal(await flight.evaluate(()=>localStorage.getItem("checkpoint")),"harbor");
+    await open(guest);
+    const personal={id:"example.board",name:"My boards",tags:"Art,Scenes",icon:"game:lagoon"};
+    assert.equal((await run(guest,"make-mine",{...personal,...dry})).installed,false);
+    assert.equal((await run(guest,"list")).length,4);
+    const boards=(await run(guest,"make-mine",{...personal,yes:true})).record;
+    assert.equal(boards.app.visibility,"private");
+    assert.equal(boards.app.page.bundle.sha256,(await run(guest,"inspect",{id:"example.board"})).record.app.page.bundle.sha256);
+    assert.equal((await run(guest,"cache",{id:boards.app.id})).cached,true);
+    const published=(await catalog(host,"browse")).find(f=>f.title==="Sky Club");
+    assert.deepEqual(published.apps.map(a=>a.id),[mineId]);
+    async function takeVersion(version) {
+      const download=await catalog(host,"get",{fleet:published.fleet,id:mineId,yes:true});
+      await pollUntil(()=>catalog(host,"status"),s=>s.downloads.some(j=>j.request===download.request && j.state==="Ready"),"new app "+version);
+      const received=(await catalog(host,"install",{request:download.request,yes:true})).record;
+      assert.equal(received.app.version,version);
+      assert.equal(received.receivedFrom,ids[1]);
+      assert.equal(received.originalSender,undefined);
+      return received;
+    }
+    const installedMine=await takeVersion("1.0.0");
+    await revise(host,"example.flight","1.11.0","<h1>Another sunrise</h1>");
+    const incomingChanges=await catalog(guest,"updates");
+    assert.deepEqual(incomingChanges.flatMap(f=>f.apps.map(a=>a.id)),["example.flight"]);
+    const independent=await run(guest,"inspect",{id:mineId});
+    assert.equal(independent.newerOriginal,"1.11.0");
+    assert.equal(independent.record.app.version,"1.0.0");
+    await panel.getByText("Daybreak v1.11.0 is available separately").waitFor();
+    await panel.getByRole("button",{name:"Manage Night Flight",exact:true}).click();
+    await panel.getByRole("button",{name:"Edit app",exact:true}).click();
+    const editor=guest.getByRole("dialog",{name:"Edit app"});
+    assert.equal(await editor.getByLabel("New version").inputValue(),"1.0.1");
+    await editor.getByRole("button",{name:"Next",exact:true}).click();
+    await editor.getByLabel("Page source").fill("<h1>Night sky</h1>");
+    await editor.getByRole("button",{name:"Go to Review"}).click();
+    await editor.getByRole("button",{name:"Save changes",exact:true}).click();
+    await editor.waitFor({state:"hidden"});
+    assert.equal((await run(guest,"inspect",{id:mineId})).newerOriginal,"1.11.0");
+    assert.deepEqual((await catalog(host,"updates")).flatMap(f=>f.apps.map(a=>a.id)),[mineId]);
+    const newNight=await takeVersion("1.0.1");
+    assert.equal(newNight.instance,installedMine.instance);
+    assert.equal(newNight.app.page.html,"<h1>Night sky</h1>");
+    assert.deepEqual(newNight.app.basedOn,mine.app.basedOn);
+    assert.equal((await run(host,"inspect",{id:"example.flight"})).record.app.version,"1.11.0");
+    await guest.evaluate(()=>{window.demo.direct={...window.demo.direct,links:[]};});
+    assert.equal(await guest.evaluate(()=>window.store.fleets.length),0);
+    await Promise.all(pages.map(p=>p.close()));
+  });
   const a=await device();
   await t.test("Home follows real installs, updates, failures and popout activity without saving temporary icons",async()=>{
     const p=await device();

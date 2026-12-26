@@ -2,7 +2,12 @@
   import { tick } from "svelte";
   import { app } from "../../store.svelte";
   import { builtInKey } from "../../app-options.svelte";
-  import { appKey, mayShare, type Installation } from "../../fleet-apps";
+  import { appKey, canMakeMine, mayShare, visibilityLabel, type Installation } from "../../fleet-apps";
+  import { shelves as byTag, newerOriginal } from "../../app-catalog";
+  import { fleetLibrary } from "../../fleet-library.svelte";
+  import { memberKey } from "../../app-layout";
+  import MakeMine from "./MakeMine.svelte";
+  import FleetCollections from "./FleetCollections.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { AppGroup } from "../../app-layout";
   import type { AppTile } from "./catalog";
@@ -11,8 +16,9 @@
   import { activities, activityLabel } from "../../app-activity";
   import Icon from "./Icon.svelte";
 
-  let { library, tiles, fleet, shareApp, editApp, open, page = false }: {
+  let { library, tiles, fleet, shareApp, editApp, open, install, page = false }: {
     library: AppLibrary; tiles: AppTile[]; fleet: boolean; page?: boolean;
+    install?:(entry:Installation)=>void;
     shareApp:(id:string) => void;
     editApp:(id:string) => void;
     open:(action:"Create app"|"Install app") => void;
@@ -31,10 +37,34 @@
   let dialog: HTMLDialogElement;
   let query = $state("");
   let filter = $state("All");
+  let selectedFleet=$state("");
+  $effect(()=>{
+    const location=app.taskLocation;
+    if (location.page!=="library" || !location.selected) return;
+    selectedFleet=query="";
+    filter="All";
+    void tick().then(()=>{
+      const row=document.getElementById("library-alert-"+location.selected);
+      row?.focus({preventScroll:true});
+      row?.scrollIntoView({block:"center"});
+    });
+  });
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");
   let expanded = $state("");
+  let inspiration = $state.raw<Installation>();
+  async function closeMine(saved?:Installation) {
+    inspiration=undefined;
+    if (!saved) return;
+    query=error="";
+    filter="Yours";
+    expanded=memberKey(saved);
+    notice=saved.app.name+" is ready. Use Edit app to make changes.";
+    library.reveal=expanded;
+    await tick();
+    document.getElementById("library-"+saved.app.id)?.scrollIntoView({block:"nearest"});
+  }
   function toggleManage(key:string) {
     expanded = expanded === key ? "" : key;
     notice = error = "";
@@ -59,11 +89,14 @@
   const matches = $derived(tiles.filter(t => {
     const r = t.sharing?.record;
     if (filter !== "All" && filter !== source(r) && !(filter === "Hidden" && library.hidden.has(t.key))) return false;
-    return [t.title, r?.app.id, r?.app.publisher].some(s => s?.toLocaleLowerCase().includes(term));
+    return [t.title, r?.app.id, r?.app.publisher,...(r?.app.tags??[])].some(s => s?.toLocaleLowerCase().includes(term));
   }).sort((a,b) => Number(!a.sharing) - Number(!b.sharing) || a.title.localeCompare(b.title)));
-  const shelves = $derived(categories.map(c => ({
-    ...c, apps:matches.filter(t => source(t.sharing?.record) === c.tab)
-  })).filter(s => s.apps.length));
+  const shelves = $derived(categories.flatMap(c=>{
+    const local=matches.filter(t => source(t.sharing?.record)===c.tab);
+    return byTag(local,t=>t.sharing?.record.app.tags).map(({label,items,tagged})=>({
+      tab:JSON.stringify([c.tab,label,tagged]), title:tagged?label+" · "+c.title:c.title, apps:items
+    }));
+  }));
 
   export async function show(card: Target, remove?: Installation) {
     if (busy) return;
@@ -104,9 +137,10 @@
 {#if page}
   <section class="library" aria-label="App Library">
     <label class="search"><Icon name="search" size={19}/>
-      <input type="search" aria-label="Search App Library" placeholder="Search apps and creators" bind:value={query}
+      <input type="search" aria-label="Search App Library" placeholder="Search apps, fleets and tags" bind:value={query}
         oninput={()=>{expanded=notice=error="";}}/>
     </label>
+    {#if !selectedFleet}
     <div class="features" class:compact={!!term || filter!=="All"}>
       <button class="feature create" aria-label="Create app" disabled={!library.ready} onclick={()=>open("Create app")}>
         <span class="art" aria-hidden="true">
@@ -125,6 +159,11 @@
         <span class="caption">Open an .amsapp file.</span>
       </button>
     </div>
+    {/if}
+    {#if install}
+      <FleetCollections {library} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>
+    {/if}
+    {#if !selectedFleet}
     <div class="filters" role="group" aria-label="Filter apps">
       {#each ["All","Yours","Received","Built-in","Hidden"] as tab}
         <button aria-pressed={filter===tab} onclick={()=>{filter=tab; expanded=notice="";}}>{tab}</button>
@@ -141,7 +180,7 @@
         {@const hidden = library.hidden.has(tile.key)}
         {@const self = tile.key === "library"}
         {@const job = activities.get(tile.key)}
-        <div class="entry" class:expanded={expanded===tile.key}>
+        <div class="entry" id={record?"library-"+record.app.id:undefined} class:expanded={expanded===tile.key}>
           <button class="launch" aria-label={job ? tile.title + ", " + activityLabel(job) : tile.title} aria-busy={job ? true : undefined}
             disabled={busy} onclick={self ? () => toggleManage(tile.key) : tile.run}>
             <span class="face"><AppIcon id={tile.icon} size={54}/>{#if job}<IconProgress {job}/>{/if}</span>
@@ -149,6 +188,10 @@
               <small>{job ? activityLabel(job) : subtitle(tile)}</small>
               {#if record || hidden || library.shortcuts.includes(tile.key)}
                 <small class="meta">{record ? "v"+record.app.version+" · " : ""}{location(tile.key)}</small>
+              {/if}
+              {#if record?.app.basedOn}
+                {@const version=newerOriginal(record,library.installed,fleetLibrary.fleets)}
+                {#if version}<small class="original">{record.app.basedOn.name} v{version} is available separately</small>{/if}
               {/if}
             </span>
           </button>
@@ -170,9 +213,16 @@
           {#if expanded===tile.key}
             <div class="more">
               {#if record}
-                <small>{record.app.publisher ? record.app.publisher+" · " : ""}{record.app.visibility==="public" ? "Public" : "Private"} · {record.app.id}</small>
+                <small>{record.app.publisher ? record.app.publisher+" · " : ""}{visibilityLabel(record.app)} · {record.app.id}</small>
+                {#if record.app.basedOn}
+                  {@const base=record.app.basedOn}
+                  <small>Based on {base.name} v{base.version}{base.publisher?" by "+base.publisher:""} · {base.id}</small>
+                {/if}
                 {#if record.source==="own" || record.source==="copy"}
                   <button class="btn small" onclick={()=>editApp(record.app.id)}><Icon name="edit" size={16}/>Edit app</button>
+                {/if}
+                {#if canMakeMine(record)}
+                  <button class="btn small" disabled={busy} onclick={()=>inspiration=record}><Icon name="copy" size={16}/>Make my own</button>
                 {/if}
                 {#if hidden && mayShare(record)}<button class="btn small" onclick={()=>shareApp(record.app.id)}>Share app</button>{/if}
               {/if}
@@ -194,8 +244,9 @@
       </div>
     </section>
     {:else}
-      <p class="empty" role="status">{!library.ready ? "Loading apps…" : term ? "No matching apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
+      <p class="empty" role="status">{!library.ready ? "Loading apps…" : term ? "No matching installed apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
     {/each}
+    {/if}
     <details class="space" ontoggle={e=>{if(e.currentTarget.open)void space();}}>
       <summary>App storage</summary>
       <p aria-live="polite">{usage}</p>
@@ -207,6 +258,9 @@
   </section>
 {/if}
 
+{#if inspiration}
+  <MakeMine {library} source={inspiration} close={closeMine}/>
+{/if}
 <dialog bind:this={dialog} aria-labelledby="library-title" oncancel={e=>{if(busy)e.preventDefault()}}
   onclose={()=>{target=undefined;uninstall=undefined;error="";}}>
   {#if target}
@@ -291,6 +345,7 @@
   .feature:hover {filter:brightness(1.09)}
   .more {width:100%;padding:.8rem;border-radius:1rem;background:var(--surface);margin-top:.65rem}
   .more small {width:100%;overflow-wrap:anywhere;}
+  .launch small.original {color:var(--link);white-space:normal}
   .more .btn {display:inline-flex;align-items:center;gap:.42rem;min-height:2.35rem}
   .danger {color:#ff9cae;border-color:#b45669;}
   dialog {margin:auto;width:min(30rem,94vw);padding:1.25rem;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:1.35rem;}

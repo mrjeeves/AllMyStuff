@@ -154,6 +154,14 @@
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
   onMount(() => {
+    if (!mainWindow) return;
+    let closed=false, stop:(()=>void)|undefined;
+    void import("../fleet-library.svelte").then(({fleetLibrary})=>{
+      if (!closed) stop=fleetLibrary.connect(library);
+    });
+    return ()=>{closed=true;stop?.();};
+  });
+  onMount(() => {
     if (mainWindow && isTauri() && !isMobile()) {
       void import("../app-commands").then(m => m.connectAppCommands(library))
         .catch(error => console.warn("App commands unavailable", error));

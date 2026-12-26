@@ -763,7 +763,7 @@ The isolated page has no direct network access.
 The page fills its window. In the main workspace, the floating Back arrow in
 the top left returns to the previous screen. For app settings, use the Home
 icon menu or open **App Library → Manage → App settings**. Multiplayer pages
-also have a **Game room** button in the top right for hosting, joining and
+also have a **Play together** button in the top right for hosting, joining and
 inviting players. If a tab overlaps an app control, slide it along the edge.
 
 ```sh
@@ -950,24 +950,55 @@ must use the same app ID, signaling endpoint and mode.
 - **Ring** connects each participant to up to two neighbors in either direction.
 - **Full Mesh** connects each pair.
 
-In **Game room**, choose **Go Online** to see players with the same app
-and mode. Packaged games also match the version and player limit. You get
-a temporary name for this session. Choose **Play** beside a player. They
-can accept or decline. Only the two players who agree exchange connection
-details. **Go offline** stops searching.
+In a friend’s fleet Chat, open the share menu, choose **Play a game** and
+pick an installed multiplayer game. Or open **Play together** in the game
+and choose a friend. Online friends appear first. Use **More friends** to
+search longer lists. Games with both live messages and turns offer **Play
+now** and **Play by turns**. Turn games send their first card when you
+confirm a move.
+
+A live invite opens a private room and sends the game to that Chat. Choose
+**Join game** or **Decline**. Review a missing game or an update first.
+Two-player games start once connected. For larger built-in rooms, the host
+can invite more people and select **Start game** once everyone is ready.
+The game cannot send or receive live moves while waiting in the lobby.
+
+For a direct invite, AMS checks the exact game, room and temporary session
+identities through an existing encrypted Chat connection. Only the invited
+fleet and the original inviting device can complete that check. An invitation
+can admit one player this way within ten minutes. The friends see each
+other’s Chat names. The page and public discovery service never receive
+the address book or fleet IDs. If the check fails, a manual request still
+needs approval. Treat it as an unknown player. Declining dismisses the
+card for this session and tells the host when reachable.
+
+```sh
+allmystuff apps list --json
+allmystuff apps fleets --json
+allmystuff apps room ID --action invite --fleet KEY --dry-run --json
+allmystuff apps room ID --action invite --fleet KEY --yes
+allmystuff apps room ID --action status --json
+```
+
+The CLI opens the game in the main AMS window. Repeat the invite for
+another friend and use `--action start` for a waiting lobby. On receipt,
+find the card with `apps inbox`. Check `apps receive CARD --dry-run` and
+install or update if needed. Preview `apps room ID --action join --request
+CARD --dry-run`, then confirm with `--yes`. Use `decline` in place of
+`join` to dismiss an invitation without installing the game.
+
+For public discovery, choose **Play nearby** or **Find a match**. Text
+rooms use **Go Online**. Choose **Play** beside a player using the same
+app and mode. Packaged games also match the version and player limit.
+Temporary names keep players private. **Go offline** stops searching.
 
 - **Local network** means the desktop app saw a player through the LAN
   bridge. **Possibly nearby** is a hint from MyOwnMesh. People using the
   same public address can be far apart. Other players appear as **Online**.
   A player reachable in multiple ways appears once.
-- In a shareable game, **Invite from Chat** opens a private numbered room
-  and a draft for a conversation you choose. Choose **Send game invite**.
-  Contacts stay in AMS. The game never gets your address book.
-- In Chat, choose **Join game**. If the game needs installation or an update,
-  review it first. AMS opens the invited room with the number filled in.
-  Choose **Request to join**. Both players still confirm the connection.
-- **Private room** lets you host, join by number or scan an invitation
-  without appearing in public matchmaking. Closing the host ends the room.
+- **More ways to connect** in games or **Private room** in text rooms
+  lets you host, join by number or scan an invitation without appearing
+  in public matchmaking. Closing the host ends the room.
 
 Built-in rooms use a separate temporary MyOwnMesh identity. Signaling
 and WebRTC use the standard MyOwnMesh services. No separate address

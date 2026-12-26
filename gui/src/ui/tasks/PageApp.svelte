@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import Icon from "./Icon.svelte";
-  import { appIcon, appLink, invitedGameRoom, mayShare, sharePackage, type Installation } from "../../fleet-apps";
-  import SendApp from "./SendApp.svelte";
+  import { appIcon, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
+  import PlayFriends from "./PlayFriends.svelte";
+  import { playerTag } from "../../room-players";
+  import { checkedFriend, friend, listenForPlayer, playerCheck, refusal, sendGame, takePlay, type Check, type Guest, type Seat } from "../../play-together";
   import { canEmbedWebApp } from "../../user-app-launch";
   import type { AppSurface } from "../../app-host";
   import InviteCode from "./InviteCode.svelte";
@@ -69,10 +71,32 @@
   const active = $derived(room && !room.ended);
   const review = $derived(active && room?.review);
   const connected = $derived(room?.connected ?? 0);
-  let picker = $state<HTMLDialogElement>();
-  let inviting = $state(false);
-  let thread = $state("");
-  let prepareInvite = $state(false);
+  const target=untrack(()=>takePlay(record,link));
+  const limit=$derived(page.players ?? 8);
+  let seats=$state.raw<Seat[]>([]);
+  let guest=$state.raw<Guest>(), guestName=$state("");
+  let picking=$state(false), sending=$state(false);
+  let launchedPlay=false, frameReady=$state(false);
+  const participants=$derived(room?.peers?.map((p,i)=>({...p,
+    name:seats.find(s=>s.id===p.id)?.title || (!i && guestName) || playerTag(p.id).name})) ?? []);
+  const waiting=$derived(seats.filter(s=>!s.id));
+  $effect(()=>{
+    if (!active || !waiting.length) return;
+    const expires=Math.min(...waiting.map(s=>s.expires));
+    const timer=setTimeout(()=>{
+      seats=seats.filter(s=>s.id || s.expires>Date.now());
+    },Math.max(1,expires-Date.now()));
+    return ()=>clearTimeout(timer);
+  });
+  let prompt=$state("");
+  const verifying=$derived(!!review && !!room?.binding && (!!guest || !!waiting.length) && prompt!==review);
+  $effect(()=>{
+    const request=review;
+    prompt="";
+    if (!request) return;
+    const timer=setTimeout(()=>prompt=request,2400);
+    return ()=>clearTimeout(timer);
+  });
   let session: ReturnType<typeof connectRoom> | undefined;
   let port:MessagePort | undefined;
   let loaded = false;
@@ -99,7 +123,7 @@
     untrack(()=>void turns.refresh());
   });
   function sync() {
-    post("state",{connected:room?.connected ?? 0, members:room?.ended ? 0 : room?.members ?? 0});
+    post("state",{connected:room?.lobby ? 0 : room?.connected ?? 0, members:room?.ended || room?.lobby ? 0 : room?.members ?? 0});
   }
   function attach(frame: HTMLIFrameElement, files?: Awaited<ReturnType<typeof openBundle>>) {
     // Bind only to the original srcdoc, never to a later navigation.
@@ -109,6 +133,7 @@
     port = channel.port1;
     port.onmessage = ({data}) => {
       if (!library.installed.includes(record) || deviceLock.locked) return;
+      if (data?.ready===true) frameReady=true;
       if (page.multiplayer && data?.turns===true) {
         supportsTurns=true;
         live=data.live===true;
@@ -166,19 +191,47 @@
         throw Error("Open a turn-based game outside a live room and choose a fleet.");
       return {action:req.action,thread:friend.key,game:preview ? req.request : playTurns(record,friend.key,req.request)};
     }
-    const action = roomAction(req,room);
+    if (req.action==="invite") return sendInvite(req.fleet??"",preview,req.yes);
+    if (req.action==="choose") {
+      const peer=room?.search?.players.find(p=>p.id===req.request);
+      if(!peer || blocked)throw Error("Choose a current player from room status.");
+      if(!preview)session?.choose(peer.id);
+      return {action:"choose",player:playerTag(peer.id).name};
+    }
+    if (req.action==="start") {
+      if(blocked || !room?.lobby || !room.hosting || !connected || review || connected!==room.members-1)
+        throw Error("Wait for your players to connect.");
+      if(!preview)session?.start();
+      return {action:"start",players:room.members};
+    }
+    if (req.action==="scan") {
+      if(!session || !room?.qr?.scan || blocked || typeof req.data!=="string")throw Error("No scan expected.");
+      if(!preview)return session.scan(req.data).then(()=>({action:"scan",status:room?.status}));
+      return {action:"scan"};
+    }
+    const route=req.action==="browse" || req.action==="nearby" ? req.action : req.action==="local" ? true :
+      req.action==="offline-host" ? "qr-host" : req.action==="offline-join" ? "qr-join" : undefined;
+    if(route)nearby=route;
+    const action = roomAction(route ? {action:"match"} : req,room);
     if (!live && action!=="status" && action!=="leave") throw Error("Use Play by turns for this game.");
-    if (blocked && action!=="status" && action!=="leave") throw Error("Room connections are blocked on this device.");
+    if (blocked && action!=="status" && action!=="leave") throw Error("Room connections are off.");
     if (!preview) {
       if (action==="host" || action==="match" || action==="join") {
         copied=false;
+        picking=false;
+        seats=[]; guestName="";
+        guest=action==="join" ? req.guest : undefined;
         session = surface.start(action, req.code ?? "", state=>{room=state; if (!state.search) sync();},
-          (from,data)=>post("message",{from,data}),nearby);
+          (from,data)=>post("message",{from,data}),nearby,!!req.lobby);
       } else if (action==="leave") session?.leave();
       else if (action==="accept" || action==="decline") session?.answer(action==="accept");
       else if (action==="send" && !session?.broadcast(req.data)) throw Error("Room busy. Try again.");
     }
-    return {action, status:room?.status ?? "Offline", connected:room?.connected ?? 0, supportsTurns,
+    return {action, status:room?.status ?? "Offline", connected:room?.lobby ? 0 : room?.connected ?? 0,
+      ready:frameReady, supportsTurns, live, members:room?.members ?? 0, lobby:!!room?.lobby,
+      players:participants.map(p=>({name:p.name,connected:p.connected})),
+      waiting:active ? waiting.map(s=>s.title) : [], qr:room?.qr,
+      available:room?.search?.players.map(p=>({...p,name:playerTag(p.id).name})),
       request:room?.review, code:active ? room?.code : undefined,
       link:active && room?.code ? appLink(record.app,"join",room.code) : undefined};
   }
@@ -186,25 +239,102 @@
     error="";
     try { control(req, false, nearby); } catch(e) { error=String(e); }
   }
-  function invite(key: string) {
-    thread = key;
-    if (room?.search) {
-      session?.leave();
-      run({action:"host"});
-      prepareInvite = !error;
-    } else {
-      inviting = true;
-      picker?.showModal();
-    }
+
+  function invite(key:string) {
+    void sendInvite(key,false,true).catch(e=>error=e instanceof Error ? e.message : String(e));
   }
-  $effect(() => {
-    if (!prepareInvite) return;
-    if (room?.ended) prepareInvite = false;
-    else if (room?.code && picker) {
-      prepareInvite = false;
-      inviting = true;
-      picker.showModal();
+  async function sendInvite(key:string,preview:boolean,yes?:boolean) {
+    const row=friend(record,key);
+    if (blocked || !live || sending || (active && !room?.hosting) || (active && (room?.members??0)>=limit))
+      throw Error("This game isn’t available for another live invitation.");
+    if(active && seats.some(s=>s.thread===key && s.id && room?.peers?.some(p=>p.id===s.id)))
+      throw Error("Already playing together.");
+    const plan={action:"invite",id:record.app.id,thread:key,recipient:row.title,createsRoom:!active,
+      included:true,grants:[],sent:false};
+    if(preview) return plan;
+    if(!yes) throw Error("Confirm the invitation with --yes.");
+    error="";
+    sending=true;
+    const created=!active;
+    let hosting=session;
+    try {
+      if (created) {
+        control({action:"host",lobby:true});
+        hosting=session;
+      }
+      const current=()=>!!hosting && session===hosting && !blocked && active && library.installed.includes(record);
+      const until=Date.now()+15_000;
+      while(current() && !room?.code && Date.now()<until) await new Promise(resolve=>setTimeout(resolve,80));
+      const number=room?.code;
+      if(!current() || !number)throw Error("Couldn’t open the game. Try again.");
+      const valid=()=>!!current() && room?.code===number && room.members<limit && friend(record,key).title===row.title;
+      if(!valid())throw Error("Review the invitation again.");
+      const sent=await sendGame(record,key,number,valid);
+      if (current()) {
+        seats=[...seats.filter(s=>s.thread!==key),{...sent,expires:Date.now()+10*60_000}];
+        picking=false;
+        controls?.showPopover();
+      }
+      return {...plan,sent:true,packageBytes:sent.packageBytes};
+    } catch (e) {
+      if (created && hosting===session && !connected)hosting?.leave();
+      throw e;
+    } finally {sending=false;}
+  }
+
+  // Consent belongs to the inviting conversation and this exact pair of
+  // ephemeral venue keys. Ordinary numbers and non-Chat links stay manual.
+  function checkPlayer(msg:Check) {
+    const pair=room?.binding;
+    const number=room?.code || guest?.code;
+    if (!active || !number || !session || !msg?.data) return;
+    const peer=checkedFriend(msg);
+    if (!peer) return;
+    if (room?.hosting && msg.data===refusal(record.app.id,number)) {
+      const seat=waiting.find(s=>s.thread===msg.thread);
+      if (seat) {
+        seats=seats.filter(s=>s!==seat);
+        app.toast("warn",seat.title+" declined the invitation.");
+      }
+      return;
     }
+    if (!pair || !review) return;
+    if (guest) {
+      if (msg.thread!==guest.thread || msg.device!==guest.author || review!==pair.host ||
+          msg.data!==playerCheck(record,number,pair,true)) return;
+      guestName=peer.title;
+    } else {
+      const seat=seats.find(s=>s.thread===msg.thread && !s.id && s.expires>Date.now());
+      if (!room?.hosting || !seat || review!==pair.guest || msg.data!==playerCheck(record,number,pair,false))return;
+      const answer=playerCheck(record,number,pair,true);
+      seats=seats.map(s=>s===seat ? {...s,id:pair.guest,device:msg.device} : s);
+      void inbox.play(msg.thread,msg.device,answer).catch(()=>{});
+    }
+    session.answer(true);
+  }
+
+  $effect(()=>{
+    const pair=room?.binding;
+    if(!review || !pair || blocked || !guest || review!==pair.host)return;
+    const {thread,author,code}=guest;
+    const message=playerCheck(record,code,pair,false);
+    if(!message || !checkedFriend({thread,device:author,data:message}))return;
+    const send=()=>{void inbox.play(thread,author,message).catch(()=>{});};
+    send();
+    const retry=setTimeout(send,1200);
+    return ()=>clearTimeout(retry);
+  });
+  $effect(()=>{
+    if(!frameReady || !controls || !target || blocked || launchedPlay)return;
+    launchedPlay=true;
+    controls.showPopover();
+    untrack(()=>{
+      if(!target)return;
+      if(target.code && target.author && live)run({action:"join",code:target.code,
+        guest:{code:target.code,thread:target.thread,author:target.author}});
+      else if(!target.code && supportsTurns && !live)startTurns(target.thread);
+      else if(!target.code && !supportsTurns && live)invite(target.thread);
+    });
   });
   // A page can put a control anywhere. Let players slide either tab out of the way.
   function movable(button: HTMLButtonElement) {
@@ -237,12 +367,13 @@
     if (review || destination) controls?.showPopover();
   });
   $effect(() => {
-    if (connected && !review) controls?.hidePopover();
+    if (connected && !review && !room?.lobby && !sending) controls?.hidePopover();
   });
   $effect(()=>{
     return page.multiplayer && canEmbedWebApp() ? registerRoom(record,control) : undefined;
   });
   onMount(()=>{
+    const stopListening=page.multiplayer ? listenForPlayer(checkPlayer) : undefined;
     // Chat games start in an isolated frame with only their shared position.
     if (turns) choices=[];
     else if (canEmbedWebApp()) void storage.open().then(options => {
@@ -261,6 +392,7 @@
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",finish);
       port?.close();
+      stopListening?.();
       turns?.close();
       session?.leave();
       finish();
@@ -288,60 +420,84 @@
       {/if}
     </div>
   {:else if !turns && page.multiplayer && canEmbedWebApp() && choices?.length === 0}
-    <button use:movable class="float room" class:active aria-label="Game room" title="Game room" popovertarget="game-room">
+    <button use:movable class="float room" class:active aria-label="Play together" title="Play together" popovertarget="game-room">
       <span><Icon name="users" size={19} /></span>
     </button>
     <div id="game-room" popover="auto" bind:this={controls}>
       <div class="row">
-        <strong>Game room</strong>
+        <strong>Play together</strong>
         <button class="btn small" aria-label="Close game room" popovertarget="game-room" popovertargetaction="hide"><Icon name="close" size={16}/></button>
       </div>
-      <div class="row">
+      <div class="play">
         {#if blocked}
           <span>Room connections are off</span>
         {:else if !active || room?.search}
-          <RoomOptions {record} {room} invitation={destination} bind:code host={()=>run({action:"host"})}
-            {live} turns={supportsTurns ? startTurns : undefined}
+          <RoomOptions {record} {room} invitation={destination} bind:code host={()=>run({action:"host",lobby:true})}
+            {live} turns={supportsTurns ? startTurns : undefined} initial={target?.thread} busy={sending}
             join={value=>{if (room?.search) session?.leave();run({action:"join",code:value});}}
             match={route=>run({action:"match"}, route)} choose={id=>session?.choose(id)}
-            invite={mayShare(record) ? invite : undefined} stop={()=>run({action:"leave"})}/>
-        {:else}
-          {#if room?.code}
-            {@const number = room.code}
-            <InviteCode value={appLink(record.app,"join",number)}/>
-            {#if mayShare(record) && room.members < (page.players ?? 8)}
-              <button class="btn primary" onclick={()=>invite("")}>Invite</button>
-              <dialog bind:this={picker} aria-label="Invite a player" onclose={()=>inviting=false}>
-                {#if inviting}
-                  {@const invitation = {...sharePackage(record,"copy"),link:appLink(record.app,"join",number)}}
-                  <h3>Join me in {record.app.name}</h3>
-                  <p>Invite them to room {number}. They can install the game if needed.</p>
-                  <SendApp {thread} message={JSON.stringify(invitation)} {record} {invitation}
-                    sent={()=>picker?.close()} cancel={()=>picker?.close()} />
-                {/if}
-              </dialog>
+            invite={live && mayShare(record) ? invite : undefined} stop={()=>run({action:"leave"})}/>
+        {:else if room}
+          {#if room.code && picking}
+            <button class="btn small" onclick={()=>picking=false}><Icon name="back"/>Back to game</button>
+            <PlayFriends {record} {invite} busy={sending} excluded={seats.filter(s=>participants.some(p=>p.id===s.id)).map(s=>s.thread)}/>
+          {:else}
+            {#if sending}<p role="status">Preparing invitation…</p>
+            {:else if room.search===undefined && !connected && !waiting.length && !review}
+              <p role="status">{room.status}</p>
             {/if}
-            <button class="btn" onclick={async()=>{
-              try { await navigator.clipboard.writeText(appLink(record.app,"join",number)); copied=true; }
-              catch { error="Share the number with your guest."; }
-            }}>{copied ? "Copied" : "Copy link"} · {number}</button>
+            {#if room.members>0}
+              <div class="count">{record.app.name}<small>{room.members} of {limit} players</small></div>
+              <div class="seat"><Icon name="game"/>You<small>{room.hosting ? "Host" : "Playing"}</small></div>
+              {#each participants as p (p.id)}
+                <div class="seat"><span class="presence" class:online={p.connected}></span>{p.name}
+                  <small>{p.connected ? room.lobby ? "Ready" : "Connected" : "Connecting…"}</small>
+                </div>
+              {/each}
+            {/if}
+            {#each waiting as s (s.thread)}
+              <div class="seat" role="status"><span class="presence"></span>Waiting for {s.title}…</div>
+            {/each}
+            {#if room.lobby && room.hosting && !review}
+              <button class="btn primary" disabled={!connected || connected!==room.members-1 || sending}
+                onclick={()=>run({action:"start"})}><Icon name="game"/>Start game</button>
+            {:else if room.lobby && !room.hosting}<small>Waiting for the host to start</small>{/if}
+            {#if room.code}
+              {@const number = room.code}
+              {#if mayShare(record) && room.members<limit && !review}
+                <button class="btn" disabled={sending} onclick={()=>picking=true}>
+                  <Icon name="add" size={17}/>{waiting.length || connected ? "Invite another player" : "Invite"}
+                </button>
+              {/if}
+              <details open={!seats.length && !sending && !connected}>
+                <summary>More ways to connect</summary>
+                <InviteCode value={appLink(record.app,"join",number)}/>
+                <button class="btn" onclick={async()=>{
+                  try { await navigator.clipboard.writeText(appLink(record.app,"join",number)); copied=true; }
+                  catch { error="Share the number with your guest."; }
+                }}>{copied ? "Copied" : "Copy link"} · {number}</button>
+              </details>
+            {/if}
+            {#if room.qr}
+              <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>
+            {/if}
+            {#if !review}
+              <button class="btn small" onclick={()=>run({action:"leave"})}>{!connected && (waiting.length || sending) ? "Cancel" : "Leave"}</button>
+            {/if}
           {/if}
-          {#if room?.qr}
-            <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>
-          {/if}
-          {#if !review}<button class="btn" onclick={()=>run({action:"leave"})}>Leave</button>{/if}
         {/if}
-      </div>
-      {#if (room && !room.search && room.status !== "Left room") || record.app.signal}
-        <div class="row status" role="status">
-          <span>{connected ? connected+" connected" : room?.status ?? ""}</span> {record.app.signal ?? ""}
-          {#if review}
-            {@const request = review}
+        {#if verifying}
+          <div role="status">Checking invitation…</div>
+        {:else if review}
+          {@const request=review}
+          <div class="row status" role="status">
+            <span>{room?.status}{room?.binding ? " · Unverified player" : ""}</span>
             <button class="btn primary" onclick={()=>run({action:"accept",request})}>Accept</button>
             <button class="btn" onclick={()=>run({action:"decline",request})}>Decline</button>
-          {/if}
-        </div>
-      {/if}
+          </div>
+        {:else if room?.ended && room.status!=="Left room"}<small role="status">{room.status}</small>{/if}
+        {#if error}<small class="error">{error}</small>{/if}
+      </div>
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
@@ -424,14 +580,20 @@
     border:1px solid var(--line); border-radius:1rem; box-shadow:0 .6rem 2rem #0006;
   }
   .row {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;}
-  .row + .row {margin-top:.75rem;}
+  .play {display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem;margin-top:.85rem;overflow-wrap:anywhere}
+  .play p {margin:.3rem 0;color:var(--ink-soft)}
+  .play summary {cursor:pointer;padding:.5rem 0;color:var(--ink-soft);font-size:.88rem}
+  .count,.seat {display:flex;align-items:center;gap:.6rem;font-weight:650}
+  .seat {background:var(--surface-2);border-radius:.8rem;padding:.7rem}
+  .play small {color:var(--ink-soft);font-weight:400}
+  .seat small,.count small {margin-left:auto;flex-shrink:0}
+  .presence {width:.55rem;height:.55rem;border-radius:50%;background:#a6a2b6;flex-shrink:0}
+  .presence.online {background:#5ce5b0}
+  .play .error {color:var(--warn,#ffd47e)}
   strong {margin-right:auto;font-size:1.08rem;}
   .page-app > p {margin:1rem 3.25rem;overflow-wrap:anywhere;}
   .status {font-size:.85rem;color:var(--ink-soft);overflow-wrap:anywhere;}
   .status:has(button) span {flex-basis:100%;color:var(--ink);font-size:1rem;font-weight:600;}
   .status button {flex:1;justify-content:center;}
   iframe {display:block;flex:1;width:100%;min-height:0;border:0;background:white;}
-  dialog {background:var(--surface);color:var(--ink);margin:auto;max-width:min(27rem,90vw);border:1px solid var(--line);border-radius:1rem;padding:1.2rem;}
-  dialog::backdrop {background:#07061699;backdrop-filter:blur(6px);}
-  h3 {margin:0;overflow-wrap:anywhere;}
 </style>

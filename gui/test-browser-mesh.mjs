@@ -1152,8 +1152,8 @@ test(
       await dialog.locator("textarea").fill(JSON.stringify(definition));
       await button("Review invitation").click();
       await button("Install & open").click();
-      if (definition.page) await button("Game room").click();
-      await button("Go Online").waitFor();
+      if (definition.page) await button("Play together").click();
+      await button(definition.page ? "Find a match" : "Go Online").waitFor();
       return { page, button };
     };
     const [a, b] = await Promise.all([room(), room()]);
@@ -1184,7 +1184,7 @@ test(
     game.page.html = await source("high-tide.html");
     const [host, guest] = await Promise.all([room(game), room(game)]);
     const hand = p => p.page.frameLocator('iframe[title="High Tide"]');
-    for (const p of [host,guest]) await p.page.getByText("Private room",{exact:true}).click();
+    for (const p of [host,guest]) await p.page.getByText("More ways to connect",{exact:true}).click();
     await host.button("Host").click();
     const copy=host.page.getByRole("button",{name:/Copy link · \d{9}/});
     await guest.page.getByLabel("Room number").fill((await copy.innerText()).match(/\d{9}/)[0]);
@@ -1196,7 +1196,7 @@ test(
     await hand(guest).locator("#hand button").first().click();
     await hand(host).getByText("Your point!").waitFor();
     await hand(guest).getByText("Their point.").waitFor();
-    await host.button("Game room").click();
+    await host.button("Play together").click();
     await host.button("Leave").click();
     await hand(guest).getByText(/Practice solo/).waitFor();
   }

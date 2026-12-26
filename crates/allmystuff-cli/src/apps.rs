@@ -203,13 +203,34 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 && s.bytes()
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         });
-        if (req["action"] != "turns" && !req["fleet"].is_null())
-            || (req["action"] != "move" && req["yes"] == true)
-            || (req["action"] != "send" && !req["data"].is_null())
+        let action = req["action"].as_str().unwrap_or_default();
+        let card = matches!(action, "join" | "decline")
+            && req["request"].as_str().is_some_and(|s| {
+                s.split_once(':').is_some_and(|(seq, id)| {
+                    seq.parse::<u64>().is_ok_and(|n| n > 0)
+                        && !id.is_empty()
+                        && id.len() <= 128
+                        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+            });
+        if (!matches!(action, "turns" | "invite") && !req["fleet"].is_null())
+            || (!matches!(action, "move" | "invite") && !card && req["yes"] == true)
+            || (!matches!(action, "send" | "scan") && !req["data"].is_null())
+            || (!matches!(action, "move" | "turns" | "choose" | "accept" | "decline")
+                && !card
+                && !req["request"].is_null())
+            || ((action != "join" || card) && !req["code"].is_null())
         {
             return Err("Check room arguments. See apps room --help.".into());
         }
         match req["action"].as_str() {
+            Some("invite")
+                if req["fleet"]
+                    .as_str()
+                    .is_some_and(|s| s != "own" && !s.trim().is_empty()) => {}
+            Some("join") if card => {}
+            Some("choose") if req["request"].is_string() => {}
+            Some("scan") if req["data"].as_str().is_some_and(|s| s.len() <= 8192) => {}
             Some("turns")
                 if req["fleet"]
                     .as_str()
@@ -221,7 +242,10 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     .as_str()
                     .is_some_and(|s| s.len() == 9 && s.bytes().all(|b| b.is_ascii_digit())) => {}
             Some("accept" | "decline") if req["request"].is_string() => {}
-            Some("host" | "match" | "leave" | "status") => {}
+            Some(
+                "host" | "match" | "leave" | "status" | "start" | "browse" | "nearby" | "local"
+                | "offline-host" | "offline-join",
+            ) => {}
             Some("send") => {
                 let raw = req["data"]
                     .as_str()
@@ -235,7 +259,10 @@ fn parse(args: &[String]) -> Result<Value, String> {
     if (matches!(op, "remove" | "program" | "setup" | "receive")
         || req["grant"] == true
         || storage_change
-        || (op == "room" && req["action"] == "move")
+        || (op == "room"
+            && (matches!(req["action"].as_str(), Some("move" | "invite"))
+                || (matches!(req["action"].as_str(), Some("join" | "decline"))
+                    && req["request"].as_str().is_some_and(|s| s.contains(':')))))
         || sync_change)
         && req["yes"] != true
         && req["dry-run"] != true
@@ -545,6 +572,18 @@ mod tests {
         assert!(command("room a --action join --code 123").is_err());
         assert!(command("room a --action accept").is_err());
         assert!(command("room a --action join --code 123456789").is_ok());
+        assert!(command("room a --action invite --fleet fleet:alex").is_err());
+        assert!(command("room a --action invite --fleet fleet:alex --dry-run").is_ok());
+        assert!(command("room a --action invite --fleet fleet:alex --yes").is_ok());
+        assert!(command("room a --action join --request 32:abc --yes").is_ok());
+        assert!(command("room a --action join --request 32:abc").is_err());
+        assert!(command("room a --action decline --request 32:abc").is_err());
+        assert!(command("room a --action decline --request 32:abc --yes").is_ok());
+        assert!(command("room a --action decline --request player").is_ok());
+        assert!(command("room a --action join --request 32:abc --code 123456789 --yes").is_err());
+        assert!(command("room a --action choose --request abc").is_ok());
+        assert!(command("room a --action start").is_ok());
+        assert!(command("room a --action nearby").is_ok());
         let request = "1234567890abcdef1234567890abcdef";
         assert!(command("room a --action turns --fleet fleet:table").is_ok());
         assert!(command("room a --action turns --fleet own").is_err());

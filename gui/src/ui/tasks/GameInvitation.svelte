@@ -3,10 +3,10 @@
   import AppIcon from "./AppIcon.svelte";
   let {
     name, room, icon = "game:lagoon", sender, outgoing = false, join,
-    checking = false, disabled = false, notice, review,
+    checking = false, disabled = false, notice, review, decline,
   }: {
     name: string; room: string; icon?: string; sender?: string; outgoing?: boolean;
-    join?: () => void; checking?: boolean; disabled?: boolean; notice?: string;
+    join?: () => void; decline?: () => void; checking?: boolean; disabled?: boolean; notice?: string;
     review?: "install" | "update" | "check";
   } = $props();
 </script>
@@ -24,7 +24,11 @@
     <small>{notice}</small>
   {:else}
     <div class="actions">
-      <span class="room">Room {room.slice(0,3)} {room.slice(3,6)} {room.slice(6)}</span>
+      {#if decline}
+        <button class="btn small" disabled={disabled || checking} onclick={decline}>Decline</button>
+      {:else}
+        <span class="room">Room {room.slice(0,3)} {room.slice(3,6)} {room.slice(6)}</span>
+      {/if}
       {#if join}
         <button class="btn primary small" disabled={disabled || checking} onclick={join}>
           {checking ? "Checking…" : "Join game"}<Icon name="next" size={15}/>

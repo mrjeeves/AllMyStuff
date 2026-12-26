@@ -62,7 +62,10 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   addEventListener("message", e => {
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
-    if (handlers.get("turn")?.size) port.postMessage({turns:true,live:!!handlers.get("message")?.size});
+    const ready = () => port.postMessage({ready:true,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
+    // Folder apps load their scripts after the frame port is attached.
+    // Wait for the bundle loader before choosing a live or turn session.
+    ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
       for (const fn of handlers.get(data.event) || []) fn(data.value);
@@ -74,7 +77,10 @@ ${snapshot}
 }
 
 export type RoomRequest = {
-  action?: Action | "accept" | "decline" | "leave" | "status" | "send" | "turns" | "move";
+  guest?: {thread:string;author:string;code:string};
+  lobby?: boolean;
+  action?: Action | "accept" | "decline" | "leave" | "status" | "send" | "turns" | "move"
+    | "invite" | "start" | "nearby" | "browse" | "choose" | "local" | "offline-host" | "offline-join" | "scan";
   fleet?: string;
   yes?: boolean;
   code?: string;
@@ -95,7 +101,7 @@ export function roomAction(req: RoomRequest, room: RoomState | undefined) {
     if (!room.review || room.review !== req.request) throw Error("The join request changed. Check room status.");
   } else if (action === "send") {
     const wire = JSON.stringify(req.data);
-    if (!room.connected || !wire || new TextEncoder().encode(wire).length > 4096)
+    if (room.lobby || !room.connected || !wire || new TextEncoder().encode(wire).length > 4096)
       throw Error("Connect a peer and provide at most 4096 bytes of JSON.");
   } else if (action !== "leave") throw Error("Unknown room action.");
   return action;

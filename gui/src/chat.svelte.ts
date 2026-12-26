@@ -25,6 +25,11 @@ async function request<T>(payload:Record<string, unknown>):Promise<T> {
 }
 
 class Inbox {
+  // Bind temporary game participants over the existing pinned Chat path.
+  // No message, local notification or history entry is produced.
+  play(thread:string,device:string,value:string) {
+    return request<boolean>({action:"play",thread,device,value});
+  }
   securePeers = $state.raw<string[]>([]);
   encryptedChat = $state(false);
   visible = $state.raw<MeshContact[]>([]);

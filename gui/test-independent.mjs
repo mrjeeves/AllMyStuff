@@ -41,7 +41,7 @@ async function install({page,button}) {
   game.page.html = await source("high-tide.html");
   for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
   await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
-  for (const label of ["Review invitation","Install & open","Game room"]) await button(label).click();
+  for (const label of ["Review invitation","Install & open","Play together"]) await button(label).click();
 }
 async function play(a,b) {
   await a.hand.locator("#hand button").last().click();
@@ -56,7 +56,7 @@ test("two fresh browsers match without myownmesh.com or a native node and keep p
   await Promise.all(players.map(async p=>{
     await install(p);
     p.attempts.length=0;
-    await p.button("Go Online").click();
+    await p.button("Find a match").click();
     await p.page.getByRole("button",{name:/Online Play$/}).waitFor();
   }));
   await players[0].page.getByRole("button",{name:/Online Play$/}).click();
@@ -130,8 +130,8 @@ test("two cold offline PWAs pair by QR, using cached assets and real data channe
     await context.route("**/*",route=>route.abort());
     await context.setOffline(false);
     await button("High Tide").click();
-    await button("Game room").click();
-    await next.getByText("Play offline").click();
+    await button("Play together").click();
+    await next.getByText("More ways to connect").click();
     p.attempts.length=0;
     return {...p,page:next,button,hand:next.frameLocator('iframe[title="High Tide"]')};
   }));
@@ -194,13 +194,13 @@ test("Support QR fills the number and the recipient must still approve over fall
   await a.button("End session").waitFor();
 });
 
-test("Go Online lists nearby players once, with no IP lookup or RTC until both agree",async t=>{
+test("Find a match lists nearby players once, with no IP lookup or RTC until both agree",async t=>{
   const url=await serveBundle(t), pool=relay("myownmesh.com", "nearby");
   const players=await Promise.all([0,1,2].map(async()=>{
     const p=await fresh(t,url,pool);
     await install(p);
     p.attempts.length=0;
-    await p.button("Go Online").click();
+    await p.button("Find a match").click();
     return p;
   }));
   const [a,b,c]=players;
@@ -227,7 +227,7 @@ test("Go Online lists nearby players once, with no IP lookup or RTC until both a
     assert.ok(servers.every(url=>!url.includes("cloudflare")));
   }
   await c.button("Go offline").click();
-  await c.button("Go Online").waitFor();
+  await c.button("Find a match").waitFor();
   await play(a,b);
 });
 
@@ -257,7 +257,7 @@ test("desktop sees one player across LAN and relay and can play locally after th
       }};
     });
     p.attempts.length=0;
-    await p.button("Go Online").click();
+    await p.button("Play nearby").click();
     await p.page.getByRole("button",{name:/Local network Play$/}).waitFor();
     assert.equal(await p.page.locator("#game-room .choice").count(),1);
     assert.ok(p.attempts.includes("ams.local") && p.attempts.includes("myownmesh.com"));

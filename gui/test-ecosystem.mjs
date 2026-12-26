@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { serve } from "./examples/app-rooms/server.mjs";
+import { relay } from "./test-web-fixture.mjs";
 
 const example = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
 test("Apps CLI and Home run both Davinci roles and a two-player packaged app",async t=>{
@@ -703,6 +704,127 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(entry.permissions,undefined);
     await run(b,"remove",{id:entry.record.app.id,yes:true});
   });
+  await t.test("Play together from Chat binds verified friends, waits for Start and accepts a CLI invite",async()=>{
+    const pool=relay();
+    const pages=[await device(),await device(true)];
+    const ids=["a".repeat(52),"b".repeat(51)+"a"];
+    const thread="fleet:table";
+    const def=JSON.parse(await example("high-tide.json"));
+    def.page={multiplayer:true,players:4,html:'<h1>Waiting</h1><script>ams.on("state",s=>document.querySelector("h1").textContent=s.connected?"Playing":"Waiting");ams.on("message",()=>{})</script>'};
+    const status=(p,action="status",input={})=>run(p,"room",{id:def.id,action,...input});
+    for (const [i,p] of pages.entries()) {
+      await p.routeWebSocket("**/*",socket=>pool.connect(socket));
+      await p.route(/\/ams-(browser-core|chat-v2)(_bg\.wasm|\.js)(\?.*)?$/,route=>{
+        const file=new URL(route.request().url()).pathname.split("/").at(-1);
+        return route.fulfill({path:fileURLToPath(new URL("./dist-browser/app/runtime/"+file,import.meta.url)),
+          contentType:file.endsWith(".js")?"text/javascript":"application/wasm"});
+      });
+      await p.exposeFunction("sendPair",async packet=>{
+        if(JSON.stringify(packet).includes("ams.play/1"))throw Error("Unsealed identity check");
+        if(!pages[1-i].isClosed())await pages[1-i].evaluate(({peer,packet,thread})=>window.pair.receive(peer,thread,packet,"test"),
+          {peer:ids[i],packet,thread});
+      });
+      await p.evaluate(async({ids,i,thread})=>{
+        const {inbox}=await import("/src/chat.svelte.ts");
+        const {loadBrowserCore}=await import("/src/browser/browser-presence.ts");
+        const {createChat}=await import("/src/browser/browser-chat.ts");
+        window.player=inbox;
+        const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+        window.demo.direct={...window.demo.direct,links:[
+          {id:"table",local:side(window.demo.localId,"Home"),remote:side(ids[1-i],i?"Chris":"Alex")}]};
+        await inbox.refresh();
+        window.pair=createChat(await loadBrowserCore(),(_peer,_route,_channel,data)=>{
+          void window.sendPair(typeof data==="function"?data("test"):data);return true;
+        },e=>{window.fail=String(e);},()=>undefined);
+        window.introduce=()=>window.pair.reconcile({me:ids[i],space:"test",name:"Test",device:"Test",inFleet:true,
+          peers:{[ids[1-i]]:{thread,online:true,name:i?"Chris":"Alex"}}});
+        window.hold=i===1;
+        inbox.play=async(thread,device,value)=>{
+          const packet={action:"play",thread,device,value};
+          if(window.hold){window.proof=packet;return false;}
+          return window.pair.action(packet);
+        };
+        window.addEventListener("allmystuff://chat-play",event=>window.proofReceived=event.detail.data);
+        window.demo.showTask({page:"rooms",selected:thread});
+      },{ids,i,thread});
+      await run(p,"create",{package:JSON.stringify(def)});
+    }
+    const [host,guest]=pages;
+    await Promise.all(pages.map(p=>p.evaluate(()=>window.introduce())));
+    for(const p of pages)await p.waitForFunction(async()=>(await window.pair.action({action:"list"})).securePeers.length===1);
+    const preview=await status(host,"invite",{fleet:thread,...dry});
+    assert.equal(preview.sent,false);
+    assert.equal((await status(host)).status,"Offline");
+    await host.evaluate(thread=>window.demo.showTask({page:"rooms",selected:thread}),thread);
+    await host.locator("button.resource").last().click();
+    await host.getByRole("button",{name:"Play a game",exact:true}).click();
+    await host.getByRole("dialog",{name:"Send an AllMyStuff resource"}).getByRole("button",{name:"High Tide"}).click();
+    await host.getByText(/Waiting for Alex/).waitFor();
+    const card=await host.evaluate(()=>window.player.demo.at(-1));
+    assert.ok(card.text.startsWith("AMS app · High Tide"));
+    await guest.evaluate(async({card,thread,author})=>{
+      window.player.demo.push({...card,author,name:"Chris",thread});
+      await window.player.refresh();
+      window.demo.showTask({page:"rooms",selected:thread});
+    },{card,thread,author:ids[0]});
+    await guest.getByRole("button",{name:"Decline",exact:true}).waitFor();
+    if(process.env.AMS_PLAY_SHOTS)await guest.screenshot({path:process.env.AMS_PLAY_SHOTS+"-invite.png"});
+    assert.equal(await guest.locator(".game-invite .room").count(),0);
+    await guest.getByRole("button",{name:"Join game",exact:true}).click();
+    await guest.waitForFunction(()=>window.proof);
+    const proof=await guest.evaluate(()=>window.proof);
+    // A different thread or a different venue signer must leave both
+    // reviews pending, even when the latter arrives over pinned Chat.
+    await host.evaluate(({device,data})=>window.dispatchEvent(new CustomEvent("allmystuff://chat-play",{
+      detail:{thread:"fleet:other",device,data}})),{device:ids[1],data:proof.value});
+    const packet=JSON.parse(proof.value);
+    packet[8]="0".repeat(64);
+    const invalid=JSON.stringify(packet);
+    await guest.evaluate(value=>window.pair.action({...window.proof,value}),invalid);
+    await host.waitForFunction(value=>window.proofReceived===value,invalid);
+    for(const p of pages)assert.ok((await status(p)).request);
+    await guest.evaluate(()=>{window.hold=false;return window.pair.action(window.proof);});
+    const start=host.getByRole("button",{name:"Start game",exact:true});
+    await host.locator(".seat").filter({hasText:"Alex"}).getByText("Ready").waitFor({timeout:14000}).catch(async e=>{
+      for(const p of pages)console.log("play",await status(p),await p.evaluate(()=>window.fail));
+      throw e;
+    });
+    for(const [i,p] of pages.entries()){
+      const state=await status(p);
+      assert.equal(state.players[0].name,i?"Chris":"Alex");
+      assert.equal(state.connected,0);
+      assert.ok(state.lobby);
+      assert.equal(state.request,undefined);
+    }
+    if(process.env.AMS_PLAY_SHOTS)await host.screenshot({path:process.env.AMS_PLAY_SHOTS+"-host.png"});
+    await start.click();
+    for (const p of pages)await frame(p).getByText("Playing").waitFor();
+    await status(host,"leave");
+    await status(guest,"leave").catch(()=>{});
+    await host.evaluate(thread=>window.demo.showTask({page:"rooms",selected:thread}),thread);
+    await host.locator("button.resource").last().waitFor();
+    const sent=await status(host,"invite",{fleet:thread,yes:true});
+    assert.equal(sent.sent,true);
+    assert.equal(sent.recipient,"Alex");
+    const second=await host.evaluate(()=>window.player.demo.at(-1));
+    await guest.evaluate(({card,author,thread})=>{
+      const message={...card,thread,author,seq:99,id:"second"};
+      window.player.supportsChanges=true;
+      window.player.search=async()=>[message];
+      window.player.originalMessage=async()=>message;
+    },{card:second,author:ids[0],thread});
+    const {items:[invitation]}=await run(guest,"inbox");
+    assert.equal((await status(guest,"join",{request:invitation.key,...dry})).author,ids[0]);
+    await assert.rejects(status(guest,"join",{request:invitation.key,code:"123456789",yes:true}),/matching game/);
+    await status(guest,"decline",{request:invitation.key,...dry});
+    assert.deepEqual((await status(host)).waiting,["Alex"]);
+    const refused=await status(guest,"decline",{request:invitation.key,yes:true});
+    assert.ok(refused.declined && refused.notified);
+    await host.waitForFunction(()=>window.proofReceived?.includes("ams.decline/1"));
+    assert.deepEqual((await status(host)).waiting,[]);
+    await status(host,"leave");
+    await Promise.all(pages.map(p=>p.close()));
+  });
   await t.test("Play by turns with one Chat card, a private save and explicit move approval",async()=>{
     const left=await device(true), right=await device(true);
     const def=JSON.parse(await example("last-light.json"));
@@ -738,7 +860,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await run(left,"launch",{id});
     await board(left).getByText("Last Light",{exact:true}).waitFor();
     await board(left).locator("body").evaluate(()=>localStorage.setItem("hand","private-hand"));
-    await left.getByRole("button",{name:"Game room",exact:true}).click();
+    await left.getByRole("button",{name:"Play together",exact:true}).click();
     await left.getByText("Play by turns",{exact:true}).waitFor();
     assert.equal(await left.getByText("Go Online",{exact:true}).count(),0);
     await left.locator("button.choice").filter({hasText:"Alex"}).click();
@@ -886,12 +1008,10 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(invite.grants,[]);
     assert.equal(invite.sent,false);
     await assert.rejects(run(a,"share",{...request,grant:true}));
-    await a.getByRole("button",{name:"Game room",exact:true}).click();
+    await a.getByRole("button",{name:"Play together",exact:true}).click();
     await a.getByRole("button",{name:"Invite",exact:true}).click();
-    const picker=a.getByRole("dialog",{name:"Invite a player"});
-    await picker.getByText(new RegExp(host.code)).waitFor();
-    await picker.getByRole("button",{name:"Send game invite"}).waitFor();
-    await picker.getByRole("button",{name:"Cancel"}).click();
+    await a.getByRole("button",{name:/Studio.*Invite/}).waitFor();
+    await a.getByRole("button",{name:"Back to game"}).click();
     const play=await a.evaluate(async({app,link})=>{
       const {chatInvitation}=await import("/src/fleet-apps.ts");
       return chatInvitation({format:"ams.invite/v1",type:"copy",app,link});

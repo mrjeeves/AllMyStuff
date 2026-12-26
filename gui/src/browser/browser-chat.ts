@@ -266,6 +266,11 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     }
     if(packet.type!=="sealed_v2" || !crypto.pins.has(peer))return;
     let payload=crypto.open(peer,network,packet);
+    if (payload?.type==="play") {
+      if (thread!=="own" && typeof payload.data==="string" && payload.data.length<=768)
+        window.dispatchEvent(new CustomEvent("allmystuff://chat-play",{detail:{device:peer,thread,data:payload.data}}));
+      return;
+    }
     let collected:{provider:string;token:string;left:number}|undefined;
     if(payload?.type==="push"){
       if(thread==="own"){browserPush.receive(peer,channel,payload);return;}
@@ -386,6 +391,12 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     if (!scope) throw Error("Chat is starting");
     await opened;
     if(scope.space!==book.space)throw Error("Your connections changed. Try again.");
+    if(input.action==="play"){
+      if(!input.device || !input.thread || input.thread==="own" ||
+          scope.peers[input.device]?.thread!==input.thread || typeof input.value!=="string" ||
+          !input.value || input.value.length>768) return false;
+      return send(scope,input.device,{type:"play",data:input.value});
+    }
     if(input.action==="compare_keys" && input.device)return secure(scope).compare(scope,input.device);
     if(input.action==="change")return update(scope,input);
     if(input.action==="read_status") {

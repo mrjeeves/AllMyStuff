@@ -4,19 +4,28 @@ import { MYOWNMESH_STUN, MYOWNMESH_TURN_URL, MYOWNMESH_TURN_USER, MYOWNMESH_TURN
 import { neighbors, type Installation } from "./fleet-apps";
 
 export type Action = "host" | "join" | "match";
-export type RoomRoute = boolean | "browse" | "qr-host" | "qr-join";
+export type RoomBinding = {host:string;guest:string;hostKey:string;guestKey:string};
+export type RoomRoute = boolean | "browse" | "nearby" | "qr-host" | "qr-join";
 export type RoomState = {
   status: string;
   search?: { me?: string; players: RoomPlayer[] };
   code?: string;
   qr?: { show?: string; scan?: string };
   review?: string;
+  binding?: RoomBinding;
+  lobby?: boolean;
+  peers?: {id:string;connected:boolean}[];
+  hosting?: boolean;
+  nearbyOnly?: boolean;
   connected: number;
   members: number;
   lines: string[];
   ended: boolean;
 };
 type Link = { pc: RTCPeerConnection; channel?: RTCDataChannel };
+// Page messages are always JSON. This host-only control frame cannot
+// collide with one, and travels ahead of the host's first move.
+const startFrame = "ams.start/1";
 
 // A built-in chat forwards text. A packaged page exchanges JSON only with
 // direct app peers. Derive the sender from the channel, never its payload.
@@ -26,13 +35,14 @@ export function connectRoom(
   code: string,
   changed: (state: RoomState) => void,
   received?: (from:string, data:unknown) => void,
-  nearby: RoomRoute = false
+  nearby: RoomRoute = false,
+  lobby = false
 ) {
   const page = !!record.app.page?.multiplayer;
   const limit = action === "match" ? 2 : record.app.page?.players ?? 8;
   const label = page ? "ams-page-v1" : "text";
   if (nearby && action !== "match") throw Error("Nearby requires matching.");
-  const browsing = nearby === "browse" && !record.app.signal;
+  const browsing = nearby === "nearby" || (nearby === "browse" && !record.app.signal);
   const endpoint = (!nearby || nearby === "browse") && record.app.signal ? new URL(record.app.signal) : undefined;
   if (
     endpoint &&
@@ -46,9 +56,13 @@ export function connectRoom(
   let local = direct || nearby === true;
   const scope = JSON.stringify([record.app.id,record.app.version,record.mode]);
   const ws = direct ? undefined : endpoint ? new WebSocket(endpoint, "ams-room-v1")
-    : publicRoom(record, action, code, nearby, id => links.get(id)?.channel?.readyState === "open");
+    : publicRoom(record, action, code, nearby, id => links.get(id)?.channel?.readyState === "open",
+      lobby && action==="host" && page && limit>2);
   const state: RoomState = { status: "Connecting…", connected: 0, members: 0, lines: [], ended: false };
-  if (browsing) state.search = { players: [] };
+  if (browsing) {
+    state.search = { players: [] };
+    state.nearbyOnly = nearby==="nearby";
+  }
   const links = new Map<string, Link>(),
     seen = new Set<string>();
   let me = "",
@@ -57,11 +71,15 @@ export function connectRoom(
   function update() {
     state.connected = [...links.values()].filter((l) => l.channel?.readyState === "open").length;
     state.members = members.length;
+    state.hosting=action==="host";
+    state.peers=members.filter(id=>id!==me).map(id=>({id,connected:links.get(id)?.channel?.readyState==="open"}));
+    if (!state.review) state.binding=undefined;
     changed({ ...state });
   }
   function close(reason: string) {
     if (state.ended) return;
     state.ended = true;
+    state.lobby = false;
     state.search = undefined;
     ws?.close();
     state.qr = undefined;
@@ -118,7 +136,12 @@ export function connectRoom(
       if (state.ended || links.get(peer) !== link) return;
       try {
         if (page) {
-          if (new TextEncoder().encode(event.data).length <= 4096) received?.(peer, JSON.parse(event.data));
+          if (event.data===startFrame && state.lobby && peer===members[0] && action==="join") {
+            state.lobby=false;
+            update();
+            return;
+          }
+          if (!state.lobby && new TextEncoder().encode(event.data).length <= 4096) received?.(peer, JSON.parse(event.data));
           return;
         }
         const { id, text } = JSON.parse(event.data);
@@ -216,6 +239,7 @@ export function connectRoom(
         } else if (msg.type === "review" && typeof msg.id === "string") {
           if (members.length >= limit) return signal({ type: "decline", id: msg.id });
           state.review = msg.id;
+          state.binding=endpoint ? undefined : msg.binding;
           state.search = undefined;
           state.status = browsing ? "Play with " + playerTag(msg.id).name + "?" : msg.match ? "Match found" : "Join request";
           accepted = false;
@@ -224,6 +248,11 @@ export function connectRoom(
           state.review = undefined;
           accepted = false;
           state.status = browsing ? "Looking for players…" : "Request ended";
+        } else if (msg.type==="started" && state.lobby && action==="host" && !endpoint) {
+          for (const link of links.values()) {
+            if (link.channel?.readyState==="open") link.channel.send(startFrame);
+          }
+          state.lobby=false;
         } else if (msg.type === "joined") {
           const list = msg.members;
           if (
@@ -241,6 +270,7 @@ export function connectRoom(
           state.search = undefined;
           me = msg.me;
           members = list;
+          state.lobby=!endpoint && msg.lobby===true && (!state.members || !!state.lobby);
           accepted = false;
           state.review = undefined;
           state.code = typeof msg.code === "string" && /^\d{9}$/.test(msg.code) ? msg.code : undefined;
@@ -273,6 +303,13 @@ export function connectRoom(
   }
   update();
   return {
+    start() {
+      if (!state.lobby || action!=="host" || state.ended || state.review ||
+          !state.connected || state.connected!==state.members-1) throw Error("Wait for the players to connect.");
+      // This is an in-process built-in room. The data channels may still
+      // be connected while its discovery service is reconnecting.
+      ws?.send(JSON.stringify({type:"start"}));
+    },
     async scan(text: string) {
       if (!direct || state.ended || !state.qr?.scan || text.length > 8192) throw Error("No invitation expected.");
       const {v,scope:app,kind,members:ids,sdp} = JSON.parse(text);
@@ -315,7 +352,7 @@ export function connectRoom(
       if (!page && state.connected) forward(crypto.randomUUID(), text);
     },
     broadcast(data: unknown) {
-      if (!page || state.ended || !state.connected) return false;
+      if (!page || state.ended || state.lobby || !state.connected) return false;
       const wire = JSON.stringify(data);
       if (!wire || new TextEncoder().encode(wire).length > 4096) return false;
       let sent = false;

@@ -67,23 +67,36 @@ Have the app save and restore progress through `localStorage` (256 KiB per insta
 2. Open the same Home installation on the other device and choose the source save. You can also enable sync in **Settings → Apps → the app** or use the same CLI command there. Confirm the actual position after reopening. Fleet peers must connect for changes to arrive.
 3. If saves diverge, show the devices and times from `choices`. Confirm which save to keep before using `apps sync ID --mode on --use SAVE --dry-run` with its exact `id`, then replace `--dry-run` with `--yes`. To stop future syncing on this device use `apps sync ID --mode off --yes`. Existing copies remain.
 
-### Play by turns in Chat
+### Start a game with a friend
 
-For a game that can wait between moves, generate `apps template last-light --out turns.amsapp`. Use the same multiplayer page ID and version on both fleets. Share the game separately if needed. **Game room → Play by turns** appears when the page subscribes to `ams.on("turn", handler)`. Choose a fleet and play. The other person opens **Your turn** on the same Chat card.
+In a fleet conversation, open the share menu and choose **Play a game**. In a game, open **Play together** and pick a friend. If the game supports both modes, choose **Play now** or **Play by turns**. Live invites include the game. Turns start with the first confirmed move.
 
-The handler receives `{game, number, data, player, yourTurn, finished}`. Start with move zero and null data. Validate each incoming board before drawing. Call `ams.sendTurn(board, finished)` to propose the next complete public position, up to 4096 bytes of JSON. The player confirms **Send move**. Both fleets can read it. Keep private hands and secrets out. Turn sessions use fresh temporary storage and work independently of save sync.
+Use the main AMS window for CLI sessions. `apps list --json` shows multiplayer games. `apps fleets --json` shows Chat keys and online hints. Confirm the intended game and conversation before sending anything.
 
-1. Launch the game in the main window. Check `apps room ID --action status --json` for `supportsTurns`. Use `apps fleets --json` for the Chat key, then `apps room ID --action turns --fleet KEY`. Add `--request GAME` to reopen a match by its game ID.
-2. After the game proposes a move, inspect `status` for the thread, position, proposal, finish flag and request. Preview `apps room ID --action move --request REQUEST --dry-run`. Only with authorization to send this move to both fleets, use the same request with `--yes`. Check the updated card. Never retry a stale proposal.
-3. Delivery uses encrypted Chat. A phone must reach a peer before that peer can relay for it. **Queued on fleet** means a sibling received it. On missing or conflicting moves, let the devices reconnect and reopen from Chat. If conflicting plays persist, start a fresh game together.
+1. Preview `apps room ID --action invite --fleet KEY --dry-run --json`. With permission to send the game, replace `--dry-run` with `--yes`. AMS opens the game, hosts privately if needed and sends one Chat invitation. Repeat for another friend in the same room.
+2. On receipt, get the original card key from `apps inbox --json`. Review `apps receive CARD --dry-run` and confirm with `--yes` only if installation or an update is needed and authorized. Use `apps room ID --action join --request CARD --dry-run` then `--yes` to join. Use `decline` instead of `join` to dismiss the card without installing.
+3. Check `apps room ID --action status --json` for `waiting`, `players`, `lobby` and `connected`. Two-player games start automatically. In a larger built-in lobby the host uses `--action start` when the intended players are ready. Leave with `--action leave`.
+4. A verified Chat invitation uses the friend’s name. A pending `request` means the connection still needs a decision. Never assume the requester is the invited person. Confirm before `--action accept --request REQUEST` or `--action decline --request REQUEST`.
 
-### Play live together
+### Other ways to play live
 
 Set `page.multiplayer` to `true`. Optional `page.players` accepts 2–8. Both players need the same ID and version. Listen with `ams.on("state", handler)` for `connected` and `members` and `ams.on("message", handler)` for `{from,data}`. Validate moves. Send JSON up to 4096 bytes with `ams.send(data)`. A room exchanges app messages without giving members fleet access. For a working example, generate `apps template high-tide --out duel.amsapp`, validate, create and launch `ams.examples.high-tide`.
 
-1. With the page open, run `apps room ID --action host`, then `apps room ID --action status` for the link, nine-digit code or pending request.
-2. Have the other player use `apps room ID --action join --code NUMBER` or send a **Join me** invitation. For matchmaking both players use `--action match`.
-3. Check status on each side. Use `--action accept --request REQUEST` or `--action decline --request REQUEST` for the current request. Verify `connected` on both sides. Use `--action send --data JSON` only for an authorized message and `--action leave` to disconnect.
+Use `apps room ID` with these actions. Only send authorized moves with `--action send --data JSON`.
+
+- For a room link, QR or number use `--action host` then `--action status`. Join with `--action join --code NUMBER`.
+- For **Find a match** use `--action browse`. For **Play nearby** use `--action nearby`. Choose an ID from `status.available` with `--action choose --request ID`. A nearby label is an estimate. Use `--action local` on desktop for LAN-only matching or `--action match` for automatic pairing.
+- Without internet, use `--action offline-host` and `--action offline-join`. Exchange `qr.show` from status in both directions using `--action scan --data TEXT` when prompted. Keep these codes private.
+
+### Play by turns in Chat
+
+For a game that can wait between moves, generate `apps template last-light --out turns.amsapp`. Use the same multiplayer page ID and version on both fleets. Share the game separately if needed. AMS offers turns when the game subscribes to `ams.on("turn", handler)`. Choose a fleet and play. The other person opens **Your turn** on the same Chat card.
+
+The handler receives `{game, number, data, player, yourTurn, finished}`. Start with move zero and null data. Validate each incoming board before drawing. Call `ams.sendTurn(board, finished)` to propose the next complete public position, up to 4096 bytes of JSON. The player confirms **Send move**. Both fleets can read it. Keep private hands and secrets out. Turn sessions use fresh temporary storage and work independently of save sync.
+
+1. Use `apps room ID --action turns --fleet KEY` to open the game. Check `apps room ID --action status --json` for the session. Add `--request GAME` to reopen a match by its game ID.
+2. After the game proposes a move, inspect `status` for the thread, position, proposal, finish flag and request. Preview `apps room ID --action move --request REQUEST --dry-run`. Only with authorization to send this move to both fleets, use the same request with `--yes`. Check the updated card. Never retry a stale proposal.
+3. Delivery uses encrypted Chat. A phone must reach a peer before that peer can relay for it. **Queued on fleet** means a sibling received it. On missing or conflicting moves, let the devices reconnect and reopen from Chat. If conflicting plays persist, start a fresh game together.
 
 ## Connect an existing service or program
 
@@ -135,7 +148,7 @@ Use `apps fleets --json` for the exact recipient key. Private apps require a ver
 | --- | --- | --- |
 | Use my live service | `use-mine` | The app and the sender's connection references. A native client may still need local setup |
 | Install a separate copy | `run-their-own` | The app without my resources or saved progress. The recipient supplies any required connections |
-| Join my current game | `join-me` | A **Game invite** card. **Join game** opens the invited room after any required install review. Both players still confirm |
+| Join my current game | `join-me` | A **Game invite** card. **Join game** opens the invited room after any required install review. Use the direct room invite flow above for verified friends |
 
 Check `recipient`, `delivery`, `resources`, `grants`, `link` and any `packageBytes`. Copies and games should have no resource grants. A public forward can include the sender's connection references. **Removing `--dry-run` sends the message immediately.** Send only to the audience the user authorized. Confirm `sent` and check the original conversation before retrying an uncertain send.
 
@@ -229,7 +242,7 @@ A venue supplies connection servers. A mesh supports discovery. A fleet links yo
 
 - On a trusted LAN, keep an AMS computer running. The web app checks local network access on open and discovers peers automatically when allowed. Choose **Find nearby** if prompted. To join a fleet, choose **Make claimable** on the new device, then review it in **Add device** on the owner. Discovery alone never offers a device for claiming.
 - Check **Settings → Networking → Local network** for the `ams.local` host or standby, browser status or **Find nearby** after **Don’t ask again**. **Not now** and **Stop discovery** last for this visit. If discovery fails, check browser site permission, mDNS and guest network isolation.
-- In **Game room → Go Online**, choose a player or invite a Chat contact. **Possibly nearby** is an estimate. Both players must agree. For a number or invitation QR, use **Private room**. For a local-only game, open **Play offline** and use the native LAN option or exchange QR codes. Load both copies before disconnecting.
+- In **Play together**, pick a friend or choose **Find a match**. For numbers, QR codes and local-only play use **More ways to connect**. Load both copies before disconnecting.
 - Nearby native devices can discover peers with mDNS. Across networks signaling and STUN help form direct connections. TURN can relay encrypted traffic. Servers can see connection metadata. Check both venue and mesh under **Meshes → Manage Meshes**.
 - For self-hosting follow the [MyOwnMesh guide](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SERVICES.md). Add a venue, join the same mesh and test from separate networks. Check enabled meshes, default relays and outbound connections before claiming isolation. Empty signaling can fall back to public servers.
 - To verify link protection, query the daemon serving this identity with `myownmesh ctl networks list` and `myownmesh ctl peers <network>`. Report the observed `data_protection` per link or unknown. Distinguish ordered data (`hybrid_tls` or `classical_dtls`), native live media and [Chat](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/CHAT.md).

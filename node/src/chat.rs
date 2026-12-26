@@ -108,6 +108,10 @@ enum Wire {
         origin: Option<String>,
     },
     Push(push::Pairing),
+    // One transient game-room identity check. Never archived or relayed.
+    Play {
+        data: String,
+    },
     Changes {
         changes: Vec<sync::Change>,
     },
@@ -1048,6 +1052,26 @@ impl Mesh {
         let book = self.chat_book()?;
         let action = args["action"].as_str().unwrap_or_default();
         match action {
+            "play" => {
+                let peer = args["device"].as_str().unwrap_or_default();
+                let data = args["value"].as_str().unwrap_or_default();
+                let route = book.peers.get(peer).ok_or("Player unavailable")?;
+                if route.thread == OWN
+                    || args["thread"] != route.thread
+                    || data.is_empty()
+                    || data.len() > 768
+                    || !data.is_ascii()
+                    || self
+                        .chat
+                        .with(|db| secure::signing(db, &book, peer))?
+                        .is_none()
+                {
+                    return Err("Use an established Chat connection".into());
+                }
+                self.chat_wire(peer, &route.network, Wire::Play { data: data.into() })
+                    .await?;
+                return Ok(json!(true));
+            }
             "read_window" => return self.chat.read_window(&book, args),
             "read_status" => return self.chat.read_status(&book, args),
             "list" | "history" => {
@@ -1478,6 +1502,14 @@ impl Mesh {
         match wire {
             Wire::Fetch { .. } => return Ok(()),
             Wire::Push(msg) => self.pair_browser(&book, peer, network, msg),
+            Wire::Play { data } => {
+                if route.thread != OWN && data.len() <= 768 && data.is_ascii() {
+                    self.sink.emit(
+                        "allmystuff://chat-play",
+                        json!({"device":peer,"thread":route.thread,"data":data}),
+                    );
+                }
+            }
             Wire::Identity { reveal, updated } => {
                 if route.thread == OWN
                     && self.fleet_role_for(network, peer).await.as_deref() == Some("owner")

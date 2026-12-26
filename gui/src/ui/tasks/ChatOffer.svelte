@@ -6,7 +6,13 @@
   import { address, resourceKinds, type ResourceKind, type Conversation } from "../../chat";
   import { useSupportNumber } from "../../support-number.svelte";
   import Icon from "./Icon.svelte";
-  let { conversation, close, shareApp, simple=false }:{conversation:Conversation;shareApp:()=>void;close:()=>void;simple?:boolean}=$props();
+  import type { AppLibrary } from "../../app-library.svelte";
+  import { appIcon } from "../../fleet-apps";
+  import { openPlay } from "../../play-together";
+  import AppIcon from "./AppIcon.svelte";
+  let { library, conversation, close, shareApp, simple=false }:{library:AppLibrary;conversation:Conversation;shareApp:()=>void;close:()=>void;simple?:boolean}=$props();
+  let playing=$state(false);
+  const games=$derived(library.installed.filter(r=>r.app.page?.multiplayer));
   let showMesh = $state(false), includeVenues = $state(false), includeLogin = $state(false);
   const mesh = $derived(simple || showMesh);
   const meshes = $derived(app.shareableMeshes);
@@ -48,9 +54,27 @@
 </script>
 <div class="offer" role="dialog" aria-label="Send an AllMyStuff resource">
   <div class="row"><strong>Send to {conversation.title}</strong><button class="btn small" onclick={close}>Cancel</button></div>
+  {#if playing}
+    <button class="btn small" onclick={()=>playing=false}><Icon name="back"/>Play a game</button>
+    <p>Choose a game to invite {conversation.title}.</p>
+    <div class="choices">
+      {#each games as game (game.app.id)}
+        <button disabled={!library.ready} onclick={()=>{
+          try { openPlay(game,{thread:conversation.key}); close(); }
+          catch(e){error=String(e);}
+        }}><AppIcon id={appIcon(game.app)} size={36}/>{game.app.name}</button>
+      {:else}
+        <p>Install a multiplayer game to play together.</p>
+      {/each}
+    </div>
+    {#if error}<p role="alert">{error}</p>{/if}
+  {:else}
   <p>From {local}</p>
   <div class="choices">
     <button onclick={()=>{close();shareApp();}}><Icon name="apps"/>App</button>
+    {#if conversation.kind==="fleet" && conversation.key!=="own" && !conversation.inactive}
+      <button onclick={()=>{playing=true;error="";}}><Icon name="game"/>Play a game</button>
+    {/if}
     <button aria-pressed={mesh} onclick={()=>{showMesh=true;includeVenues=includeLogin=false;item=error="";}}><Icon name="mesh"/>Mesh</button>
     {#if !simple}
     {#each Object.entries(resourceKinds).filter(([id])=>!app.browserWorkspace || ["device","screen","support"].includes(id)) as [id,entry]}
@@ -104,6 +128,7 @@
     {/if}
     <button class="btn primary" disabled={busy || (mesh ? !selected || !venues.length : !ready)} onclick={send}>Send card ↑</button>
   </div>
+  {/if}
 </div>
 <style>
   .offer{position:absolute;z-index:5;bottom:.8em;left:.8em;box-sizing:border-box;width:min(26em,100% - 1.6em);max-height:calc(100% - 1.6em);overflow:auto;padding:1.1em;border:1px solid var(--line-strong);border-radius:1.3em;background:var(--surface);box-shadow:0 1em 4em #0008}

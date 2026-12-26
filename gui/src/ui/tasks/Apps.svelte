@@ -76,7 +76,7 @@
     actions?: Snippet<[boolean]>;
     board?: WidgetBoard;
     libraryPage?: boolean;
-    chatDialog?: { filter: string; selected: string; author?: string };
+    chatDialog?: { filter: string; selected: string; author?: string; thread?:string };
     dismiss?: () => void;
     resources: Item[];
     userApps: Item[];
@@ -223,6 +223,7 @@
     itemId = $state("");
   let pendingLink = $state(""),
     link = $state("");
+  import { openInvitation } from "../../play-together";
   const gameRoom = $derived(incoming && invitedGameRoom(incoming.app,link));
   const reviewTitle = $derived(gameRoom ? "Game invitation" : replacing && incoming && !editing ? "Update app" : screen);
   const packagePreview = $derived.by(() => {
@@ -391,6 +392,8 @@
       }
       dialog.close();
       if (!open) return;
+      if (gameRoom && chatDialog?.author && chatDialog.thread &&
+          openInvitation(record,{thread:chatDialog.thread,author:chatDialog.author},link))return;
       go(item, true, undefined, link || undefined);
     } catch (error) {
       problem = String(error);
@@ -591,7 +594,7 @@
         <div>
           <h3>{def.name}</h3>
           {#if gameRoom}
-            <small>Room {gameRoom} · You’ll confirm before joining.</small>
+            <small>{chatDialog?.thread ? "Continue to join the invited game." : "Room "+gameRoom+" · You’ll confirm before joining."}</small>
           {/if}
           {#if def.page?.bundle}
             <small>{def.page.bundle.files} {def.page.bundle.files===1?"file":"files"} · {bytesLabel(def.page.bundle.bytes)} compressed · {bytesLabel(def.page.bundle.unpacked)} expanded</small>
@@ -889,6 +892,8 @@
               onclick={() => {
                 if (matches && duplicate) {
                   dialog?.close();
+                  if (gameRoom && duplicate.userApp && chatDialog?.author && chatDialog.thread &&
+                      openInvitation(duplicate.userApp,{thread:chatDialog.thread,author:chatDialog.author},link))return;
                   go(duplicate, true, undefined, link || undefined);
                 }
               }}>{gameRoom ? "Join game" : link ? "Open destination" : "Open app"}</button

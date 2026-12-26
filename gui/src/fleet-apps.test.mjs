@@ -10,6 +10,9 @@ import {
   appCardPreview,
   invitedGameRoom,
   mayShare,
+  canMakeMine,
+  makeMine,
+  replaceDefinition,
   canBundle,
   appIcon,
   audienceMatches,
@@ -234,6 +237,52 @@ test("public apps forward their original connection and only accept local artwor
   assert.throws(() => readApp({ ...app, visibility: "listed" }));
 });
 const clock = readInstallation({ app: connection(dual), source: "own", mode: "hubs", binding, folder });
+
+test("Make my own creates an independent original and keeps source credit across revisions",()=>{
+  const source=readInstallation({...clock,instance:crypto.randomUUID(),app:{...clock.app,
+    publisher:"Clock Co",version:"3.7.0",tags:["Time"],visibility:"private"}});
+  const first=makeMine(source);
+  const second=makeMine(source,{visibility:"requestable",name:"My watch",publisher:"Studio",tags:"Blue,Blue,Tools"});
+  assert.notEqual(first.app.id,source.app.id);
+  assert.notEqual(first.app.id,second.app.id);
+  assert.equal(first.app.version,"1.0.0");
+  assert.equal(first.app.visibility,"private");
+  assert.equal(first.app.publisher,"");
+  assert.deepEqual(first.app.tags,["Time"]);
+  assert.equal(second.app.visibility,"requestable");
+  assert.deepEqual(second.app.tags,["Blue","Tools"]);
+  assert.equal(second.app.publisher,"Studio");
+  for (const field of ["instance","binding","attachments","folder","receivedFrom","customizedFrom"])
+    assert.equal(first[field],undefined);
+  assert.equal(first.source,"own");
+  assert.equal(first.app.basedOn.id,source.app.id);
+  assert.equal(first.app.basedOn.publisher,"Clock Co");
+  assert.equal(first.app.basedOn.version,"3.7.0");
+  const {basedOn,...repacked}=first.app;
+  const changed=replaceDefinition(first,{...repacked,version:"1.1.0"});
+  assert.deepEqual(changed.app.basedOn,basedOn);
+  assert.throws(()=>readApp({...first.app,basedOn:{...basedOn,id:first.app.id}}));
+  assert.throws(()=>readApp({...first.app,basedOn:{...basedOn,originalSender:"sender"}}));
+  assert.throws(()=>readApp({...first.app,originalSender:"sender"}));
+  assert.throws(()=>makeMine(source,{visibility:"open"}));
+});
+
+test("Make my own never promotes a restricted copy or a hosted connection",()=>{
+  for (const [source,visibility] of [["copy","private"],["copy","requestable"],["hosted","public"],["client","public"]]) {
+    const received=readInstallation({...clock,source,app:{...clock.app,visibility},receivedFrom:"sender"});
+    assert.equal(canMakeMine(received),false);
+    assert.throws(()=>makeMine(received));
+  }
+  const original=readInstallation({...clock,source:"copy",app:{...clock.app,visibility:"public"},
+    receivedFrom:"original_device",customizedFrom:"0.8.0"});
+  const result=makeMine(original,{visibility:"public"});
+  assert.equal(result.originalSender,"original_device");
+  assert.equal(result.app.basedOn.version,"0.8.0");
+  assert.equal(result.receivedFrom,undefined);
+  const card=chatInvitation(sharePackage(result,"copy"));
+  assert.equal(card.includes("original_device"),false);
+  assert.deepEqual(readChatInvitation(card).app.basedOn,result.app.basedOn);
+});
 
 test("Resolve-style integrations keep installers, bindings and launcher suggestions separate", () => {
   const program = { kind: "binary", program: "DaVinci Resolve", server: true };

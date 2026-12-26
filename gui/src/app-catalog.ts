@@ -35,6 +35,21 @@ type Availability =
 export type Offer = Route & {item:Listing; availability:Availability};
 export type Storefront = {thread:string; title:string; apps:Offer[]};
 
+// This is informational only. A newer original is never an update to my app.
+export function newerOriginal(record:Installation, installed:Installation[], fleets:Storefront[]) {
+  const base=record.app.basedOn;
+  if (!base || record.source!=="own") return;
+  const sender=record.originalSender;
+  const local=installed.find(r=>r.app.id===base.id &&
+    (sender ? r.receivedFrom===sender && r.source==="copy" : r.source==="own"));
+  let version=local?.customizedFrom??local?.app.version??base.version;
+  if (sender) for (const fleet of fleets) {
+    const offer=fleet.apps.find(a=>a.device===sender && a.item.id===base.id);
+    if (offer && compareVersions(offer.item.version,version)>0) version=offer.item.version;
+  }
+  return compareVersions(version,base.version)>0 ? version : undefined;
+}
+
 // A catalog never proves ownership of an installed ID. Use the authenticated
 // sender saved at install, including for independent copies received by Chat.
 function availability(current:Installation|undefined, device:string, item:Listing):Availability {

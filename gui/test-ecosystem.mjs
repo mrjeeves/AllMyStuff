@@ -115,7 +115,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     for (const p of pages) await pollUntil(()=>p.evaluate(()=>window.pair.action({action:"list"})),
       s=>s.securePeers.length===2,"encrypted fleet routes");
     const add=(p,id,name,visibility,tags,icon="game:lagoon")=>run(p,"create",{package:JSON.stringify({
-      id,name,visibility,tags,icon,format:"ams.app/v1",version:"1.0.0",view:"page",
+      id,name,visibility,tags,icon,publisher:"Aviator",format:"ams.app/v1",version:"1.0.0",view:"page",
       page:{multiplayer:false,html:"<h1>Test flight</h1>"+"z".repeat(160000)}
     })});
     await add(host,"example.flight","Daybreak","public",["Games","Flying","games"]);
@@ -255,6 +255,83 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(await catalog(guest,"updates"),[]);
     await updates.waitFor({state:"detached"});
     assert.equal((await run(guest,"list")).length,3);
+    await assert.rejects(run(guest,"make-mine",{id:"example.crew",visibility:"public",yes:true}),/public, independent/);
+    await panel.getByRole("button",{name:"Manage Daybreak",exact:true}).click();
+    await panel.getByRole("button",{name:"Make my own"}).click();
+    const make=guest.getByRole("dialog",{name:"Make my own"});
+    assert.equal(await make.getByLabel("Private",{exact:true}).isChecked(),true);
+    await make.getByLabel("App name").fill("Night Flight");
+    await make.getByLabel("Created by").fill("Sky Club");
+    await make.getByLabel("Tags",{exact:true}).fill("Flight, Night");
+    await make.getByLabel("Public",{exact:true}).check();
+    await make.getByRole("button",{name:"Choose app icon"}).click();
+    await make.getByRole("button",{name:"Color indigo"}).click();
+    await make.getByRole("button",{name:"Done",exact:true}).click();
+    assert.ok(await make.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-mine.png"});
+    await make.getByRole("button",{name:"Create my app"}).click();
+    await make.waitFor({state:"detached"});
+    const mineId=(await run(guest,"list")).find(r=>r.name==="Night Flight").id;
+    const mine=(await run(guest,"inspect",{id:mineId})).record;
+    assert.equal(mine.source,"own");
+    assert.equal(mine.receivedFrom,undefined);
+    assert.notEqual(mine.app.id,after.app.id);
+    assert.notEqual(mine.instance,after.instance);
+    assert.equal(mine.app.version,"1.0.0");
+    assert.equal(mine.app.publisher,"Sky Club");
+    assert.equal(mine.app.icon,"game:indigo");
+    assert.deepEqual(mine.app.tags,["Flight","Night"]);
+    assert.deepEqual(mine.app.basedOn,{id:"example.flight",name:"Daybreak",publisher:"Aviator",version:"1.10.0"});
+    assert.ok(!JSON.stringify(await run(guest,"export",{id:mineId})).includes(ids[0]));
+    await run(guest,"launch",{id:mineId});
+    const night=guest.frameLocator('iframe[title="Night Flight"]').locator("h1");
+    assert.equal(await night.evaluate(()=>localStorage.getItem("checkpoint")),null);
+    await open(guest);
+    await run(guest,"launch",{id:"example.flight"});
+    assert.equal(await flight.evaluate(()=>localStorage.getItem("checkpoint")),"harbor");
+    await open(guest);
+    const personal={id:"example.board",name:"My boards",tags:"Art,Scenes",icon:"game:lagoon"};
+    assert.equal((await run(guest,"make-mine",{...personal,...dry})).installed,false);
+    assert.equal((await run(guest,"list")).length,4);
+    const boards=(await run(guest,"make-mine",{...personal,yes:true})).record;
+    assert.equal(boards.app.visibility,"private");
+    assert.equal(boards.app.page.bundle.sha256,(await run(guest,"inspect",{id:"example.board"})).record.app.page.bundle.sha256);
+    assert.equal((await run(guest,"cache",{id:boards.app.id})).cached,true);
+    const published=(await catalog(host,"browse")).find(f=>f.title==="Sky Club");
+    assert.deepEqual(published.apps.map(a=>a.id),[mineId]);
+    async function takeVersion(version) {
+      const download=await catalog(host,"get",{fleet:published.fleet,id:mineId,yes:true});
+      await pollUntil(()=>catalog(host,"status"),s=>s.downloads.some(j=>j.request===download.request && j.state==="Ready"),"new app "+version);
+      const received=(await catalog(host,"install",{request:download.request,yes:true})).record;
+      assert.equal(received.app.version,version);
+      assert.equal(received.receivedFrom,ids[1]);
+      assert.equal(received.originalSender,undefined);
+      return received;
+    }
+    const installedMine=await takeVersion("1.0.0");
+    await revise(host,"example.flight","1.11.0","<h1>Another sunrise</h1>");
+    const incomingChanges=await catalog(guest,"updates");
+    assert.deepEqual(incomingChanges.flatMap(f=>f.apps.map(a=>a.id)),["example.flight"]);
+    const independent=await run(guest,"inspect",{id:mineId});
+    assert.equal(independent.newerOriginal,"1.11.0");
+    assert.equal(independent.record.app.version,"1.0.0");
+    await panel.getByText("Daybreak v1.11.0 is available separately").waitFor();
+    await panel.getByRole("button",{name:"Manage Night Flight",exact:true}).click();
+    await panel.getByRole("button",{name:"Edit app",exact:true}).click();
+    const editor=guest.getByRole("dialog",{name:"Edit app"});
+    assert.equal(await editor.getByLabel("New version").inputValue(),"1.0.1");
+    await editor.getByRole("button",{name:"Next",exact:true}).click();
+    await editor.getByLabel("Page source").fill("<h1>Night sky</h1>");
+    await editor.getByRole("button",{name:"Go to Review"}).click();
+    await editor.getByRole("button",{name:"Save changes",exact:true}).click();
+    await editor.waitFor({state:"hidden"});
+    assert.equal((await run(guest,"inspect",{id:mineId})).newerOriginal,"1.11.0");
+    assert.deepEqual((await catalog(host,"updates")).flatMap(f=>f.apps.map(a=>a.id)),[mineId]);
+    const newNight=await takeVersion("1.0.1");
+    assert.equal(newNight.instance,installedMine.instance);
+    assert.equal(newNight.app.page.html,"<h1>Night sky</h1>");
+    assert.deepEqual(newNight.app.basedOn,mine.app.basedOn);
+    assert.equal((await run(host,"inspect",{id:"example.flight"})).record.app.version,"1.11.0");
     await guest.evaluate(()=>{window.demo.direct={...window.demo.direct,links:[]};});
     assert.equal(await guest.evaluate(()=>window.store.fleets.length),0);
     await Promise.all(pages.map(p=>p.close()));

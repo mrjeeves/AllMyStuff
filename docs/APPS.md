@@ -203,6 +203,26 @@ different replica with the same ID cannot take over an installation.
 Files without a verified sender, hosted connections and your own originals
 stay out of Updates. Private revisions still need a direct invitation.
 
+### Make my own
+
+In App Library open **••• → Make my own** on one of your original apps
+or an installed public copy. Choose a name, icon, tags, optional public
+byline and visibility. **Create my app** adds a separate original at
+v1.0.0. It defaults to Private. You can keep both icons side by side.
+To keep the same saves and installation instead, use **Edit app**.
+
+The new app includes the software and credits its source by name, app ID,
+version and publisher when provided. Credit is descriptive and grants no
+access. Check embedded addresses before publishing. Your new app gets its
+own updates, storage and settings. Set up any service and drive connections
+separately. A newer original may appear as a note in App Library. You
+decide which changes to bring over. Friends who install your version get
+their updates from you.
+
+Private and Requestable copies and sender-connected apps cannot be made
+into new originals this way. The same workflow is available from
+`allmystuff apps make-mine ID --dry-run --json`.
+
 ### Organize and publish apps
 
 Use **Tags** to describe an app with up to twelve comma-separated labels,

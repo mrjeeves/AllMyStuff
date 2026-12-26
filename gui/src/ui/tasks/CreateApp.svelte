@@ -108,6 +108,7 @@
       initial && !(site && siteIsWeb(site)) ? "binary" : "browser"
   );
   let tags = $state(def?.tags?.join(", ") ?? "");
+  let publisher = $state(def?.publisher ?? "");
   let visibility = $state<Visibility>(def?.visibility ?? "private"),
     icon = $state<string | undefined>(def?.icon);
   let program = $state(def?.client?.program ?? ""),
@@ -287,6 +288,7 @@
         attachments,
         source: original?.source ?? "own",
         receivedFrom: original?.receivedFrom,
+        originalSender: original?.originalSender,
         customizedFrom: original && original.source !== "own" ? original.customizedFrom ?? def?.version : undefined,
         instance: original?.instance,
         mode: kind === "page" && multiplayer ? "full_mesh" : kind==="room" && original ? original.mode : "hubs",
@@ -295,7 +297,8 @@
         app: {
           format: "ams.app/v1",
           version,
-          publisher: def?.publisher,
+          publisher,
+          basedOn: def?.basedOn,
           overview: def?.overview,
           network: kind==="room" ? def?.network : undefined,
           visibility,
@@ -402,6 +405,9 @@
           {/each}
         </div>
       </fieldset>
+      {#if !original || original.source==="own"}
+        <label>Created by<input bind:value={publisher} maxlength="80" placeholder="Optional public name" /></label>
+      {/if}
       <label>Tags<input bind:value={tags} placeholder="Games, Flying, Multiplayer" maxlength="406" />
         <small>Separate tags with commas. App Library groups apps by tag.</small>
       </label>

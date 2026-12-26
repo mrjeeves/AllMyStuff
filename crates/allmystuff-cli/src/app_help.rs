@@ -38,6 +38,7 @@ const SECTIONS: &[Section] = &[
     ]),
     ("Maintain an installation", &[
         ("edit ID --file FILE [connections]", "Revise an original or independent copy at a newer version."),
+        ("make-mine ID [--name NAME] [--publisher NAME] [--tags LIST] [--icon KEY] [--visibility private|requestable|public] [--dry-run|--yes]", "Make my own. Start a separate app at version 1.0.0 with credit to the original."),
         ("update ID --file FILE [connections]", "Replace an owned original in place."),
         ("export ID [--out FILE]", "Save a portable copy when allowed. Packages with assets need --out."),
         ("remove ID --yes", "Uninstall across the fleet. Data and resource grants remain."),
@@ -63,7 +64,8 @@ Supply the full list for each changed group of slots. Binding grants no access."
 
 fn guidance(name: &str) -> &'static str {
     match name {
-        "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source before choosing edit, update or receive. Use library for built-in IDs.",
+        "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
+        "make-mine" => "Choose your own original or an installed public copy. Defaults to private. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
         "library" | "hide" | "show" | "widget" => "Use an ID from apps library. Verify the layout there after saving. Choose Make Widget on the Home icon for interactive placement.",
         "template" => "Choose a stable ID, name, version and visibility in the manifest before creating an original. Check for an existing ID first.\n  allmystuff apps template page --out game.json",
         "pack" => "Put only shareable files in the folder and keep output outside it. Use a static build and relative paths. Save the original sources for updates. With --out, both inputs produce an AMSAPP2 binary file. Without --out, a small single HTML page can still return legacy inline JSON.\n  allmystuff apps pack game.json --dir ./game --out game.amsapp\n  allmystuff apps pack game.json --html game.html --icon icon.png --out game.amsapp",
@@ -193,7 +195,7 @@ mod tests {
     fn focused_help_and_discovery_agree() {
         let index = render(None).unwrap();
         let entries = index["commands"].as_object().unwrap();
-        assert_eq!(entries.len(), 30);
+        assert_eq!(entries.len(), 31);
         for (name, detail) in entries {
             let one = render(Some(name)).unwrap();
             assert_eq!(one["commands"][name], *detail);

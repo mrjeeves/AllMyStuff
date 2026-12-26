@@ -2,8 +2,11 @@
   import { tick } from "svelte";
   import { app } from "../../store.svelte";
   import { builtInKey } from "../../app-options.svelte";
-  import { appKey, mayShare, visibilityLabel, type Installation } from "../../fleet-apps";
-  import { shelves as byTag } from "../../app-catalog";
+  import { appKey, canMakeMine, mayShare, visibilityLabel, type Installation } from "../../fleet-apps";
+  import { shelves as byTag, newerOriginal } from "../../app-catalog";
+  import { fleetLibrary } from "../../fleet-library.svelte";
+  import { memberKey } from "../../app-layout";
+  import MakeMine from "./MakeMine.svelte";
   import FleetCollections from "./FleetCollections.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { AppGroup } from "../../app-layout";
@@ -39,6 +42,18 @@
   let error = $state("");
   let notice = $state("");
   let expanded = $state("");
+  let inspiration = $state.raw<Installation>();
+  async function closeMine(saved?:Installation) {
+    inspiration=undefined;
+    if (!saved) return;
+    query=error="";
+    filter="Yours";
+    expanded=memberKey(saved);
+    notice=saved.app.name+" is ready. Use Edit app to make changes.";
+    library.reveal=expanded;
+    await tick();
+    document.getElementById("library-"+saved.app.id)?.scrollIntoView({block:"nearest"});
+  }
   function toggleManage(key:string) {
     expanded = expanded === key ? "" : key;
     notice = error = "";
@@ -154,7 +169,7 @@
         {@const hidden = library.hidden.has(tile.key)}
         {@const self = tile.key === "library"}
         {@const job = activities.get(tile.key)}
-        <div class="entry" class:expanded={expanded===tile.key}>
+        <div class="entry" id={record?"library-"+record.app.id:undefined} class:expanded={expanded===tile.key}>
           <button class="launch" aria-label={job ? tile.title + ", " + activityLabel(job) : tile.title} aria-busy={job ? true : undefined}
             disabled={busy} onclick={self ? () => toggleManage(tile.key) : tile.run}>
             <span class="face"><AppIcon id={tile.icon} size={54}/>{#if job}<IconProgress {job}/>{/if}</span>
@@ -162,6 +177,10 @@
               <small>{job ? activityLabel(job) : subtitle(tile)}</small>
               {#if record || hidden || library.shortcuts.includes(tile.key)}
                 <small class="meta">{record ? "v"+record.app.version+" · " : ""}{location(tile.key)}</small>
+              {/if}
+              {#if record?.app.basedOn}
+                {@const version=newerOriginal(record,library.installed,fleetLibrary.fleets)}
+                {#if version}<small class="original">{record.app.basedOn.name} v{version} is available separately</small>{/if}
               {/if}
             </span>
           </button>
@@ -184,8 +203,15 @@
             <div class="more">
               {#if record}
                 <small>{record.app.publisher ? record.app.publisher+" · " : ""}{visibilityLabel(record.app)} · {record.app.id}</small>
+                {#if record.app.basedOn}
+                  {@const base=record.app.basedOn}
+                  <small>Based on {base.name} v{base.version}{base.publisher?" by "+base.publisher:""} · {base.id}</small>
+                {/if}
                 {#if record.source==="own" || record.source==="copy"}
                   <button class="btn small" onclick={()=>editApp(record.app.id)}><Icon name="edit" size={16}/>Edit app</button>
+                {/if}
+                {#if canMakeMine(record)}
+                  <button class="btn small" disabled={busy} onclick={()=>inspiration=record}><Icon name="copy" size={16}/>Make my own</button>
                 {/if}
                 {#if hidden && mayShare(record)}<button class="btn small" onclick={()=>shareApp(record.app.id)}>Share app</button>{/if}
               {/if}
@@ -221,6 +247,9 @@
   </section>
 {/if}
 
+{#if inspiration}
+  <MakeMine {library} source={inspiration} close={closeMine}/>
+{/if}
 <dialog bind:this={dialog} aria-labelledby="library-title" oncancel={e=>{if(busy)e.preventDefault()}}
   onclose={()=>{target=undefined;uninstall=undefined;error="";}}>
   {#if target}
@@ -305,6 +334,7 @@
   .feature:hover {filter:brightness(1.09)}
   .more {width:100%;padding:.8rem;border-radius:1rem;background:var(--surface);margin-top:.65rem}
   .more small {width:100%;overflow-wrap:anywhere;}
+  .launch small.original {color:var(--link);white-space:normal}
   .more .btn {display:inline-flex;align-items:center;gap:.42rem;min-height:2.35rem}
   .danger {color:#ff9cae;border-color:#b45669;}
   dialog {margin:auto;width:min(30rem,94vw);padding:1.25rem;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:1.35rem;}

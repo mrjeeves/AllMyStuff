@@ -660,6 +660,9 @@
         {/if}
         <AppCompatibility info={compatibility(def, scheme, !!incoming.folder)} review />
       {/if}
+      {#if def.basedOn}
+        <p class="description">Based on {def.basedOn.name} v{def.basedOn.version}{def.basedOn.publisher?" by "+def.basedOn.publisher:""}</p>
+      {/if}
       {#if def.description && !creating && (!def.client || def.description !== clientTitle(def.client))}<p
           class="description"
         >

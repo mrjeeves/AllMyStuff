@@ -163,6 +163,8 @@ export const visibilityLabel = (def: Definition) =>
   def.visibility === "public" ? "Public" : def.visibility === "requestable" ? "Requestable" : "Private";
 export const mayShare = (record: Installation) =>
   record.source === "own" || record.app.visibility === "public";
+export const canMakeMine = (record: Installation) =>
+  record.source === "own" || (record.source === "copy" && record.app.visibility === "public");
 export const canBundle = (record: Installation, visibility: Visibility) =>
   mayShare(record) &&
   (visibility === "private" || record.app.visibility === "public") &&
@@ -171,7 +173,10 @@ export const canBundle = (record: Installation, visibility: Visibility) =>
   !record.folder &&
   record.source !== "hosted" &&
   record.source !== "client";
+export type AppCredit = { id:string; name:string; version:string; publisher:string };
 export type Definition = {
+  // Portable credit for the source app. Never use this as proof of identity.
+  basedOn?: AppCredit;
   visibility?: Visibility;
   tags?: string[];
   icon?: string;
@@ -199,9 +204,10 @@ export type Installation = {
   mode: Mode;
   source: Share | "own";
   instance?: string;
-  // Local installation metadata. Neither field is accepted from a package.
+  // Installation metadata. Never accepted from an app definition or exported.
   receivedFrom?: string;
   customizedFrom?: string;
+  originalSender?: string;
   binding?: Binding;
   folder?: FolderRef;
   attachments?: Attachments;
@@ -492,6 +498,7 @@ export function readApp(raw: unknown): Definition {
     "description",
     "version",
     "publisher",
+    "basedOn",
     "requests",
     "desktop",
     "view",
@@ -515,6 +522,14 @@ export function readApp(raw: unknown): Definition {
   for (const key of Object.keys(requests)) label(requests[key], 140, "reason for " + key);
   const id = label(a.id, 80, "id");
   if (a.format !== "ams.app/v1" || !appIdPattern.test(id)) return invalid("format or id");
+  let basedOn: AppCredit | undefined;
+  if (a.basedOn!==undefined) {
+    const base=fields(a.basedOn,["id","name","publisher","version"]);
+    const parent=label(base.id,80,"original ID"), version=label(base.version,40,"original version");
+    if (!appIdPattern.test(parent) || parent===id || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(version))
+      return invalid("original app");
+    basedOn={id:parent,name:label(base.name,48,"original name"),version,publisher:label(base.publisher,80,"original publisher",true)};
+  }
   const view = a.view;
   if (view !== "checklist" && view !== "service" && view !== "room" && view !== "connection" && view !== "page")
     return invalid("view");
@@ -591,6 +606,7 @@ export function readApp(raw: unknown): Definition {
     format: "ams.app/v1",
     id,
     publisher,
+    ...(basedOn ? {basedOn} : {}),
     requests: { ...requests },
     version,
     name: label(a.name, 48, "name"),
@@ -681,7 +697,7 @@ export function companionState(installed: Installation[], def: Definition) {
     : "conflict";
 }
 export function readInstallation(raw: unknown): Installation {
-  const { app, mode, source, binding, instance, folder, attachments, receivedFrom, customizedFrom } = fields(raw, [
+  const { app, mode, source, binding, instance, folder, attachments, receivedFrom, customizedFrom, originalSender } = fields(raw, [
     "app",
     "mode",
     "source",
@@ -689,6 +705,7 @@ export function readInstallation(raw: unknown): Installation {
     "instance",
     "receivedFrom",
     "customizedFrom",
+    "originalSender",
     "folder",
     "attachments",
   ]);
@@ -700,6 +717,8 @@ export function readInstallation(raw: unknown): Installation {
     return invalid("source");
   if (receivedFrom !== undefined && (source === "own" || typeof receivedFrom !== "string" ||
       !/^[A-Za-z0-9_-]{1,256}$/.test(receivedFrom))) return invalid("app sender");
+  if (originalSender !== undefined && (source !== "own" || !entry.basedOn || typeof originalSender !== "string" ||
+      !/^[A-Za-z0-9_-]{1,256}$/.test(originalSender))) return invalid("original sender");
   if (customizedFrom !== undefined && (source === "own" || typeof customizedFrom !== "string" ||
       customizedFrom.length > 40 || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(customizedFrom)))
     return invalid("customized version");
@@ -723,6 +742,7 @@ export function readInstallation(raw: unknown): Installation {
     source,
     instance,
     ...(receivedFrom ? { receivedFrom: receivedFrom as string } : {}),
+    ...(originalSender ? { originalSender: originalSender as string } : {}),
     ...(customizedFrom ? { customizedFrom: customizedFrom as string } : {}),
     binding: primary,
     ...(attachments !== undefined
@@ -951,9 +971,38 @@ export function nextVersion(version: string) {
   return major + "." + minor + "." + (BigInt(patch) + BigInt(1));
 }
 
+export type MineOptions = {
+  name?:string; publisher?:string; visibility?:string; tags?:string; icon?:string;
+};
+
+export function myAppName(name:string) {
+  return ("My "+name).slice(0,48).replace(/[\uD800-\uDBFF]$/,"").trim();
+}
+
+// Start a new original from portable content only. New ID and instance keep
+// saves, multiplayer rooms, setup, widgets and future updates independent.
+export function makeMine(source:Installation, options:MineOptions={}) {
+  if (!canMakeMine(source)) throw Error("Choose your own app or a public, independent copy.");
+  const {app}=source;
+  const mode=app.network.preferred??app.network.supported[0];
+  return readInstallation({
+    source:"own", mode, originalSender:source.receivedFrom,
+    app:{
+      ...app, id:"local."+crypto.randomUUID(),version:"1.0.0",
+      name:options.name??myAppName(app.name),publisher:options.publisher??"",
+      visibility:options.visibility??"private",
+      tags:options.tags===undefined ? app.tags : options.tags.split(",").map(t=>t.trim()).filter(Boolean),
+      icon:options.icon===undefined ? app.icon : options.icon||undefined,
+      basedOn:{id:app.id,name:app.name,version:source.customizedFrom??app.version,publisher:app.publisher}
+    }
+  });
+}
+
 // Slot names and order matter. Never silently point a new requirement at
 // an old folder or service simply because it occupies the same position.
 export function replaceDefinition(previous: Installation, def: Definition) {
+  if (previous.source==="own" && previous.app.basedOn)
+    def={...def,basedOn:previous.app.basedOn};
   const slots = (d: Definition) => JSON.stringify([d.setup?.services, d.setup?.drives]);
   return readInstallation({
     ...previous, app: def,

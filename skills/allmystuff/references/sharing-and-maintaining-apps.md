@@ -10,6 +10,14 @@ Use `apps library` for local icons and `apps catalog --json` to browse live flee
 2. Check `apps catalog --action status --json`. Incoming requests and downloads have separate tokens. On the publishing device, preview `apps catalog --action approve --request TOKEN --dry-run` or use `decline`. Verify the fleet, app and version. Confirm only an authorized decision with `--yes`. Approval releases one independent copy. It grants no resource access.
 3. On the receiving device, wait for **Ready**. Review `apps catalog --action install --request TOKEN --dry-run`. Verify the source, version and any replacement before using `--yes`. A download alone leaves Home unchanged. Requests expire after ten minutes. If the connection goes away, browse again.
 
+## Make my own
+
+Use **Edit app** to keep an installation and its saves. Use **Make my own** when the user wants a second app with independent updates. Start with `apps inspect ID --json`. Check `canMakeMine`. This works on the fleet’s originals and installed public copies. Install an eligible public app through the catalog first if needed. A private or requestable copy or a hosted connection stays under the sender’s sharing rules.
+
+1. Preview `apps make-mine ID --name "My Table" --tags "Cards,Games" --icon game:lagoon --visibility private --dry-run --json`. Omit tags and icon to inherit them. Use `--publisher` for the new app’s optional public byline. Review the source credit in `record.app.basedOn`, embedded addresses and the intended audience. The default is private.
+2. Replace `--dry-run` with `--yes` for an authorized creation. Capture **the returned ID**, since the preview ID is temporary. Confirm both entries with `apps list --json`. The new one starts at 1.0.0 as `own`, with separate saves and no inherited bindings or grants. Set up its local resources if needed.
+3. Edit, publish or share using the new ID. Use a higher version and keep the credit. Run `apps catalog --json` then `apps inspect NEW_ID --json` to see `newerOriginal` when a newer source version is visible. That version is informational. Updates to the original never replace the new app.
+
 ## Send the right invitation
 
 Use `apps fleets --json` for the exact recipient key. Private apps require a verified fleet conversation. Check the installed app's `delivery` options. Preview `apps share ID --fleet KEY --mode MODE --dry-run --json` with one of these modes.

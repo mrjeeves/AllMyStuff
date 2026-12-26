@@ -35,8 +35,10 @@ import { localManagers } from "./sharing-management.svelte";
 import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 import { fleetLibrary as store } from "./fleet-library.svelte";
+import { newerOriginal } from "./app-catalog";
+import { canMakeMine, type MineOptions } from "./fleet-apps";
 
-type Request = RoomRequest & {
+type Request = RoomRequest & MineOptions & {
   path?:string; bytes?:number; inputPath?:string;
   bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
@@ -507,7 +509,14 @@ export async function appCommand(library: AppLibrary, req: Request) {
     if (!current()) throw Error("The app changed.");
     return { bundle: ref, inline: !ref, cached };
   }
-  if (op === "inspect") return inspectDevice(record, library);
+  if (op === "inspect") return {...await inspectDevice(record, library),canMakeMine:canMakeMine(record),
+    newerOriginal:newerOriginal(record,library.installed,store.fleets)};
+  if (op === "make-mine") {
+    if (!preview && !req.yes) throw Error("Preview with --dry-run, then confirm with --yes.");
+    const saved=await library.createMine(record,req,!!preview);
+    if (!active()) throw Error("The current fleet changed.");
+    return {...describe(saved,library),installed:!preview,grants:[]};
+  }
   if (op === "export") {
     if (!choices(record).includes("copy")) throw Error("This installation cannot be exported as a copy.");
     const def = sharePackage(record, "copy").app;

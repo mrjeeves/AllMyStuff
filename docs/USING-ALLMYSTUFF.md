@@ -128,6 +128,10 @@ Choose **Update** or **Request update**, then review the new version before
 applying it. Your Home icon and saves stay in place. Local edits to the
 software are replaced.
 
+Want a version of your own? Open **••• → Make my own** on an installed
+public copy or one of your originals. Give it a name and choose **Create
+my app**. Both apps stay installed with separate saves and updates.
+
 - **Quick access widgets** sit among the apps on Home. You start with two
   small cards. **Get help** shows your Connect Number. **App Status** lets
   you review devices ready to claim and available updates. It offers

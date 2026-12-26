@@ -11,7 +11,8 @@ An icon can launch software with the right connections or run a self-contained p
 | User's own new work | Prepare a definition or package, then `apps create FILE` |
 | File received from someone else | `apps install FILE` for an independent copy or public invitation |
 | App or update received in Chat | `apps inbox` then `apps receive CARD` on the original message |
-| Existing original (`own`) or independent copy (`copy`) | Edit in place. Preserve identity, compatible connections and saves |
+| Revise an existing original (`own`) or independent copy (`copy`) | Edit in place to preserve identity, compatible connections and saves |
+| Start an app with its own updates from an existing one | Use [Make my own](sharing-and-maintaining-apps.md#make-my-own) on an installed original or public copy |
 | Sender-connected app (`hosted` or `client`) | Keep the sender's connections. Receive updates from the sender |
 | A different computer in the same fleet | Find the synced icon, then cache or configure it locally |
 

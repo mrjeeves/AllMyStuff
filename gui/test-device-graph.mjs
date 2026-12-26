@@ -2318,14 +2318,13 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     await page.getByRole("menuitem", { name: "Support", exact: true }).click();
     await page.locator(".support-workspace").waitFor();
 
-    // The same graph action moves into the gear menu on touch screens.
+    // Touch uses the same visible actions as desktop. The gear is for maintenance.
     const touch = await browser.newPage({ hasTouch: true });
     touch.setDefaultTimeout(6000);
     touch.on("pageerror", error => errors.push(error.message));
     await touch.goto(server.resolvedUrls.local[0]);
     await touch.locator('button[data-app="devices"]').click();
-    await touch.locator('.node[data-node-id="this"] .node-gear').click();
-    await touch.getByRole("menuitem", { name: "Support", exact: true }).click();
+    await touch.locator('.node[data-node-id="this"] [data-tip="Support"]').click();
     await touch.locator(".support-workspace").waitFor();
     await touch.close();
     assert.deepEqual(errors, []);

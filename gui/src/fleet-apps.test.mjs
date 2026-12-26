@@ -88,6 +88,19 @@ test("shared updates keep a copy and its sender, without trusting publisher labe
   assert.equal(nextVersion("1.10.0"),"1.10.1");
 });
 
+test("drop-in requires built-in multiplayer and survives a game invitation", () => {
+  const base={format:"ams.app/v1",id:"flight",name:"Flight",visibility:"public",view:"page"};
+  const page={html:"<h1>Play</h1>",multiplayer:true,players:6,dropIn:true};
+  const app=readApp({...base,page});
+  assert.deepEqual(app.page,page);
+  const card=chatInvitation({format:"ams.invite/v1",type:"copy",app,link:appLink(app,"join","123456789")});
+  assert.equal(appCardPreview(card),"Game invite · Flight");
+  assert.equal(readApp({...base,page:{...page,dropIn:false}}).page.dropIn,undefined);
+  assert.throws(()=>readApp({...base,page:{...page,dropIn:"true"}}));
+  assert.throws(()=>readApp({...base,page:{html:page.html,dropIn:true}}));
+  assert.throws(()=>readApp({...base,page,signal:"wss://example.com/room"}));
+});
+
 test("only multiplayer links for this app and validated parcel hints preview as game invites", () => {
   const app=readApp({format:"ams.app/v1",id:"cards",name:"Cards",visibility:"public",view:"page",
     page:{html:"<h1>Play</h1>",multiplayer:true}});

@@ -1,0 +1,5 @@
+{
+  "icon": "mesh",
+  "title": "Find and disconnect a direct fleet link",
+  "detail": "Connect fleets introduces only the two devices that approve. Other devices appear when they reach out. Update both sides for this privacy change. To disconnect, open Networking → Fleet bridges on the device that connected your fleet."
+}

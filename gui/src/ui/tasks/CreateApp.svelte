@@ -143,6 +143,7 @@
   }
   let html = $state(def?.page?.html ?? ""), multiplayer = $state(!!def?.page?.multiplayer);
   let players = $state(def?.page?.players ?? 8);
+  let dropIn = $state(!!def?.page?.dropIn);
   const online = $derived(kind === "room" || (kind === "page" && multiplayer));
   const custom = $derived(browser || kind === "binary");
   let hasServer = $state(def?.client?.server ?? !!initial);
@@ -308,7 +309,8 @@
           id: appId,
           name,
           view,
-          page: kind === "page" ? {html,...(bundle?{bundle}:{}),multiplayer,players: multiplayer ? players : undefined} : undefined,
+          page: kind === "page" ? {html,...(bundle?{bundle}:{}),multiplayer,players: multiplayer ? players : undefined,
+            ...(multiplayer && dropIn ? {dropIn:true} : {})} : undefined,
           client,
           description: def?.description ?? (client
             ? clientTitle(client)
@@ -583,9 +585,15 @@
             <label>Room size<select bind:value={players}>
               {#each [2,3,4,5,6,7,8] as size}<option value={size}>{size} players</option>{/each}
             </select></label>
-            <details><summary>Custom coordinator</summary>
-              <label>Signaling server<input type="url" bind:value={signal} placeholder="wss://…" /></label>
-            </details>
+            {#if !signal.trim()}
+              <label class="check"><input type="checkbox" bind:checked={dropIn}/>Let friends join during play</label>
+              {#if dropIn}<small>Skip the lobby. Your game handles late arrivals and host changes through the AMS session event.</small>{/if}
+            {/if}
+            {#if !dropIn}
+              <details><summary>Custom coordinator</summary>
+                <label>Signaling server<input type="url" bind:value={signal} placeholder="wss://…" /></label>
+              </details>
+            {/if}
           {/if}
         {:else if kind === "room"}
           <p>

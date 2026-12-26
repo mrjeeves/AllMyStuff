@@ -87,7 +87,7 @@
     <FleetMesh {finder} {caption} bind:selected={selectedMesh}/>
   {:else if connected}
     <h3>Connected to {connected.remote.name}</h3>
-    <p>You can chat and see each other in Devices. Choose what to share in Sharing.</p>
+    <p>These two devices can see each other. Other fleet devices appear when they reach out.</p>
     {@const id = connected.id}
     <button class="btn primary" onclick={() => { dialog.close(); proceed(id); }}>{caption}</button>
   {:else}
@@ -134,7 +134,7 @@
         {#if !r.inbound && !r.received}
           <small>Keep AMS open on both devices. On older versions, look in Chat or Sharing for the request.</small>
         {:else if r.inbound && !r.accepting}
-          <small>{canConnect ? "Compare codes before connecting. Both fleets will appear in Chat and Devices. Files and control still need permission." : "A fleet owner or manager needs to approve this request."}</small>
+          <small>{canConnect ? "Compare codes first. Other fleet devices can introduce themselves when they contact you. Files and control still need permission." : "A fleet owner or manager needs to approve this request."}</small>
         {/if}
         <div class="line">
           {#if !r.inbound}<small class="grow">Compare this code with the other person.</small>{/if}

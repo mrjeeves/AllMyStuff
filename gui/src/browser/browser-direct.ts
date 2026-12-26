@@ -5,7 +5,6 @@ import {
   MYOWNMESH_SIGNALING,
   type ConnectionRequest,
   type DeviceRequest, type ContactFile,
-  type ConnectionSide,
   type ConnectionState,
   type sharingConnection,
 } from "../tauri";
@@ -18,12 +17,11 @@ import { browserDeviceStyles } from "./browser-device-styles";
 import type { DeviceStyles } from "../device-map";
 import { meshChat, type ChatLink } from "./browser-visible";
 import { createChat, nonce, type ChatBook } from "./browser-chat";
+import { directPrivacy, endpoint, token, type Side, type Link } from "./direct-privacy";
 
 // The same introduction as desktop Sharing. A number locates a device.
 // Only a confirmed pair or a signed fleet manager can install a link.
 export const directChannel = "allmystuff/direct/v1";
-type Side = ConnectionSide & { key: string; revision: number };
-type Link = { id: string; local: Side; remote: Side; dial: boolean };
 type Pending = ConnectionRequest & {
   intent?: DeviceRequest["preview"]["intent"];
   peer: string;
@@ -44,6 +42,7 @@ type Frame = {
   link?: Link;
   ticket?: string;
   side?: Side;
+  eligible?: string[];
   count?: number;
   fleet?: boolean;
   name?: string;
@@ -54,8 +53,9 @@ type Connection = {
   session: BrowserMeshSession;
   peers: BrowserDevice[];
   retry?: ReturnType<typeof setTimeout>;
+  intro?: BrowserMeshSession;
+  retryIntro?: ReturnType<typeof setTimeout>;
 };
-const token = (id: unknown): id is string => typeof id === "string" && /^[\da-f]{32}$/i.test(id);
 const clean = (s: unknown) =>
   typeof s === "string"
     ? [
@@ -169,8 +169,9 @@ export function connectChat(
   const incoming = incomingShares(core,me,(peer,msg)=>events.fleet(peer,directChannel,msg),events.grants,events.changed);
   const sharing = browserFleetSharing(me, core, events.fleet, nonce);
   const visible = meshChat(core);
+  const privacy = directPrivacy(me, value => core.browser_connection_key(value), nonce);
   let meshId:string | undefined;
-  const chat = createChat(
+  const messages = createChat(
     core,
     (peer, thread, channel, wire) => {
       const wrap=(network:string)=>typeof wire==="function"?wire(network):wire;
@@ -182,6 +183,18 @@ export function connectChat(
     events.report,
     events.attestChat,
   );
+  const chat = {
+    ...messages,
+    async action(input: Parameters<typeof messages.action>[0]) {
+      const thread = await messages.action(input);
+      if (input.action === "send" && typeof thread === "string" && thread.startsWith("fleet:")) {
+        const link = links.find(l => l.id === thread.slice(6));
+        if (link?.privacy?.ticket && !link.privacy.active)
+          install({...link, privacy:{...link.privacy, active:true}});
+      }
+      return thread;
+    }
+  };
   function refreshSide(link: Link) {
     const local = localSide();
     if (same(link.local, local)) return false;
@@ -206,7 +219,8 @@ export function connectChat(
     return {
       notice,
       meshSources: sharing.meshSources(),
-      links: links.map((l) => ({ ...l, number: protocol.number(l.remote.anchor), sources: sharing.sources(l.id,l.local) })),
+      links: links.map((l) => ({ id:l.id, local:l.local, remote:l.remote, privateContact:!l.privacy?.active,
+        number: protocol.number(l.remote.anchor), sources: sharing.sources(l.id,l.local) })),
       deviceNotice, contactExpires: contact?.expires,
       deviceRequests: [...pending.values()].filter(r => !!r.intent).map(
         ({ticket,number,inbound,code,expires,accepting,preview,intent}):DeviceRequest =>
@@ -268,15 +282,38 @@ export function connectChat(
     const c = connections.get(id);
     connections.delete(id);
     clearTimeout(c?.retry);
+    if (c) stopIntro(c);
     c?.session.close();
   }
+  function stopIntro(c:Connection) {
+    clearTimeout(c.retryIntro);
+    c.intro?.close();
+    c.intro=undefined;
+  }
+  function introduce(c:Connection) {
+    const {link}=c, peer=link.remote.anchor, ticket=link.privacy?.ticket;
+    if (!ticket || connections.get(link.id)!==c || suspended) return;
+    stopIntro(c);
+    const session=joinBrowserMesh(
+      browserMeshConfig(protocol.room(protocol.number(peer)),MYOWNMESH_SIGNALING),identity,{
+        onStatus() {},
+        onDevices(list) {
+          if (c.intro===session && list.some(d=>d.id===peer))
+            session.sendChannel(peer,directChannel,{type:"reach",id:link.id,ticket,device:clean(device)});
+        },
+        onChannel() {},
+      },{targetPeer:peer,directPeers:[peer]});
+    c.intro=session;
+    c.retryIntro=setTimeout(()=>introduce(c),30000);
+  }
   function shareLink(link: Link, peer: string) {
-    if (link.local.anchor === me && manager(me) && has(link.local, peer))
-      events.fleet(peer, directChannel, { type: "fleet", link });
+    if (!manager(me) || !has(link.local,peer)) return;
+    const contact = privacy.forMember(link,peer);
+    if (contact) events.fleet(peer, directChannel, { type: "private_fleet", link: contact });
   }
   function start(link: Link) {
     stop(link.id);
-    if (suspended) return;
+    if (suspended || !link.privacy?.active) return;
     const c: Connection = {
       link,
       peers: [],
@@ -298,8 +335,8 @@ export function connectChat(
             if (link.local.anchor === me)
               for (const d of devices)
                 if (!c.peers.some((p) => p.id === d.id))
-                  c.session.sendChannel(d.id, directChannel, { type: "roster", side: link.local });
-            c.peers = devices;
+                  c.session.sendChannel(d.id, directChannel, privacy.roster(link,d.id));
+            c.peers = devices.filter(d=>has(link.remote,d.id));
             emit();
           },
           onChannel(peer, ch, value) {
@@ -321,10 +358,14 @@ export function connectChat(
               if (
                 msg.type === "roster" &&
                 valid(msg.side) &&
-                msg.side.anchor === peer &&
-                msg.side.revision > link.remote.revision
-              )
-                install({ ...link, remote: msg.side });
+                msg.side.anchor === peer
+              ) {
+                if (link.privacy?.ticket) stopIntro(c);
+                else {
+                  const next=privacy.receive(link,msg.side,msg.eligible);
+                  if (next) install(next);
+                }
+              }
             } catch (e) {
               events.report(e);
             }
@@ -332,11 +373,12 @@ export function connectChat(
         },
         {
           allowPeer: (p) => has(link.remote, p),
-          directPeers: link.dial ? link.remote.devices.map((d) => d.key) : [],
+          directPeers: link.dial || link.privacy.ticket ? link.remote.devices.map((d) => d.key) : [],
         },
       ),
     };
     connections.set(link.id, c);
+    introduce(c);
   }
   function permitted(link: Link) {
     return (
@@ -362,8 +404,14 @@ export function connectChat(
   function install(link: Link) {
     if (!permitted(link)) throw Error("This fleet connection is unavailable or already connected.");
     const old = links.find((l) => l.id === link.id);
+    link=privacy.prepare(link);
     if (old) {
       if (link.dial !== old.dial) return;
+      if (link.local.anchor!==me && link.privacy) {
+        if (link.local.revision<old.local.revision ||
+            (link.local.revision===old.local.revision && old.privacy?.ticket && old.privacy.ticket!==link.privacy.ticket)) return;
+        if (old.privacy?.active && old.privacy.ticket===link.privacy.ticket) link.privacy.active=true;
+      }
       for (const field of ["local", "remote"] as const) {
         const prev = old[field],
           next = link[field];
@@ -376,17 +424,18 @@ export function connectChat(
           return;
         if (prev.revision >= next.revision) link[field] = prev;
       }
-      if (link.local === old.local && link.remote === old.remote) return;
+      if (link.local === old.local && link.remote === old.remote && link.privacy?.ticket===old.privacy?.ticket &&
+          link.privacy?.active===old.privacy?.active) return;
     }
     save([...links.filter((l) => l.id !== link.id), link]);
     const active = connections.get(link.id);
-    if (active && old && sameRoster(old.local, link.local) && sameRoster(old.remote, link.remote)) {
+    if (active && old && old.privacy?.ticket===link.privacy?.ticket && sameRoster(old.local, link.local) && sameRoster(old.remote, link.remote)) {
       // Keep the existing channel and its callbacks alive for an icon edit.
       const publish = link.local.anchor === me && link.local.revision > old.local.revision;
       Object.assign(active.link, link);
       if (publish) {
         for (const peer of active.peers) {
-          active.session.sendChannel(peer.id, directChannel, { type: "roster", side: link.local });
+          active.session.sendChannel(peer.id, directChannel, privacy.roster(link,peer.id));
         }
       }
     } else start(link);
@@ -443,6 +492,14 @@ export function connectChat(
   function exchange(peer: string, msg: Frame, inbound: boolean, reply: Pending["reply"]) {
     if (!msg || !token(msg.ticket)) return;
     const ticket = msg.ticket;
+    if (inbound && msg.type==="reach") {
+      const link=links.find(l=>l.id===msg.id);
+      if (!suspended && link && !role(peer)) {
+        const next=privacy.introduce(link,peer,ticket,clean(msg.device));
+        if (next) install(next);
+      }
+      return;
+    }
     if (inbound && (msg.type === "device_request" || msg.type === "join_request" || msg.type === "contact")) {
       const now = seconds();
       const intent = msg.type === "contact" ? "contact" : msg.type === "join_request" ? "ask" : "claim";
@@ -538,12 +595,12 @@ export function connectChat(
           p.preview.count !== msg.side.devices.length))
     )
       return;
-    const link = { id: msg.id, local: p.local, remote: msg.side, dial: !inbound };
+    const link = { id: msg.id, local: p.local, remote: endpoint(msg.side), dial: !inbound };
     if (!permitted(link) || links.some((l) => l.id === link.id) || !same(localSide(), link.local)) {
       finish(p, "Fleet membership changed. Try connecting again.");
       return;
     }
-    if (!inbound && !reply({ type: "confirm", id: link.id, ticket, side: p.local })) {
+    if (!inbound && !reply({ type: "confirm", id: link.id, ticket, side: endpoint(p.local) })) {
       finish(p, "Could not confirm the connection.");
       return;
     }
@@ -581,7 +638,7 @@ export function connectChat(
       accepting: false,
       reply,
       code: core.browser_connection_code(ticket),
-      preview: { name: digits, count: local.devices.length, fleet: local.fleet },
+      preview: { name: digits, count: 1, fleet: local.fleet },
     };
     if (!queue(p)) throw Error("A request already exists or the request list is full.");
     let sent = false;
@@ -612,7 +669,7 @@ export function connectChat(
             ticket,
             name: local.name,
             device: local.devices[0].label,
-            count: local.devices.length,
+            count: 1,
             fleet: local.fleet,
           });
           if (!sent) finish(p, "Unable to send the request.");
@@ -656,7 +713,7 @@ export function connectChat(
         if (p.intent || !p.inbound || p.accepting || peerKnown(p.peer)) throw Error("This request cannot be accepted.");
         const local = localSide(),
           id = nonce();
-        if (!p.reply({ type: "accept", ticket: p.ticket, id, side: local }))
+        if (!p.reply({ type: "accept", ticket: p.ticket, id, side: endpoint(local) }))
           throw Error("The other device is offline.");
         Object.assign(p, { local, accepted: id, accepting: true });
         emit();
@@ -698,9 +755,12 @@ export function connectChat(
       try {
         const saved = JSON.parse(localStorage.getItem("ams.connections." + space) ?? "{}");
         retired = new Set(Array.isArray(saved.retired) ? saved.retired.filter(token) : []);
-        if (Array.isArray(saved.links))
-          for (const link of saved.links)
+        if (Array.isArray(saved.links)) {
+          const restored=saved.links.map((l:Link)=>valid(l?.local) && valid(l?.remote) ? privacy.prepare(l) : l);
+          for (const link of restored)
             if (permitted(link) && !links.some((l) => l.id === link.id)) links.push(link);
+          localStorage.setItem("ams.connections."+space,JSON.stringify({...saved, links:restored}));
+        }
       } catch (e) {
         events.report(e);
       }
@@ -751,7 +811,9 @@ export function connectChat(
     }
     if (!manager(peer)) return true;
     try {
-      if (msg.type === "fleet" && msg.link?.local?.anchor === peer) install(msg.link);
+      if (msg.type === "private_fleet" && msg.link?.local?.anchor === peer &&
+          msg.link.remote?.devices?.length===1 && token(msg.link.privacy?.ticket) && !msg.link.privacy.active)
+        install({...msg.link, privacy:{active:false,ticket:msg.link.privacy.ticket}});
       if (msg.type === "remove") {
         const link = links.find((l) => l.id === msg.id && l.local.anchor === peer);
         if (link) remove(link, false);

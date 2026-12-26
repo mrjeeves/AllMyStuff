@@ -5,6 +5,7 @@
   import { systemLabel } from "../device-map";
   import DeviceArt from "./DeviceArt.svelte";
   import JoinByNumber from "./JoinByNumber.svelte";
+  import FleetChoices from "./FleetChoices.svelte";
   import Icon from "./tasks/Icon.svelte";
   import KvmControls from "./KvmControls.svelte";
   import { deviceArt, appearance, canStyle } from "../device-appearance.svelte";
@@ -28,9 +29,10 @@
 
   // The drawer never closes: with no selection it falls back to this device, so
   // the panel always shows *something* (your own node) instead of vanishing.
-  let { selected, claimNumber }: {
+  let { selected, claimNumber, startFleet }: {
     selected?: MeshNode;
     claimNumber: (number: string) => void;
+    startFleet: () => void;
   } = $props();
   const node = $derived(selected ?? app.localNode);
   let connecting = $state("");
@@ -42,6 +44,7 @@
   // The single derived standing — every section and button below reads it, so
   // the drawer can't contradict the graph (or itself).
   const st = $derived(node ? app.standingOf(node) : null);
+  const directLabel = $derived(node && app.directLabel(node.id));
   // A device on the mesh that isn't running AllMyStuff: nothing to wire.
   const meshonly = $derived(!!st && !st.app);
   // A remote machine you can open a console session on.
@@ -370,6 +373,8 @@
             {#if st.self}this device · {/if}
             {#if node.localNumber}
               <span class="pill soft">Possibly nearby</span>
+            {:else if directLabel && !st.shared && !st.claimable}
+              <span class="pill guest">{directLabel}</span>
             {:else if !st.app}
               <span class="pill soft">not on AllMyStuff</span>
             {:else if st.shared}
@@ -584,7 +589,9 @@
           {#if st.role}<span class="role-pill {st.role}" title="Authority in your fleet">{st.role}</span>{/if}
         </div>
 
-        {#if app.browserWorkspace}
+        {#if app.browserWorkspace && st.self && !st.inFleet && !app.browserFleetStatus.joining}
+          <FleetChoices offering={st.offering} {startFleet}/>
+        {:else if app.browserWorkspace}
           <button class="btn small" onclick={() => app.openSettings("fleet")}>{app.inFleet ? "Manage fleet" : "Set up fleet"}</button>
         {:else if st.self}
           {#if st.inFleet}
@@ -602,14 +609,7 @@
             {#if !st.offering && !app.publicOffer}
               <JoinByNumber/>
             {/if}
-            <button
-              class="btn small claim-toggle"
-              class:on={st.offering}
-              title={st.offering ? "Stop offering this device" : "Allow claiming from a nearby device"}
-              onclick={() => app.setLocalClaimable(!st.offering)}
-            >
-              {st.offering ? "🔓 Stop offering" : "🔒 Make claimable"}
-            </button>
+            <FleetChoices offering={st.offering || !!app.publicOffer} {startFleet}/>
             {#if app.publicOffer}
               <p class="hint">{app.ownedFleet?.claim_code ? "Private claim ID active for up to five minutes." : "Offering on joined meshes for up to five minutes."}</p>
             {:else if !app.publicClaims && app.backendConnected}
@@ -673,7 +673,10 @@
 
     <!-- Relationship / sharing -->
     <section class="block">
-      {#if !st || !st.app}
+      {#if directLabel && st && !st.claimable && !st.shared && !st.mine && !app.managedAccess(node.id)}
+        <p class="muted">Connected for Chat. This connection gives neither side management access.</p>
+        <button class="btn small" onclick={() => manageShare()}>View connection in Sharing</button>
+      {:else if !st || !st.app}
         <p class="muted">
           This device is on your mesh, but it isn't running AllMyStuff: so it
           has no screens, mics or other things to wire up, and it can't be a
@@ -686,7 +689,7 @@
         {:else if st.shared}
           <button class="btn small" onclick={()=>manageShare()}>View shared resources</button>
         {:else if st.self || st.claimable}
-          <p class="muted">{st.self ? "Join an existing fleet by making this browser claimable." : "Claim this device from the fleet owner's app."}</p>
+          {#if !st.self}<p class="muted">Claim this device from the fleet owner's app.</p>{/if}
           <button class="btn small" onclick={() => app.openTask("networking")}>Private Networking</button>
         {:else}
           <p class="muted">Ask the owner to share a folder or Site with this browser.</p>
@@ -1574,20 +1577,6 @@
   .upgrade-open:hover {
     background: var(--accent);
     color: #fff;
-  }
-  /* The local device's claim toggle. Off reads as a neutral action; on flips
-     to the accent fill so "this machine is offering itself" is unmistakable
-     at a glance — the colour is the state, the label is the next action. */
-  .claim-toggle {
-    justify-content: center;
-  }
-  .claim-toggle.on {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-  }
-  .claim-toggle.on:hover {
-    background: var(--accent-ink);
   }
   .devid {
     font-size: calc(0.72 * var(--ui-font-unit, 1rem));

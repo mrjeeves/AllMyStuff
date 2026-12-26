@@ -15,7 +15,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 <script>
 (() => {
   const handlers = new Map();
-  let port;
+  let port, session;
   // Opaque frames cannot register workers. Make a normal feature check
   // safe for games that also support installation as standalone PWAs.
   try { void navigator.serviceWorker; }
@@ -67,9 +67,13 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   window.ams = Object.freeze({
     storage,
     on(event, fn) {
-      if (!["state","message","error","turn"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
+      if (!["state","message","error","turn","session"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
       const list = handlers.get(event) || new Set();
       list.add(fn); handlers.set(event,list);
+      if (event==="session" && session) {
+        const current=session;
+        queueMicrotask(()=>{ if (list.has(fn) && session===current) fn(current); });
+      }
       if (port && handlers.get("turn")?.size && (event==="turn" || event==="message"))
         port.postMessage({turns:true,live:!!handlers.get("message")?.size});
       return () => list.delete(fn);
@@ -79,6 +83,12 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
       const turn = JSON.stringify(data);
       if (!turn || new TextEncoder().encode(turn).length > 4096) throw Error("Board exceeds 4096 bytes");
       port.postMessage({turn,finished});
+    },
+    sendTo(player,data) {
+      if (!port || typeof player!=="string" || player.length!==36) throw Error("Choose a connected player");
+      const wire=JSON.stringify(data);
+      if (!wire || new TextEncoder().encode(wire).length>4096) throw Error("Message exceeds 4096 bytes");
+      port.postMessage({player,wire});
     },
     send(data) {
       if (!port) throw Error("Wait for the room to connect");
@@ -103,6 +113,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
         if(wait) data.error ? wait.reject(Error(data.error)) : wait.resolve(data.value);
         return;
       }
+      if (data.event==="session") session=data.value;
       for (const fn of handlers.get(data.event) || []) fn(data.value);
     };
   });

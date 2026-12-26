@@ -15,6 +15,14 @@ Use the main AMS window for CLI sessions. `apps list --json` shows multiplayer g
 3. Check `apps room ID --action status --json` for `waiting`, `players`, `lobby` and `connected`. Two-player games start automatically. In a larger built-in lobby the host uses `--action start` when the intended players are ready. Leave with `--action leave`.
 4. A verified Chat invitation uses the friend’s name. A pending `request` means the connection still needs a decision. Never assume the requester is the invited person. Confirm before `--action accept --request REQUEST` or `--action decline --request REQUEST`.
 
+## Join a game already in progress
+
+For games that handle late arrivals, set `page.multiplayer` and `page.dropIn` to `true` with the built-in coordinator. Bump the game version and check that every player has compatible AMS and game builds. Keep the normal lobby for games that need a simultaneous start.
+
+When `apps list --json` shows `dropIn: true`, use the usual invite or room number. Skip `start`. In the open game, watch `apps room ID --action status --json` for `session.phase`, `session.players` and `session.host`. During `reconnecting`, let AMS retry before leaving. To return after leaving, use **Reconnect** on the same device within an hour or join the current host again with approval. Rejoining creates a fresh player ID.
+
+Authors can listen for `ams.on("session", handler)` and use `ams.sendTo(playerId, data)` to supply a shared snapshot on arrival, link recovery or host change. Check `message.from` against `session.host`, scope revisions to `session.id` and `session.epoch`, and keep personal saves private. The game owns resynchronization. Public matches also get link repair but stay limited to two players. Two-code offline pairing still requires a new scan after disconnecting.
+
 ## Other ways to play live
 
 Set `page.multiplayer` to `true`. Optional `page.players` accepts 2–8. Both players need the same ID and version. Listen with `ams.on("state", handler)` for `connected` and `members` and `ams.on("message", handler)` for `{from,data}`. Validate moves. Send JSON up to 4096 bytes with `ams.send(data)`. A room exchanges app messages without giving members fleet access. For a working example, generate `apps template high-tide --out duel.amsapp`, validate, create and launch `ams.examples.high-tide`.

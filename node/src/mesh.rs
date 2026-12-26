@@ -10315,7 +10315,7 @@ impl Mesh {
     /// Record an **outbound** grant — what this person may do with my stuff —
     /// persist it, and offer my full current grant set to their device.
     pub async fn share_grant(
-        &self,
+        self: &Arc<Self>,
         person: Person,
         node: NodeId,
         grant: Grant,
@@ -10353,7 +10353,11 @@ impl Mesh {
     /// Revoke a grant by its (content-derived) id from a person's share, and
     /// tell every device they bring to drop it too (revocation is unilateral —
     /// the content-derived id names the same grant on both ends).
-    pub async fn share_revoke(&self, person: PersonId, grant_id: String) -> Result<(), String> {
+    pub async fn share_revoke(
+        self: &Arc<Self>,
+        person: PersonId,
+        grant_id: String,
+    ) -> Result<(), String> {
         if let Some(peer) = person.as_str().strip_prefix("direct:").or_else(|| {
             person
                 .as_str()
@@ -10395,7 +10399,7 @@ impl Mesh {
 
     /// Stop sharing with a person entirely — drop the whole durable record and
     /// revoke each outbound grant on their devices (captured before the drop).
-    pub async fn share_stop(&self, person: PersonId) -> Result<(), String> {
+    pub async fn share_stop(self: &Arc<Self>, person: PersonId) -> Result<(), String> {
         if let Some(peer) = person.as_str().strip_prefix("direct:").or_else(|| {
             person
                 .as_str()

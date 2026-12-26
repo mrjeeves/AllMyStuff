@@ -1,4 +1,5 @@
 import { retireSavedRooms } from "./chat-call";
+import { appendDirectDevices } from "./device-presence";
 import { listenForChatResume } from "./browser/chat-readiness";
 import { browserPush } from "./browser/browser-push.svelte";
 import { refreshStorage } from "./browser/browser-health.svelte";
@@ -263,6 +264,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       return node;
     });
     if (identity) {
+      appendDirectDevices(nodes, app.direct.links, identity.id);
       app.rememberFleetProfiles(freshProfiles);
       app.reconcileBrowserDirectory(nodes, connected);
       const networkIds = [...members, ...fleetMesh];

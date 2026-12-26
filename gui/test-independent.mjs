@@ -35,9 +35,10 @@ async function fresh(t,url,relay) {
   await page.waitForFunction(()=>navigator.serviceWorker.controller && document.documentElement.dataset.amsOffline==="ready");
   return {page,context,attempts,button,hand:page.frameLocator('iframe[title="High Tide"]')};
 }
-async function install({page,button}) {
+async function install({page,button},dropIn=false) {
   const source = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
   const game = JSON.parse(await source("high-tide.json"));
+  if (dropIn) game.page.dropIn=true;
   game.page.html = await source("high-tide.html");
   for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
   await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
@@ -48,6 +49,122 @@ async function play(a,b) {
   await b.hand.locator("#hand button").first().click();
   await a.hand.getByText("Your point!").waitFor();
 }
+
+test("drop-in play keeps the page and room through late joins, link repair, handoff and rejoin", async t => {
+  const url=await serveBundle(t), pool=relay("myownmesh.com");
+  async function player() {
+    const p=await fresh(t,url,pool);
+    const {page,button}=p;
+    const game={format:"ams.app/v1",id:"example.dropin",name:"Flight",icon:"game:lagoon",version:"1.0.0",
+      visibility:"private",view:"page",desktop:"main-if-open",page:{multiplayer:true,players:6,dropIn:true,
+        html:'<body><script>window.log=[];window.events=[];ams.on("session",s=>{window.current=s;events.push(s)});ams.on("message",m=>log.push(m));</script></body>'}};
+    for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
+    await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
+    for (const label of ["Review invitation","Install & open"]) await button(label).click();
+    const body=page.frameLocator('iframe[title="Flight"]').locator("body");
+    const frame=await (await page.locator('iframe[title="Flight"]').elementHandle()).contentFrame();
+    await frame.waitForFunction(()=>window.current?.phase==="solo");
+    await body.evaluate(()=>{window.quest=37;});
+    return {...p, frame, info:()=>frame.evaluate(()=>current), open:async()=>{
+      await button("Play together").click();
+      await page.getByText("More ways to connect").click();
+    }, ready:n=>frame.waitForFunction(n=>current.players.length===n && current.players.every(p=>p.connected),n)};
+  }
+  const [a,b,c]=await Promise.all([player(),player(),player()]);
+  await a.open();
+  await a.button("Host").click();
+  const copy=p=>p.page.locator("#game-room").getByText(/Copy link · \d{9}/);
+  const code=(await copy(a).textContent()).match(/\d{9}/)[0];
+  async function accept(host,guest) {
+    await Promise.all([host.button("Accept").click(),guest.button("Accept").click()]);
+    await Promise.all([host,guest].map(p=>p.page.locator("#game-room:popover-open").waitFor({state:"hidden"})));
+  }
+  async function join(p) {
+    await p.open();
+    await p.page.getByLabel("Room number").fill(code);
+    await p.button("Join").click();
+    await accept(a,p);
+  }
+  await join(b);
+  await Promise.all([a.ready(2),b.ready(2)]);
+  const first=await a.info(), second=await b.info();
+  assert.deepEqual(Object.keys(first).sort(),["epoch","host","id","me","phase","players"]);
+  assert.equal(first.host,first.me);
+  assert.equal(first.id,second.id);
+  assert.equal(first.phase,"live");
+  assert.equal(await a.button("Start game").count(),0);
+  await a.page.evaluate(()=>window.rtc.find(pc=>pc.connectionState==="connected").close());
+  for (const p of [a,b]) {
+    await p.frame.waitForFunction(()=>events.some(e=>e.phase==="reconnecting") && current.phase==="live");
+    await p.ready(2);
+  }
+  assert.deepEqual(await b.info(),second);
+  await join(c);
+  await Promise.all([a.ready(3),b.ready(3),c.ready(3)]);
+  const third=await c.info();
+  await a.frame.evaluate(id=>{ams.sendTo(id,{world:9});ams.send("after");},third.me);
+  for (const p of [b,c]) await p.frame.waitForFunction(()=>log.some(m=>m.data==="after"));
+  assert.deepEqual(await b.frame.evaluate(()=>log.map(m=>m.data)),["after"]);
+  assert.deepEqual(await c.frame.evaluate(()=>log[0]),{from:first.me,data:{world:9}});
+  await a.button("Play together").click();
+  await a.button("Leave").click();
+  await Promise.all([b.ready(2),c.ready(2)]);
+  for (const p of [b,c]) {
+    const s=await p.info();
+    assert.equal(s.id,first.id);
+    assert.equal(s.epoch,1);
+    assert.equal(s.host,second.me);
+  }
+  await a.button("Reconnect · "+code).click();
+  await accept(b,a);
+  for (const p of [a,b,c]) {
+    await p.ready(3);
+    assert.equal((await p.info()).host,second.me);
+    assert.equal(await p.frame.evaluate(()=>quest),37);
+  }
+  assert.notEqual((await a.info()).me,first.me);
+  // Also lose a host without a departure frame. Advance the silence
+  // deadline on both survivors while keeping real peer channels running.
+  await b.page.close();
+  await Promise.all([a,c].map(async p=>{
+    await p.frame.waitForFunction(()=>current.phase==="reconnecting");
+    await p.page.evaluate(()=>{
+      const now=Date.now;
+      Date.now=()=>now()+90_000;
+    });
+    await p.ready(2);
+    const s=await p.info();
+    assert.equal(s.id,first.id);
+    assert.equal(s.host,third.me);
+    assert.equal(s.epoch,2);
+  }));
+  await c.frame.evaluate(()=>ams.send({world:10}));
+  await a.frame.waitForFunction(()=>log.some(m=>m.data.world===10));
+  const reopened=await b.context.newPage();
+  await reopened.goto(url);
+  for (const name of ["Flight","Play together"]) await reopened.getByRole("button",{name,exact:true}).first().click();
+  await reopened.getByRole("button",{name:"Reconnect · "+code,exact:true}).waitFor();
+  assert.equal(await reopened.evaluate(()=>rtc.length),0);
+});
+
+test("drop-in matched pairs can recover without making a private room or repeating consent", async t=>{
+  const url=await serveBundle(t), pool=relay("myownmesh.com","nearby");
+  const [a,b]=await Promise.all([0,1].map(async()=>{
+    const p=await fresh(t,url,pool);
+    await install(p,true);
+    await p.button("Play nearby").click();
+    return p;
+  }));
+  await a.page.locator("#game-room .choice").first().click();
+  await b.button("Accept").click();
+  for (const p of [a,b]) await p.hand.getByText("Paired!").waitFor();
+  await b.page.evaluate(()=>rtc.find(pc=>pc.connectionState==="connected").close());
+  for (const p of [a,b]) {
+    await p.page.waitForFunction(()=>rtc.length>1 && rtc.at(-1).connectionState==="connected");
+    assert.equal(await p.page.locator("#game-room").getByText(/Copy link/).count(),0);
+  }
+  await play(a,b);
+});
 
 test("Home refreshes open AMS tabs while an app refresh replaces just its sandbox", async t => {
   const url = await serveBundle(t);
@@ -80,6 +197,25 @@ test("Home refreshes open AMS tabs while an app refresh replaces just its sandbo
   await refresh(page).click();
   await frame(page).getByText("7").waitFor();
   await page.locator(".refresh-panel .check.done").getByText("This window",{exact:true}).waitFor();
+  // Desktop keeps the toolbar and the same movable pair as a phone.
+  const viewer = page.locator(".page-app");
+  const back = viewer.getByRole("button",{name:"Back",exact:true});
+  const reload = viewer.getByRole("button",{name:"Refresh",exact:true});
+  const top = await back.boundingBox(), below = await reload.boundingBox();
+  assert.equal(below.x,top.x);
+  assert.equal(below.y,top.y+top.height);
+  await page.mouse.move(below.x+10,below.y+18);
+  await page.mouse.down();
+  await page.mouse.move(below.x+10,below.y+98,{steps:8});
+  await page.mouse.up();
+  assert.equal((await back.boundingBox()).y,top.y+80);
+  assert.equal((await reload.boundingBox()).y,below.y+80);
+  await level(page).evaluate(e=>e.textContent="unsaved");
+  await reload.click();
+  await frame(page).getByText("7").waitFor();
+  // The frame can finish before the connection checks. Let this window
+  // finish its own refresh before asking Home to refresh all tabs.
+  await page.locator(".refresh-panel").waitFor({state:"detached"});
   assert.equal(await old.evaluate(e=>e.isConnected),true);
   assert.equal(await level(sibling).innerText(),"new");
   await level(page).evaluate(e=>e.textContent="transient");
@@ -93,8 +229,8 @@ test("Home refreshes open AMS tabs while an app refresh replaces just its sandbo
   assert.equal(await page.evaluate(()=>performance.timeOrigin),origin);
 });
 
-test("Connect Number delivers a fleet invitation across separate fleets", async t => {
-  const url = await serveBundle(t), pool = relay("myownmesh.com");
+test("Connect Number connects nearby fleets and the direct bridge can be disconnected", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com", "nearby");
   const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);
   async function setup({page,button}, name) {
     await button("Add device").click();
@@ -143,10 +279,108 @@ test("Connect Number delivers a fleet invitation across separate fleets", async 
       await from.button("Send message").click();
       await to.page.getByText(text,{exact:true}).first().waitFor();
     }
+    await a.button("Back").click(); // close the conversation, then Chat
+    await a.button("Back").click();
+    await a.button("Devices").click();
+    const cards = a.page.locator(".device-map .node");
+    await cards.filter({hasText:"Riley PC"}).getByText("Connected fleet",{exact:true}).waitFor();
+    assert.equal(await cards.count(), 2);
+    assert.equal(await cards.filter({hasText:"Possibly nearby"}).count(),0);
+    await a.button("Back").click();
+    await a.button("Networking").click();
+    const bridges = a.page.getByRole("region",{name:"Fleet bridges"});
+    await b.button("Back").click();
+    await b.button("Back").click();
+    await b.button("Networking").click();
+    const other = b.page.getByRole("region",{name:"Fleet bridges"});
+    await other.waitFor();
+    await bridges.locator("summary").click();
+    await bridges.getByText("Direct · No management").waitFor();
+    await bridges.getByText("Riley’s fleet").waitFor();
+    assert.equal(await bridges.getByRole("switch").count(),0);
+    await a.button("Disconnect").click();
+    await bridges.getByRole("button",{name:"Cancel"}).click();
+    await a.button("Disconnect").click();
+    await a.button("Confirm disconnect").click();
+    await bridges.waitFor({state:"hidden"});
+    await other.waitFor({state:"hidden"});
+    await a.button("Back").click();
+    await a.button("Devices").click();
+    await cards.filter({hasText:"Possibly nearby"}).waitFor();
+    assert.equal(await cards.count(), 2);
   } catch(e) {
     for (const p of [a,b]) console.log(await p.page.locator("body").innerText(),await p.page.evaluate(()=>window.rtc.map(x=>x.connectionState)));
     throw e;
   }
+});
+
+test("a fleet contact stays private until its own first message, even with the approver offline", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com");
+  const [owner, guest, sender, idle] = await Promise.all(Array.from({length:4},()=>fresh(t,url,pool)));
+  const number = p => p.page.locator(".get-help .number-block strong").first().innerText();
+  const [recipient, from, quiet] = await Promise.all([guest, sender, idle].map(number));
+  await owner.button("Add device").click();
+  await owner.page.getByRole("button",{name:/Other device/}).click();
+  await owner.button("Start with just this computer").click();
+  await owner.page.getByLabel("This computer’s name").fill("Casey PC");
+  await owner.page.getByLabel("Your name",{exact:true}).fill("Casey");
+  await owner.button("Start my fleet").click();
+  await owner.button("Done").click();
+  async function add(p, n) {
+    await owner.button("Add device").click();
+    await owner.page.getByRole("button",{name:/Other device/}).click();
+    await owner.page.getByLabel("Their Connect Number",{exact:true}).fill(n);
+    await owner.button("Send request").click();
+    p.page.once("dialog",d=>d.accept());
+    await p.button("Join fleet").click();
+    await owner.page.getByText("Device added to your fleet.",{exact:true}).waitFor();
+    await owner.button("Close setup").click();
+  }
+  await add(sender,from);
+  await add(idle,quiet);
+  await owner.button("Sharing").click();
+  await owner.button("Find a fleet").click();
+  await owner.page.getByLabel("Their Connect Number",{exact:true}).fill(recipient);
+  await owner.button("Send request").click();
+  await guest.button("Review connection request").click();
+  await guest.button("Connect fleets").click();
+  await guest.page.getByText(/Connected to Casey/).waitFor();
+  // Inspect the saved data, not just the rendered cards. Only report device
+  // keys for these synthetic profiles, never the credentials.
+  async function view(p) {
+    const result=await p.page.waitForFunction(()=>{
+      const l=Object.entries(localStorage).filter(([k])=>k.startsWith("ams.connections."))
+        .flatMap(([,v])=>JSON.parse(v).links)[0];
+      if (!l || (l.local.fleet ? !l.privacy.ticket : !l.privacy.eligible?.length)) return;
+      return {active:l.privacy.active,keys:l.remote.devices.map(d=>d.key),me:l.local.devices
+        .find(d=>Object.keys(localStorage).some(k=>k.startsWith("ams.connections."+d.key+":")))?.key};
+    });
+    return result.jsonValue();
+  }
+  const [initial, sibling, unused] = await Promise.all([guest,sender,idle].map(view));
+  assert.equal(initial.keys.length,1);
+  assert.equal(sibling.active,false);
+  assert.equal(unused.active,false);
+  assert.ok(sibling.me && unused.me && sibling.me!==unused.me);
+  await owner.page.close();
+  await guest.button("Done").click();
+  await guest.button("Chat").click();
+  await guest.page.locator("button.person").filter({hasText:"Casey"}).first().click();
+  await sender.button("Chat").click();
+  await sender.page.locator("button.person").filter({hasText:"Fleet ·"}).first().click();
+  assert.deepEqual((await view(guest)).keys,initial.keys);
+  assert.equal((await view(sender)).active,false);
+  await sender.page.getByRole("textbox",{name:"Message",exact:true}).fill("First contact");
+  await sender.button("Send message").click();
+  await guest.page.getByText("First contact",{exact:true}).first().waitFor({timeout:50000});
+  assert.deepEqual((await view(guest)).keys,[...initial.keys,sibling.me]);
+  assert.equal((await view(idle)).active,false);
+  assert.equal(await guest.button("Review connection request").count(),0);
+  await guest.page.getByRole("textbox",{name:"Message",exact:true}).fill("Reply from the guest");
+  await guest.button("Send message").click();
+  await sender.page.getByText("Reply from the guest",{exact:true}).first().waitFor();
+  await guest.page.reload();
+  assert.deepEqual((await view(guest)).keys,[...initial.keys,sibling.me]);
 });
 
 test("a standalone fleet invitation can be reviewed later in Chat and declined", async t => {
@@ -164,6 +398,23 @@ test("a standalone fleet invitation can be reviewed later in Chat and declined",
   await a.page.getByText("Connection request declined.",{exact:true}).waitFor();
   await a.page.getByLabel("Their Connect Number",{exact:true}).waitFor();
   assert.equal(await b.button("Connect fleets").count(),0);
+});
+
+test("An unclaimed Devices card offers joining or starting a fleet without a detour", async t => {
+  const url = await serveBundle(t);
+  const {page,button} = await fresh(t,url,relay());
+  await button("Devices").click();
+  const card = page.locator(".device-map .node.self");
+  await card.getByRole("button",{name:/Make claimable/}).waitFor();
+  const start = card.getByRole("button",{name:/Start fleet/});
+  await start.click();
+  await page.getByRole("dialog").getByRole("button",{name:"Back"}).click();
+  await start.click();
+  await page.getByLabel("Your name",{exact:true}).fill("Casey");
+  await button("Start my fleet").click();
+  await button("Done").click();
+  await card.getByText("Owner",{exact:true}).waitFor();
+  assert.equal(await card.locator(".fleet-choices").count(),0);
 });
 
 test("Local shows fresh browsers in Devices before pairing, in all three views, without granting access", async t => {
@@ -508,7 +759,7 @@ test("game mesh is optional, mutual, and not suggested again on the next match",
     await a.button("Leave").click();
     for (const p of players) await p.button("Find a match").waitFor();
   };
-  await Promise.all(players.map(install));
+  await Promise.all(players.map(p=>install(p)));
   await find();
   for (const p of players) await p.button("Join mesh").waitFor();
   await a.button("Join mesh").click();

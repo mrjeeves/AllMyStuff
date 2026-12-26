@@ -17,6 +17,8 @@ Reopen the shell and verify `allmystuff --version` and `amst --version`. Run `al
 
 ## Add a device to this fleet
 
+On an unclaimed device, **Devices → This device → Make claimable** lets another device claim it. **Start fleet** creates a new fleet owned here. Choose that only when the user wants a separate fleet.
+
 - **Computer.** On an owner or manager device, open **Home → Add device → Other device**. On the new computer, open **Join my fleet** or **Support**. Scan its QR or enter its Connect Number on the coordinator, then **Send request**. Verify the requesting device, number and fleet on the new computer before approving **Join fleet**. If expired, check for an existing membership before sending again.
 - **Browser or phone.** Open [AMS on the web](https://allmystuff.works/app/). Each browser profile has its own identity. On a phone add it to the Home Screen and launch there before pairing. Open **Add device** on the PC and leave it open. Scan the PC's setup QR with the phone or enter the PC's number and choose **Ask to join**. Review on the coordinator. The PC needs no camera. Clearing site data can lose the identity and local files.
 - **Delegated claim.** Check the destination fleet and bridge before using the [remote claiming flow](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#claim-a-remote-computer). A private claim ID belongs only in that flow. If it fails, check that roster before retrying. Never fall back to the coordinator's own fleet without authorization.

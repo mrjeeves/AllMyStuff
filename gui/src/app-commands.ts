@@ -29,14 +29,13 @@ import { tick } from "svelte";
 import {
   allRefs, appAccess, contentSize, audienceMatches, canBundle, readParcel, companionState, deliveryOptions, maxPackage,
   appKey, readChatInvitation, sameInvitation, invitedGameRoom, planSharedUpdate, replaceDefinition, compareVersions,
-  offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, type Installation,
+  offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, canMakeMine, type Installation, type MineOptions,
 } from "./fleet-apps";
 import { localManagers } from "./sharing-management.svelte";
 import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 import { fleetLibrary as store } from "./fleet-library.svelte";
 import { newerOriginal } from "./app-catalog";
-import { canMakeMine, type MineOptions } from "./fleet-apps";
 
 type Request = RoomRequest & MineOptions & {
   path?:string; bytes?:number; inputPath?:string;
@@ -342,7 +341,8 @@ export async function appCommand(library: AppLibrary, req: Request) {
   if (op === "list") return library.installed.map(entry => {
     const { id, name, version, view, visibility } = entry.app;
     return { id, name, version, view, visibility: visibility ?? "private", tags:entry.app.tags??[], source: entry.source, delivery: choices(entry),
-      multiplayer:!!entry.app.page?.multiplayer,players:entry.app.page?.multiplayer ? entry.app.page.players ?? 8 : undefined };
+      multiplayer:!!entry.app.page?.multiplayer,players:entry.app.page?.multiplayer ? entry.app.page.players ?? 8 : undefined,
+      ...(entry.app.page?.dropIn ? {dropIn:true} : {}) };
   });
   if (op === "resources") return directory();
   if (op === "fleets") return fleets().map(({ key, label, verified, row }) => ({ key, label, verified, online:row.peers.some(p=>p.online) }));

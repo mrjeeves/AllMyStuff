@@ -1,4 +1,5 @@
 import type { MeshNode } from "./types";
+import type { DirectConnection } from "./tauri";
 
 /** Daemon peer statuses that mean "reachable right now". `active` is the
  *  obvious one; `shelved` is the topology selector parking a healthy link
@@ -23,6 +24,32 @@ export function canonicalNodeId(id: string): string {
     if (suffix.length === 5 && /^[0-9a-zA-Z]+$/.test(suffix)) return id.slice(0, dash);
   }
   return id;
+}
+
+/** Older Always On builds still send an entire remote fleet. They have no
+ * evidence of individual contact beyond the original approving device. */
+export function directEndpoints(link: DirectConnection): DirectConnection {
+  if (link.privateContact !== undefined || link.remote.devices.length <= 1) return link;
+  const remote = link.remote;
+  return { ...link, remote: { ...remote, devices: remote.devices.filter(d => d.key === remote.anchor) } };
+}
+
+/** Keep the introduced devices visible between live sessions. A saved link
+ * supplies a name and a route, never online status or resource grants. */
+export function appendDirectDevices(nodes: MeshNode[], links: readonly DirectConnection[], localId: string) {
+  if (!links.length) return;
+  const known = new Set(nodes.map(node => canonicalNodeId(node.id)));
+  known.add(canonicalNodeId(localId));
+  for (const link of links) {
+    for (const device of link.remote.devices) {
+      const id = canonicalNodeId(device.key);
+      if (!id || known.has(id)) continue;
+      known.add(id);
+      nodes.push({ id: device.key, label: device.label || shortId(device.key),
+        app: true, kind: "machine", online: false, networks: ["Direct connection"],
+        relationship: { kind: "unclaimed" } });
+    }
+  }
 }
 
 /** Project Local onto Devices only. An announcement can add a membership

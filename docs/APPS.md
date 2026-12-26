@@ -1138,7 +1138,7 @@ relay or the next player, the move waits in Chat.
 
 A live invite opens a private room and sends the game to that Chat. Choose
 **Join game** or **Decline**. Review a missing game or an update first.
-Two-player games start once connected. For larger built-in rooms, the host
+Two-player games start once connected. For larger built-in rooms with a lobby, the host
 can invite more people and select **Start game** once everyone is ready.
 The game cannot send or receive live moves while waiting in the lobby.
 
@@ -1165,6 +1165,63 @@ find the card with `apps inbox`. Check `apps receive CARD --dry-run` and
 install or update if needed. Preview `apps room ID --action join --request
 CARD --dry-run`, then confirm with `--yes`. Use `decline` in place of
 `join` to dismiss an invitation without installing the game.
+
+### Drop-in play
+
+For a game that can accept new players at any time, choose **Let friends
+join during play** under **Enable multiplayer rooms** or set
+`page.multiplayer: true` and `page.dropIn: true`. Set `page.players` to the
+total capacity including the host (2–8). Use the built-in coordinator.
+Ship a new game version and update AMS on every player’s device first.
+
+An invitation from **Play together** opens the room in the running game.
+Keep playing while friends join. There is no **Start game** step. Chat
+invitations, room links, room QR codes and typed room numbers use this
+mode. **Play nearby** and **Find a match** also get session events and
+link repair, with two seats and no reusable number. Two-code offline QR
+pairing stays on the original two-player API and requires a new scan
+after disconnecting. CLI `apps list` shows `dropIn`, and room status
+includes the same `session` as the page for an open drop-in game.
+
+The host can leave. The first remaining player in admission order takes
+over the room number and the group keeps playing. AMS retries broken
+links independently. After roughly a minute without a link or signaling
+from the host, other players can take over. A long network split can leave
+separate groups. Rejoin the desired host if that happens. **Reconnect**
+remembers the last number for an hour on this device, scoped to this
+installation and game version. It requests a new
+seat with a fresh identity and requires approval. When everyone leaves,
+the room ends.
+
+#### Page integration
+
+`ams.on("session", handler)` delivers the current roster and updates.
+Expect repeated events. The fields are
+
+- `id`, an opaque session ID that survives handoff.
+- `me` and `host`, anonymous player IDs. `epoch` starts at zero and increases
+  on host changes. A repaired link keeps its player ID.
+- `players`, an array of `{id, connected}` including you. Match peer IDs to
+  `ams.on("message", ({from,data}) => …)`. AMS supplies `from`.
+- `phase`, one of `solo`, `waiting`, `live`, `reconnecting`. Without a
+  drop-in room the IDs are null and the list is empty. During repair,
+  other players can stay connected. Use individual flags to tell who.
+
+Use `ams.send(data)` to broadcast and `ams.sendTo(id, data)` for a single
+connected peer. Each message is JSON up to 4096 UTF-8 bytes. A busy or
+disconnected link can miss a send. Handle `error` and retry missing
+snapshots. Register your receive handler before asking for the world.
+
+On first connection, reconnection, or host change, request the latest
+shared world from the host. The host should also offer the current state
+to newly connected peers. Include the session ID, epoch and an increasing
+revision in updates. Accept world snapshots only from the current host,
+validate every field and ignore stale messages. A newly promoted host
+continues from the latest accepted state. Keep personal quests, character
+data and private storage local. AMS carries the messages. Each game defines
+its own shared state, spawn rules and recovery behavior.
+
+### Finding other players
 
 For public discovery, choose **Play nearby** or **Find a match**. Text
 rooms use **Go Online**. Choose **Play** beside a player using the same

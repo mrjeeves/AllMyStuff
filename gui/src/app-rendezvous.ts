@@ -44,7 +44,10 @@ async function venue(mesh: string, session: string): Promise<Codec> {
     close: () => codec.free(),
   };
 }
-type Packet = { type: string; members?: string[]; kind?: string; sdp?: string; to?: string; id?: string; lobby?:boolean };
+type Packet = {
+  type: string; members?: string[]; kind?: string; sdp?: string; to?: string; id?: string; lobby?:boolean;
+  session?:string; epoch?:number; revision?:number; keys?:string[]; generation?:number;
+};
 const valid = (v: unknown): v is string =>
   typeof v === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v);
 export interface RoomSocket {
@@ -65,6 +68,9 @@ export function publicRoom(record: Installation, action: Action, number: string,
   if (nearby === true && !isTauri()) throw new Error("Use offline QR pairing in the web app.");
   const me = crypto.randomUUID(),
     matching = action === "match";
+  const dropIn = !!record.app.page?.dropIn;
+  let session = "";
+  let epoch = 0, revision = 0;
   const code =
     action === "host" ? String(100000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000000)) : number;
   const browsing = nearby === "browse" || nearby==="nearby";
@@ -106,9 +112,38 @@ export function publicRoom(record: Installation, action: Action, number: string,
       })
       .catch(fail);
   }
+  function publishRoster(peer:string) {
+    transmit(peer, { type: "roster", members, lobby, ...(dropIn ? {
+      session, epoch, revision, keys: members.map(id => id === me ? signer : signers.get(id)!)
+    } : {}) });
+  }
   function roster() {
-    emit({ type: "joined", me, members, code: action === "host" ? code : undefined, local: localMatch, lobby });
-    if (owner === me) for (const peer of members.slice(1)) transmit(peer, { type: "roster", members, lobby });
+    if (dropIn && !session && owner === me) session = crypto.randomUUID();
+    if (owner === me) revision++;
+    emit({ type: "joined", me, members, code: !matching && owner === me ? code : undefined, local: localMatch, lobby,
+      ...(dropIn ? {session,epoch} : {}) });
+    if (owner === me) for (const peer of members.slice(1)) publishRoster(peer);
+  }
+  // Only the approved owner supplies the admission order. Pin the verified
+  // temporary signing keys before accepting signals from the other guests.
+  function installRoster(msg:Packet, list:string[]) {
+    const {keys} = msg;
+    if (!valid(msg.session) || (session && session !== msg.session) ||
+        typeof msg.epoch!=="number" || !Number.isSafeInteger(msg.epoch) || msg.epoch < 0 || (session && msg.epoch !== epoch) ||
+        typeof msg.revision!=="number" || !Number.isSafeInteger(msg.revision) || msg.revision <= revision ||
+        !Array.isArray(keys) || keys.length !== list.length || new Set(keys).size !== list.length ||
+        !keys.every((key,i) => {
+          const pinned = list[i] === me ? signer : signers.get(list[i]);
+          return typeof key === "string" && /^[0-9a-f]{64}$/.test(key) && (!pinned || pinned === key);
+        })) return false;
+    session = msg.session;
+    epoch = msg.epoch;
+    revision = msg.revision;
+    list.forEach((id,i) => {
+      if (id !== me) signers.set(id,keys[i]);
+      if (!members.includes(id)) last.set(id,Date.now());
+    });
+    return true;
   }
   function cancel() {
     if (pending) {
@@ -158,9 +193,20 @@ export function publicRoom(record: Installation, action: Action, number: string,
   }
   function leave(peer: string) {
     if (!members.includes(peer)) return;
-    if (peer === owner || matching) return finish();
+    if (matching || (!dropIn && peer === owner)) return finish();
+    if (dropIn && peer !== owner && owner !== me) return;
     members = members.filter((m) => m !== peer);
     last.delete(peer);
+    if (dropIn) {
+      if (peer === owner) {
+        owner = members[0];
+        epoch++;
+        revision = 0;
+      }
+      roster();
+      if (owner === me) transmit();
+      return;
+    }
     emit({ type: "left", peer });
     if (owner === me) for (const p of members.slice(1)) transmit(p, { type: "left", id: peer });
   }
@@ -180,7 +226,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
       !pending &&
       members.length < (record.app.page?.players ?? 8) &&
       !members.includes(peer) &&
-      (action === "host" || (matching && !members.length && me < peer))
+      ((!matching && owner === me) || (matching && !members.length && me < peer))
     ) {
       owner = me;
       review(peer, source);
@@ -213,29 +259,33 @@ export function publicRoom(record: Installation, action: Action, number: string,
         new Set(list).size !== list.length
       )
         return;
+      if (dropIn && !installRoster(msg,list)) return;
       pending = "";
-      lobby = msg.lobby===true && (!members.length || lobby);
+      lobby = !dropIn && msg.lobby===true && (!members.length || lobby);
       members = list;
       lastSeen = Date.now();
       roster();
-    } else if (msg.type === "left" && peer === owner && msg.id) leave(msg.id);
+    } else if (!dropIn && msg.type === "left" && peer === owner && msg.id) leave(msg.id);
     else if (members.includes(peer)) {
       last.set(peer, Date.now());
       if (peer === owner) lastSeen = Date.now();
       if (msg.type === "bye") leave(peer);
+      if (dropIn && owner === me && msg.type === "alive" &&
+          (msg.epoch !== epoch || msg.revision !== revision)) publishRoster(peer);
       if (msg.type === "signal" && typeof msg.sdp === "string")
-        emit({ type: "signal", from: peer, kind: msg.kind, sdp: msg.sdp });
+        emit({ type: "signal", from: peer, kind: msg.kind, sdp: msg.sdp, generation:msg.generation });
     }
   }
   function pulse() {
     if (pending && Date.now() - lastSeen > 60000) cancel();
     refresh();
     if (api.readyState !== 1) return;
-    if ((action === "host" || (matching && !members.length)) && !pending) transmit();
+    if (((!matching && owner === me) || (matching && !members.length)) && !pending) transmit();
     for (const peer of members) {
       if (peer === me || (owner !== me && peer !== owner)) continue;
+      if (dropIn && hasLink(peer)) last.set(peer,Date.now());
       if (!hasLink(peer) && Date.now() - (last.get(peer) ?? lastSeen) > 65000) leave(peer);
-      else transmit(peer, { type: "alive" });
+      else transmit(peer, { type: "alive", ...(dropIn ? {epoch,revision} : {}) });
     }
   }
   const timer = setInterval(pulse, 12000);
@@ -271,7 +321,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
       clearInterval(timer);
       if (pending) transmit(pending, { type: "decline" });
       for (const peer of members)
-        if (peer !== me && (owner === me || peer === owner)) transmit(peer, { type: "bye" });
+        if (peer !== me && (dropIn || owner === me || peer === owner)) transmit(peer, { type: "bye" });
       void writes.finally(cleanup);
     },
     send(raw) {
@@ -284,6 +334,8 @@ export function publicRoom(record: Installation, action: Action, number: string,
         lobby=false;
         emit({type:"started"});
         for(const peer of members.slice(1))transmit(peer,{type:"roster",members,lobby});
+      } else if (dropIn && msg.type === "depart" && msg.id) {
+        leave(msg.id);
       } else if (msg.type === "choose" && msg.id) {
         choose(msg.id);
       } else if (pending && msg.id === pending) {
@@ -300,7 +352,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
   };
   async function open() {
     const name = JSON.stringify([record.app.id, record.mode, matching ? "match" : code,
-      ...(record.app.page ? ["page-v1",record.app.version,record.app.page.players ?? 8] : [])]);
+      ...(record.app.page ? [dropIn ? "page-drop-in-v1" : "page-v1",record.app.version,record.app.page.players ?? 8] : [])]);
     const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)));
     const mesh = "amsapp-" + Array.from(bytes.slice(0, 24), (b) => b.toString(16).padStart(2, "0")).join("");
     if (closed) return;
@@ -312,10 +364,11 @@ export function publicRoom(record: Installation, action: Action, number: string,
     codec = transport;
     // Read our temporary public signer locally. No Chat identity goes to
     // the venue. Only verified venue events supply the remote signer.
-    if (!matching && record.app.page) {
+    if ((!matching || dropIn) && record.app.page) {
       const frame=await transport.publish(undefined,JSON.stringify({kind:"announce",peer_id:me}));
       if (closed) return;
       if (frame) signer=JSON.parse(frame)?.[1]?.pubkey ?? "";
+      if (dropIn && !signer) return fail();
     }
     let started = false;
     routes = roomTransport(nearby==="nearby" ? "browse" : nearby, mesh, transport.subscriptions, () => {

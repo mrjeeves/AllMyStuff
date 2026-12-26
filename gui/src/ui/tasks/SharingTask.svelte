@@ -402,8 +402,7 @@
   async function disconnect(id:string) {
     pending=true;
     try {
-      await sharingConnection({action:"remove",id});
-      await app.refreshSession();
+      await app.disconnectFleet(id);
     } catch(e) {app.toast("warn",String(e));}
     finally {pending=false;removing=false;}
   }

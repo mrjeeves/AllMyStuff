@@ -191,6 +191,9 @@ impl Mesh {
         book: &'a Book,
     ) -> Option<(&'a Route, String)> {
         let route = book.peers.get(peer)?;
+        if direct::managed(config) && !self.direct.permits(config, peer) {
+            return None;
+        }
         let st = self.state.lock();
         let wire = st.wire_networks.get(config)?;
         if route.network != config {

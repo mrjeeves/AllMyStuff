@@ -67,6 +67,7 @@ export interface ConnectionSide {
 }
 export interface DirectConnection {
   id: string;
+  privateContact?: boolean;
   number: string;
   local: ConnectionSide;
   remote: ConnectionSide;

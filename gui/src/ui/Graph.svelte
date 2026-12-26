@@ -3,6 +3,8 @@
   import Icon from "./tasks/Icon.svelte";
   import ClaimDiscovery from "./tasks/ClaimDiscovery.svelte";
   import NodeDrawer from "./NodeDrawer.svelte";
+  import FleetChoices from "./FleetChoices.svelte";
+  import FleetSetup from "./tasks/FleetSetup.svelte";
   import { nearbyDirectory, type Candidate } from "../nearby-directory";
   import { PUBLIC_VENUE_ID } from "../venues";
   import { useSupportNumber } from "../support-number.svelte";
@@ -48,6 +50,7 @@
   const menuOnly = $derived(mobile || coarsePointer.current);
   let claimingOpen = $state(false);
   let nearbyNumber = $state("");
+  let startingFleet = $state(false);
 
   // Viewport size tracked via ResizeObserver so the layout fits its container
   // (same approach as the MyOwnMesh NodeMap). We OBSERVE the outer canvas —
@@ -979,6 +982,7 @@
   {@const bar = actionsFor(n)}
   {@const art = deviceArt(n)}
   {@const st = bar.st}
+  {@const directLabel = app.directLabel(n.id)}
   {@const role = roleFor(n)}
   {@const match = memberships.byDevice.get(n.id)}
   {@const lit = highlight && (match?.key === highlight || meshOptions.some(m => m.key === highlight && m.devices.has(n.id)))}
@@ -995,9 +999,9 @@
     class:self={st.self}
     class:shared={st.kind === "shared"}
     class:mine={st.mine && !st.self}
-    class:unclaimed={st.kind === "free" || st.kind === "theirs"}
+    class:unclaimed={!directLabel && (st.kind === "free" || st.kind === "theirs")}
     class:claimable={st.claimable}
-    class:meshonly={!st.app && !n.localNumber}
+    class:meshonly={!st.app && !n.localNumber && !directLabel}
     class:selected={isSelected(n.id)}
     class:armed={armed && targetable(n)}
     class:tinted={!!art.color}
@@ -1067,10 +1071,11 @@
     {/snippet}
     <DeviceCardFace label={displayName(n)} {art} online={n.online} needsTurn={n.needsTurn}
       nameControl={st.self ? rename : undefined}
-      subtitle={n.localNumber ? "Possibly nearby" : host ? "KVM · " + displayName(host) : st.self ? "This device" : !st.app ? "Mesh only" :
+      subtitle={n.localNumber ? "Possibly nearby" : host ? "KVM · " + displayName(host) : st.self ? "This device" : !st.app && !directLabel ? "Mesh only" :
         app.isKvm(n) ? "Hardware KVM" : systemLabel(n.summary?.os) || "Device"}
       hint={host ? "Controls " + displayName(host) : n.summary?.cpu}
-      {role} fallback={st.shared ? "Shared" : st.claimable ? "Claimable" : st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : ""}
+      {role} fallback={st.shared ? "Shared" : st.claimable ? "Claimable" :
+        directLabel || (st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : "")}
       customize={bar.targets.palette ? e => { e.stopPropagation(); appearance.editing = n; } : undefined}
       manage={st.inFleet ? e => menus?.openFleetMenu(e, n.id) : undefined}
       expanded={st.inFleet && menus?.active().fleet === n.id}>
@@ -1112,13 +1117,8 @@
     </div>
     {/if}
     <!-- Grid and list rows reserve space for an open drawer. -->
-    {#if st.self && st.app && !st.inFleet && !st.offering}
-      <!-- Your own device, not in a fleet: offer it for adoption. -->
-      <button
-        class="node-drawer make-claimable"
-        data-tip="Offer this device so another of your machines can adopt it into a fleet"
-        onclick={(e) => { e.stopPropagation(); void app.setLocalClaimable(true); }}
-      >🔒 Make claimable</button>
+    {#if st.self && st.app && !st.inFleet && !app.ownedFleet?.approved_number && !app.browserFleetStatus.joining}
+      <FleetChoices offering={st.offering || !!app.publicOffer} startFleet={() => startingFleet = true}/>
     {:else if st.claimable && app.canReviewClaim(n.id) && claimRevealed === n.id}
       <!-- A claimable device you tapped: the Claim button slides in. -->
       <button
@@ -1495,7 +1495,10 @@
 </div>
 
 <DeviceMenus expanded bind:this={menus} {actionsFor} {menuOnly} {connect} {meshManager} {toggleKvmAttach} />
-<NodeDrawer selected={graphNodes.find(n => n.id === app.selectedNodeId)}
+{#if startingFleet}
+  <FleetSetup initial="solo" close={() => startingFleet = false}/>
+{/if}
+<NodeDrawer selected={graphNodes.find(n => n.id === app.selectedNodeId)} startFleet={() => startingFleet = true}
   claimNumber={number => {
     app.selectNode(null);
     nearbyNumber = number;

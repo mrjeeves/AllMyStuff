@@ -15,6 +15,8 @@ export type RoomState = {
   review?: string;
   binding?: RoomBinding;
   lobby?: boolean;
+  session?: {id:string; me:string; host:string; epoch:number};
+  reconnecting?: boolean;
   peers?: {id:string;connected:boolean;mesh?:GameMesh}[];
   hosting?: boolean;
   nearbyOnly?: boolean;
@@ -23,10 +25,45 @@ export type RoomState = {
   lines: string[];
   ended: boolean;
 };
-type Link = { pc: RTCPeerConnection; channel?: RTCDataChannel; mesh?: GameMesh };
+// Whitelist the sandbox view. RoomState also contains consent bindings,
+// room codes, and GameMesh objects that belong exclusively to AMS.
+export function gameSession(room?:RoomState) {
+  if (!room?.session || room.ended)
+    return {id:null,me:null,host:null,epoch:0,phase:"solo",players:[]};
+  const {id,me,host,epoch}=room.session;
+  const players=[{id:me,connected:true},...(room.peers ?? []).map(({id,connected})=>({id,connected}))];
+  const phase=room.reconnecting ? "reconnecting" : room.connected ? "live" : "waiting";
+  return {id,me,host,epoch,phase,players};
+}
+type Link = {
+  pc: RTCPeerConnection; channel?: RTCDataChannel; mesh?: GameMesh;
+  generation:number; timer?:ReturnType<typeof setTimeout>; repairing?:boolean;
+};
 // Page messages are always JSON. This host-only control frame cannot
 // collide with one, and travels ahead of the host's first move.
 const startFrame = "ams.start/1";
+const departFrame = "ams.depart/1";
+
+// A recent number is only a shortcut to the normal approval flow. Never
+// store session identities, Chat bindings or a player's credentials here.
+export function recentRoom(record:Installation, remember?:string) {
+  try {
+    const {id,version,page}=record.app;
+    const saved=page?.dropIn && record.instance;
+    const store=saved ? localStorage : sessionStorage;
+    const key="ams.room.last."+JSON.stringify(saved ? [id,record.instance] : [id,version,record.mode]);
+    if (remember && /^\d{9}$/.test(remember)) {
+      store.setItem(key,JSON.stringify({code:remember,at:Date.now(),version}));
+    } else {
+      const last=JSON.parse(store.getItem(key) ?? "null");
+      const age=Date.now()-last?.at;
+      if (age>=0 && age<3600000 && (!saved || last.version===version) &&
+          typeof last.code==="string" && /^\d{9}$/.test(last.code)) return last.code;
+      if (last) store.removeItem(key);
+    }
+  } catch { /* The shortcut is optional when storage is unavailable. */ }
+  return "";
+}
 
 // A built-in chat forwards text. A packaged page exchanges JSON only with
 // direct app peers. Derive the sender from the channel, never its payload.
@@ -53,12 +90,13 @@ export function connectRoom(
     throw Error("Loopback rooms are only available in local development.");
   }
   const direct = nearby === "qr-host" || nearby === "qr-join";
+  const dropIn = !!record.app.page?.dropIn && !direct && !endpoint;
   const host = nearby === "qr-host";
   let local = direct || nearby === true;
   const scope = JSON.stringify([record.app.id,record.app.version,record.mode]);
   const ws = direct ? undefined : endpoint ? new WebSocket(endpoint, "ams-room-v1")
-    : publicRoom(record, action, code, nearby, id => links.get(id)?.channel?.readyState === "open",
-      lobby && action==="host" && page && limit>2);
+    : publicRoom(record, action, code, nearby, id => online(links.get(id)),
+      !dropIn && lobby && action==="host" && page && limit>2);
   const state: RoomState = { status: "Connecting…", connected: 0, members: 0, lines: [], ended: false };
   if (browsing) {
     state.search = { players: [] };
@@ -69,29 +107,31 @@ export function connectRoom(
   let me = "",
     accepted = false,
     members: string[] = [];
+  function online(link?:Link) {
+    return link?.channel?.readyState === "open" && !link.repairing;
+  }
   function update() {
-    state.connected = [...links.values()].filter((l) => l.channel?.readyState === "open").length;
+    state.connected = [...links.values()].filter(online).length;
+    state.reconnecting = dropIn && [...links.values()].some(l => l.repairing);
     state.members = members.length;
-    state.hosting=action==="host";
+    state.hosting=dropIn && action!=="match" ? !!me && me === members[0] : action==="host";
     state.peers=members.filter(id=>id!==me).map(id=>{
       const link = links.get(id);
-      return {id,connected:link?.channel?.readyState==="open",mesh:link?.mesh};
+      return {id,connected:online(link),mesh:link?.mesh};
     });
     if (!state.review) state.binding=undefined;
     changed({ ...state });
   }
   function close(reason: string) {
     if (state.ended) return;
+    if (dropIn && state.connected && action!=="match") recentRoom(record,state.code || code);
     state.ended = true;
     state.lobby = false;
     state.search = undefined;
     ws?.close();
     state.qr = undefined;
-    for (const link of links.values()) {
-      link.mesh?.close();
-      link.pc.close();
-    }
-    links.clear();
+    for (const [id,link] of links) retire(id,link);
+    state.session = undefined;
     members = [];
     state.review = state.code = undefined;
     state.status = reason;
@@ -121,24 +161,50 @@ export function connectRoom(
     }
     update();
   }
+  function retire(peer:string,link:Link) {
+    links.delete(peer);
+    clearTimeout(link.timer);
+    link.mesh?.close();
+    link.pc.close();
+  }
+  // The lower ID always dials. Each replacement negotiates a new generation
+  // so a delayed answer can never be applied to the replacement connection.
+  function schedule(peer:string,link:Link,delay:number,repairing=true) {
+    if (state.ended || links.get(peer)!==link) return;
+    clearTimeout(link.timer);
+    if (repairing && !link.repairing) {
+      link.repairing=true;
+      update();
+    }
+    link.timer=setTimeout(()=>{
+      if (state.ended || links.get(peer)!==link) return;
+      if (me<peer) {
+        retire(peer,link);
+        reconcile(link.generation+1);
+      } else {
+        signal({type:"signal",to:peer,kind:"retry",generation:link.generation,sdp:""});
+        schedule(peer,link,12_000);
+      }
+    },delay);
+  }
   function attach(peer: string, link: Link, channel: RTCDataChannel) {
-    if (link.channel || channel.label !== label) return channel.close();
+    if (links.get(peer)!==link || link.channel || channel.label !== label) return channel.close();
     link.channel = channel;
     channel.onopen = () => {
       if (state.ended || links.get(peer) !== link) return;
+      clearTimeout(link.timer);
+      link.repairing=false;
       state.qr = undefined;
       state.status = "Room open";
       if (page) link.mesh = new GameMesh(channel);
-      if (action === "join") {
-        try { sessionStorage.setItem("ams.room.last." + scope,JSON.stringify({code,at:Date.now()})); }
-        catch { /* Optional in-tab reconnect shortcut. */ }
-      }
+      if (action === "join" || (dropIn && action==="host")) recentRoom(record,state.code || code);
       update();
     };
     channel.onclose = () => {
       link.mesh?.close();
       if (state.ended || links.get(peer) !== link) return;
-      if (nearby && !state.ended) close("The other participant left.");
+      if (dropIn) schedule(peer,link,1000);
+      else if (nearby && !state.ended) close("The other participant left.");
       else update();
     };
     channel.onmessage = (event) => {
@@ -146,6 +212,10 @@ export function connectRoom(
       if (state.ended || links.get(peer) !== link) return;
       try {
         if (page) {
+          if (dropIn && event.data===departFrame) {
+            ws?.send(JSON.stringify({type:"depart",id:peer}));
+            return;
+          }
           if (event.data.startsWith(meshFrame)) {
             link.mesh?.receive(event.data);
             return;
@@ -181,7 +251,7 @@ export function connectRoom(
       });
     if (links.get(to) !== link) return;
     const sdp = pc.localDescription?.sdp;
-    if (!direct) return signal({ type: "signal", to, kind, sdp });
+    if (!direct) return signal({ type: "signal", to, kind, sdp, ...(dropIn ? {generation:link.generation} : {}) });
     if (!sdp || !sdp.includes("a=candidate:")) return failed();
     const show = JSON.stringify({v:"ams.direct/1",scope,kind,members,sdp});
     state.qr = {show,scan:host ? "Scan reply QR code" : undefined};
@@ -191,13 +261,11 @@ export function connectRoom(
   function failed() {
     close("Could not connect. Check network reachability and try again.");
   }
-  function reconcile() {
+  function reconcile(generation=1) {
     const wanted = neighbors(members, me, record.mode);
     for (const [peer, link] of links)
       if (!wanted.includes(peer)) {
-        links.delete(peer);
-        link.mesh?.close();
-        link.pc.close();
+        retire(peer,link);
       }
     for (const peer of wanted) {
       if (links.has(peer)) continue;
@@ -211,15 +279,25 @@ export function connectRoom(
             ? [{ urls: record.app.stun }]
             : [],
       });
-      const link: Link = { pc };
+      const link: Link = { pc, generation:me<peer ? generation : 0, repairing:generation>1 };
       links.set(peer, link);
+      if (dropIn) schedule(peer,link,16_000,false);
       pc.onconnectionstatechange = () => {
-        if (links.get(peer) === link && pc.connectionState === "failed") failed();
+        if (links.get(peer)!==link) return;
+        if (!dropIn) {
+          if (pc.connectionState==="failed") failed();
+        } else if (pc.connectionState==="failed" || pc.connectionState==="closed") schedule(peer,link,1000);
+        else if (pc.connectionState==="disconnected") schedule(peer,link,5000);
+        else if (pc.connectionState==="connected" && link.channel?.readyState==="open" && link.repairing) {
+          clearTimeout(link.timer);
+          link.repairing=false;
+          update();
+        }
       };
       if (me < peer) {
         attach(peer, link, pc.createDataChannel(label));
         void describe(peer, link, "offer").catch(() => {
-          if (links.get(peer) === link) failed();
+          if (links.get(peer) === link) dropIn ? schedule(peer,link,3000) : failed();
         });
       } else pc.ondatachannel = (event) => attach(peer, link, event.channel);
     }
@@ -278,16 +356,19 @@ export function connectRoom(
             list.some((id) => typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) ||
             (me && me !== msg.me) ||
             (!me && action !== "host" && !accepted) ||
-            (action === "host" && (!me ? list.length !== 1 : !accepted))
+            (action === "host" && (!me ? list.length !== 1 : !dropIn && !accepted))
           )
             return failed();
           if (browsing) local = msg.local === true;
           state.search = undefined;
           me = msg.me;
           members = list;
+          if (dropIn) state.session={id:msg.session,me,host:list[0],epoch:msg.epoch};
           state.lobby=!endpoint && msg.lobby===true && (!state.members || !!state.lobby);
-          accepted = false;
-          state.review = undefined;
+          if (!dropIn || !state.review || list.includes(state.review)) {
+            accepted = false;
+            state.review = undefined;
+          }
           state.code = typeof msg.code === "string" && /^\d{9}$/.test(msg.code) ? msg.code : undefined;
           reconcile();
           return;
@@ -297,10 +378,33 @@ export function connectRoom(
           reconcile();
           return;
         } else if (msg.type === "signal") {
-          const link = links.get(msg.from);
+          let link = links.get(msg.from);
+          if (dropIn && link) {
+            if (!Number.isSafeInteger(msg.generation) || msg.generation<0) return;
+            if (msg.kind==="retry") {
+              if (me<msg.from && msg.generation===link.generation) schedule(msg.from,link,500);
+              return;
+            }
+            if (me<msg.from) {
+              if (msg.generation!==link.generation || link.pc.signalingState!=="have-local-offer") return;
+            } else {
+              if (msg.kind!=="offer" || msg.generation<=link.generation) return;
+              if (link.generation) {
+                retire(msg.from,link);
+                reconcile(msg.generation);
+                link=links.get(msg.from)!;
+              }
+              link.generation=msg.generation;
+            }
+          }
           if (!link || typeof msg.sdp !== "string" || msg.kind !== (me < msg.from ? "answer" : "offer")) return;
-          await link.pc.setRemoteDescription({ type: msg.kind, sdp: msg.sdp });
-          if (msg.kind === "offer") await describe(msg.from, link, "answer");
+          try {
+            await link.pc.setRemoteDescription({ type: msg.kind, sdp: msg.sdp });
+            if (msg.kind === "offer") await describe(msg.from, link, "answer");
+          } catch {
+            if (!dropIn) return failed();
+            schedule(msg.from,link,3000);
+          }
         }
         update();
       } catch {
@@ -366,12 +470,15 @@ export function connectRoom(
     send(text: string) {
       if (!page && state.connected) forward(crypto.randomUUID(), text);
     },
-    broadcast(data: unknown) {
+    broadcast(data: unknown, player?:string) {
       if (!page || state.ended || state.lobby || !state.connected) return false;
+      if (player!==undefined && (!dropIn || !links.has(player))) return false;
       const wire = JSON.stringify(data);
       if (!wire || new TextEncoder().encode(wire).length > 4096) return false;
       let sent = false;
-      for (const {channel} of links.values()) {
+      for (const [id,link] of links) {
+        if ((player!==undefined && player!==id) || !online(link)) continue;
+        const {channel}=link;
         if (channel?.readyState === "open" && channel.bufferedAmount < 65536) {
           channel.send(wire);
           sent = true;
@@ -380,6 +487,10 @@ export function connectRoom(
       return sent;
     },
     leave() {
+      if (dropIn) for (const {channel} of links.values()) {
+        try { if (channel?.readyState==="open") channel.send(departFrame); }
+        catch { /* Signed departure also goes out through the venue. */ }
+      }
       close("Left room");
     },
   };

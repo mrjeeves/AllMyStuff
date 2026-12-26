@@ -3,12 +3,45 @@ import test from "node:test";
 
 import {
   advanceDevicePresence,
+  appendDirectDevices,
   devicePresenceState,
+  directEndpoints,
   friendlyDeviceLabel,
   localGraphNodes,
   PRESENCE_GRACE_MS,
   shortId,
 } from "./device-presence.ts";
+
+test("an older Always On roster only identifies its approving endpoint", () => {
+  const remote = {anchor:"pc",devices:[{key:"pc"},{key:"private"}]};
+  assert.deepEqual(directEndpoints({remote}).remote.devices,[{key:"pc"}]);
+  assert.equal(directEndpoints({remote, privateContact:false}).remote,remote);
+});
+
+test("An approved direct roster wins over a Local hint during reconnects", () => {
+  const remote = { devices:[{key:"me", label:"Self"}, {key:"pc", label:"Workstation"},
+    {key:"tablet", label:"Tablet"}] };
+  const row = {key:"lan", label:"Local", on:true};
+  const hints = [{id:"pc-ABCDE",number:"123456789",label:"123 456 789"}];
+  const live = Object.freeze({id:"tablet-ZZZ99",label:"My tablet",online:true,
+    kind:"machine",relationship:{kind:"shared"}});
+  const nodes = [live];
+  appendDirectDevices(nodes, [{remote}], "me-ABCDE");
+  appendDirectDevices(nodes, [{remote}], "me-ABCDE");
+  const cards = localGraphNodes(nodes,row,hints,()=>false);
+  assert.equal(cards.length,2);
+  assert.equal(cards[0],live);
+  assert.equal(cards[1].label,"Workstation");
+  assert.equal(cards[1].localNumber,undefined);
+  assert.equal(cards[1].online,false);
+  assert.equal(cards[1].relationship.kind,"unclaimed");
+  assert.deepEqual(cards[1].networks,["Direct connection","Local"]);
+  assert.equal(localGraphNodes(nodes,{...row,on:false},hints,()=>false)[1].label,"Workstation");
+  // A new browser projection after disconnect can only show the public hint.
+  const next = [];
+  appendDirectDevices(next, [], "me");
+  assert.equal(localGraphNodes(next,row,hints,()=>false)[0].localNumber,"123456789");
+});
 
 test("Local adds display membership without changing a known device's status or powers", () => {
   const row = { key: "lan", label: "Local", on: true };

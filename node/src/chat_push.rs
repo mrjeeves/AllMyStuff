@@ -1,4 +1,5 @@
-//! Optional wake-ups for a browser on the signed home roster. One restricted
+//! Optional wake-ups for a browser on the signed home roster or through an
+//! eligible external manager. One restricted
 //! VAPID key per pairing. The provider gets an empty POST, never a Chat frame.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
@@ -74,7 +75,18 @@ fn pair(
     key: &str,
 ) -> anyhow::Result<(&'static str, Option<String>)> {
     anyhow::ensure!(sibling(book, peer));
-    let slot = params![book.space, peer];
+    pair_slot(db, &book.space, peer, action, value, key)
+}
+
+pub(super) fn pair_slot(
+    db: &Connection,
+    space: &str,
+    peer: &str,
+    action: &str,
+    value: &str,
+    key: &str,
+) -> anyhow::Result<(&'static str, Option<String>)> {
+    let slot = params![space, peer];
     if action == "unsubscribe" {
         db.execute("DELETE FROM web_push WHERE space=?1 AND peer=?2", slot)?;
         return Ok(("removed", None));
@@ -96,7 +108,7 @@ fn pair(
             .map_err(|_| anyhow::anyhow!("Web Push key generation failed"))?;
             db.execute(
                 "INSERT INTO web_push(space,peer,secret) VALUES (?,?,?)",
-                params![book.space, peer, doc.as_ref()],
+                params![space, peer, doc.as_ref()],
             )?;
             doc.as_ref().to_vec()
         }
@@ -109,7 +121,7 @@ fn pair(
     anyhow::ensure!(action == "subscribe" && key == public && endpoint(value).is_some());
     db.execute(
         "UPDATE web_push SET endpoint=?3 WHERE space=?1 AND peer=?2",
-        params![book.space, peer, value],
+        params![space, peer, value],
     )?;
     Ok(("enabled", None))
 }
@@ -122,11 +134,11 @@ pub(super) fn incoming(book: &Book, line: &Line) -> bool {
 
 // Check the actual per-peer outbox, both when scheduling and after the
 // normal Chat delivery grace period. Catch-up batches never enter this path.
-fn targets(db: &Connection, space: &str, id: &str) -> anyhow::Result<Vec<String>> {
+pub(super) fn targets(db: &Connection, space: &str, id: &str) -> anyhow::Result<Vec<String>> {
     let mut stmt = db.prepare_cached(
-        "SELECT p.peer FROM web_push p WHERE p.space=?1
-        AND p.endpoint IS NOT NULL AND EXISTS (SELECT 1 FROM delivery d
-        WHERE d.space=p.space AND d.peer=p.peer AND d.id=?2 AND d.done=0)",
+        "SELECT d.peer FROM delivery d WHERE d.space=?1 AND d.id=?2 AND d.done=0 AND
+        (EXISTS(SELECT 1 FROM web_push p WHERE p.space=d.space AND p.peer=d.peer AND p.endpoint IS NOT NULL)
+        OR EXISTS(SELECT 1 FROM delivery_sender s WHERE s.space=d.space AND s.phone=d.peer))",
     )?;
     let rows = stmt.query_map(params![space, id], |r| r.get(0))?;
     let peers = rows.collect::<Result<Vec<String>, _>>()?;
@@ -149,7 +161,7 @@ fn targets(db: &Connection, space: &str, id: &str) -> anyhow::Result<Vec<String>
 // A burst is one pending wake per browser, independent of the number of
 // conversations. A read/withdrawal of the newest ID must not hide earlier IDs.
 #[derive(Default)]
-pub(super) struct Batch(std::collections::VecDeque<String>);
+pub(super) struct Batch(pub(super) std::collections::VecDeque<String>);
 impl Batch {
     fn add(&mut self, id: String) {
         if self.0.len() >= 128 {
@@ -170,12 +182,16 @@ impl Batch {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Pairing {
-    request: String,
-    action: String,
+    pub(super) request: String,
+    pub(super) action: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<String>,
+    pub(super) value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    key: Option<String>,
+    pub(super) key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) manager: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) bridge: Option<String>,
 }
 impl Mesh {
     pub(super) fn pair_browser(
@@ -185,11 +201,25 @@ impl Mesh {
         network: &str,
         msg: Pairing,
     ) {
+        if msg.request.is_empty() || msg.request.len() > 64 {
+            return;
+        }
+        if msg.action == "pull"
+            || msg.action == "drop"
+            || msg.action == "offer"
+            || msg.action == "providers"
+            || msg.manager.is_some()
+            || msg.bridge.is_some()
+        {
+            self.delivery_request(book, peer, network, msg);
+            return;
+        }
         let Pairing {
             request,
             action,
             value,
             key,
+            ..
         } = msg;
         if !self.is_fleet_network(network)
             || !sibling(book, peer)
@@ -219,6 +249,8 @@ impl Mesh {
                 action: status.into(),
                 value,
                 key: None,
+                manager: None,
+                bridge: None,
             }),
         );
     }
@@ -227,17 +259,28 @@ impl Mesh {
         if ids.is_empty() {
             return;
         }
-        let Ok(items) = self.chat.with(|db| {
+        let items = self.chat.with(|db| {
             let mut items = HashMap::<String, Vec<String>>::new();
             for id in ids {
-                for peer in targets(db, &book.space, id)? {
+                let mut peers=targets(db,&book.space,id)?;
+                // Muting alerts must not prevent delivery of the Chat itself.
+                let mut q=db.prepare_cached(
+                    "SELECT d.peer FROM delivery d WHERE d.space=? AND d.id=? AND d.done=0 AND
+                     EXISTS(SELECT 1 FROM delivery_sender s WHERE s.space=d.space AND s.phone=d.peer)"
+                )?;
+                for p in q.query_map(params![book.space,id],|r|r.get::<_,String>(0))?{
+                    let phone=p?;
+                    if !peers.contains(&phone){peers.push(phone);}
+                }
+                for peer in peers {
                     if sibling(book, &peer) {
                         items.entry(peer).or_default().push(id.clone());
                     }
                 }
             }
             Ok(items)
-        }) else {
+        });
+        let Ok(items) = items else {
             return;
         };
         for (peer, ids) in items {
@@ -298,13 +341,30 @@ impl Mesh {
 
     // True only when the push provider accepted the wake. Each attempt
     // rechecks eligibility and the current subscription after waiting.
-    async fn wake_browser(&self, space: &str, peer: &str, batch: &Batch) -> anyhow::Result<bool> {
+    async fn wake_browser(
+        self: &Arc<Self>,
+        space: &str,
+        peer: &str,
+        batch: &Batch,
+    ) -> anyhow::Result<bool> {
         let Ok(book) = self.chat_book() else {
             return Ok(false);
         };
         if book.space != space || !sibling(&book, peer) {
             return Ok(false);
         }
+        let (local, relayed) = tokio::join!(
+            self.wake_local(space, peer, batch),
+            self.delegate_batch(&book, peer, batch)
+        );
+        if matches!(local, Ok(true)) || matches!(relayed, Ok(true)) {
+            return Ok(true);
+        }
+        local?;
+        relayed
+    }
+
+    async fn wake_local(&self, space: &str, peer: &str, batch: &Batch) -> anyhow::Result<bool> {
         let Some((raw, secret)) = self
             .chat
             .with(|db| {
@@ -313,7 +373,7 @@ impl Mesh {
                 }
                 Ok(db
                     .query_row(
-                        "SELECT endpoint,secret FROM web_push WHERE space=?1 AND peer=?2",
+                        "SELECT endpoint,secret FROM web_push WHERE space=?1 AND peer=?2 AND endpoint IS NOT NULL",
                         params![space, peer],
                         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
                     )
@@ -323,6 +383,16 @@ impl Mesh {
         else {
             return Ok(false);
         };
+        self.post_wake(space, peer, raw, secret).await
+    }
+
+    pub(super) async fn post_wake(
+        &self,
+        space: &str,
+        peer: &str,
+        raw: String,
+        secret: Vec<u8>,
+    ) -> anyhow::Result<bool> {
         let Some(url) = endpoint(&raw) else {
             return Ok(false);
         };
@@ -341,10 +411,11 @@ impl Mesh {
             .await?;
         if matches!(result.status().as_u16(), 404 | 410) {
             let _ = self.chat.with(|db| {
-                Ok(db.execute(
+                db.execute(
                     "DELETE FROM web_push WHERE space=?1 AND peer=?2 AND endpoint=?3",
                     params![space, peer, raw],
-                )?)
+                )?;
+                Ok(())
             });
         }
         let status = result.status();

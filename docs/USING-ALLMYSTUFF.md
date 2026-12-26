@@ -1284,10 +1284,17 @@ paired a tab instead, you may need to link the Home Screen app separately.
 3. Check **Chat** and **Chat when the app is closed**. The latter and
    **Only alert in the background** are on by default. You still need
    permission and a paired computer for closed-app delivery.
-4. Under **Send from**, leave **Automatic · Any PC** selected or choose a
+4. Under **Send from**, leave **Automatic** selected or choose a
    specific computer. Choose **Pair sender** if offered. Look for **Ready
    for Chat alerts** during setup or **Paired with** and an online computer
    in Settings.
+
+**Automatic** includes your computers and any eligible
+[external managers](external-managers.md#use-a-manager-for-chat-delivery).
+Chat messages and game turns can travel through either, even with alerts
+off. In a [turn game](CHAT.md#fleet-hosted-turns), everyone who can
+reach the host’s relay can leave moves there, even while the host’s
+phone sleeps. Reopen Chat to continue on the same card.
 
 To test, close the phone app, leave the phone connected to the internet
 and have someone send you a new Chat message. A call invitation triggers

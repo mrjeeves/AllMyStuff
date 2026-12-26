@@ -54,7 +54,16 @@ fn parse(args: &[String]) -> Result<Value, String> {
             "yes"
                 if matches!(
                     op,
-                    "remove" | "share" | "program" | "setup" | "receive" | "install" | "storage"
+                    "remove"
+                        | "share"
+                        | "program"
+                        | "setup"
+                        | "receive"
+                        | "install"
+                        | "storage"
+                        | "sync"
+                        | "data"
+                        | "room"
                 ) =>
             {
                 req[flag] = json!(true)
@@ -72,8 +81,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html" | "dir" | "icon")
                     | ("storage", "limit-mib")
+                    | ("data", "action" | "limit-mib" | "mode" | "use" | "path" | "out" | "file")
+                    | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
-                    | ("room", "action" | "request" | "code" | "data") => req[flag] = json!(value),
+                    | ("room", "action" | "request" | "code" | "data" | "fleet" | "group") => {
+                        req[flag] = json!(value)
+                    }
                     ("update" | "edit", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
                     ("launch", "link")
@@ -103,7 +116,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         "inspect" | "widget" | "cache" | "bind" | "launch" | "share" | "update" | "edit"
         | "hide" | "show" | "remove" | "program" | "template" | "setup" | "room" | "export"
-        | "receive" => {
+        | "receive" | "sync" | "data" => {
             let missing = match op {
                 "receive" => "Use a card key from apps inbox.",
                 "template" => "Supply a template name. See apps help template.",
@@ -114,6 +127,40 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         _ => {
             return Err("Unknown command or unexpected argument. See allmystuff apps --help".into())
+        }
+    }
+    if op == "data" {
+        let action = req["action"].as_str().unwrap_or("status");
+        let fields = &["limit-mib", "mode", "use", "path", "out", "file"];
+        let allowed: &[&str] = match action {
+            "status" => &[],
+            "cache" => &["path"],
+            "quota"
+                if req["limit-mib"].as_str().is_some_and(|n| {
+                    n == "auto" || n.parse::<u64>().is_ok_and(|v| v > 0 && v < (1 << 33))
+                }) =>
+            {
+                &["limit-mib"]
+            }
+            "sync"
+                if matches!(req["mode"].as_str(), Some("on" | "off"))
+                    && (req["mode"] == "on" || req["use"].is_null()) =>
+            {
+                &["mode", "use"]
+            }
+            "remove" if req["path"].is_string() => &["path"],
+            "export" if req["path"].is_string() && req["out"].is_string() => &["path", "out"],
+            "import" if req["path"].is_string() && req["file"].is_string() => &["path", "file"],
+            _ => return Err("Check data arguments. See apps data --help.".into()),
+        };
+        if fields
+            .iter()
+            .any(|f| !allowed.contains(f) && !req[*f].is_null())
+        {
+            return Err("Unexpected app data argument.".into());
+        }
+        if action != "status" && req["dry-run"] != true && req["yes"] != true {
+            return Err("Review with --dry-run, then confirm with --yes".into());
         }
     }
     let storage_change = op == "storage" && (req["clean"] == true || req["limit-mib"].is_string());
@@ -175,14 +222,73 @@ fn parse(args: &[String]) -> Result<Value, String> {
     {
         return Err("Specify a trusted absolute local executable path with --file".into());
     }
+    let sync_change = op == "sync" && !req["mode"].is_null();
+    if op == "sync" {
+        if sync_change && !matches!(req["mode"].as_str(), Some("on" | "off")) {
+            return Err("Choose --mode on or off.".into());
+        }
+        if let Some(id) = req["use"].as_str() {
+            if req["mode"] != "on" || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Use --mode on with a save ID from apps sync ID.".into());
+            }
+        }
+    }
     if op == "room" {
+        if let Some(group) = req["group"].as_str() {
+            if req["action"] != "turns" || !group.starts_with("group:") || !req["fleet"].is_null() {
+                return Err("Use --group KEY only with turns, in place of --fleet.".into());
+            }
+        }
+        let request_id = req["request"].as_str().is_some_and(|s| {
+            s.len() == 32
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        });
+        let action = req["action"].as_str().unwrap_or_default();
+        let card = matches!(action, "join" | "decline")
+            && req["request"].as_str().is_some_and(|s| {
+                s.split_once(':').is_some_and(|(seq, id)| {
+                    seq.parse::<u64>().is_ok_and(|n| n > 0)
+                        && !id.is_empty()
+                        && id.len() <= 128
+                        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+            });
+        if (!matches!(action, "turns" | "invite") && !req["fleet"].is_null())
+            || (!matches!(action, "move" | "invite") && !card && req["yes"] == true)
+            || (!matches!(action, "send" | "scan") && !req["data"].is_null())
+            || (!matches!(action, "move" | "turns" | "choose" | "accept" | "decline")
+                && !card
+                && !req["request"].is_null())
+            || ((action != "join" || card) && !req["code"].is_null())
+        {
+            return Err("Check room arguments. See apps room --help.".into());
+        }
         match req["action"].as_str() {
+            Some("invite")
+                if req["fleet"]
+                    .as_str()
+                    .is_some_and(|s| s != "own" && !s.trim().is_empty()) => {}
+            Some("join") if card => {}
+            Some("chats") => {}
+            Some("choose") if req["request"].is_string() => {}
+            Some("scan") if req["data"].as_str().is_some_and(|s| s.len() <= 8192) => {}
+            Some("turns")
+                if (req["fleet"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("fleet:"))
+                    || req["group"].is_string())
+                    && (req["request"].is_null() || request_id) => {}
+            Some("move") if request_id => {}
             Some("join")
                 if req["code"]
                     .as_str()
                     .is_some_and(|s| s.len() == 9 && s.bytes().all(|b| b.is_ascii_digit())) => {}
             Some("accept" | "decline") if req["request"].is_string() => {}
-            Some("host" | "match" | "leave" | "status") => {}
+            Some(
+                "host" | "match" | "leave" | "status" | "start" | "browse" | "nearby" | "local"
+                | "offline-host" | "offline-join",
+            ) => {}
             Some("send") => {
                 let raw = req["data"]
                     .as_str()
@@ -195,7 +301,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
     }
     if (matches!(op, "remove" | "program" | "setup" | "receive")
         || req["grant"] == true
-        || storage_change)
+        || storage_change
+        || (op == "room"
+            && (matches!(req["action"].as_str(), Some("move" | "invite"))
+                || (matches!(req["action"].as_str(), Some("join" | "decline"))
+                    && req["request"].as_str().is_some_and(|s| s.contains(':')))))
+        || sync_change)
         && req["yes"] != true
         && req["dry-run"] != true
     {
@@ -257,6 +368,7 @@ fn bundled(req: &Value) -> Result<Value, String> {
                 include_str!("../../../gui/examples/ecosystem/davinci-client.amsapp")
             }
             "high-tide" => include_str!("../../../gui/examples/ecosystem/high-tide.json"),
+            "last-light" => include_str!("../../../gui/examples/ecosystem/last-light.json"),
             "page" => {
                 return Ok(
                     json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","version":"1.0.0","visibility":"private","desktop":"main-if-open","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
@@ -265,11 +377,17 @@ fn bundled(req: &Value) -> Result<Value, String> {
             _ => return Err("Unknown template. See apps --help.".into()),
         };
         let mut app: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
-        if name == "high-tide" {
-            app["page"]["html"] = json!(include_str!(
+        let page = match name {
+            "high-tide" => Some(include_str!(
                 "../../../gui/examples/ecosystem/high-tide.html"
-            )
-            .replace("\r\n", "\n"));
+            )),
+            "last-light" => Some(include_str!(
+                "../../../gui/examples/ecosystem/last-light.html"
+            )),
+            _ => None,
+        };
+        if let Some(html) = page {
+            app["page"]["html"] = json!(html.replace("\r\n", "\n"));
         }
         Ok(app)
     };
@@ -340,7 +458,32 @@ fn execute(args: &[String]) -> Result<Value, String> {
             return bundle::pack(&request, dest, preview);
         }
     }
-    if request["op"] == "export" {
+    let data_export = request["op"] == "data" && request["action"] == "export";
+    let mut staged = None;
+    if request["op"] == "data" && request["action"] == "import" {
+        use std::io::Write;
+        let mut file = std::fs::File::open(request["file"].as_str().ok_or("Missing input.")?)
+            .map_err(|e| e.to_string())?;
+        let meta = file.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("Choose a regular input file.".into());
+        }
+        request["file"] = Value::Null;
+        request["bytes"] = json!(meta.len());
+        if !preview {
+            // Reuse the existing read-only package bridge. It only opens
+            // magic-prefixed files. Remove our wrapper after the command.
+            let mut temp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+            temp.write_all(b"AMSAPP2\n").map_err(|e| e.to_string())?;
+            if std::io::copy(&mut file, &mut temp).map_err(|e| e.to_string())? != meta.len() {
+                return Err("Input changed.".into());
+            }
+            temp.flush().map_err(|e| e.to_string())?;
+            request["inputPath"] = json!(temp.path());
+            staged = Some(temp);
+        }
+    }
+    if request["op"] == "export" || data_export {
         if let Some(path) = out.as_ref().and_then(Value::as_str) {
             let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
             request["outputPath"] = json!(absolute);
@@ -352,12 +495,13 @@ fn execute(args: &[String]) -> Result<Value, String> {
     } else {
         desktop(request)?
     };
+    drop(staged);
     if let Some(path) = out
         .as_ref()
         .and_then(Value::as_str)
         .filter(|_| response["ok"] == true)
     {
-        if response["result"]["page"]["bundle"].is_object() {
+        if data_export || response["result"]["page"]["bundle"].is_object() {
             if !preview && !response["exportBytes"].is_u64() {
                 return Err("Incomplete app export.".into());
             }
@@ -458,12 +602,37 @@ mod tests {
         )
     }
     #[test]
+    fn sync_checks_scope_and_confirmation() {
+        assert!(command("sync cards").is_ok());
+        assert!(command("sync cards --mode on --dry-run").is_ok());
+        assert!(command("sync cards --mode off --yes").is_ok());
+        let id = "ab".repeat(32);
+        assert!(command(&format!("sync cards --mode on --use {id} --yes")).is_ok());
+        for args in [
+            "sync",
+            "sync cards --mode on",
+            "sync cards --mode off",
+            "sync cards --mode all --yes",
+            "sync cards --mode on --use stale --yes",
+            "sync cards --mode off --use stale --yes",
+            "sync cards --fleet other --yes",
+        ] {
+            assert!(command(args).is_err(), "{args}");
+        }
+    }
+    #[test]
     fn portable_examples_and_room_commands() {
-        for name in ["high-tide", "davinci-server", "davinci-client", "page"] {
+        for name in [
+            "high-tide",
+            "last-light",
+            "davinci-server",
+            "davinci-client",
+            "page",
+        ] {
             let app = bundled(&command(&format!("template {name}")).unwrap()).unwrap();
             assert_eq!(app["format"], "ams.app/v1");
             assert!(app["binding"].is_null());
-            if name == "high-tide" {
+            if matches!(name, "high-tide" | "last-light") {
                 assert!(app["page"]["html"].as_str().unwrap().contains("ams.send"));
             }
         }
@@ -472,6 +641,41 @@ mod tests {
         assert!(command("room a --action join --code 123").is_err());
         assert!(command("room a --action accept").is_err());
         assert!(command("room a --action join --code 123456789").is_ok());
+        assert!(command("room a --action invite --fleet fleet:alex").is_err());
+        assert!(command("room a --action invite --fleet fleet:alex --dry-run").is_ok());
+        assert!(command("room a --action invite --fleet fleet:alex --yes").is_ok());
+        assert!(command("room a --action join --request 32:abc --yes").is_ok());
+        assert!(command("room a --action join --request 32:abc").is_err());
+        assert!(command("room a --action decline --request 32:abc").is_err());
+        assert!(command("room a --action decline --request 32:abc --yes").is_ok());
+        assert!(command("room a --action decline --request player").is_ok());
+        assert!(command("room a --action join --request 32:abc --code 123456789 --yes").is_err());
+        assert!(command("room a --action choose --request abc").is_ok());
+        assert!(command("room a --action start").is_ok());
+        assert!(command("room a --action nearby").is_ok());
+        assert!(command("data a --action quota --limit-mib auto --yes").is_ok());
+        assert!(command("data a --action quota --limit-mib 0 --yes").is_err());
+        assert!(command("data a --action sync --mode on --dry-run").is_ok());
+        assert!(command("data a --action sync --mode off --use abc --yes").is_err());
+        assert!(command("data a --action export --path planet --out world.dat --yes").is_ok());
+        assert!(command("data a --action import --path planet --file world.dat --dry-run").is_ok());
+        assert!(command("data a --action cache --yes").is_ok());
+        assert!(command("data a --action remove --path world").is_err());
+        assert!(command("data a --action status --out file").is_err());
+        let request = "1234567890abcdef1234567890abcdef";
+        assert!(command("room a --action turns --fleet fleet:table").is_ok());
+        assert!(command("room a --action chats").is_ok());
+        assert!(command("room a --action turns --group group:abc:123").is_ok());
+        assert!(command("room a --action turns --group group:abc:123 --fleet fleet:a").is_err());
+        assert!(command("room a --action invite --group group:abc:123 --yes").is_err());
+        assert!(command("room a --action turns --fleet own").is_err());
+        assert!(command("room a --action move --request 123 --yes").is_err());
+        assert!(command(&format!("room a --action move --request {request}")).is_err());
+        assert!(command(&format!(
+            "room a --action move --request {request} --dry-run"
+        ))
+        .is_ok());
+        assert!(command(&format!("room a --action move --request {request} --yes")).is_ok());
         assert!(command("share a --mode join-me --fleet f --grant --yes").is_err());
     }
     #[test]

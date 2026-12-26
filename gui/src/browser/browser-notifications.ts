@@ -230,7 +230,17 @@ export function notificationStatus({permission, enabled, chat, closed, supported
     return status("partial", "Choose a sender for Chat alerts when the app is closed.");
   const senders = push.plan.senders;
   if (!senders.length) return status("partial", "Waiting to pair. Open AllMyStuff on a fleet PC.");
+  if(senders.some(s=>push.direct?.includes(s.peer) && (!push.plan?.only || push.plan.only===s.peer)))
+    return status("ready","An external manager is online for Chat and game alerts.",manage);
+  if (push.plan.only?.startsWith("relay:")) {
+    const provider=push.providers?.find(p=>p.key===push.plan?.only);
+    return provider && push.confirmedManager===provider.key && senders.some(s=>s.peer===provider.key)
+      ? status("ready", "Paired through "+provider.name+".", manage)
+      : status("partial", "Waiting for the manager to reconnect.", manage);
+  }
   const live = senders.filter(s => online.includes(s.peer)).length;
+  if (!live && push.providers?.some(p=>p.key===push.confirmedManager && senders.some(s=>s.peer===p.key)))
+    return status("ready", "An external manager can send Chat and game alerts.",manage);
   if (!live) return status("partial", senders.length === 1
     ? "Your paired PC is offline. Keep it online for Chat alerts."
     : "All paired PCs are offline. Keep one online for Chat alerts.");

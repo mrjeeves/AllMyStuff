@@ -1,33 +1,8 @@
 import type { RoomState, Action } from "./app-room";
 import type { Installation } from "./fleet-apps";
 
-const saveLimit = 256 * 1024;
-function validSave(value: unknown): value is string {
-  if (typeof value !== "string" || value.length > saveLimit || new TextEncoder().encode(value).length > saveLimit) return false;
-  const rows = JSON.parse(value);
-  return Array.isArray(rows) && rows.every(pair => Array.isArray(pair) && pair.length === 2 &&
-    typeof pair[0] === "string" && typeof pair[1] === "string");
-}
-
-// The parent chooses the namespace. Never let a frame request a key in
-// the AMS origin, even if the installed app is later replaced.
-export function pageStorage(fleet: string | null, device: string, record: Installation) {
-  const key = "ams.page/v1:" + JSON.stringify([fleet, device, record.app.id, record.instance]);
-  return {
-    read() {
-      try {
-        const value = localStorage.getItem(key);
-        if (validSave(value)) return value;
-      } catch { /* Storage may be disabled in private browsing. */ }
-      return "[]";
-    },
-    write(value: unknown) {
-      if (!validSave(value)) throw Error("Invalid app save.");
-      if (value === "[]") localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-    },
-  };
-}
+import { saveLimit } from "./page-saves";
+import databaseScript from "virtual:ams-sandbox-data";
 
 // Keep the frame opaque. It gets a synchronous, app-only storage facade
 // and a message port, never the browser's Storage object or AMS APIs.
@@ -41,6 +16,10 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 (() => {
   const handlers = new Map();
   let port;
+  // Opaque frames cannot register workers. Make a normal feature check
+  // safe for games that also support installation as standalone PWAs.
+  try { void navigator.serviceWorker; }
+  catch { Object.defineProperty(navigator,"serviceWorker",{value:undefined}); }
   const values = new Map(JSON.parse(${initial}));
   let pending;
   function save(next) {
@@ -59,12 +38,47 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     removeItem(k){const next=new Map(values);if(next.delete(String(k)))save(next);},
     clear(){save(new Map());}
   })});
+  const pendingIO=new Map();
+  let requestId=0;
+  function file(action,path,options={}) {
+    return new Promise((resolve,reject)=>{
+      const id=++requestId;
+      const request={file:{...options,action,path},id};
+      pendingIO.set(id,{resolve,reject,request});
+      if(port)port.postMessage(request);
+    });
+  }
+  const storage=Object.freeze({
+    write(path,data,offset){
+      if(!(typeof data==="string" || data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)))
+        return Promise.reject(TypeError("Write a string, Blob or bytes."));
+      return file("write",path,{data:new Blob([data]),offset});
+    },
+    blob:(path,offset,length)=>file("read",path,{offset,length}),
+    read:async(path,offset,length)=>new Uint8Array(await (await file("read",path,{offset,length})).arrayBuffer()),
+    readText:async path=>(await file("read",path)).text(),
+    stat:path=>file("stat",path),
+    list:()=>file("list"),
+    remove:path=>file("remove",path),
+    estimate:()=>file("estimate")
+  });
+  ${databaseScript}
+  amsDatabase.install(storage);
   window.ams = Object.freeze({
+    storage,
     on(event, fn) {
-      if (!["state","message","error"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
+      if (!["state","message","error","turn"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
       const list = handlers.get(event) || new Set();
       list.add(fn); handlers.set(event,list);
+      if (port && handlers.get("turn")?.size && (event==="turn" || event==="message"))
+        port.postMessage({turns:true,live:!!handlers.get("message")?.size});
       return () => list.delete(fn);
+    },
+    sendTurn(data, finished=false) {
+      if (!port || !handlers.get("turn")?.size) throw Error("Wait for your turn");
+      const turn = JSON.stringify(data);
+      if (!turn || new TextEncoder().encode(turn).length > 4096) throw Error("Board exceeds 4096 bytes");
+      port.postMessage({turn,finished});
     },
     send(data) {
       if (!port) throw Error("Wait for the room to connect");
@@ -76,8 +90,19 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   addEventListener("message", e => {
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
+    for(const entry of pendingIO.values())port.postMessage(entry.request);
+    const ready = () => port.postMessage({ready:true,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
+    // Folder apps load their scripts after the frame port is attached.
+    // Wait for the bundle loader before choosing a live or turn session.
+    ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
+      if(data.reply){
+        const wait=pendingIO.get(data.reply);
+        pendingIO.delete(data.reply);
+        if(wait) data.error ? wait.reject(Error(data.error)) : wait.resolve(data.value);
+        return;
+      }
       for (const fn of handlers.get(data.event) || []) fn(data.value);
     };
   });
@@ -87,7 +112,12 @@ ${snapshot}
 }
 
 export type RoomRequest = {
-  action?: Action | "accept" | "decline" | "leave" | "status" | "send";
+  guest?: {thread:string;author:string;code:string};
+  lobby?: boolean;
+  action?: Action | "accept" | "decline" | "leave" | "status" | "send" | "chats" | "turns" | "move"
+    | "invite" | "start" | "nearby" | "browse" | "choose" | "local" | "offline-host" | "offline-join" | "scan";
+  fleet?: string;
+  yes?: boolean;
   code?: string;
   request?: string;
   data?: unknown;
@@ -106,7 +136,7 @@ export function roomAction(req: RoomRequest, room: RoomState | undefined) {
     if (!room.review || room.review !== req.request) throw Error("The join request changed. Check room status.");
   } else if (action === "send") {
     const wire = JSON.stringify(req.data);
-    if (!room.connected || !wire || new TextEncoder().encode(wire).length > 4096)
+    if (room.lobby || !room.connected || !wire || new TextEncoder().encode(wire).length > 4096)
       throw Error("Connect a peer and provide at most 4096 bytes of JSON.");
   } else if (action !== "leave") throw Error("Unknown room action.");
   return action;

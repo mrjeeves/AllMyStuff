@@ -136,6 +136,27 @@ Once connected, play five rounds, then use
 `allmystuff apps room ams.examples.high-tide --action leave`. Closing a host
 ends its room. No participant gets access to a fleet, service or drive.
 
+## Last Light
+
+Two to eight players take one or two lights at a time. Whoever takes the last one wins. Each fleet has one seat and needs the same version.
+
+```sh
+allmystuff apps template last-light --out turns.amsapp
+allmystuff apps validate turns.amsapp
+allmystuff apps create turns.amsapp
+allmystuff apps launch ams.examples.last-light
+allmystuff apps room ams.examples.last-light --action chats --json
+allmystuff apps room ams.examples.last-light --action turns --group "$GROUP"
+```
+
+Use `--fleet "$FRIEND"` for two fleets. Or choose **Play a game** in the Chat share menu. Pick a move and tap **Send move**. Each new move updates the game card in Chat. **Your turn** opens the latest board. **View board** lets everyone review the position. Sending the game itself is a separate choice.
+
+Subscribe with `ams.on("turn", handler)` in a multiplayer page. The first event has `number: 0` and `data: null`. Later events carry the full position, a stable game ID, move number, your one-based seat `player`, the seat count `players`, the next seat `nextPlayer` (null at game over), `yourTurn` and `finished`. Your game validates the position and the rules. The example replays a list of choices. Never render peer data as HTML. On your turn, call `ams.sendTurn(data, finished = false)` with up to 4096 UTF-8 bytes of JSON. Calling it again replaces the proposal until the player confirms. Pass true for the last move. Treat the next turn event as the committed board.
+
+Turn sessions use empty temporary storage. Everyone in Chat can read the board. Keep private data out of it. The hosting fleet can forward moves even if the original device goes to sleep. Guests can also use a reachable external manager of the host for this game without setting up a relay themselves. See [Chat delivery](../../../docs/CHAT.md#automatic-chat-relays). Missing moves pause play until Chat catches up. Conflicting moves or a changed group require a new game.
+
+For an agent, use `apps room ID --action status --json` in the main window. Inspect the current board, proposed position, thread and request. Preview `apps room ID --action move --request REQUEST --dry-run` and confirm that exact move with `--yes` when authorized. Resume with `apps room ID --action turns --group KEY --request GAME` or use `--fleet KEY` in a fleet Chat.
+
 ## Make your own page
 
 From this directory, rebuild the example or start with the blank template.

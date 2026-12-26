@@ -7,6 +7,8 @@ import { serve } from "../examples/app-rooms/server.mjs";
 import {
   acceptsServicePage,
   appLink,
+  appCardPreview,
+  invitedGameRoom,
   mayShare,
   canBundle,
   appIcon,
@@ -59,6 +61,24 @@ test("shared updates keep a copy and its sender, without trusting publisher labe
   assert.equal(compareVersions("1.10.0-rc.10","1.10.0"),-1);
   assert.equal(nextVersion("1.10.0-rc.10"),"1.10.0");
   assert.equal(nextVersion("1.10.0"),"1.10.1");
+});
+
+test("only multiplayer links for this app and validated parcel hints preview as game invites", () => {
+  const app=readApp({format:"ams.app/v1",id:"cards",name:"Cards",visibility:"public",view:"page",
+    page:{html:"<h1>Play</h1>",multiplayer:true}});
+  const invite={format:"ams.invite/v1",type:"copy",app};
+  const link=appLink(app,"join","012345678");
+  assert.equal(invitedGameRoom(app,link),"012345678");
+  assert.equal(invitedGameRoom(app,link.replace("cards","other")),undefined);
+  assert.equal(invitedGameRoom({id:"cards",client:{routes:["join"]}},link),undefined);
+  assert.equal(appCardPreview(chatInvitation(invite),true),"AMS app · Cards");
+  assert.equal(appCardPreview(chatInvitation({...invite,link})),"Game invite · Cards");
+  const parcel=room=>"AMS app · Cards\n"+JSON.stringify({format:"ams.package/v1",room,
+    app:{id:"cards",name:"Cards",visibility:"public"},size:10000,sha256:"a".repeat(64)});
+  assert.equal(appCardPreview(parcel("012345678"),true),"Game invite · Cards");
+  assert.equal(appCardPreview(parcel(undefined)),"Cards");
+  for(const room of [true,123456789,"123","1234567890","/join/123456789"])
+    assert.equal(readParcel(parcel(room)),undefined);
 });
 
 test("HTML, metadata and inline cards have independent byte budgets", () => {

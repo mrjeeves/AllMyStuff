@@ -44,7 +44,7 @@ async function venue(mesh: string, session: string): Promise<Codec> {
     close: () => codec.free(),
   };
 }
-type Packet = { type: string; members?: string[]; kind?: string; sdp?: string; to?: string; id?: string };
+type Packet = { type: string; members?: string[]; kind?: string; sdp?: string; to?: string; id?: string; lobby?:boolean };
 const valid = (v: unknown): v is string =>
   typeof v === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v);
 export interface RoomSocket {
@@ -58,8 +58,8 @@ export interface RoomSocket {
 }
 // Host admission and pair matching live at the edges. A directed invitation
 // and mutual acceptance must precede any exchange of WebRTC descriptions.
-export function publicRoom(record: Installation, action: Action, number: string, nearby: boolean | "browse" = false,
-  hasLink: (id:string)=>boolean = () => false): RoomSocket {
+export function publicRoom(record: Installation, action: Action, number: string, nearby: boolean | "browse" | "nearby" = false,
+  hasLink: (id:string)=>boolean = () => false, lobby=false): RoomSocket {
   // A secure web page opening the plain LAN socket would run mixed content.
   // Keep the native bridge separate from the offline QR and relay routes.
   if (nearby === true && !isTauri()) throw new Error("Use offline QR pairing in the web app.");
@@ -67,8 +67,10 @@ export function publicRoom(record: Installation, action: Action, number: string,
     matching = action === "match";
   const code =
     action === "host" ? String(100000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000000)) : number;
-  const browsing = nearby === "browse";
+  const browsing = nearby === "browse" || nearby==="nearby";
   const players = roomPlayers();
+  const visible = () => players.list().filter(p=>nearby!=="nearby" || p.source!=="online");
+  let signer="";
   let localMatch = nearby === true;
   let routes: ReturnType<typeof roomTransport> | undefined;
   let codec: Codec | undefined,
@@ -87,7 +89,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
   };
   function refresh() {
     if (browsing && !pending && !members.length)
-      emit({ type: "players", me, players: players.list() });
+      emit({ type: "players", me, players: visible() });
   }
   let writes = Promise.resolve(),
     reads = Promise.resolve();
@@ -105,8 +107,8 @@ export function publicRoom(record: Installation, action: Action, number: string,
       .catch(fail);
   }
   function roster() {
-    emit({ type: "joined", me, members, code: action === "host" ? code : undefined, local: localMatch });
-    if (owner === me) for (const peer of members.slice(1)) transmit(peer, { type: "roster", members });
+    emit({ type: "joined", me, members, code: action === "host" ? code : undefined, local: localMatch, lobby });
+    if (owner === me) for (const peer of members.slice(1)) transmit(peer, { type: "roster", members, lobby });
   }
   function cancel() {
     if (pending) {
@@ -130,7 +132,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
   }
   function choose(peer: string) {
     if (!browsing || pending || members.length) return;
-    const player = players.list().find(p => p.id === peer);
+    const player = visible().find(p => p.id === peer);
     if (!player) return refresh();
     localMatch = player.source === "local";
     owner = me < peer ? me : peer;
@@ -148,7 +150,11 @@ export function publicRoom(record: Installation, action: Action, number: string,
     pending = peer;
     approved = agreed = false;
     lastSeen = Date.now();
-    emit({ type: "review", id: peer, match: matching });
+    const binding = !matching && signer && signers.get(peer) ? {
+      host:owner, guest:owner===me ? peer : me, hostKey:owner===me ? signer : signers.get(peer),
+      guestKey:owner===me ? signers.get(peer) : signer
+    } : undefined;
+    emit({ type: "review", id: peer, match: matching, binding });
   }
   function leave(peer: string) {
     if (!members.includes(peer)) return;
@@ -162,7 +168,8 @@ export function publicRoom(record: Installation, action: Action, number: string,
     if (!valid(peer) || peer === me || ignored.has(peer) || !msg) return;
     // A recently advertised player may already be considering another invitation.
     if (matching && (msg.type === "knock" || msg.type === "invite") &&
-        ((pending && peer !== pending) || (members.length && !members.includes(peer)))) {
+        ((pending && peer !== pending) || (members.length && !members.includes(peer)) ||
+         (nearby==="nearby" && !pending && source==="online" && !visible().some(p=>p.id===peer)))) {
       transmit(peer, { type: "decline" }, source === "local");
       return;
     }
@@ -207,6 +214,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
       )
         return;
       pending = "";
+      lobby = msg.lobby===true && (!members.length || lobby);
       members = list;
       lastSeen = Date.now();
       roster();
@@ -272,6 +280,10 @@ export function publicRoom(record: Installation, action: Action, number: string,
         if (action === "host") roster();
         else if (matching) emit({ type: "waiting" });
         pulse();
+      } else if (msg.type==="start" && action==="host" && lobby && members.length>1 && !pending) {
+        lobby=false;
+        emit({type:"started"});
+        for(const peer of members.slice(1))transmit(peer,{type:"roster",members,lobby});
       } else if (msg.type === "choose" && msg.id) {
         choose(msg.id);
       } else if (pending && msg.id === pending) {
@@ -298,8 +310,15 @@ export function publicRoom(record: Installation, action: Action, number: string,
       return;
     }
     codec = transport;
+    // Read our temporary public signer locally. No Chat identity goes to
+    // the venue. Only verified venue events supply the remote signer.
+    if (!matching && record.app.page) {
+      const frame=await transport.publish(undefined,JSON.stringify({kind:"announce",peer_id:me}));
+      if (closed) return;
+      if (frame) signer=JSON.parse(frame)?.[1]?.pubkey ?? "";
+    }
     let started = false;
-    routes = roomTransport(nearby, mesh, transport.subscriptions, () => {
+    routes = roomTransport(nearby==="nearby" ? "browse" : nearby, mesh, transport.subscriptions, () => {
       if (closed) return;
       api.readyState = 1;
       if (!started) { started = true; api.onopen?.(); }

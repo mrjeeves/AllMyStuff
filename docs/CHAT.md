@@ -60,6 +60,63 @@ A Support card includes a Connect Number and still needs normal session approval
    or running old software. A changed pinned key fails closed. There is no
    automatic trust reset on reinstall.
 
+## Automatic Chat relays
+
+[Direct external managers](external-managers.md#use-a-manager-for-chat-delivery)
+join the same automatic pool as fleet computers. With Chat notifications
+enabled, each eligible sender gets its own restricted Web Push subscription.
+Picking a specific sender affects alerts only. Turning alerts off leaves
+Chat and game delivery working.
+
+A signed home computer reports its direct grants. The management gateway
+checks the current link and role at handoff and pickup. Normal pending Chat
+can travel as copies sealed for the browser. An authenticated Chat connection
+to the gateway lets the browser collect them later. The browser verifies
+the original computer and applies normal Chat policy to each line.
+
+For new one-to-one messages and moves while that computer sleeps, the gateway
+also issues a temporary write-only address tied to the phone and link.
+The browser can give a pinned correspondent in an existing conversation
+the relay device ID and a sender-specific address over encrypted Chat.
+Forwarding that address to a different device does not let it post. Both people need
+a route to that relay and prior Chat key introductions. The sender seals
+the line for the phone. The gateway sees the sending and receiving devices,
+timing and size. The address allows no retrieval, enrollment, pairing or
+receipt. The recipient checks the pinned sender and conversation again.
+An offline sender or a missing route can delay delivery. The regular outbox
+remains authoritative.
+
+### Fleet-hosted turns
+
+In a signed group, each participating fleet takes one seat. Its devices
+can forward signed moves to the other members while the starter sleeps.
+A guest with no relay can also leave a move for another player on a
+reachable external manager of the host fleet. The host can be offline.
+Players still need established Chat keys and a path to the same manager.
+
+The host includes a write-only address for the game in its signed move.
+The address covers the game ID and exact set of participating device IDs.
+A manager sees those IDs, the game ID, timing and sizes. It checks both
+endpoints, expiry and the direct management grant. Each copy is sealed
+for one recipient. Pickup rechecks the grant and the player verifies the
+original author, game and Chat policy. The game cannot address the relay,
+read the roster or send a move without confirmation. If a member leaves,
+update the group before starting a new game.
+
+A pending guest move can wake the host phone through a subscription it
+already paired with that manager. Other players keep their own alert
+settings. Playing in the group creates no push subscriptions.
+
+Copies and sender addresses expire after 72 hours. The hosting seat can
+issue a fresh game address on its next turn after expiry. Ordinary Chat
+remains available if the game address expires or the relay is unavailable.
+AMS refreshes routes when the browser reconnects to the management link.
+The queue holds at most 64 entries per
+mailbox and 1,024 per archive. Copies over 64 KiB stay on the regular
+path. A pickup token removes only a cached copy. Ordinary Chat keeps its
+own outbox and delivery receipts. See [delivery](../node/src/chat_delivery.rs)
+and [bridge checks](../node/src/mesh/management/delivery.rs).
+
 ## Protocol for review
 
 - MyOwnMesh first authenticates the route. The existing device identity and

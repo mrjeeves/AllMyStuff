@@ -8,6 +8,9 @@
   import MeshInvitation from "./MeshInvitation.svelte";
   import { readMeshCard } from "../../mesh-card";
   import AppInvitation from "./AppInvitation.svelte";
+  import GameInvitation from "./GameInvitation.svelte";
+  import TurnCard from "./TurnCard.svelte";
+  import { gamesInChat, turnPreview } from "../../game-turns";
   import {readShortcut, shortcutPreview, shortcutTitle, type AppShortcut} from "../../task-navigation";
   function openShortcut(target: AppShortcut) {
     if (target.page !== "settings") return app.openTask(target.page);
@@ -19,10 +22,11 @@
     }
     app.openSettings(target.panel);
   }
-  import {readChatInvitation,readAppCard,readParcel,sameInvitation,audienceMatches,compareVersions} from "../../fleet-apps";
+  import {readChatInvitation,appCardPreview,readParcel,sameInvitation,audienceMatches,compareVersions,appIcon,invitedGameRoom} from "../../fleet-apps";
   import {reviewParcel} from "../../app-sharing";
+  import {declineGame,declined,openInvitation} from "../../play-together";
   import type {AppLibrary} from "../../app-library.svelte";
-  let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string,author?:string)=>void}=$props();
+  let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string,author?:string,thread?:string)=>void}=$props();
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app } from "../../store.svelte";
@@ -65,8 +69,9 @@
       const {entry, body} = await reviewParcel(line);
       if (current?.key !== line.thread) return;
       const installed = library.installed.find(r=>r.app.id===entry.app.id);
-      if (library.ready && installed && sameInvitation(installed,entry)) openChatApp(entry.app.id,entry.link);
-      else chatApp("package",body,line.author);
+      if (library.ready && installed && sameInvitation(installed,entry)) {
+        if (!openInvitation(installed,line,entry.link)) openChatApp(entry.app.id,entry.link);
+      } else chatApp("package",body,line.author,line.thread);
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
     finally { fetchingApp = ""; }
   }
@@ -169,6 +174,7 @@
     if(inbox.selected!==thread)return;
     follow=!id;highlighted=id;
     if(!id||!lines.some(m=>m.id===id))await inbox.jump(id);
+    if (id) highlighted=id=games.hidden.get(id) ?? id;
     await tick();
     if(!id && log){log.scrollTop=log.scrollHeight;showLatest=false;}
     else {
@@ -280,7 +286,11 @@
   const pending = $derived(drafts[key] ?? []);
   const canAttach = $derived((group || !current?.inactive) && !editing && (app.browserWorkspace || isTauri()) && !!key && (group || !current?.unavailable || current.viaFleet));
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
-  const shown = $derived(lines.filter(m=>!m.withdrawn));
+  const games = $derived(gamesInChat(lines,inbox.ownDevices));
+  const shown = $derived(lines.filter(m=>!m.withdrawn && !games.hidden.has(m.id)));
+  function previewCard(text:string,thread=false,mine=false,roster?:ChatLine['group']) {
+    return turnPreview(text,mine,roster,inbox.ownDevices) ?? appCardPreview(text,thread);
+  }
 
 
   function queue(items:PendingAttachment[],conversation=key) {
@@ -534,7 +544,7 @@
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
               <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.viaFleet}Via your fleet{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
-              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{readAppCard(line.text)?.app.name ? line.text.split("\n")[0] : shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
+              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{previewCard(line.text,true,inbox.ownDevices.has(line.author),line.group) ?? shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
             </span>
             {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
           </button>
@@ -560,7 +570,7 @@
         {#each hits as hit (hit.id)}
           <button class="hit" onclick={()=>jump(hit.id,hit.thread)}>
             <strong>{inbox.threads.find(t=>t.key===hit.thread)?.title??hit.name}</strong>
-            <small>{stamp(hit.at)}</small><span>{readAppCard(hit.text)?.app.name ?? shortcutPreview(hit.text) ?? hit.text}</span>
+            <small>{stamp(hit.at)}</small><span>{previewCard(hit.text,false,inbox.ownDevices.has(hit.author)) ?? shortcutPreview(hit.text) ?? hit.text}</span>
           </button>
         {:else}<p class="hint">{searching?"Searching…":filter==="Saved"?"Pin messages to find them here.":"No matching messages"}</p>{/each}
         {#if moreHits}<button class="btn small" disabled={searching} onclick={()=>search(query.trim(),filter==="Saved",within,searchSeq,hits.at(-1)?.seq)}>More results</button>{/if}
@@ -610,8 +620,12 @@
           {#each shown as m,i (m.id)}
             {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
+            {@const game=games.cards.get(m.id)}
             {@const invite = invitedRoom(m)}
-            {@const parcel = !m.deleted && m.attachment && readParcel(m.text)}
+            {@const parcel = !m.deleted && m.attachment ? readParcel(m.text) : undefined}
+            {@const entry = !m.deleted && !m.attachment ? readChatInvitation(m.text) : undefined}
+            {@const card = parcel ?? entry}
+            {@const gameRoom = parcel ? parcel.room : entry ? invitedGameRoom(entry.app,entry.link) : undefined}
             {@const meshCard = !m.deleted && !m.attachment && !m.card && readMeshCard(m.text)}
             {@const shortcut = !m.deleted && !m.attachment && readShortcut(m.text)}
             {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000}
@@ -632,10 +646,12 @@
                   {#if m.reply && !m.deleted}
                     <button class="quote" disabled={!m.quote} onclick={()=>jump(m.reply)}>
                       <strong>{m.quote ? app.isMe(m.quote.author)?"You":m.quote.name:"Original unavailable"}</strong>
-                      <span>{readAppCard(m.quote?.text??"")?.app.name ?? shortcutPreview(m.quote?.text??"") ?? m.quote?.text??""}</span>
+                      <span>{previewCard(m.quote?.text??"",false,inbox.ownDevices.has(m.quote?.author??"")) ?? shortcutPreview(m.quote?.text??"") ?? m.quote?.text??""}</span>
                     </button>
                   {/if}
-                  {#if invite}
+                  {#if game}
+                    <TurnCard {game} {library}/>
+                  {:else if invite}
                     {@const known = app.calls.some(c => c.id === invite)}
                     {@const waiting = !!app.pendingCalls[invite]}
                     {@const ended = !known && app.isMe(m.author)}
@@ -665,6 +681,28 @@
                       <span><strong>{shortcutTitle(shortcut)}</strong><small>Open on this device</small></span>
                       <Icon name="next" size={18}/>
                     </button>
+                  {:else if gameRoom && card}
+                    {@const installed = library.installed.find(r=>r.app.id===card.app.id)}
+                    {@const matches = entry && library.ready && installed && sameInvitation(installed,entry)}
+                    {@const newer = installed && card.app.version && installed.source==="copy" &&
+                      (!installed.receivedFrom || installed.receivedFrom===m.author) &&
+                      compareVersions(card.app.version,installed.customizedFrom ?? installed.app.version)>0}
+                    <GameInvitation name={card.app.name} room={gameRoom} sender={m.name} outgoing={mine}
+                      decline={!mine && current.kind==="fleet" && current.key!=="own" ?
+                        ()=>void declineGame(m,card.app.id,gameRoom).catch(e=>error=String(e)) : undefined}
+                      icon={entry ? appIcon(entry.app) : undefined}
+                      notice={m.removed || m.withdrawn ? "This invitation is no longer available." :
+                        declined(m) ? "Declined on this device" :
+                        !audienceMatches(card,m.author,inbox.ownDevices,current.kind==="group")
+                          ? "Ask the creator to invite your fleet directly." : undefined}
+                      review={mine || matches ? undefined : newer ? "update" : installed ? "check" : "install"}
+                      disabled={current.inactive || !!fetchingApp} checking={fetchingApp===m.id}
+                      join={()=>{
+                        if (parcel) void downloadApp(m);
+                        else if (entry && matches && installed && library.installed.includes(installed)) {
+                          if(!openInvitation(installed,m,entry.link))openChatApp(entry.app.id,entry.link);
+                        } else chatApp("install",m.text,m.author,m.thread);
+                      }}/>
                   {:else if parcel}
                     {@const installed=library.installed.find(r=>r.app.id===parcel.app.id)}
                     {@const newer=installed && parcel.app.version && installed.source==="copy" &&
@@ -684,8 +722,7 @@
                         {/if}
                       </div>
                     </div>
-                  {:else if !m.deleted && !m.attachment && readChatInvitation(m.text)}
-                    {@const entry=readChatInvitation(m.text)!}
+                  {:else if entry}
                     {@const currentApp=library.installed.find(r=>r.app.id===entry.app.id)}
                     {@const matches=library.ready && currentApp && sameInvitation(currentApp,entry)}
                     {@const newer=currentApp && currentApp.source===entry.source &&
@@ -740,7 +777,7 @@
       <footer bind:this={composer}>
         {#if replying || editing}
           <div class="context"><strong>{editing?"Editing message":"Replying to "+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
-            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{readAppCard((editing??replying)?.text??"")?.app.name ?? shortcutPreview((editing??replying)?.text??"") ?? (editing??replying)?.text}</span></div>
+            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{previewCard((editing??replying)?.text??"",false,inbox.ownDevices.has((editing??replying)?.author??"")) ?? shortcutPreview((editing??replying)?.text??"") ?? (editing??replying)?.text}</span></div>
         {/if}
         {#if space}
           <div class="space" role="alert">
@@ -792,11 +829,11 @@
         {/if}
         <div class="compose">
           {#if full && current && !current.viaFleet && inbox.encryptedChat && !editing}
-            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send an app, mesh, device, drive or service" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
+            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Play a game or share something" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
           {/if}
           {#if current && !editing && !(full && !current.viaFleet && inbox.encryptedChat)}
             <button class="icon attach resource" aria-label="Share app in Chat" title="Share an app" disabled={busy} onclick={()=>chatApp("share",key)}><Icon name="apps" size={19}/></button>
-            <button class="icon attach resource" aria-label="Share mesh in Chat" title="Share a mesh" disabled={busy} onclick={()=>offering=true}><Icon name="mesh" size={19}/></button>
+            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Play a game or share something" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
           {/if}
           {#if canAttach}
             <button class="icon attach" aria-label="Attach files" title="Attach files from this device" disabled={busy||!!preparing} onclick={pick}>
@@ -820,7 +857,7 @@
             <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
               {jump} {startCall} {callLabel} {inviting}/>
           {:else if offering}
-            <ChatOffer simple={!(full && !current.viaFleet && inbox.encryptedChat)} shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
+            <ChatOffer {library} simple={!(full && !current.viaFleet && inbox.encryptedChat)} shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
           {/if}
         {/key}
       {/if}
@@ -961,6 +998,7 @@
   .bubble{font-size:1.05em;line-height:1.45;padding:.52em .95em;white-space:normal;overflow-wrap:anywhere;border-radius:1.3em 1.3em 1.3em .38em;background:var(--chat-received);color:var(--chat-received-ink)}
   .mine .bubble{background:var(--chat-sent);border-radius:1.3em 1.3em .38em 1.3em;color:var(--chat-sent-ink)}
   .msg .bubble:has(> :global(.emoji-only):only-child){background:none;padding:0 .22em}
+  .msg .bubble:has(> :global(.game-invite):only-child),.msg .bubble:has(> :global(.turn-card):only-child){background:none;padding:0}
   footer{display:grid;grid-template-columns:minmax(0,1fr);gap:.65em;padding:1em 1.45em 1.35em}
   .compose{padding:.38em .45em .38em 1em;align-items:flex-end;border-radius:1.65em}
   textarea{field-sizing:content;resize:none;line-height:1.4;padding:.47em .1em;max-height:9em}

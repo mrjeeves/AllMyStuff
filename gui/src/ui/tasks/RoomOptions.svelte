@@ -1,14 +1,16 @@
 <script lang="ts">
   import { isTauri } from "../../tauri";
   import type { Installation } from "../../fleet-apps";
-  import { appRecipients, privateAudience } from "../../app-sharing";
+  import PlayFriends from "./PlayFriends.svelte";
   import { playerTag } from "../../room-players";
   import type { RoomRoute, RoomState } from "../../app-room";
   import Icon from "./Icon.svelte";
   import InviteCode from "./InviteCode.svelte";
 
-  let {record, match, host, join, code = $bindable(""), room, choose, stop, invite}: {
+
+  let {record, match, host, join, code = $bindable(""), room, choose, stop, invite, invitation, turns, live=true, initial="", busy=false}: {
     record: Installation;
+    invitation?: string;
     match: (route: RoomRoute) => void;
     host: () => void;
     join: (code: string) => void;
@@ -17,11 +19,14 @@
     choose: (id: string) => void;
     stop: () => void;
     invite?: (thread: string) => void;
+    turns?: (thread: string) => void;
+    live?: boolean; initial?:string; busy?:boolean;
   } = $props();
   const search = $derived(room?.search);
+  let showAll = $state(false);
   let scanner = $state<InviteCode>();
-  const chats = $derived(!invite || !search ? [] : appRecipients().filter(row =>
-    row.key !== "own" && (record.app.visibility === "public" || privateAudience(row))));
+  const game=$derived(!!record.app.page);
+  const results=$derived(search?.players??[]);
   const sources = {local:"Local network", nearby:"Possibly nearby", online:"Online"};
   const recent = $derived.by(() => {
     try {
@@ -45,14 +50,14 @@
     <div class="searching" role="status">
       <span class="pulse"></span>
       <div>
-        <strong>{search.players.length ? "Available to play" : room?.status}</strong>
+        <strong>{results.length ? "Available to play" : room?.status}</strong>
         {#if search.me}<small>You’re {search.me}</small>{/if}
       </div>
       <button class="btn small" onclick={stop}>Go offline</button>
     </div>
-    {#if search.players.length}
+    {#if results.length}
       <div class="choices">
-        {#each search.players as player (player.id)}
+        {#each results as player (player.id)}
           {@const tag = playerTag(player.id)}
           <button class="choice" onclick={()=>choose(player.id)}>
             <span class="face" style:--color={tag.hue}>
@@ -64,25 +69,38 @@
         {/each}
       </div>
     {:else}
-      <p>Ask a friend to tap Go Online in this app.</p>
+      <p>{room?.nearbyOnly ? "Ask a friend to choose Play nearby too." : game ? "Ask a friend to choose Find a match." : "Ask a friend to tap Go Online in this app."}</p>
     {/if}
-    {#if invite && chats.length}
-      <div class="heading">Invite from Chat</div>
-      {#each chats.slice(0,3) as chat (chat.key)}
-        <button class="choice" onclick={()=>invite?.(chat.key)}>
-          <span class="face"><Icon name="rooms"/></span>
-          <span>{chat.title}</span><b>Invite</b>
-        </button>
-      {/each}
-      {#if chats.length > 3}<button class="btn small" onclick={()=>invite?.("")}>All chats</button>{/if}
-    {/if}
+  {:else if live && invitation && !showAll}
+    <div class="invite">
+      <strong>{record.app.name}</strong>
+      <label>Room <input aria-label="Room number" readonly value={invitation}/></label>
+      <button class="btn primary online" onclick={()=>join(invitation)}><Icon name="game" size={22}/>Request to join</button>
+      <p>Both players confirm before connecting.</p>
+      <button class="btn small" onclick={()=>showAll=true}>Other ways to play</button>
+    </div>
   {:else}
-    <button class="btn primary online" onclick={()=>match(record.app.signal ? false : "browse")}>
-      <Icon name="game" size={22}/> Go Online
-    </button>
-    <p>{record.app.signal ? "Find a match on this app’s server." : "Find players nearby and online."} Both players choose to play.</p>
+    {#if game && (invite || turns)}
+      <PlayFriends {record} {invite} {turns} {initial} {busy}/>
+    {/if}
+    {#if live}
+      {#if game}
+        <div class="paths">
+          <button class="btn" disabled={busy} onclick={()=>match("nearby")}>
+            <Icon name="wifi"/>Play nearby
+          </button>
+          <button class="btn" disabled={busy} onclick={()=>match(record.app.signal ? false : "browse")}>
+            <Icon name="game"/>Find a match
+          </button>
+        </div>
+      {:else}
+        <button class="btn primary online" onclick={()=>match(record.app.signal ? false : "browse")}>
+          <Icon name="game" size={22}/> Go Online
+        </button>
+        <p>Find players nearby and online. Both players choose to play.</p>
+      {/if}
     <details open={!!code} ontoggle={e=>{if (!e.currentTarget.open) scanner?.stop();}}>
-      <summary><Icon name="users"/>Private room</summary>
+      <summary><Icon name="users"/>{game ? "More ways to connect" : "Private room"}</summary>
       <form onsubmit={e=>{e.preventDefault();join(code);}}>
         <input aria-label="Room number" placeholder="Room number" maxlength="9" inputmode="numeric"
           required pattern={"[0-9]{9}"} bind:value={code} />
@@ -92,9 +110,7 @@
         <button class="btn" onclick={host}><Icon name="add" size={16}/>{record.app.page ? "Host" : "Create room"}</button>
         <InviteCode bind:this={scanner} scan="Scan room QR code" accept={scan}/>
       </div>
-    </details>
-    <details>
-      <summary><Icon name="scan"/>Play offline</summary>
+      <div class="heading">Play offline</div>
       {#if isTauri()}
         <button class="btn" onclick={()=>match(true)}><Icon name="wifi"/>Local network only</button>
       {/if}
@@ -104,12 +120,18 @@
         <button class="btn" onclick={()=>match("qr-join")}>Join offline</button>
       </div>
     </details>
+    {/if}
   {/if}
-  {#if recent}<button class="btn" onclick={()=>join(recent)}>Reconnect · {recent}</button>{/if}
+  {#if live && recent && (!invitation || showAll)}<button class="btn" onclick={()=>join(recent)}>Reconnect · {recent}</button>{/if}
 </div>
 
 <style>
+  .paths{display:flex;gap:.5rem;flex-wrap:wrap}
+  .paths button{flex:1;justify-content:center;font-size:.88rem;white-space:nowrap}
   .options {display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem;width:100%;min-width:0}
+  .invite {display:grid;gap:.6rem;justify-items:center;overflow-wrap:anywhere;text-align:center}
+  .invite label {color:var(--ink-soft);font-size:.9rem}
+  .invite input {width:11ch;font-variant-numeric:tabular-nums;letter-spacing:.05em;border:0;background:none;padding:0}
   .online {width:100%;min-height:48px;justify-content:center;font-size:1.05rem}
   p,small,.heading {color:var(--ink-soft);font-size:.85rem;line-height:1.4}
   p {margin:0 0 .45rem}

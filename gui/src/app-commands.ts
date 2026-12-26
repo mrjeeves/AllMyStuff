@@ -1,6 +1,8 @@
 // The CLI supplies IDs, definitions, local package references and resource selectors.
 // Keep validation, storage, delivery, approvals and launch in Home's session.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { gamesInChat, matchesGame } from "./game-turns";
+import { opponents } from "./turn-session.svelte";
 import { app } from "./store.svelte";
 import { deviceLock } from "./device-lock.svelte";
 import { catalog } from "./ui/tasks/catalog";
@@ -15,17 +17,18 @@ import { starterKeys } from "./quick-access";
 import type { Widget } from "./widget-grid";
 import { cachedBundle, checkSpace, storageReport, setQuota, importPackage, getBundle } from "./bundle-cache";
 import { readNativePackage, stageNativePackage, discardPackage } from "./native-package";
-import { envelope, MiB } from "./app-bundle";
+import { checkPath, envelope, MiB } from "./app-bundle";
 import { builtInKey, appOptions } from "./app-options.svelte";
 import { appIds, pages } from "./task-navigation";
 import { memberKey } from "./app-layout";
 import { inbox } from "./chat.svelte";
 import { activeRoom, roomAction, type RoomRequest } from "./page-app";
+import { declineGame, friend } from "./play-together";
 import { localClient } from "./tauri";
 import { tick } from "svelte";
 import {
   allRefs, appAccess, contentSize, audienceMatches, canBundle, readParcel, companionState, deliveryOptions, maxPackage,
-  appKey, readChatInvitation, sameInvitation, planSharedUpdate, replaceDefinition, compareVersions,
+  appKey, readChatInvitation, sameInvitation, invitedGameRoom, planSharedUpdate, replaceDefinition, compareVersions,
   offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, type Installation,
 } from "./fleet-apps";
 import { localManagers } from "./sharing-management.svelte";
@@ -33,10 +36,11 @@ import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 
 type Request = RoomRequest & {
+  path?:string; bytes?:number; inputPath?:string;
   bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
   service?: string; "extra-service"?: string[]; drive?: string[]; folder?: string; "clear-folder"?: boolean;
-  fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean;
+  group?:string; fleet?: string; mode?: string; grant?: boolean; link?: string; connect?: boolean; use?: string;
 };
 
 const resources = () => catalog([]);
@@ -68,19 +72,25 @@ async function cards(before?: number) {
   return { items, before: hits.length === 40 ? hits[hits.length - 1].seq : undefined };
 }
 
-async function receivedCard(key: string) {
+async function originalCard(key: string) {
   const seq = Number(key.split(":")[0]);
   if (!Number.isSafeInteger(seq) || seq <= 0) throw Error("Use a card key from apps inbox.");
   const item = (await cards(seq + 1)).items.find(row => row.key === key);
   const line = item && await inbox.originalMessage(item.hit);
   const thread = line && inbox.threads.find(t => t.key === line.thread);
-  if (line && !inbox.ownDevices.has(line.author) && readParcel(line.text))
-    return { ...(await reviewParcel(line)).entry, receivedFrom: line.author };
-  const card = line && !line.attachment && readChatInvitation(line.text);
-  if (!line || !thread || !card || thread.inactive || inbox.prefs[thread.key]?.block === "1" ||
-      inbox.ownDevices.has(line.author) || !audienceMatches(card, line.author, inbox.ownDevices, thread.kind === "group"))
+  if (!line || !thread || thread.inactive || inbox.prefs[thread.key]?.block==="1" || inbox.ownDevices.has(line.author))
+    throw Error("The original invitation is unavailable.");
+  return {line,thread};
+}
+
+async function receivedCard(key:string) {
+  const {line,thread}=await originalCard(key);
+  if (readParcel(line.text))
+    return {entry:{ ...(await reviewParcel(line)).entry, receivedFrom: line.author },line};
+  const card = !line.attachment && readChatInvitation(line.text);
+  if (!card || !audienceMatches(card, line.author, inbox.ownDevices, thread.kind === "group"))
     throw Error("The original invitation is unavailable or addressed to another fleet.");
-  return { ...card, receivedFrom: line.author };
+  return {entry:{ ...card, receivedFrom: line.author },line};
 }
 
 function select<T extends { key: string; label: string }>(rows: T[], selector: string, kind: string) {
@@ -161,13 +171,20 @@ async function share(record: Installation, req: Request, current: () => boolean)
   if (!type) throw Error("Sharing mode unavailable. Check the app’s origin, visibility and connections.");
   if (req.grant && (type === "copy" || (!req["dry-run"] && !req.yes)))
     throw Error("Only a confirmed service invitation can grant access.");
+  if (join) {
+    const control=activeRoom(record);
+    if (!control || !current()) throw Error("Host the game again.");
+    const result=await control({action:"invite",fleet:target.key,yes:true},!!req["dry-run"]) as
+      {sent:boolean;packageBytes?:number};
+    return {id:record.app.id,fleet:target.key,recipient:target.label,delivery:type,link,
+      packageBytes:result.packageBytes,resources:[],grants:[],sent:result.sent};
+  }
   const invitation = sharePackage(record, type);
-  if (link) invitation.link = link;
   const audience = record.app.visibility === "public" ? undefined : privateAudience(target.row);
   if (record.app.visibility !== "public" && !audience) throw Error("Private apps need a verified fleet chat.");
   const {text, file} = await prepareAppMessage(invitation, audience);
   const valid = () => {
-    if (!current() || !choices(record).includes(type) || (join && roomLink() !== link)) return false;
+    if (!current() || !choices(record).includes(type)) return false;
     const next = select(fleets(), req.fleet!, "fleet");
     return next.key === target.key && next.label === target.label &&
       (!audience || JSON.stringify(privateAudience(next.row)) === JSON.stringify(audience));
@@ -321,10 +338,11 @@ export async function appCommand(library: AppLibrary, req: Request) {
   }
   if (op === "list") return library.installed.map(entry => {
     const { id, name, version, view, visibility } = entry.app;
-    return { id, name, version, view, visibility: visibility ?? "private", source: entry.source, delivery: choices(entry) };
+    return { id, name, version, view, visibility: visibility ?? "private", source: entry.source, delivery: choices(entry),
+      multiplayer:!!entry.app.page?.multiplayer,players:entry.app.page?.multiplayer ? entry.app.page.players ?? 8 : undefined };
   });
   if (op === "resources") return directory();
-  if (op === "fleets") return fleets().map(({ key, label, verified }) => ({ key, label, verified }));
+  if (op === "fleets") return fleets().map(({ key, label, verified, row }) => ({ key, label, verified, online:row.peers.some(p=>p.online) }));
   if (op === "inbox") {
     const before = req.before === undefined ? undefined : Number(req.before);
     if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0)) throw Error("Invalid inbox cursor.");
@@ -334,7 +352,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
   }
   if (op === "validate" || op === "install" || op === "create" || op === "receive") {
     if (op !== "receive" && !req.package) throw Error("Missing package.");
-    const { audience: _audience, link, ...parsed } = op === "receive" ? await receivedCard(req.id ?? "") :
+    const { audience: _audience, link, ...parsed } = op === "receive" ? (await receivedCard(req.id ?? "")).entry :
       op === "create" ? { ...original(req.package!), link: undefined, audience: undefined } : parsePackage(req.package!);
     if (!active()) throw Error("The current fleet changed.");
     let entry = bind(parsed, req);
@@ -362,9 +380,81 @@ export async function appCommand(library: AppLibrary, req: Request) {
       throw Error("Installation changed. Inspect the app before retrying.");
     return { ...describe(saved, library), installed: true, link, update };
   }
+  // Declining an invitation never needs to fetch or install a game.
+  if(op==="room" && req.action==="decline" && req.request?.includes(":")) {
+    const {line,thread}=await originalCard(req.request);
+    const parcel=line.attachment ? readParcel(line.text) : undefined;
+    const card=!line.attachment ? readChatInvitation(line.text) : undefined;
+    const code=parcel?.room ?? (card && invitedGameRoom(card.app,card.link));
+    const entry=parcel ?? card;
+    if(!active() || !entry || !code || entry.app.id!==req.id || thread.kind!=="fleet" || thread.key==="own" ||
+        !audienceMatches(entry,line.author,inbox.ownDevices,false))throw Error("Choose a direct game invitation from apps inbox.");
+    const plan={action:"decline",id:entry.app.id,thread:thread.key,author:line.author};
+    if(preview)return plan;
+    if(!req.yes)throw Error("Confirm declining the invitation with --yes.");
+    return {...plan,declined:true,notified:await declineGame(line,entry.app.id,code)};
+  }
   const record = find(req.id);
   if (!record) throw Error("Unknown app ID. Run apps list.");
   const current = () => active() && find(req.id) === record;
+  if(op==="data"){
+    if(!record.app.page)throw Error("Select a self-contained app.");
+    const volume=library.data(record,fleet,device);
+    const status=await volume.status();
+    const action=String(req.action??"status");
+    if(action==="status")return status;
+    const path=req.path;
+    if(path!==undefined)checkPath(path);
+    const existing=status.files.find(f=>f.path===path);
+    if(["remove","export"].includes(action) && !existing)throw Error("Choose an existing path from apps data ID.");
+    if(action==="import" && (!path || !Number.isSafeInteger(req.bytes) || req.bytes!<0))throw Error("Supply a file and path.");
+    if(action==="sync" && (!status.available || !["on","off"].includes(req.mode??"") ||
+        (req.use && (req.mode!=="on" || !status.conflicts.flat().some(c=>c.id===req.use)))))
+      throw Error("Review the fleet and available versions with apps data ID.");
+    const mib=req["limit-mib"]==="auto" ? null : Number(req["limit-mib"]);
+    if(action==="quota" && mib!==null && (!Number.isInteger(mib)||mib<1||mib*MiB<status.used))
+      throw Error("Choose a positive limit above current usage, or auto.");
+    if(!["quota","sync","cache","import","export","remove"].includes(action))throw Error("Unknown data operation.");
+    if(preview)return {...status,action,path,requestedMiB:action==="quota"?mib:undefined,
+      mode:req.mode,use:req.use,incoming:req.bytes,replacing:action==="import" && !!existing};
+    if(!current() || !req.yes)throw Error("Review with --dry-run and confirm with --yes.");
+    if(action==="quota")await volume.quota(mib);
+    if(action==="sync")await volume.sync(req.mode==="on",req.use);
+    if(action==="cache"){await volume.sync();await volume.cache(path);}
+    if(action==="remove")await volume.request({action,path,expected:existing!.revision});
+    if(action==="import"){
+      if(!req.inputPath)throw Error("Missing input file.");
+      await volume.request({action:"write",path,expected:existing?.revision},{
+        size:req.bytes!,part:async pos=>new Blob([await invoke<ArrayBuffer>("app_package_read",{
+          path:req.inputPath,offset:pos+8,size:req.bytes!+8})])});
+    }
+    if(action==="export"){
+      if(!req.withFile)throw Error("Supply --out FILE.");
+      const blob=await volume.request({action:"read",path,expected:existing!.revision});
+      if(!(blob instanceof Blob))throw Error("File unavailable.");
+      const {token}=await stageNativePackage(blob);
+      if(!current()){await discardPackage(token);throw Error("App changed.");}
+      return {path,bytes:blob.size,__stage:token};
+    }
+    if(action==="import" || action==="remove")await volume.flush();
+    if(!current())throw Error("App changed.");
+    return volume.status();
+  }
+  if (op === "sync") {
+    if (!record.app.page) throw Error("Only self-contained apps can sync saved progress.");
+    const saves = library.progress(record,fleet,device);
+    const status = saves.status();
+    if (req.mode === undefined && req.use === undefined) return status;
+    if (!status.available) throw Error("Join a fleet before syncing progress.");
+    if (req.mode !== "on" && req.mode !== "off") throw Error("Choose --mode on or off.");
+    if (req.use !== undefined && (req.mode !== "on" || !status.choices.some(c => c.id === req.use)))
+      throw Error("Check available saves with apps sync ID before selecting one.");
+    if (preview) return {...status, requested:req.mode, use:req.use};
+    if (req.yes !== true) throw Error("Review sync with --dry-run and confirm with --yes.");
+    await saves.configure(req.mode === "on",req.use);
+    if (!current()) throw Error("App changed. Check sync status again.");
+    return saves.status();
+  }
   if (op === "cache") {
     const ref = record.app.page?.bundle;
     if (!record.app.page) throw Error("Only self-contained pages use the app cache.");
@@ -391,9 +481,46 @@ export async function appCommand(library: AppLibrary, req: Request) {
   }
   if (op === "room") {
     if (!record.app.page?.multiplayer) throw Error("This app has no multiplayer room.");
+    // Never accept an asserted Chat identity from the caller. Resolve the
+    // original signed conversation and verify the installed game again.
+    req={...req,guest:undefined,lobby:req.action==="host"};
+    if(req.action==="join" && req.request) {
+      const {entry:card,line:hit}=await receivedCard(req.request);
+      const code=invitedGameRoom(card.app,card.link);
+      if(!current() || !hit || !code || req.code || card.app.id!==record.app.id || !sameInvitation(record,card))
+        throw Error("Review and install the matching game with apps receive first.");
+      if(preview)return {action:"join",id:record.app.id,thread:hit.thread,author:hit.author,code};
+      if(!req.yes)throw Error("Confirm joining the invitation with --yes.");
+      req={...req,code,guest:hit.thread==="own" ? undefined : {thread:hit.thread,author:hit.author,code}};
+    }
+    if(req.action==="chats"){
+      const cards=gamesInChat(inbox.latest,inbox.ownDevices).cards;
+      return opponents().map(({key,title,kind})=>{
+        const head=cards.get(inbox.latest.find(row=>row.thread===key)?.id ?? "");
+        const latest=head && !head.conflict && matchesGame(record,head.move) ?
+          {game:head.move.game,number:head.move.number,player:head.player,players:head.players,
+           yourTurn:head.yourTurn,finished:head.move.done} : undefined;
+        return {key,title,kind,latest};
+      });
+    }
+    if(req.action==="invite" || req.action==="turns"){
+      if(req.action==="turns"){
+        const target=opponents().find(t=>t.key===(req.group ?? req.fleet) && t.kind===(req.group?"group":"fleet"));
+        if(!target)throw Error("Choose a conversation from apps room ID --action chats.");
+        req={...req,fleet:target.key};
+      }else{
+        const target=select(fleets(),req.fleet??"","fleet");
+        req={...req,fleet:target.key};
+        friend(record,target.key);
+        if(!preview && !req.yes)throw Error("Confirm sending the invitation with --yes.");
+        if(preview && !activeRoom(record))return {action:"invite",id:record.app.id,thread:target.key,recipient:target.label,
+          createsRoom:true,included:true,grants:[],sent:false};
+      }
+    }
     let control = activeRoom(record);
     if (!control) {
-      const action = roomAction(req,undefined);
+      const action = ["invite","turns","browse","nearby","local","offline-host","offline-join"].includes(req.action??"")
+        ? req.action : roomAction(req,undefined);
       if (action==="status" || preview) return {action,status:"Offline",connected:0};
       app.showTask({page:"userApp",selected:record.app.id});
       await tick();
@@ -401,6 +528,14 @@ export async function appCommand(library: AppLibrary, req: Request) {
       control=activeRoom(record);
     }
     if (!current() || !control) throw Error("Open the current app in the main AMS window.");
+    if(!preview && ["turns","invite","host","join","match","nearby","local","browse","offline-host","offline-join"].includes(req.action??"")) {
+      for(let i=0;i<160;i++){
+        if(!current() || activeRoom(record)!==control)throw Error("Reopen the current game.");
+        if((control({action:"status"},true) as {ready?:boolean}).ready)break;
+        if(i===159)throw Error("Wait for the game to load and choose a save if needed.");
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+    }
     return control(req,preview);
   }
   if (op === "setup") {

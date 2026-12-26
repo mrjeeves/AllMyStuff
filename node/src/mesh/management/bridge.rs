@@ -224,6 +224,24 @@ impl Mesh {
         let Packet::Ask { body, .. } = packet else {
             return Err(DENIED.into());
         };
+        if let RequestBody::Delivery { id, .. } = body {
+            let home = self.manager_home()?;
+            let net = load(&home)?
+                .grants
+                .iter()
+                .find(|l| l.id == *id && l.contact.peer == peer && l.active_delivery())
+                .ok_or(STALE)?
+                .network();
+            if !self.manager_mesh_peer(&net, peer)
+                || !self.send_management(&net, peer, packet).await?
+            {
+                return Err(NO_LIVE.into());
+            }
+            return tokio::time::timeout(timeout, rx)
+                .await
+                .map_err(|_| NO_LIVE.to_string())?
+                .map_err(|_| NO_LIVE.to_string())?;
+        }
         let external = matches!(
             body,
             RequestBody::Pair { .. } | RequestBody::Forward { .. } | RequestBody::Rebind { .. }

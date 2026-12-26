@@ -11,7 +11,7 @@
     "build": "vite build",
     "test:apps": "node test-apps.mjs --standalone",
     "build:browser": "node build-browser.mjs",
-    "test:browser": "node --experimental-strip-types --test test-browser.mjs test-ecosystem.mjs test-local.mjs && node --experimental-strip-types --test test-independent.mjs",
+    "test:browser": "node --experimental-strip-types --test test-browser.mjs test-ecosystem.mjs test-local.mjs test-turn-relay.mjs && node --experimental-strip-types --test test-independent.mjs",
     "test": "node --test --experimental-strip-types \"src/*.test.mjs\" \"src/browser/*.test.mjs\"",
     "preview": "vite preview",
     "tauri": "tauri",
@@ -38,6 +38,8 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^4",
     "@tauri-apps/cli": "^2",
+    "esbuild": "0.25.12",
+    "fake-indexeddb": "6.2.9",
     "playwright-core": "1.66.1",
     "svelte": "^5",
     "svelte-check": "^4",

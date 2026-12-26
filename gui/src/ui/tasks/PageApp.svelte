@@ -1,16 +1,24 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Icon from "./Icon.svelte";
-  import { appLink, readLink, mayShare, sharePackage, type Installation } from "../../fleet-apps";
-  import SendApp from "./SendApp.svelte";
+  import { appIcon, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
+  import PlayFriends from "./PlayFriends.svelte";
+  import { playerTag } from "../../room-players";
+  import { checkedFriend, friend, listenForPlayer, playerCheck, refusal, sendGame, takePlay, type Check, type Guest, type Seat } from "../../play-together";
   import { canEmbedWebApp } from "../../user-app-launch";
   import type { AppSurface } from "../../app-host";
   import InviteCode from "./InviteCode.svelte";
   import RoomOptions from "./RoomOptions.svelte";
   import type { connectRoom, RoomState, RoomRoute } from "../../app-room";
-  import { pageDocument, pageStorage, roomAction, registerRoom, type RoomRequest } from "../../page-app";
+  import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
+  import type { SaveChoice } from "../../page-saves";
+  import { dataName } from "../../app-data";
+  import AppIcon from "./AppIcon.svelte";
   import { app } from "../../store.svelte";
   import { deviceLock } from "../../device-lock.svelte";
+  import { inbox } from "../../chat.svelte";
+  import { TurnSession, playTurns, opponents } from "../../turn-session.svelte";
+  import { validTurnId } from "../../game-turns";
 
   import type { AppLibrary } from "../../app-library.svelte";
   import { watchWidget } from "../../widget-snapshot";
@@ -28,37 +36,165 @@
     return page.bundle && canEmbedWebApp() ? openBundle(page.bundle, n => received=n) : undefined;
   });
   const page = $derived(record.app.page!);
-  const storage = $derived(pageStorage(app.fleetNetworkId, app.localId, record));
-  const destination = $derived(link && readLink(link,record.app)?.path.split("/")[1]);
+  // TasksWorkspace keys AppSession by device, fleet, installation and app.
+  // Pin the local checkpoint to this frame until the user closes it.
+  const storage = untrack(() => library.progress(record, app.fleetNetworkId, app.localId));
+  const volume = untrack(() => library.data(record,app.fleetNetworkId,app.localId));
+  let conflicts=$state.raw<Awaited<ReturnType<typeof volume.pin>>>([]);
+  let filesReady=false;
+  async function resolveFile(use?:string){
+    if(saving||blocked)return;
+    saving=true;error="";
+    try{
+      await volume.sync(!!use,use);
+      conflicts=await volume.pin();
+    }catch(e){error=String(e);conflicts=await volume.pin().catch(()=>conflicts);}
+    finally{saving=false;}
+  }
+  let volumeTimer:ReturnType<typeof setTimeout>|undefined;
+  let requests=0,closed=false;
+  function flushFiles(){
+    clearTimeout(volumeTimer);
+    volumeTimer=undefined;
+    void volume.flush().catch(()=>error="Files saved locally. Reopen this app to retry sync.");
+  }
+  let checkpoint = "";
+  let initial = $state("[]");
+  let choices = $state.raw<SaveChoice[]>();
+  let saving = $state(false);
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let pending = Promise.resolve();
+  function flush() {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
+    pending = pending.then(() => storage.flush()).catch(() => {
+      error = "Saved on this device. Reopen the app to retry fleet sync.";
+    });
+  }
+  async function resume(use?: string) {
+    if (saving || deviceLock.locked) return;
+    saving = true;
+    error = "";
+    try {
+      await storage.configure(!!use,use);
+      initial = checkpoint = storage.read();
+      choices = [];
+    } catch (e) {
+      error = String(e);
+      choices = storage.status().choices;
+    } finally { saving = false; }
+  }
+  const destination = $derived(invitedGameRoom(record.app,link));
   let code = $state(""), error = $state(""), copied = $state(false);
   let room = $state.raw<RoomState>();
   let controls = $state<HTMLDivElement>();
   const active = $derived(room && !room.ended);
   const review = $derived(active && room?.review);
   const connected = $derived(room?.connected ?? 0);
-  let picker = $state<HTMLDialogElement>();
-  let inviting = $state(false);
-  let thread = $state("");
-  let prepareInvite = $state(false);
+  const target=untrack(()=>takePlay(record,link));
+  const limit=$derived(page.players ?? 8);
+  let seats=$state.raw<Seat[]>([]);
+  let guest=$state.raw<Guest>(), guestName=$state("");
+  let picking=$state(false), sending=$state(false);
+  let launchedPlay=false, frameReady=$state(false);
+  const participants=$derived(room?.peers?.map((p,i)=>({...p,
+    name:seats.find(s=>s.id===p.id)?.title || (!i && guestName) || playerTag(p.id).name})) ?? []);
+  const waiting=$derived(seats.filter(s=>!s.id));
+  $effect(()=>{
+    if (!active || !waiting.length) return;
+    const expires=Math.min(...waiting.map(s=>s.expires));
+    const timer=setTimeout(()=>{
+      seats=seats.filter(s=>s.id || s.expires>Date.now());
+    },Math.max(1,expires-Date.now()));
+    return ()=>clearTimeout(timer);
+  });
+  let prompt=$state("");
+  const verifying=$derived(!!review && !!room?.binding && (!!guest || !!waiting.length) && prompt!==review);
+  $effect(()=>{
+    const request=review;
+    prompt="";
+    if (!request) return;
+    const timer=setTimeout(()=>prompt=request,2400);
+    return ()=>clearTimeout(timer);
+  });
   let session: ReturnType<typeof connectRoom> | undefined;
   let port:MessagePort | undefined;
   let loaded = false;
   const blocked = $derived(deviceLock.locked);
   function post(event:string,value:unknown) { port?.postMessage({event,value}); }
+  let supportsTurns = $state(false);
+  let live = $state(true);
+  const turns = untrack(()=>page.multiplayer && link?.startsWith("turn-")
+    ? new TurnSession(record,link,post,()=>library.ready && library.installed.includes(record)) : undefined);
+  function startTurns(key:string) {
+    try { playTurns(record,key); } catch (e) { error=String(e); }
+  }
+  async function sendMove(request:string) {
+    error="";
+    try { await turns?.send(request); }
+    catch (e) { error=String(e); }
+  }
+  const lastMessage = $derived(turns && inbox.latest.find(m=>m.thread===turns.target?.thread)?.seq);
+  const available = $derived(!!turns?.friend);
+  $effect(()=>{
+    if (!turns || blocked || !turns.target || !available) return;
+    void lastMessage;
+    void inbox.supportsChanges;
+    untrack(()=>void turns.refresh());
+  });
   function sync() {
-    post("state",{connected:room?.connected ?? 0, members:room?.ended ? 0 : room?.members ?? 0});
+    post("state",{connected:room?.lobby ? 0 : room?.connected ?? 0, members:room?.ended || room?.lobby ? 0 : room?.members ?? 0});
   }
   function attach(frame: HTMLIFrameElement, files?: Awaited<ReturnType<typeof openBundle>>) {
     // Bind only to the original srcdoc, never to a later navigation.
     if (loaded) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
     loaded = true;
     const channel = new MessageChannel();
-    const owner = storage;
     port = channel.port1;
     port.onmessage = ({data}) => {
-      if (owner !== storage || deviceLock.locked) return;
+      if (!library.installed.includes(record) || deviceLock.locked) return;
+      if(data?.file && Number.isSafeInteger(data.id)){
+        const reply=data.id;
+        if(turns || !filesReady || requests>=64){
+          port?.postMessage({reply,error:turns?"Private storage is unavailable in a Chat turn.":
+              !filesReady?"App storage unavailable. Reopen to retry.":"Too many file requests."});
+          return;
+        }
+        requests++;
+        void volume.request(data.file).then(value=>{
+          if(data.file.action==="write" || data.file.action==="remove"){
+            if(closed)flushFiles();
+            else volumeTimer??=setTimeout(flushFiles,800);
+          }
+          if(!deviceLock.locked && library.installed.includes(record))port?.postMessage({reply,value});
+        }).catch(e=>port?.postMessage({reply,error:String(e)})).finally(()=>requests--);
+        return;
+      }
+      if (data?.ready===true) frameReady=true;
+      if (page.multiplayer && data?.turns===true) {
+        supportsTurns=true;
+        live=data.live===true;
+        turns?.subscribe();
+        return;
+      }
+      if (turns) {
+        if (typeof data?.turn==="string") {
+          try { turns.stage(data.turn,data.finished); }
+          catch (e) { post("error",String(e)); }
+        }
+        return;
+      }
       if (typeof data?.save === "string") {
-        try { owner.write(data.save); }
+        if (storage.read() !== checkpoint) {
+          error = "Progress changed in another window. Reopen this app before saving.";
+          return;
+        }
+        try {
+          storage.write(data.save);
+          checkpoint = data.save;
+          // Coalesce bursts, but checkpoint even during continuous play.
+          flushTimer ??= setTimeout(flush, 1200);
+        }
         catch { error = "Couldn’t save progress on this device. Check available storage."; }
         return;
       }
@@ -72,18 +208,67 @@
     sync();
   }
   function control(req: RoomRequest, preview = false, nearby: RoomRoute = false) {
-    const action = roomAction(req,room);
-    if (blocked && action!=="status" && action!=="leave") throw Error("Room connections are blocked on this device.");
+    if (turns) {
+      const action=req.action ?? "status";
+      const status=()=>({action,status:turns.status,connected:0,...turns.info});
+      if (action==="status") return status();
+      if (action==="leave") {
+        if (!preview) app.openTask("rooms",undefined,turns.target?.thread);
+        return status();
+      }
+      if (action!=="move" || !req.request || !turns.draft || turns.request!==req.request)
+        throw Error("Review the proposed move with room status.");
+      if (preview) return status();
+      if (!req.yes) throw Error("Confirm this move with --yes.");
+      return turns.send(req.request).then(status);
+    }
+    if (req.action==="turns") {
+      const friend=opponents().find(t=>t.key===req.fleet);
+      if (blocked || !supportsTurns || active || !friend || (req.request!==undefined && !validTurnId(req.request)))
+        throw Error("Open a turn-based game outside a live room and choose a fleet or group.");
+      return {action:req.action,thread:friend.key,game:preview ? req.request : playTurns(record,friend.key,req.request)};
+    }
+    if (req.action==="invite") return sendInvite(req.fleet??"",preview,req.yes);
+    if (req.action==="choose") {
+      const peer=room?.search?.players.find(p=>p.id===req.request);
+      if(!peer || blocked)throw Error("Choose a current player from room status.");
+      if(!preview)session?.choose(peer.id);
+      return {action:"choose",player:playerTag(peer.id).name};
+    }
+    if (req.action==="start") {
+      if(blocked || !room?.lobby || !room.hosting || !connected || review || connected!==room.members-1)
+        throw Error("Wait for your players to connect.");
+      if(!preview)session?.start();
+      return {action:"start",players:room.members};
+    }
+    if (req.action==="scan") {
+      if(!session || !room?.qr?.scan || blocked || typeof req.data!=="string")throw Error("No scan expected.");
+      if(!preview)return session.scan(req.data).then(()=>({action:"scan",status:room?.status}));
+      return {action:"scan"};
+    }
+    const route=req.action==="browse" || req.action==="nearby" ? req.action : req.action==="local" ? true :
+      req.action==="offline-host" ? "qr-host" : req.action==="offline-join" ? "qr-join" : undefined;
+    if(route)nearby=route;
+    const action = roomAction(route ? {action:"match"} : req,room);
+    if (!live && action!=="status" && action!=="leave") throw Error("Use Play by turns for this game.");
+    if (blocked && action!=="status" && action!=="leave") throw Error("Room connections are off.");
     if (!preview) {
       if (action==="host" || action==="match" || action==="join") {
         copied=false;
+        picking=false;
+        seats=[]; guestName="";
+        guest=action==="join" ? req.guest : undefined;
         session = surface.start(action, req.code ?? "", state=>{room=state; if (!state.search) sync();},
-          (from,data)=>post("message",{from,data}),nearby);
+          (from,data)=>post("message",{from,data}),nearby,!!req.lobby);
       } else if (action==="leave") session?.leave();
       else if (action==="accept" || action==="decline") session?.answer(action==="accept");
       else if (action==="send" && !session?.broadcast(req.data)) throw Error("Room busy. Try again.");
     }
-    return {action, status:room?.status ?? "Offline", connected:room?.connected ?? 0,
+    return {action, status:room?.status ?? "Offline", connected:room?.lobby ? 0 : room?.connected ?? 0,
+      ready:frameReady, supportsTurns, live, members:room?.members ?? 0, lobby:!!room?.lobby,
+      players:participants.map(p=>({name:p.name,connected:p.connected})),
+      waiting:active ? waiting.map(s=>s.title) : [], qr:room?.qr,
+      available:room?.search?.players.map(p=>({...p,name:playerTag(p.id).name})),
       request:room?.review, code:active ? room?.code : undefined,
       link:active && room?.code ? appLink(record.app,"join",room.code) : undefined};
   }
@@ -91,25 +276,106 @@
     error="";
     try { control(req, false, nearby); } catch(e) { error=String(e); }
   }
-  function invite(key: string) {
-    thread = key;
-    if (room?.search) {
-      session?.leave();
-      run({action:"host"});
-      prepareInvite = !error;
-    } else {
-      inviting = true;
-      picker?.showModal();
-    }
+
+  function invite(key:string) {
+    void sendInvite(key,false,true).catch(e=>error=e instanceof Error ? e.message : String(e));
   }
-  $effect(() => {
-    if (!prepareInvite) return;
-    if (room?.ended) prepareInvite = false;
-    else if (room?.code && picker) {
-      prepareInvite = false;
-      inviting = true;
-      picker.showModal();
+  async function sendInvite(key:string,preview:boolean,yes?:boolean) {
+    const row=friend(record,key);
+    if (blocked || !live || sending || (active && !room?.hosting) || (active && (room?.members??0)>=limit))
+      throw Error("This game isn’t available for another live invitation.");
+    if(active && seats.some(s=>s.thread===key && s.id && room?.peers?.some(p=>p.id===s.id)))
+      throw Error("Already playing together.");
+    const plan={action:"invite",id:record.app.id,thread:key,recipient:row.title,createsRoom:!active,
+      included:true,grants:[],sent:false};
+    if(preview) return plan;
+    if(!yes) throw Error("Confirm the invitation with --yes.");
+    error="";
+    sending=true;
+    const created=!active;
+    let hosting=session;
+    try {
+      if (created) {
+        control({action:"host",lobby:true});
+        hosting=session;
+      }
+      const current=()=>!!hosting && session===hosting && !blocked && active && library.installed.includes(record);
+      const until=Date.now()+15_000;
+      while(current() && !room?.code && Date.now()<until) await new Promise(resolve=>setTimeout(resolve,80));
+      const number=room?.code;
+      if(!current() || !number)throw Error("Couldn’t open the game. Try again.");
+      const valid=()=>!!current() && room?.code===number && room.members<limit && friend(record,key).title===row.title;
+      if(!valid())throw Error("Review the invitation again.");
+      const sent=await sendGame(record,key,number,valid);
+      if (current()) {
+        seats=[...seats.filter(s=>s.thread!==key),{...sent,expires:Date.now()+10*60_000}];
+        picking=false;
+        controls?.showPopover();
+      }
+      return {...plan,sent:true,packageBytes:sent.packageBytes};
+    } catch (e) {
+      if (created && hosting===session && !connected)hosting?.leave();
+      throw e;
+    } finally {sending=false;}
+  }
+
+  // Consent belongs to the inviting conversation and this exact pair of
+  // ephemeral venue keys. Ordinary numbers and non-Chat links stay manual.
+  function checkPlayer(msg:Check) {
+    const pair=room?.binding;
+    const number=room?.code || guest?.code;
+    if (!active || !number || !session || !msg?.data) return;
+    const peer=checkedFriend(msg);
+    if (!peer) return;
+    if (room?.hosting && msg.data===refusal(record.app.id,number)) {
+      const seat=waiting.find(s=>s.thread===msg.thread);
+      if (seat) {
+        seats=seats.filter(s=>s!==seat);
+        app.toast("warn",seat.title+" declined the invitation.");
+      }
+      return;
     }
+    if (!pair || !review) return;
+    if (guest) {
+      if (msg.thread!==guest.thread || msg.device!==guest.author || review!==pair.host ||
+          msg.data!==playerCheck(record,number,pair,true)) return;
+      guestName=peer.title;
+    } else {
+      const seat=seats.find(s=>s.thread===msg.thread && !s.id && s.expires>Date.now());
+      if (!room?.hosting || !seat || review!==pair.guest || msg.data!==playerCheck(record,number,pair,false))return;
+      const answer=playerCheck(record,number,pair,true);
+      seats=seats.map(s=>s===seat ? {...s,id:pair.guest,device:msg.device} : s);
+      void inbox.play(msg.thread,msg.device,answer).catch(()=>{});
+    }
+    session.answer(true);
+  }
+
+  $effect(()=>{
+    const pair=room?.binding;
+    if(!review || !pair || blocked || !guest || review!==pair.host)return;
+    const {thread,author,code}=guest;
+    const message=playerCheck(record,code,pair,false);
+    if(!message || !checkedFriend({thread,device:author,data:message}))return;
+    const send=()=>{void inbox.play(thread,author,message).catch(()=>{});};
+    send();
+    const retry=setTimeout(send,1200);
+    return ()=>clearTimeout(retry);
+  });
+  $effect(()=>{
+    if(!frameReady || !controls || !target || blocked || launchedPlay)return;
+    launchedPlay=true;
+    controls.showPopover();
+    untrack(()=>{
+      if(!target)return;
+      if(target.code && target.author && live)run({action:"join",code:target.code,
+        guest:{code:target.code,thread:target.thread,author:target.author}});
+      else if(target.thread.startsWith("group:")){
+        if(supportsTurns)startTurns(target.thread);
+        else error="Choose a game that supports turns in group Chat.";
+      }
+      else if(!target.code && supportsTurns && !live)startTurns(target.thread);
+      else if(!target.code && !supportsTurns && live)invite(target.thread);
+    });
   });
   // A page can put a control anywhere. Let players slide either tab out of the way.
   function movable(button: HTMLButtonElement) {
@@ -142,13 +408,41 @@
     if (review || destination) controls?.showPopover();
   });
   $effect(() => {
-    if (connected && !review) controls?.hidePopover();
+    if (connected && !review && !room?.lobby && !sending) controls?.hidePopover();
   });
   $effect(()=>{
     return page.multiplayer && canEmbedWebApp() ? registerRoom(record,control) : undefined;
   });
   onMount(()=>{
-    return ()=>{port?.close(); session?.leave();};
+    const stopListening=page.multiplayer ? listenForPlayer(checkPlayer) : undefined;
+    // Chat games start in an isolated frame with only their shared position.
+    if (turns) choices=[];
+    else if (canEmbedWebApp()) void (async()=>{
+      try {await volume.sync();} catch(e){error="Couldn’t sync app files. "+String(e);}
+      try {conflicts=await volume.pin();filesReady=true;} catch(e){error="Storage unavailable. "+String(e);}
+      return storage.open();
+    })().then(options => {
+      initial = checkpoint = storage.read();
+      choices = options;
+    }).catch(() => {
+      error = "Couldn’t sync. Using the save on this device.";
+      initial = checkpoint = storage.read();
+      choices = [];
+    });
+    const finish = () => { if (flushTimer) flush(); if(volumeTimer)flushFiles(); };
+    const hidden = () => { if (document.hidden) finish(); else if (!blocked) void turns?.refresh(); };
+    document.addEventListener("visibilitychange",hidden);
+    window.addEventListener("pagehide",finish);
+    return ()=>{
+      document.removeEventListener("visibilitychange",hidden);
+      window.removeEventListener("pagehide",finish);
+      closed=true;
+      port?.close();
+      stopListening?.();
+      turns?.close();
+      session?.leave();
+      finish();
+    };
   });
 </script>
 
@@ -158,79 +452,157 @@
       <span><Icon name="back" size={21} /></span>
     </button>
   {/if}
-  {#if page.multiplayer && canEmbedWebApp()}
-    <button use:movable class="float room" class:active aria-label="Game room" title="Game room" popovertarget="game-room">
+  {#if turns && !blocked}
+    <div class="turn-bar">
+      <div role="status"><strong>{turns.friend?.title ?? "Game in Chat"}</strong>
+        <small>{!available && turns.target ? "Reconnect this chat to play." : turns.status}</small></div>
+      {#if turns.draft && turns.mine && available}
+        {@const request=turns.request}
+        <button class="btn primary" disabled={turns.busy} onclick={()=>sendMove(request)}>
+          {turns.draft.done ? "Send final move" : "Send move"}<Icon name="next" size={15}/>
+        </button>
+      {:else}
+        <button class="btn small" onclick={()=>app.openTask("rooms",undefined,turns.target?.thread)}><Icon name="rooms"/>Chat</button>
+      {/if}
+    </div>
+  {:else if !turns && page.multiplayer && canEmbedWebApp() && choices?.length === 0}
+    <button use:movable class="float room" class:active aria-label="Play together" title="Play together" popovertarget="game-room">
       <span><Icon name="users" size={19} /></span>
     </button>
     <div id="game-room" popover="auto" bind:this={controls}>
       <div class="row">
-        <strong>Game room</strong>
+        <strong>Play together</strong>
         <button class="btn small" aria-label="Close game room" popovertarget="game-room" popovertargetaction="hide"><Icon name="close" size={16}/></button>
       </div>
-      <div class="row">
+      <div class="play">
         {#if blocked}
           <span>Room connections are off</span>
         {:else if !active || room?.search}
-          <RoomOptions {record} {room} bind:code host={()=>run({action:"host"})}
+          <RoomOptions {record} {room} invitation={destination} bind:code host={()=>run({action:"host",lobby:true})}
+            {live} turns={supportsTurns ? startTurns : undefined} initial={target?.thread} busy={sending}
             join={value=>{if (room?.search) session?.leave();run({action:"join",code:value});}}
             match={route=>run({action:"match"}, route)} choose={id=>session?.choose(id)}
-            invite={mayShare(record) ? invite : undefined} stop={()=>run({action:"leave"})}/>
-        {:else}
-          {#if room?.code}
-            {@const number = room.code}
-            <InviteCode value={appLink(record.app,"join",number)}/>
-            {#if mayShare(record) && room.members < (page.players ?? 8)}
-              <button class="btn primary" onclick={()=>invite("")}>Invite</button>
-              <dialog bind:this={picker} aria-label="Invite a player" onclose={()=>inviting=false}>
-                {#if inviting}
-                  {@const invitation = {...sharePackage(record,"copy"),link:appLink(record.app,"join",number)}}
-                  <h3>Join me in {record.app.name}</h3>
-                  <p>They’ll get the app and room {number}. Both players confirm before connecting.</p>
-                  <SendApp {thread} message={JSON.stringify(invitation)} {record} {invitation}
-                    sent={()=>picker?.close()} cancel={()=>picker?.close()} />
-                {/if}
-              </dialog>
+            invite={live && mayShare(record) ? invite : undefined} stop={()=>run({action:"leave"})}/>
+        {:else if room}
+          {#if room.code && picking}
+            <button class="btn small" onclick={()=>picking=false}><Icon name="back"/>Back to game</button>
+            <PlayFriends {record} {invite} busy={sending} excluded={seats.filter(s=>participants.some(p=>p.id===s.id)).map(s=>s.thread)}/>
+          {:else}
+            {#if sending}<p role="status">Preparing invitation…</p>
+            {:else if room.search===undefined && !connected && !waiting.length && !review}
+              <p role="status">{room.status}</p>
             {/if}
-            <button class="btn" onclick={async()=>{
-              try { await navigator.clipboard.writeText(appLink(record.app,"join",number)); copied=true; }
-              catch { error="Share the number with your guest."; }
-            }}>{copied ? "Copied" : "Copy link"} · {number}</button>
+            {#if room.members>0}
+              <div class="count">{record.app.name}<small>{room.members} of {limit} players</small></div>
+              <div class="seat"><Icon name="game"/>You<small>{room.hosting ? "Host" : "Playing"}</small></div>
+              {#each participants as p (p.id)}
+                <div class="seat"><span class="presence" class:online={p.connected}></span>{p.name}
+                  <small>{p.connected ? room.lobby ? "Ready" : "Connected" : "Connecting…"}</small>
+                </div>
+              {/each}
+            {/if}
+            {#each waiting as s (s.thread)}
+              <div class="seat" role="status"><span class="presence"></span>Waiting for {s.title}…</div>
+            {/each}
+            {#if room.lobby && room.hosting && !review}
+              <button class="btn primary" disabled={!connected || connected!==room.members-1 || sending}
+                onclick={()=>run({action:"start"})}><Icon name="game"/>Start game</button>
+            {:else if room.lobby && !room.hosting}<small>Waiting for the host to start</small>{/if}
+            {#if room.code}
+              {@const number = room.code}
+              {#if mayShare(record) && room.members<limit && !review}
+                <button class="btn" disabled={sending} onclick={()=>picking=true}>
+                  <Icon name="add" size={17}/>{waiting.length || connected ? "Invite another player" : "Invite"}
+                </button>
+              {/if}
+              <details open={!seats.length && !sending && !connected}>
+                <summary>More ways to connect</summary>
+                <InviteCode value={appLink(record.app,"join",number)}/>
+                <button class="btn" onclick={async()=>{
+                  try { await navigator.clipboard.writeText(appLink(record.app,"join",number)); copied=true; }
+                  catch { error="Share the number with your guest."; }
+                }}>{copied ? "Copied" : "Copy link"} · {number}</button>
+              </details>
+            {/if}
+            {#if room.qr}
+              <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>
+            {/if}
+            {#if !review}
+              <button class="btn small" onclick={()=>run({action:"leave"})}>{!connected && (waiting.length || sending) ? "Cancel" : "Leave"}</button>
+            {/if}
           {/if}
-          {#if room?.qr}
-            <InviteCode expanded value={room.qr.show} scan={room.qr.scan} accept={text=>session?.scan(text)}/>
-          {/if}
-          {#if !review}<button class="btn" onclick={()=>run({action:"leave"})}>Leave</button>{/if}
         {/if}
-      </div>
-      {#if (room && !room.search && room.status !== "Left room") || record.app.signal}
-        <div class="row status" role="status">
-          <span>{connected ? connected+" connected" : room?.status ?? ""}</span> {record.app.signal ?? ""}
-          {#if review}
-            {@const request = review}
+        {#if verifying}
+          <div role="status">Checking invitation…</div>
+        {:else if review}
+          {@const request=review}
+          <div class="row status" role="status">
+            <span>{room?.status}{room?.binding ? " · Unverified player" : ""}</span>
             <button class="btn primary" onclick={()=>run({action:"accept",request})}>Accept</button>
             <button class="btn" onclick={()=>run({action:"decline",request})}>Decline</button>
-          {/if}
-        </div>
-      {/if}
+          </div>
+        {:else if room?.ended && room.status!=="Left room"}<small role="status">{room.status}</small>{/if}
+        {#if error}<small class="error">{error}</small>{/if}
+      </div>
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if canEmbedWebApp()}
+  {#if conflicts.length}
+    <section class="resume" aria-label="Conflicting app files">
+      <AppIcon id={appIcon(record.app)} size={50}/>
+      <h3>Which version do you want to keep?</h3>
+      <p>{dataName(conflicts[0][0].path)} · This choice replaces other versions in your fleet.</p>
+      {#each conflicts[0] as choice}
+        {@const name=app.isMe(choice.device) ? "This device" : app.machineByAnyId(choice.device)?.label || choice.device.slice(0,10)}
+        <button class="btn choice" disabled={saving} onclick={()=>resolveFile(choice.id)}>
+          <Icon name="monitorPhone" size={22}/>
+          <span>{name}<small>{choice.removed ? "Deleted" : bytesLabel(choice.bytes)} · {new Date(choice.at).toLocaleString()}</small></span>
+          <Icon name="next" size={17}/>
+        </button>
+      {/each}
+      <button class="btn" disabled={saving} onclick={()=>resolveFile()}>Turn off file sync here</button>
+    </section>
+  {:else if choices?.length}
+    <section class="resume" aria-label="Saved progress">
+      <AppIcon id={appIcon(record.app)} size={50} />
+      <h3>{choices.length > 1 ? "Which save do you want to keep?" : "Continue on this device?"}</h3>
+      <p>{record.app.name} · {choices.length > 1 ? "Your choice replaces the other progress." : "Resume where you left off."}
+        Future saves sync with your fleet.</p>
+      {#each choices as choice}
+        {@const name = choice.local || app.isMe(choice.device) ? "This device" : app.machineByAnyId(choice.device)?.label || "Another device"}
+        <button class="btn choice" disabled={saving} onclick={()=>resume(choice.id)}>
+          <Icon name="monitorPhone" size={22}/>
+          <span>{name}<small>{choice.cleared ? "Cleared save" : choice.at ? new Date(choice.at).toLocaleString() : "Local progress"}</small></span>
+          <Icon name="next" size={17}/>
+        </button>
+      {/each}
+      <button class="btn" disabled={saving} onclick={()=>resume()}>Play without sync</button>
+    </section>
+  {:else if canEmbedWebApp() && choices}
     {#await contents}
       <p>Opening package… {received ? bytesLabel(received) : ""}</p>
     {:then files}
     <iframe use:watchWidget={{record,library}} title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
       allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-      srcdoc={pageDocument(page.html, storage.read(),files ? loader : "", snapshot)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
+      srcdoc={pageDocument(page.html, initial,files ? loader : "", snapshot)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
     {:catch reason}
       <p role="alert">{String(reason)}</p>
       <button class="btn" onclick={()=>{received=0;retry++;}}>Retry download</button>
     {/await}
-  {:else}
+  {:else if !canEmbedWebApp()}
     <p>Open this app in the AMS web app on this device.</p>
   {/if}
 </section>
 <style>
+  .resume {display:grid; justify-items:center; gap:.8rem; margin:auto; padding:2.7rem 1.25rem; max-width:26rem; text-align:center;}
+  .turn-bar {order:2;display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.65rem 1rem;background:var(--surface);border-top:1px solid var(--line)}
+  .turn-bar div {min-width:0;overflow-wrap:anywhere}
+  .turn-bar small {display:block;color:var(--ink-soft)}
+  .turn-bar button {flex-shrink:0;gap:.4rem;min-height:42px}
+  .resume p,.choice small {margin:0; color:var(--ink-soft); font-weight:400;}
+  .choice {width:100%; text-align:left; gap:.85rem; border-radius:1rem; padding:.85rem 1rem;}
+  .choice span {flex:1; min-width:0; overflow-wrap:anywhere;}
+  .choice small {display:block; margin-top:.15rem;}
   .page-app {
     position:relative; isolation:isolate; height:100%; min-height:0; overflow:auto;
     display:flex; flex-direction:column; flex:1;
@@ -269,14 +641,20 @@
     border:1px solid var(--line); border-radius:1rem; box-shadow:0 .6rem 2rem #0006;
   }
   .row {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;}
-  .row + .row {margin-top:.75rem;}
+  .play {display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem;margin-top:.85rem;overflow-wrap:anywhere}
+  .play p {margin:.3rem 0;color:var(--ink-soft)}
+  .play summary {cursor:pointer;padding:.5rem 0;color:var(--ink-soft);font-size:.88rem}
+  .count,.seat {display:flex;align-items:center;gap:.6rem;font-weight:650}
+  .seat {background:var(--surface-2);border-radius:.8rem;padding:.7rem}
+  .play small {color:var(--ink-soft);font-weight:400}
+  .seat small,.count small {margin-left:auto;flex-shrink:0}
+  .presence {width:.55rem;height:.55rem;border-radius:50%;background:#a6a2b6;flex-shrink:0}
+  .presence.online {background:#5ce5b0}
+  .play .error {color:var(--warn,#ffd47e)}
   strong {margin-right:auto;font-size:1.08rem;}
   .page-app > p {margin:1rem 3.25rem;overflow-wrap:anywhere;}
   .status {font-size:.85rem;color:var(--ink-soft);overflow-wrap:anywhere;}
   .status:has(button) span {flex-basis:100%;color:var(--ink);font-size:1rem;font-weight:600;}
   .status button {flex:1;justify-content:center;}
   iframe {display:block;flex:1;width:100%;min-height:0;border:0;background:white;}
-  dialog {background:var(--surface);color:var(--ink);margin:auto;max-width:min(27rem,90vw);border:1px solid var(--line);border-radius:1rem;padding:1.2rem;}
-  dialog::backdrop {background:#07061699;backdrop-filter:blur(6px);}
-  h3 {margin:0;overflow-wrap:anywhere;}
 </style>

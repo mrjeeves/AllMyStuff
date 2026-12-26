@@ -38,6 +38,32 @@ The management commands cannot change owners. Someone using your desktop or term
 
 In Devices, open the gear next to a managed fleet to jump to its roster. AMS checks visible destinations through online bridge hosts when you open or refresh Devices. It also checks deeper routes you have already visited in this session. It does not search the entire chain or poll in the background. If a gear is missing, open **Settings → Fleet → External managers → Fleets we manage**, check the list of hosts that couldn’t be reached and refresh.
 
+## Use a manager for Chat delivery
+
+Your fleet computers and eligible direct external managers can relay
+Chat and turn-based games automatically. Leave **Settings → Notifications
+→ Send from** on **Automatic** to include them in closed-app alerts.
+Choosing one sender limits alerts to that sender. Chat still works with
+alerts turned off.
+
+If you start a [turn game](CHAT.md#fleet-hosted-turns), all players
+who can reach your manager can use it for that match. For example, two
+friends can exchange moves while your phone and PC are asleep. Neither
+friend needs a manager. Your other chats and their fleet access stay
+unchanged.
+
+Open the web app with the existing management link online to learn the
+route. A previously introduced friend needs a current delivery address
+and a Chat connection to the relay to send while your PC is asleep.
+Otherwise ordinary Chat catches up when a route returns. Removing the
+grant stops new handoffs when the relay learns of the change.
+
+A paired sender gets a push address for generic alerts. A relay can see
+device IDs, timing and sizes. It can hold up to 64 sealed copies for each
+browser and link for up to three days. Friends using that route can see
+the relay’s device ID. Relaying gives nobody a new place in the conversation.
+[Delivery details](CHAT.md#automatic-chat-relays) explain the checks.
+
 ## Move a bridge to another computer
 
 A direct owner can move their own end of a link without a new code. Keep the current host, the replacement and the other fleet’s host online with updated native AMS apps. Both sides must have the bridge switched on.

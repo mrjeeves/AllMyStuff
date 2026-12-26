@@ -410,6 +410,12 @@ export function readLink(input: string, app?: Definition) {
   if (!match || !appIdPattern.test(match[1]) || (app && input !== appLink(app, match[2], match[3]))) return;
   return { id: match[1], path: match[2] + (match[3] ? "/" + match[3] : "") };
 }
+// Native clients can also define a route named "join". Only an actual
+// multiplayer page and its own validated destination are a game invitation.
+export function invitedGameRoom(app: Definition, link?: string) {
+  if (!app.page?.multiplayer || !link) return;
+  return readLink(link, app)?.path.match(/^join\/(\d{9})$/)?.[1];
+}
 function readSetup(raw: unknown, id: string, client: Client | undefined, view: unknown): Setup {
   if (!client && view !== "service") return invalid("setup");
   const { launch, instructions, link, services, drives, apps } = fields(raw, [
@@ -776,6 +782,7 @@ export function privateCard(text: string) {
 export type Parcel = {
   format: "ams.package/v1";
   app: { id: string; name: string; version?: string; visibility: "private" | "public" };
+  room?: string;
   size: number;
   sha256: string;
   audience?: Audience;
@@ -787,6 +794,7 @@ export function readParcel(text: string): Parcel | undefined {
   try {
     const header = JSON.parse(text.slice(text.indexOf("\n") + 1));
     if (header?.format !== "ams.package/v1") return;
+    if (header.room !== undefined && (typeof header.room !== "string" || !/^\d{9}$/.test(header.room))) return;
     const { app, size, sha256, audience } = header;
     if (app?.version !== undefined && (typeof app.version !== "string" || app.version.length > 40 ||
         !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(app.version))) return;
@@ -800,6 +808,13 @@ export function readParcel(text: string): Parcel | undefined {
   } catch { return; }
 }
 export const readAppCard = (text: string) => readChatInvitation(text) ?? readParcel(text);
+export function appCardPreview(text: string, thread = false) {
+  const card = readAppCard(text);
+  if (!card) return;
+  const room = "format" in card ? card.room : invitedGameRoom(card.app, card.link);
+  if (room) return "Game invite · " + card.app.name;
+  return (thread ? "AMS app · " : "") + card.app.name;
+}
 export function readAttachedApp(body: string) {
   const entry = parsePackageBody(body, "attachment", true);
   if (entry.source !== "copy" || !entry.app.page || (!entry.audience && entry.app.visibility !== "public"))

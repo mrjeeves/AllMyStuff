@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
+import { sandboxBuild } from "./sandbox-build";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(),sandboxBuild()],
   resolve: { conditions: ["browser", "module", "import", "default"] },
   build: {
     target: "es2022",

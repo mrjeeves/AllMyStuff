@@ -12,6 +12,8 @@ pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
 #[path = "chat_attachments.rs"]
 mod attachments;
 pub(super) use attachments::prune_previews;
+#[path = "chat_delivery.rs"]
+mod delivery;
 #[path = "chat_groups.rs"]
 mod groups;
 #[path = "chat_library.rs"]
@@ -106,6 +108,10 @@ enum Wire {
         origin: Option<String>,
     },
     Push(push::Pairing),
+    // One transient game-room identity check. Never archived or relayed.
+    Play {
+        data: String,
+    },
     Changes {
         changes: Vec<sync::Change>,
     },
@@ -331,6 +337,7 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS identity(space TEXT PRIMARY KEY, reveal INTEGER, updated INTEGER, writer TEXT);",
     )?;
     db.execute_batch("CREATE INDEX IF NOT EXISTS group_revision ON lines(space,thread,coalesce(json_extract(body,'$.group.policy.rev'),0));CREATE TABLE IF NOT EXISTS chat_left(space TEXT,thread TEXT,device TEXT,revision INTEGER,PRIMARY KEY(space,thread,device))")?;
+    delivery::setup(db)?;
     secure::setup(db)?;
     sync::setup(db)
 }
@@ -396,6 +403,7 @@ fn store(db: &mut Connection, book: &Book, line: &Line, from: &str) -> anyhow::R
     let mut line = line.clone();
     if from == book.me && line.author == book.me {
         secure::sign_line(&tx, book, &mut line, "")?;
+        delivery::track_game(&tx, book, &line)?;
     }
     let added = insert_line(&tx, book, &line, from)?;
     tx.commit()?;
@@ -1045,6 +1053,26 @@ impl Mesh {
         let book = self.chat_book()?;
         let action = args["action"].as_str().unwrap_or_default();
         match action {
+            "play" => {
+                let peer = args["device"].as_str().unwrap_or_default();
+                let data = args["value"].as_str().unwrap_or_default();
+                let route = book.peers.get(peer).ok_or("Player unavailable")?;
+                if route.thread == OWN
+                    || args["thread"] != route.thread
+                    || data.is_empty()
+                    || data.len() > 768
+                    || !data.is_ascii()
+                    || self
+                        .chat
+                        .with(|db| secure::signing(db, &book, peer))?
+                        .is_none()
+                {
+                    return Err("Use an established Chat connection".into());
+                }
+                self.chat_wire(peer, &route.network, Wire::Play { data: data.into() })
+                    .await?;
+                return Ok(json!(true));
+            }
             "read_window" => return self.chat.read_window(&book, args),
             "read_status" => return self.chat.read_status(&book, args),
             "list" | "history" => {
@@ -1221,7 +1249,27 @@ impl Mesh {
             self.import_attachment(&book, &mut line, &args["file"])
                 .await?;
         } else {
-            self.chat.with(|db| store(db, &book, &line, &book.me))?;
+            self.host_turns(&book, &mut line).await?;
+            self.chat.with(|db| {
+                if line.group.as_ref().is_some_and(|g| g.policy.is_some()) && !groups::notice(&line)
+                {
+                    if line.text.starts_with("Game move · ") && line.text.contains("\nAMS-turn/1 ")
+                    {
+                        let left: bool = db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM chat_left WHERE space=? AND thread=?)",
+                            params![book.space, line.thread],
+                            |r| r.get(0),
+                        )?;
+                        anyhow::ensure!(!left, "A player left. Update the group before playing.");
+                    }
+                    anyhow::ensure!(
+                        group_of(db, &book.space, &line.thread)? == line.group
+                            && groups::participates(db, &book, &line.thread, &book.me)?,
+                        "The group changed. Reopen Chat."
+                    );
+                }
+                store(db, &book, &line, &book.me)
+            })?;
         }
         if push::incoming(&book, &line) {
             self.notify_browsers(&book, std::slice::from_ref(&line.id));
@@ -1329,6 +1377,9 @@ impl Mesh {
                 }
             }
         }
+        if route.thread != OWN {
+            self.resume_turns(book, peer, route);
+        }
         self.chat_flush(peer.into());
     }
 
@@ -1350,7 +1401,7 @@ impl Mesh {
                 let Some(current) = mesh.upgrade() else {
                     return;
                 };
-                let more = match current.chat_send_page(&peer).await {
+                let more = match current.chat_send_page(&peer, failures == 0).await {
                     Ok(more) => more,
                     Err(e) => {
                         tracing::debug!("chat delivery deferred: {e}");
@@ -1382,7 +1433,7 @@ impl Mesh {
         });
     }
 
-    async fn chat_send_page(&self, peer: &str) -> Result<bool, String> {
+    async fn chat_send_page(self: &Arc<Self>, peer: &str, first: bool) -> Result<bool, String> {
         let book = self.chat_book()?;
         let Some(r) = book.peers.get(peer) else {
             return Ok(false);
@@ -1403,6 +1454,10 @@ impl Mesh {
         let changes = self.chat.with(|db| sync::page(db, &book, peer))?;
         let pending = !lines.is_empty() || !changes.is_empty();
         if !lines.is_empty() {
+            if first {
+                self.relay_turns(&book, peer, &lines);
+                self.relay_unanswered(&book, peer, &lines);
+            }
             self.chat_wire(peer, &r.network, Wire::Lines { lines })
                 .await?;
         }
@@ -1472,9 +1527,56 @@ impl Mesh {
         if parked {
             self.chat_flush(peer.into());
         }
+        // An outside gateway can supply only one sealed turn. Re-enter the
+        // ordinary receipt path under its independently authenticated author.
+        let delivery;
+        let mut ack = None;
+        let (peer, route, network, wire) = match wire {
+            Wire::Push(msg) if msg.action == "turn-mail" => {
+                let Some(token) = msg
+                    .key
+                    .as_deref()
+                    .filter(|s| allmystuff_peer::management::valid_id(s))
+                else {
+                    return Ok(());
+                };
+                delivery = match self.open_turn(&book, peer, &msg) {
+                    Ok(data) => data,
+                    Err(_) => {
+                        self.next_turn(peer, network, Some(token.into()));
+                        return Ok(());
+                    }
+                };
+                let Some(r) = book.peers.get(&delivery.0) else {
+                    return Ok(());
+                };
+                ack = Some((peer, network, token.to_owned()));
+                (
+                    delivery.0.as_str(),
+                    r,
+                    r.network.as_str(),
+                    Wire::Lines {
+                        lines: vec![delivery.1],
+                    },
+                )
+            }
+            Wire::Push(msg) if matches!(msg.action.as_str(), "turn-next" | "turn-drop") => {
+                self.turn_request(&book, peer, msg);
+                return Ok(());
+            }
+            wire => (peer, route, network, wire),
+        };
         match wire {
             Wire::Fetch { .. } => return Ok(()),
             Wire::Push(msg) => self.pair_browser(&book, peer, network, msg),
+            Wire::Play { data } => {
+                if route.thread != OWN && data.len() <= 768 && data.is_ascii() {
+                    self.sink.emit(
+                        "allmystuff://chat-play",
+                        json!({"device":peer,"thread":route.thread,"data":data}),
+                    );
+                }
+            }
             Wire::Identity { reveal, updated } => {
                 if route.thread == OWN
                     && self.fleet_role_for(network, peer).await.as_deref() == Some("owner")
@@ -1542,6 +1644,9 @@ impl Mesh {
                 } = self
                     .chat
                     .with(|db| receive_lines(db, &book, peer, route, lines))?;
+                if let Some((gateway, net, token)) = ack {
+                    self.next_turn(gateway, net, Some(token));
+                }
                 self.notify_browsers(&book, &wakes);
                 if !helpers.is_empty() {
                     // Give direct delivery and its receipt the first chance.

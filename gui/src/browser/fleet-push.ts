@@ -8,6 +8,15 @@ type Send = (peer:string, channel:string, data:unknown)=>boolean;
 type Reply = { action:string; value?:string };
 type Worker = (slot:string)=>Promise<ServiceWorkerRegistration | undefined>;
 
+// Manager routes participate in automatic delivery without joining the home roster.
+// Scope the selection to the signer, pinned gateway and bridge generation.
+export function managedSender(key:string) {
+  const match=/^relay:([a-z2-7]{52}):([a-z2-7]{52}):(ams-mgr-[A-Za-z0-9_-]{32})$/.exec(key);
+  return match ? {host:match[1],manager:match[2],bridge:match[3]} : undefined;
+}
+type Provider = {key:string;name:string};
+const mailboxKey="ams.chat.relays.v1";
+
 class PushTimeout extends Error {}
 
 // Wait at the browser API boundary, never race a whole task that could still
@@ -56,7 +65,7 @@ function stored(): Plan | undefined {
 }
 
 export function initialPushState() {
-  return {plan:stored(), busy:false, phase:"", error:""};
+  return {plan:stored(), providers:[] as Provider[], direct:[] as string[], confirmedManager:"", busy:false, phase:"", error:""};
 }
 
 // One opt-in per fleet. Every PC signs with its own key and gets its own
@@ -67,6 +76,18 @@ export class FleetPush {
   private allowed:()=>boolean;
   private fleet?:string;
   private members=new Set<string>();
+  private signers=new Set<string>();
+  private discovered=new Set<string>();
+  private checking=new Set<string>();
+  private refreshed=new Map<string,number>();
+  private mail=new Set<string>();
+  private addresses=new Map<string,{ticket:string;expires:number}>();
+  onRoutes?:()=>void;
+  private remember() {
+    try {
+      localStorage.setItem(mailboxKey,JSON.stringify({fleet:this.fleet,keys:[...this.mail],addresses:[...this.addresses]}));
+    } catch { /* Keep using authenticated routes in this session. */ }
+  }
   private online=new Set<string>();
   private channel="";
   private send?:Send;
@@ -89,23 +110,126 @@ export class FleetPush {
     this.send=send;
     if (this.fleet!==fleet?.network_id) {
       this.cancel();
+      this.state.providers=[];
+      this.state.direct=[];
+      this.discovered.clear();
+      this.refreshed.clear();
       this.fleet=fleet?.network_id;
+      this.mail.clear();
+      this.addresses.clear();
+      try {
+        const saved=JSON.parse(localStorage.getItem(mailboxKey)??"null");
+        if(this.fleet && saved?.fleet===this.fleet && Array.isArray(saved.keys))
+          for(const key of saved.keys)if(typeof key==="string" && managedSender(key))this.mail.add(key);
+        if(this.fleet && saved?.fleet===this.fleet && Array.isArray(saved.addresses))
+          for(const [key,value] of saved.addresses)if(this.mail.has(key) && value?.expires>Date.now() &&
+              /^[a-f0-9]{32}$/.test(value.ticket))this.addresses.set(key,value);
+      } catch { /* Relearn on the next signed contact. */ }
     }
     this.members=new Set(fleet?.members.map(m=>m.device));
+    this.signers=new Set(fleet?.members.filter(m=>m.role==="owner"||m.role==="controller").map(m=>m.device));
+    for(const key of this.mail)if(!this.eligible(key)){this.mail.delete(key);this.remember();}
+    this.state.direct=this.state.direct.filter(key=>this.mail.has(key));
     const prior=this.online;
     this.online=new Set(online.filter(id=>this.members.has(id)));
+    for (const host of this.discovered) if (!this.signers.has(host) || !this.online.has(host)) this.discovered.delete(host);
+    this.state.providers=this.state.providers.filter(p=>{
+      const host=managedSender(p.key)!.host;
+      if (this.online.has(host) && this.signers.has(host)) return true;
+      if (this.state.confirmedManager===p.key) this.state.confirmedManager="";
+      this.tried.delete(p.key);
+      this.verify.delete(p.key);
+      return false;
+    });
     for (const id of prior) if (!this.online.has(id)) {
       this.tried.delete(id);
       this.verify.delete(id);
     }
-    for (const op of this.pending.values()) if (!this.online.has(op.peer)) op.finish();
+    for (const op of this.pending.values()) if (!this.reachable(op.peer)) op.finish();
     const plan=this.state.plan;
-    if (plan && (plan.fleet!==this.fleet || plan.senders.some(s=>!this.members.has(s.peer)) ||
-        (plan.only && !this.members.has(plan.only)) || [...this.online].some(id=>!prior.has(id)))) this.schedule();
+    if (plan && (plan.fleet!==this.fleet || plan.senders.some(s=>!this.eligible(s.peer)) ||
+        (plan.only && !this.eligible(plan.only)) || [...this.online].some(id=>!prior.has(id)))) this.schedule();
+  }
+
+  private eligible(key:string) {
+    const route=managedSender(key);
+    if (!route) return this.members.has(key);
+    return this.signers.has(route.host) && !this.members.has(route.manager) &&
+      (!this.discovered.has(route.host) || this.state.providers.some(p=>p.key===key));
+  }
+
+  private reachable(key:string) {
+    return this.online.has(key) || this.state.providers.some(p=>p.key===key);
+  }
+
+  private transmit(peer:string,data:Record<string,unknown>) {
+    const route=managedSender(peer);
+    return this.send?.(route?.host ?? peer,this.channel, route ?
+      {...data,manager:route.manager,bridge:route.bridge} : data);
+  }
+
+  // A signed home computer names its own live grants. An external Chat peer
+  // can never nominate itself, nor does receiving a list enroll a sender.
+  async discover(host:string) {
+    if (!this.signers.has(host) || !this.online.has(host)) return;
+    const generation=this.generation;
+    const reply=await this.ask(host,"providers");
+    if (generation!==this.generation || !this.signers.has(host) || !this.online.has(host) ||
+        reply?.action!=="providers" || !reply.value || reply.value.length>65536) return;
+    let rows;
+    try { rows=JSON.parse(reply.value); } catch { return; }
+    if (!Array.isArray(rows) || rows.length>100) return;
+    const providers=this.state.providers.filter(p=>managedSender(p.key)!.host!==host);
+    for (const row of rows) {
+      if (typeof row?.peer!=="string" || typeof row.bridge!=="string" || typeof row.name!=="string") continue;
+      const key=["relay",host,row.peer,row.bridge].join(":");
+      if (managedSender(key) && !this.members.has(row.peer) && !providers.some(p=>p.key===key))
+        providers.push({key,name:row.name.slice(0,64) || "External manager"});
+    }
+    for(const row of rows){
+      if(!row || typeof row.ticket!=="string" || !/^[a-f0-9]{32}$/.test(row.ticket))continue;
+      const key=["relay",host,row.peer,row.bridge].join(":");
+      if(providers.some(p=>p.key===key))this.addresses.set(key,{ticket:row.ticket,expires:Date.now()+72*3600000});
+    }
+    this.discovered.add(host);
+    this.refreshed.set(host,Date.now());
+    this.state.providers=providers;
+    for(const key of this.mail)if(managedSender(key)?.host===host)this.mail.delete(key);
+    for(const {key} of providers)if(managedSender(key)?.host===host){
+      this.mail.add(key);
+      if(!this.state.plan?.senders.some(s=>s.peer===key))this.tried.delete(key);
+      if(!this.tried.has(key))this.verify.add(key);
+    }
+    for(const key of this.addresses.keys())if(!this.mail.has(key))this.addresses.delete(key);
+    this.remember();
+    this.onRoutes?.();
+    if(this.state.plan)this.schedule();
+  }
+
+  // Chat pickup is independent of OS notification permission and preferred
+  // push sender. Only a signed grant from this fleet can introduce a route.
+  mailboxes(peer?:string) {
+    return [...this.mail].filter(key=>this.eligible(key)).map(key=>managedSender(key)!)
+      .filter(r=>!peer || r.manager===peer);
+  }
+
+  onlineManagers(online:Set<string>){
+    const direct=[...this.mail].filter(key=>this.eligible(key) && online.has(managedSender(key)!.manager));
+    if(this.state.direct.join()!==direct.join())this.state.direct=direct;
+  }
+
+  addressesForChat(){
+    return [...this.addresses].flatMap(([key,row])=>this.mail.has(key) && this.eligible(key) &&
+      row.expires>Date.now() ? [{manager:managedSender(key)!.manager,ticket:row.ticket}] : []);
   }
 
   // The signed Chat key can arrive after the presence event.
   ready(peer:string) {
+    if(this.signers.has(peer) && this.online.has(peer) && !this.checking.has(peer) &&
+        (!this.discovered.has(peer) || Date.now()-(this.refreshed.get(peer)??0)>60000)) {
+      this.checking.add(peer);
+      void this.discover(peer).finally(()=>this.checking.delete(peer));
+    }
     if (!this.online.has(peer) || !this.state.plan || this.tried.has(peer)) return;
     // A provider can expire a sender on the PC while the phone still has
     // a subscription. Verify its signing key once per signed connection.
@@ -163,6 +287,7 @@ export class FleetPush {
 
   private cancel() {
     this.generation++;
+    this.state.confirmedManager="";
     this.tried.clear();
     this.verify.clear();
     for (const op of this.pending.values()) op.finish();
@@ -172,7 +297,9 @@ export class FleetPush {
     if (name!==this.channel || !data || typeof data!=="object" || !("type" in data) || data.type!=="push") return false;
     if (!("request" in data) || typeof data.request!=="string") return true;
     const op=this.pending.get(data.request);
-    if (op?.peer===peer && "action" in data && typeof data.action==="string")
+    const route=op && managedSender(op.peer);
+    if (op && (route ? route.host===peer && "manager" in data && data.manager===route.manager &&
+        "bridge" in data && data.bridge===route.bridge : op.peer===peer) && "action" in data && typeof data.action==="string")
       op.finish({action:data.action, value:"value" in data && typeof data.value==="string" ? data.value : undefined});
     return true;
   }
@@ -184,7 +311,7 @@ export class FleetPush {
       // Both operations are idempotent. Retry a lost request once, never poll.
       const attempt=()=>{
         try {
-          return this.online.has(peer) && this.send?.(peer,this.channel,{type:"push",request,action,value,key:publicKey});
+          return this.reachable(peer) && this.transmit(peer,{type:"push",request,action,value,key:publicKey});
         } catch { return false; }
       };
       const retry=setTimeout(attempt,1800);
@@ -205,9 +332,10 @@ export class FleetPush {
 
   private async pair(fleet:string,peer:string) {
     const generation=this.generation;
-    const valid=()=>generation===this.generation && fleet===this.fleet && this.online.has(peer) && this.allowed();
+    const valid=()=>generation===this.generation && fleet===this.fleet && this.eligible(peer) && this.reachable(peer) && this.allowed();
     if (!valid()) return;
-    this.state.phase="Connecting to your PC…";
+    const managed=managedSender(peer);
+    this.state.phase=managed ? "Checking the manager connection…" : "Connecting to your PC…";
     const reply=await this.ask(peer,"prepare");
     if (!valid() || reply?.action!=="key" || !reply.value || !/^[a-zA-Z0-9_-]{87}$/.test(reply.value)) return;
     const previous=this.state.plan?.senders.find(s=>s.peer===peer);
@@ -222,6 +350,13 @@ export class FleetPush {
       const key=old?.options?.applicationServerKey;
       if (old && (!key || btoa(String.fromCharCode(...new Uint8Array(key)))
           .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")===reply.value)) {
+        if (managed) {
+          // The browser can retain a subscription after the home PC loses
+          // its local association. Reconfirm the whole route on reconnect.
+          const ack=await this.ask(peer,"subscribe",old.endpoint,reply.value);
+          if (!valid() || ack?.action!=="enabled") return;
+          this.state.confirmedManager=peer;
+        }
         this.verify.delete(peer);
         return true;
       }
@@ -252,6 +387,7 @@ export class FleetPush {
       const plan=this.state.plan;
       if (!plan || plan.fleet!==fleet) return;
       this.save({...plan,senders:[...plan.senders.filter(s=>s.peer!==peer),{peer,slot}]});
+      if (managed) this.state.confirmedManager=peer;
       this.verify.delete(peer);
       // The new endpoint is committed. Retire only the old browser scope.
       // An unsubscribe message to the PC here would delete its new pairing.
@@ -273,8 +409,10 @@ export class FleetPush {
     const sub=await waitForPush(registration.pushManager.getSubscription(),subscriptionTimeout);
     if (sub && !await waitForPush(sub.unsubscribe(),subscriptionTimeout)) throw Error("Couldn’t stop notifications. Retry or revoke permission in site settings.");
     if (sender.slot) void registration.unregister().catch(()=>false);
-    if (this.state.plan?.fleet===this.fleet && this.online.has(sender.peer)) {
-      try { this.send?.(sender.peer,this.channel,{type:"push",request:crypto.randomUUID(),action:"unsubscribe"}); }
+    const route=managedSender(sender.peer);
+    if (this.state.confirmedManager===sender.peer) this.state.confirmedManager="";
+    if (this.state.plan?.fleet===this.fleet && this.online.has(route?.host ?? sender.peer)) {
+      try { this.transmit(sender.peer,{type:"push",request:crypto.randomUUID(),action:"unsubscribe"}); }
       catch { /* The browser has already revoked the endpoint. */ }
     }
   }
@@ -346,7 +484,7 @@ export class FleetPush {
       if (!this.fleet || generation!==this.generation || this.state.plan || !this.allowed()) return;
       const prior=JSON.parse(localStorage.getItem(lastTarget) ?? "null");
       if (prior && (prior.fleet!==this.fleet || typeof prior.only!=="string" ||
-          (prior.only && !this.members.has(prior.only)))) return;
+          (prior.only && !this.eligible(prior.only)))) return;
       this.state.error="";
       this.tried.clear();
       this.save({fleet:this.fleet,only:prior?.only ?? "",senders:[]});
@@ -359,7 +497,7 @@ export class FleetPush {
     const generation=this.generation;
     return this.run(async()=>{
       if (!fleet || fleet!==this.fleet || generation!==this.generation || !this.allowed()) return;
-      if (only && !this.members.has(only)) throw Error("Choose a computer in this fleet.");
+      if (only && !this.eligible(only)) throw Error("Choose an available notification sender.");
       this.state.error="";
       this.tried.clear();
       const previous=this.state.plan;
@@ -372,6 +510,7 @@ export class FleetPush {
       }
       if (generation!==this.generation) return;
       this.save({...this.state.plan!,only});
+      if (managedSender(only) && this.state.confirmedManager!==only) this.verify.add(only);
       await this.reconcile();
     });
   }
@@ -380,11 +519,11 @@ export class FleetPush {
     const plan=this.state.plan;
     if (!plan) return;
     const generation=this.generation;
-    if (plan.removing || plan.fleet!==this.fleet || (plan.only && !this.members.has(plan.only)) || !this.allowed())
+    if (plan.removing || plan.fleet!==this.fleet || (plan.only && !this.eligible(plan.only)) || !this.allowed())
       return this.stop();
-    await this.prune(s=>this.members.has(s.peer) && (!plan.only || s.peer===plan.only));
+    await this.prune(s=>this.eligible(s.peer) && (!plan.only || s.peer===plan.only));
     if (generation!==this.generation) return;
-    const candidates=[...this.online].filter(id=>(!plan.only || plan.only===id) &&
+    const candidates=(plan.only ? [plan.only] : [...this.online,...this.state.providers.map(p=>p.key)]).filter(id=>this.reachable(id) &&
       !this.tried.has(id) && (this.verify.has(id) || !this.state.plan?.senders.some(s=>s.peer===id)));
     const results=await Promise.allSettled(candidates.map(id=>this.pair(plan.fleet,id)));
     const timeout=results.find(r=>r.status==="rejected" && r.reason instanceof PushTimeout);

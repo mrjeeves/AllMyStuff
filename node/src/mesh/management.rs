@@ -5,6 +5,8 @@
 use super::*;
 mod access;
 mod bridge;
+mod delivery;
+pub(super) use delivery::Delivery;
 mod handoff;
 mod proxy_claim;
 mod roster;
@@ -249,6 +251,11 @@ impl Task {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum RequestBody {
+    Delivery {
+        id: String,
+        phone: String,
+        request: Delivery,
+    },
     SharePolicy {
         policy: crate::shares::SharePolicy,
     },
@@ -308,6 +315,7 @@ impl RequestBody {
     fn timeout(&self) -> Duration {
         let normal = Duration::from_secs(15);
         match self {
+            Self::Delivery { .. } => Duration::from_secs(12),
             Self::ProxyClaim {
                 step: proxy_claim::Step::Prepare { .. },
             } => CLAIM_REPLY_TIMEOUT + normal,
@@ -623,6 +631,13 @@ impl Mesh {
                 return;
             }
             Packet::Ask { nonce, body } => {
+                // Never accept delegated delivery on a public, fallback, or
+                // roster-failover route. Bind the operation to this exact bridge.
+                if let RequestBody::Delivery { id, .. } = &body {
+                    if !self.delivery_bridge(&network, &peer, id) {
+                        return;
+                    }
+                }
                 if matches!(
                     body,
                     RequestBody::Host { .. }
@@ -828,6 +843,11 @@ impl Mesh {
     async fn answer_management(self: &Arc<Self>, from: &str, body: RequestBody) -> Answer {
         let home = self.manager_home()?;
         let (via, mut route, task, as_manager, hosting_manager, device_access) = match body {
+            RequestBody::Delivery { id, phone, request } => {
+                return self
+                    .receive_delivery(&home, from, &id, &phone, request)
+                    .await;
+            }
             RequestBody::SharePolicy { policy } => {
                 return self.receive_share_policy(&home, from, policy).await;
             }

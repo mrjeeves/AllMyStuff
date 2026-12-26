@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { sandboxBuild } from "./sandbox-build";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 // Tauri expects a fixed dev port and leaves the build output in `dist/`.
@@ -7,7 +8,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(),sandboxBuild()],
   clearScreen: false,
   // Force the browser export of `svelte` so `mount()` resolves to the
   // client build rather than the SSR stub (which throws

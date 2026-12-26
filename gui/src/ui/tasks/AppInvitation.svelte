@@ -24,9 +24,7 @@
     </div>
   </div>
   <div class="body">
-    {#if def.page && entry.link}
-      <span><Icon name="rooms" size={15}/>Join room {readLink(entry.link)?.path.split("/")[1]}</span>
-    {:else if entry.link}<span><Icon name="next" size={15}/>Open at {readLink(entry.link)?.path}</span>{/if}
+    {#if entry.link}<span><Icon name="next" size={15}/>Open at {readLink(entry.link)?.path}</span>{/if}
     {#if def.page}<span><Icon name="code" size={15}/>Self-contained app · No fleet access</span>{/if}
     {#if type === "copy" && def.client?.url && !drives.length && !def.setup?.services.length}
       <span><Icon name="sites" size={15}/>{def.client.url}</span>

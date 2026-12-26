@@ -763,7 +763,7 @@ The isolated page has no direct network access.
 The page fills its window. In the main workspace, the floating Back arrow in
 the top left returns to the previous screen. For app settings, use the Home
 icon menu or open **App Library → Manage → App settings**. Multiplayer pages
-also have a **Game room** button in the top right for hosting, joining and
+also have a **Play together** button in the top right for hosting, joining and
 inviting players. If a tab overlaps an app control, slide it along the edge.
 
 ```sh
@@ -840,6 +840,116 @@ save up to 256 KiB per installation on this device. Updating an original in
 place keeps that progress. A new copy starts fresh. Publishers and
 versions are informational, unsigned and unverified. Check them independently.
 New versions require review. Accepting a newer copy keeps its installation and progress.
+
+**Continue on another device.** Under **Settings → Apps**, select the app
+and turn on **Sync progress with my fleet**. This is optional on each device.
+Open the same Home installation on another fleet device and pick the offered
+save. On subsequent launches AMS loads the latest progress it has received.
+Close and reopen an already running game to pick up changes. If devices
+played independently, choose which save to continue. The time shown helps
+identify the save but never decides the winner.
+
+The whole page's `localStorage` travels over the existing fleet app channel.
+All devices in that fleet can receive this data. Keep private keys and
+device-only settings out of it. Neither sharing an app nor joining a room
+includes saved progress. A game must still write and restore its own state.
+Memory, live multiplayer sessions and external web or native apps are outside
+this feature. Offline play works locally until a fleet connection is available.
+Turning sync off stops further updates on that device and leaves existing copies.
+
+Run `allmystuff apps sync ID --json` for status and `allmystuff apps help sync`
+for enable, disable and conflict resolution options. Close the app before
+selecting a save. The CLI reports metadata only.
+
+### Private app files and databases
+
+Self-contained pages on desktop and web have three storage options.
+
+| Use | Interface | Unit of change |
+| --- | --- | --- |
+| Preferences, small checkpoints | `localStorage` | 256 KiB total per installation |
+| Structured objects, keys and indexes | `indexedDB` | One database image per committed write transaction |
+| Maps, binary assets and large saves | `ams.storage` | Files with 1 MiB blocks and byte ranges |
+
+Each installation has its own storage on this device. Updating in place
+preserves the namespace. Files are private to the app and its user. A person
+installing a shared copy gets an empty namespace. Neither invitations nor app
+package exports include these files. A turn in Chat uses a separate, temporary
+context without access to the player's private files.
+
+For a persistent world, divide the map into regions. A game can update a
+record at a fixed offset without reading the rest of the world into memory.
+
+```js
+const path = "world/region-12.bin";
+if (!await ams.storage.stat(path)) {
+  await ams.storage.write(path, new Uint8Array(4 * 1024 * 1024));
+}
+const offset = 1024 * 1024;
+await ams.storage.write(path, new Uint8Array([4, 12]), offset);
+const tile = await ams.storage.read(path, offset, 2);
+```
+
+Use relative paths. `write(path, data)` replaces the file with a string,
+ArrayBuffer, typed array or Blob. An offset overwrites bytes and may extend
+the file from its end. A gap beyond the current end is invalid. `read`
+returns a Uint8Array. `blob(path, offset?, length?)` returns a Blob and
+`readText(path)` decodes UTF-8. `stat` returns metadata or null. `list()`,
+`remove(path)` and `estimate()` provide inventory, deletion and space estimates.
+Wait for writes to finish and handle rejected promises. A failed replacement
+retains the previous file. Reopen after a stale-window error.
+
+The isolated frame uses the bundled fake-indexeddb engine for the browser
+IndexedDB API. AMS persists each database through the same file store before
+reporting transaction completion. Reserve `__ams_db__/` for database images.
+An open database must fit in memory. Large maps belong in region files. Use
+ordinary structured data, binary buffers, typed arrays, dates, maps, sets and
+blobs. Platform objects such as native file handles are unsupported. Close
+one window before editing the same database in another.
+
+Under **Settings → Apps → the app**, enable **Sync files and databases** on
+both devices. This is independent of small checkpoint sync. With it enabled
+the whole fleet can see file names and retrieve content. A file index is
+published after local saves. Other devices apply it on opening the app or
+requesting a sync. Only missing blocks are fetched on read. Keep AMS open on
+a device with the data for the first fetch. **App data → Download for offline
+use** fetches all current files. Browser eviction, clearing site data and
+running out of device space can affect offline availability. Back up
+important saves separately.
+
+The optional budget in MiB covers the logical size of this installation's
+files and databases, including uncached data. The default uses available
+device and browser storage. Repeated blocks are stored once per installation.
+Fleet sync uses the existing library budget of 20,000 records. Each file
+revision uses a header and one preference per 96 block hashes per writer.
+A synchronized file can have at most 510 index pages (47.8 GiB). Keep file
+counts and the number of writers in mind. Split larger files into regions.
+
+Different files merge independently. If the same file changed on disconnected
+devices, choose a version by device and time when reopening or in Settings.
+Deletion is a synchronized change too. Turning sync off leaves existing copies.
+Fetch any uncached files you need first.
+
+The CLI uses the running unlocked desktop. Check `allmystuff apps data ID
+--json` for usage, cache coverage, limits and conflicts. Preview these
+operations, then replace `--dry-run` with `--yes` after review.
+
+```sh
+allmystuff apps data ID --action quota --limit-mib 4096 --dry-run
+allmystuff apps data ID --action sync --mode on --dry-run
+allmystuff apps data ID --action sync --mode on --use VERSION --dry-run
+allmystuff apps data ID --action cache --dry-run
+allmystuff apps data ID --action export --path world/region-12.bin --out backup.bin --dry-run
+allmystuff apps data ID --action import --path world/region-12.bin --file backup.bin --dry-run
+allmystuff apps data ID --action remove --path world/region-12.bin --dry-run
+```
+
+Use `--limit-mib auto` to remove the user budget. Cache one file with
+`--path PATH`. Export writes a new file. Import stages a temporary copy
+locally, so allow extra free space. File transfer requires a matching desktop
+and CLI. A native game outside the sandbox continues to manage its own saves.
+
+### Connected applications
 
 Use `"view": "connection"` with a `client` object. Set `kind` to `browser`
 or `binary` and `server` to a boolean. Use `url` for a standalone website.
@@ -930,21 +1040,71 @@ must use the same app ID, signaling endpoint and mode.
 - **Ring** connects each participant to up to two neighbors in either direction.
 - **Full Mesh** connects each pair.
 
-In **Game room**, choose **Go Online** to see players with the same app
-and mode. Packaged games also match the version and player limit. You get
-a temporary name for this session. Choose **Play** beside a player. They
-can accept or decline. Only the two players who agree exchange connection
-details. **Go offline** stops searching.
+In a friend’s fleet Chat, open the share menu, choose **Play a game** and
+pick an installed multiplayer game. Or open **Play together** in the game
+and choose a friend. Online friends appear first. Use **More friends** to
+search longer lists. Games with both live messages and turns offer **Play
+now** and **Play by turns**. Turn games send their first card when you
+confirm a move.
+
+For a group, choose **Play a game** in Chat and pick a game that supports
+turns. One fleet has one seat across all its devices. The host goes first.
+The card shows **Your turn** for the next fleet and **View board** for
+everyone else. Use [Last Light](../gui/examples/ecosystem/README.md#last-light)
+for a complete example with two to eight players.
+
+Use `apps room ID --action chats --json` to choose a group, then
+`apps room ID --action turns --group KEY`. For a single friend, use
+`--fleet KEY`. Add `--request GAME` to resume. Check `--action status`
+for the position, seat and proposed move. Preview with `--action move
+--request REQUEST --dry-run` and confirm that request with `--yes`.
+
+The host fleet can [relay moves](CHAT.md#fleet-hosted-turns) for every
+player. A guest needs no relay of their own. When nobody can reach a
+relay or the next player, the move waits in Chat.
+
+A live invite opens a private room and sends the game to that Chat. Choose
+**Join game** or **Decline**. Review a missing game or an update first.
+Two-player games start once connected. For larger built-in rooms, the host
+can invite more people and select **Start game** once everyone is ready.
+The game cannot send or receive live moves while waiting in the lobby.
+
+For a direct invite, AMS checks the exact game, room and temporary session
+identities through an existing encrypted Chat connection. Only the invited
+fleet and the original inviting device can complete that check. An invitation
+can admit one player this way within ten minutes. The friends see each
+other’s Chat names. The page and public discovery service never receive
+the address book or fleet IDs. If the check fails, a manual request still
+needs approval. Treat it as an unknown player. Declining dismisses the
+card for this session and tells the host when reachable.
+
+```sh
+allmystuff apps list --json
+allmystuff apps fleets --json
+allmystuff apps room ID --action invite --fleet KEY --dry-run --json
+allmystuff apps room ID --action invite --fleet KEY --yes
+allmystuff apps room ID --action status --json
+```
+
+The CLI opens the game in the main AMS window. Repeat the invite for
+another friend and use `--action start` for a waiting lobby. On receipt,
+find the card with `apps inbox`. Check `apps receive CARD --dry-run` and
+install or update if needed. Preview `apps room ID --action join --request
+CARD --dry-run`, then confirm with `--yes`. Use `decline` in place of
+`join` to dismiss an invitation without installing the game.
+
+For public discovery, choose **Play nearby** or **Find a match**. Text
+rooms use **Go Online**. Choose **Play** beside a player using the same
+app and mode. Packaged games also match the version and player limit.
+Temporary names keep players private. **Go offline** stops searching.
 
 - **Local network** means the desktop app saw a player through the LAN
   bridge. **Possibly nearby** is a hint from MyOwnMesh. People using the
   same public address can be far apart. Other players appear as **Online**.
   A player reachable in multiple ways appears once.
-- In a shareable game, **Invite from Chat** opens a private numbered room
-  and a draft for a conversation you choose. Review it before sending.
-  Contacts stay in AMS. The game never gets your address book.
-- **Private room** lets you host, join by number or scan an invitation
-  without appearing in public matchmaking. Closing the host ends the room.
+- **More ways to connect** in games or **Private room** in text rooms
+  lets you host, join by number or scan an invitation without appearing
+  in public matchmaking. Closing the host ends the room.
 
 Built-in rooms use a separate temporary MyOwnMesh identity. Signaling
 and WebRTC use the standard MyOwnMesh services. No separate address

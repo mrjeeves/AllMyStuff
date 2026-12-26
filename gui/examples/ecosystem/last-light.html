@@ -1,0 +1,55 @@
+<style>
+*{box-sizing:border-box}
+body{margin:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 45%,#283754,#100d23 75%);color:#ffeed2;font:16px system-ui;text-align:center}
+main{width:min(90%,26rem);padding:2.5rem 0}
+h1{font:italic bold clamp(2rem,9vw,3.4rem) Georgia;margin:.2em}
+p{color:#d7d7ee}
+#lights{display:flex;flex-wrap:wrap;gap:1rem 4%;justify-content:center;padding:2.5rem 0}
+i{width:7%;aspect-ratio:1/1.4;border-radius:70% 15% 65% 65%;transform:rotate(-30deg);background:#41425e}
+i.on{background:linear-gradient(60deg,#ff9861,#ffefaa 55%);box-shadow:0 0 1.6rem #ffbd5bc4}
+button{font:inherit;font-weight:bold;color:#181129;background:#ffdb94;border:none;border-radius:2rem;padding:.85rem 1.2rem;margin:.2rem}
+button:disabled{opacity:.35}
+</style>
+<main><h1>Last Light</h1>
+<p>Take the last light to win.</p>
+<div id="lights"></div>
+<p id="hint">Open Game room and choose Play by turns.</p>
+<button disabled>Take one</button><button disabled>Take two</button>
+</main>
+<script>
+const hint=document.querySelector("#hint")
+const buttons=[...document.querySelectorAll("button")]
+function draw(n,total=7){
+ document.querySelector("#lights").replaceChildren(...Array.from({length:total},(_,i)=>{
+  const light=document.createElement("i")
+  if(i<n) light.className="on"
+  return light
+ }))
+}
+draw(7)
+// Replay the short, public move history. Never trust a board supplied by a peer.
+ams.on("turn",({number,data,yourTurn,finished,player,players=2,nextPlayer})=>{
+ buttons.forEach(b=>b.disabled=true)
+ const moves=number===0?[]:data
+ const total=Math.max(7,players*2-1)
+ let left=total
+ if(!Array.isArray(moves)||moves.length!==number||number>left||
+    !moves.every(n=>(n===1||n===2)&&(left-=n)>=0)||finished!==(left===0)){
+  hint.textContent="This board is invalid."
+  return
+ }
+ draw(left,total)
+ hint.textContent=finished?((number-1)%players+1===player?"You won!":players===2?"They won!":"Player "+((number-1)%players+1)+" won!"):
+   yourTurn?"Choose your move." :players===2?"Waiting for your friend…":"Waiting for player "+nextPlayer+"…"
+ buttons.forEach((b,i)=>{
+  const take=i+1
+  b.disabled=!yourTurn||take>left
+  b.onclick=()=>{
+   if(b.disabled)return
+   draw(left-take,total)
+   hint.textContent="Send your move or choose again."
+   ams.sendTurn([...moves,take],take===left)
+  }
+ })
+})
+</script>

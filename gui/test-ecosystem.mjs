@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { serve } from "./examples/app-rooms/server.mjs";
+import { relay } from "./test-web-fixture.mjs";
 
 const example = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
 test("Apps CLI and Home run both Davinci roles and a two-player packaged app",async t=>{
@@ -19,7 +20,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     root:fileURLToPath(new URL(".",import.meta.url)),
     server:{host:"127.0.0.1",port:5498,strictPort:false,open:false,hmr:false,watch:null},
     cacheDir:"node_modules/.vite-ecosystem",
-    optimizeDeps:{entries:["index.html"]},
+    // The guest opens browser Chat lazily. Prebundle its dependencies
+    // before the first page so Vite never reloads a live invitation.
+    optimizeDeps:{entries:["index.html","src/browser/browser-chat.ts"]},
   });
   await server.listen();
   t.after(()=>server.close());
@@ -31,11 +34,13 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.route("**/src/app-library.svelte.ts*",async route=>{
       const response=await route.fetch();
       const body=await response.text();
-      await route.fulfill({response,body:body+"\nconst testConnect=AppLibrary.prototype.connect;AppLibrary.prototype.connect=function(...args){window.testLibrary=this;return testConnect.apply(this,args);};"});
+      await route.fulfill({response,body:body+"\nconst testConnect=AppLibrary.prototype.connect;AppLibrary.prototype.connect=function(...args){window.testLibrary=this;if(args[0]==='progress'){args[1]=true;args[2]={id:args[3],name:()=>args[3],belongs:()=>true};}return testConnect.apply(this,args);};"});
     });
     p.on("pageerror",e=>{errors.push(e.message);console.error(e.message);});
-    await p.goto(server.resolvedUrls.local[0]);
-    await p.waitForFunction(()=>window.testLibrary?.ready,null,{timeout:15000}).catch(async e=>{
+    // CI builds the native fixture while Vite transforms its first page.
+    // Wait for library readiness rather than every unrelated load event.
+    await p.goto(server.resolvedUrls.local[0],{waitUntil:"commit"});
+    await p.waitForFunction(()=>window.testLibrary?.ready,null,{timeout:90000}).catch(async e=>{
       console.error((await p.locator("body").innerText()).slice(-480)); throw e;
     });
     p.setDefaultTimeout(8500);
@@ -51,6 +56,266 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
   const a=await device();
+  await t.test("Opt in to fleet progress, resume on a phone and bring a move back",async()=>{
+    const pc=await device(),phone=await device(true);
+    const id="test.progress";
+    const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
+      `<button id="deal">Deal</button><script>
+        let moves=Number(localStorage.getItem("moves") || 0);
+        deal.onclick=()=>{localStorage.setItem("moves",String(++moves));localStorage.setItem("spider-table-v1","cards "+moves);};
+      </script>`;
+    const game={format:"ams.app/v1",id,version:"1.0.0",name:"Spider Solitaire",icon:"game:lagoon",visibility:"public",view:"page",
+      desktop:"main-if-open",page:{html,multiplayer:false}};
+    // Real app transports and separate IndexedDBs. Only replace the peer link.
+    for (const [name,peer,p,target] of [["desk","phone",pc,phone],["phone","desk",phone,pc]]) {
+      await p.exposeFunction("relay",async(channel,message)=>{
+        if (!target.isClosed()) await target.evaluate(([from,channel,message])=>
+          window.transport.receive(from,channel,message),[name,channel,message]);
+      });
+      await p.evaluate(async([name,peer])=>{
+        const {createBrowserApps}=await import("/src/browser/browser-apps.ts");
+        const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+        window.transport=createBrowserApps(name,(target,channel,message)=>{
+          if (target!==peer) throw Error("Unexpected peer");
+          void window.relay(channel,message);
+          return true;
+        });
+        window.transport.reconcile("progress",[]);
+        registerBrowserBackend(window.transport.commands);
+        window.demo.localId=name;
+        window.demo.ownedFleet={...window.demo.ownedFleet,network_id:"progress"};
+        window.progress=()=>window.testLibrary.progress(window.testLibrary.installed[0],"progress",name).status();
+      },[name,peer]);
+      await p.waitForFunction(()=>window.testLibrary.securityScope==="progress" && window.testLibrary.ready);
+    }
+    await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
+    await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+    await run(pc,"create",{package:JSON.stringify(game)});
+    await phone.waitForFunction(id=>window.testLibrary.installed.some(i=>i.app.id===id),id);
+    const frame=p=>p.frameLocator('iframe[title="Spider Solitaire"]');
+    const table=p=>frame(p).locator("#deal").evaluate(()=>localStorage.getItem("spider-table-v1"));
+    const leave=async p=>{
+      await p.locator(".page-app").getByRole("button",{name:"Back",exact:true}).click();
+      await p.locator(".page-app").waitFor({state:"detached"});
+    };
+    await run(pc,"launch",{id});
+    await frame(pc).locator("#deal").click();
+    await pc.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:")&&localStorage[k].includes("spider-table-v1")));
+    const original=await table(pc);
+    await leave(pc);
+    assert.equal((await run(pc,"sync",{id,mode:"on",...dry})).enabled,false);
+    assert.equal((await run(phone,"sync",{id})).choices.length,0);
+    await assert.rejects(run(pc,"sync",{id,mode:"on"}),/confirm/);
+    await pc.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    await pc.getByRole("switch",{name:"Sync progress with my fleet"}).click();
+    await phone.waitForFunction(()=>window.progress().offer);
+    assert.equal((await run(phone,"sync",{id})).enabled,false);
+    await run(phone,"launch",{id});
+    await phone.getByRole("heading",{name:"Continue on this device?"}).waitFor();
+    if (process.env.AMS_RESUME_SHOT) await phone.screenshot({path:process.env.AMS_RESUME_SHOT});
+    assert.equal(await phone.locator("iframe").count(),0);
+    await phone.locator(".resume .choice").click();
+    assert.equal(await table(phone),original);
+    assert.equal((await run(phone,"sync",{id})).enabled,true);
+    await run(pc,"launch",{id});
+    assert.equal(await table(pc),original);
+    await frame(phone).locator("#deal").click();
+    await phone.waitForFunction(previous=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
+      new Map(JSON.parse(localStorage[k])).get("spider-table-v1")!==previous),original);
+    const continued=await table(phone);
+    assert.notEqual(continued,original);
+    await leave(phone);
+    await pc.waitForFunction(()=>window.progress().choices.some(c=>c.device==="phone"));
+    assert.equal(await table(pc),original,"an incoming save must not replace a running table");
+    await leave(pc);
+    await run(pc,"launch",{id});
+    assert.equal(await table(pc),continued);
+    // Make divergent offline edits, then reconnect and choose from the same
+    // branches through Home and the authenticated desktop command handler.
+    await run(phone,"launch",{id});
+    assert.equal(await table(phone),continued);
+    for (const [p,name] of [[pc,"desk"],[phone,"phone"]]) {
+      await p.evaluate(()=>window.transport.reconcile("progress",[]));
+      await frame(p).locator("#deal").evaluate((_,value)=>localStorage.setItem("offline",value),name);
+      await p.waitForFunction(value=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
+        new Map(JSON.parse(localStorage[k])).get("offline")===value),name);
+      await leave(p);
+      await p.waitForFunction(()=>!window.progress().pending);
+    }
+    await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
+    await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+    for (const p of [pc,phone]) await p.waitForFunction(()=>window.progress().conflict);
+    await run(phone,"launch",{id});
+    await phone.getByRole("heading",{name:"Which save do you want to keep?"}).waitFor();
+    if (process.env.AMS_CONFLICT_SHOT) await phone.screenshot({path:process.env.AMS_CONFLICT_SHOT});
+    await leave(phone);
+    const conflict=await run(pc,"sync",{id});
+    const pick={id,mode:"on",use:conflict.choices.find(c=>c.device==="phone").id};
+    assert.equal((await run(pc,"sync",{...pick,...dry})).conflict,true);
+    assert.equal((await run(pc,"sync",{...pick,yes:true})).conflict,false);
+    await phone.waitForFunction(()=>!window.progress().conflict);
+    for (const p of [pc,phone]) {
+      await run(p,"launch",{id});
+      assert.equal(await frame(p).locator("#deal").evaluate(()=>localStorage.getItem("offline")),"phone");
+      await leave(p);
+    }
+    assert.equal((await run(pc,"sync",{id,mode:"off",yes:true})).enabled,false);
+    const exported=await run(pc,"export",{id});
+    assert.equal(exported.page.html,html);
+    assert.equal(exported.page.sync,undefined);
+    // File bytes and structured databases use a separate opt-in. These
+    // requests exercise the actual opaque frame on both rendering paths.
+    const data=(p,action="status",options={})=>run(p,"data",{id,action,...options});
+    const files=(p,fn,...args)=>frame(p).locator("body").evaluate(fn,args);
+    const active=async p=>{await run(p,"launch",{id});await frame(p).locator("body").waitFor();};
+    const enable=(p,mode="on")=>data(p,"sync",{mode,yes:true});
+    await active(pc);
+    assert.equal((await data(pc)).enabled,false);
+    assert.equal((await data(pc,"quota",{"limit-mib":"1",...dry})).limitMiB,null);
+    await data(pc,"quota",{"limit-mib":"1",yes:true});
+    await files(pc,async()=>{
+      await ams.storage.write("world/region",new Uint8Array([42]));
+      try{await ams.storage.write("world/region",new Uint8Array(1048577));throw Error("Quota not enforced");}
+      catch(e){if(!String(e).includes("quota exceeded"))throw e;}
+      if((await ams.storage.read("world/region"))[0]!==42)throw Error("Lost old save");
+    });
+    await assert.rejects(files(pc,()=>ams.storage.write("../other","bad")),/relative/);
+    await data(pc,"quota",{"limit-mib":"auto",yes:true});
+    if(process.env.AMS_LARGE_SAVE){
+      // Repeated terrain exercises a 1 GiB logical file without asking
+      // a developer machine to allocate a gigabyte of unique disk data.
+      const gib=1024**3;
+      const started=Date.now();
+      await files(pc,async()=>{
+        const cell=new Blob([new Uint8Array(1048576).fill(19)]);
+        await ams.storage.write("benchmark",new Blob(Array(1024).fill(cell)));
+        await ams.storage.write("benchmark",new Uint8Array([73]),1024**3-1);
+      });
+      await leave(pc);
+      await active(pc);
+      assert.equal(await files(pc,async()=>(await ams.storage.stat("benchmark")).bytes),gib);
+      assert.deepEqual(await files(pc,async()=>Array.from(await ams.storage.read("benchmark",1024**3-2,2))),[19,73]);
+      assert.equal(await files(pc,()=>ams.storage.remove("benchmark")),true);
+      console.log("1 GiB file, end patch, reopen, read and remove passed in",Date.now()-started,"ms");
+    }
+    await files(pc,async()=>{
+      const bytes=new Uint8Array(3*1048576+9);
+      bytes[1048576]=8;bytes[2097152]=9;bytes[3145728]=10;
+      await ams.storage.write("world/region",bytes);
+      await ams.storage.write("world/region",new Uint8Array([3,4]),1048575);
+      await ams.storage.write("world/name","Home");
+      await new Promise((resolve,reject)=>{
+        const req=indexedDB.open("scores",1);
+        req.onupgradeneeded=()=>{
+          const store=req.result.createObjectStore("wins",{keyPath:"id",autoIncrement:true});
+          store.createIndex("title","name");
+        };
+        req.onerror=()=>reject(req.error);
+        req.onsuccess=()=>{
+          const tx=req.result.transaction("wins","readwrite");
+          tx.objectStore("wins").add({name:"Sapphire",payload:new Uint16Array([3,500]),made:new Date(50)});
+          tx.oncomplete=()=>{req.result.close();resolve();};
+          tx.onabort=()=>reject(tx.error);
+        };
+      });
+    });
+    const database=p=>files(p,()=>new Promise((resolve,reject)=>{
+      const req=indexedDB.open("scores",1);
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>{
+        const result=req.result.transaction("wins").objectStore("wins").index("title").get("Sapphire");
+        result.onsuccess=()=>{const row=result.result;resolve([row.id,row.payload[1],row.made.getTime()]);req.result.close();};
+      };
+    }));
+    await leave(pc);
+    await active(pc);
+    assert.deepEqual(await database(pc),[1,500,50]);
+    assert.equal((await data(phone)).files.length,0);
+    await enable(pc);
+    await phone.waitForFunction(()=>window.testLibrary.saves.filter(r=>r.id.includes("/data/")).length>=6);
+    assert.equal((await enable(phone)).cached,0);
+    await active(phone);
+    assert.deepEqual(await files(phone,async()=>Array.from(await ams.storage.read("world/region",1048575,2))),[3,4]);
+    assert.equal((await data(phone)).cached,2*1048576);
+    assert.deepEqual(await database(phone),[1,500,50]);
+    await data(phone,"cache",{yes:true});
+    const cached=await data(phone);
+    assert.equal(cached.cached,cached.used);
+    await files(pc,()=>ams.storage.write("world/region",new Uint8Array([61]),1048577));
+    await leave(pc);
+    await phone.waitForFunction(()=>window.testLibrary.saves.some(r=>r.value?.path==="world/region" && Object.values(r.value.clock)[0]>=4));
+    await leave(phone);
+    await active(phone);
+    const delta=await data(phone);
+    assert.equal(delta.used-delta.cached,1048576);
+    assert.equal(await files(phone,async()=>(await ams.storage.read("world/region",1048577,1))[0]),61);
+    for(const p of [pc,phone])await p.evaluate(()=>window.transport.reconcile("progress",[]));
+    assert.equal(await files(phone,()=>ams.storage.readText("world/name")),"Home");
+    await active(pc);
+    for(const [p,text] of [[pc,"North"],[phone,"South"]]){
+      await files(p,(_body,[name])=>ams.storage.write("world/name",name),text);
+      await leave(p);
+      await p.waitForFunction(async id=>!(await window.run("data",{id})).pending,id);
+    }
+    await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
+    await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+    await pc.waitForFunction(async id=>(await window.run("data",{id})).conflicts.length===1,id);
+    const options=(await data(pc)).conflicts[0];
+    assert.equal(options.length,2);
+    await run(pc,"launch",{id});
+    await pc.getByRole("heading",{name:"Which version do you want to keep?"}).waitFor();
+    assert.equal(await pc.locator(".page-app iframe").count(),0);
+    await leave(pc);
+    const choose={mode:"on",use:options.find(v=>v.device==="phone").id,yes:true};
+    await data(pc,"sync",choose);
+    assert.equal((await data(pc)).files.find(f=>f.path==="world/name").cached,5);
+    for(const p of [pc,phone])await p.evaluate(()=>window.transport.reconcile("progress",[]));
+    await assert.rejects(data(pc,"sync",choose),/Review/);
+    await active(pc);
+    assert.equal(await files(pc,()=>ams.storage.readText("world/name")),"South");
+    await leave(pc);
+    await enable(pc,"off");
+    await pc.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    const toggle=pc.getByRole("switch",{name:"Sync files and databases"});
+    await toggle.waitFor();
+    assert.equal(await toggle.isChecked(),false);
+    await pc.locator(".box summary").filter({hasText:"App data"}).click();
+    await pc.getByText(/Database · scores/).waitFor();
+    if(process.env.AMS_DATA_SHOT){
+      await pc.locator(".box .file").last().scrollIntoViewIfNeeded();
+      await pc.screenshot({path:process.env.AMS_DATA_SHOT});
+    }
+    const path="world/offline.bin";
+    await assert.rejects(data(pc,"import",{path,bytes:2}),/confirm/);
+    await pc.evaluate(()=>{
+      // Mock the system file picker boundary only. Keep the real CLI
+      // renderer, file index and native binary transfer chunk sizes.
+      window.savedChunks=[];
+      window.__TAURI_INTERNALS__={invoke:async (cmd,args)=>{
+        if(cmd==="app_package_read"){
+          if(args.path!=="test-staging"||args.offset<8)throw Error("Wrong source");
+          const bytes=new Uint8Array(Math.min(1048576,args.size-args.offset));
+          bytes.fill(args.offset===8?31:127);
+          return bytes.buffer;
+        }
+        if(cmd==="app_package_stage"){
+          if(args.data)window.savedChunks.push(atob(args.data));
+          return {token:"test-token"};
+        }
+        throw Error("Unexpected native operation "+cmd);
+      }};
+    });
+    await data(pc,"import",{path,bytes:1048589,inputPath:"test-staging",yes:true});
+    assert.equal((await data(pc,"export",{path,yes:true,withFile:true})).__stage,"test-token");
+    assert.deepEqual(await pc.evaluate(()=>{
+      delete window.__TAURI_INTERNALS__;
+      const saved=window.savedChunks.join("");
+      return [saved.length,saved.charCodeAt(0),saved.charCodeAt(saved.length-1)];
+    }),[1048589,31,127]);
+    await data(pc,"remove",{path,yes:true});
+    assert.equal((await data(pc)).files.some(f=>f.path===path),false);
+    await phone.close(); await pc.close();
+  });
   await t.test("Fetch only on demand from an online fleet replica and reuse offline",async()=>{
     const owner=await device(),client=await device(true);
     let chunks=0;
@@ -594,6 +859,336 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(entry.permissions,undefined);
     await run(b,"remove",{id:entry.record.app.id,yes:true});
   });
+  await t.test("Play together from Chat binds verified friends, waits for Start and accepts a CLI invite",async()=>{
+    const pool=relay();
+    const pages=[await device(),await device(true)];
+    const ids=["a".repeat(52),"b".repeat(51)+"a"];
+    const thread="fleet:table";
+    const def=JSON.parse(await example("high-tide.json"));
+    def.page={multiplayer:true,players:4,html:'<h1>Waiting</h1><script>ams.on("state",s=>document.querySelector("h1").textContent=s.connected?"Playing":"Waiting");ams.on("message",()=>{})</script>'};
+    const status=(p,action="status",input={})=>run(p,"room",{id:def.id,action,...input});
+    for (const [i,p] of pages.entries()) {
+      await p.routeWebSocket("**/*",socket=>pool.connect(socket));
+      await p.route(/\/ams-(browser-core|chat-v2)(_bg\.wasm|\.js)(\?.*)?$/,route=>{
+        const file=new URL(route.request().url()).pathname.split("/").at(-1);
+        return route.fulfill({path:fileURLToPath(new URL("./dist-browser/app/runtime/"+file,import.meta.url)),
+          contentType:file.endsWith(".js")?"text/javascript":"application/wasm"});
+      });
+      await p.exposeFunction("sendPair",async packet=>{
+        if(JSON.stringify(packet).includes("ams.play/1"))throw Error("Unsealed identity check");
+        if(!pages[1-i].isClosed())await pages[1-i].evaluate(({peer,packet,thread})=>window.pair.receive(peer,thread,packet,"test"),
+          {peer:ids[i],packet,thread});
+      });
+      await p.evaluate(async({ids,i,thread})=>{
+        const {inbox}=await import("/src/chat.svelte.ts");
+        const {loadBrowserCore}=await import("/src/browser/browser-presence.ts");
+        const {createChat}=await import("/src/browser/browser-chat.ts");
+        window.player=inbox;
+        const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+        window.demo.direct={...window.demo.direct,links:[
+          {id:"table",local:side(window.demo.localId,"Home"),remote:side(ids[1-i],i?"Chris":"Alex")}]};
+        await inbox.refresh();
+        window.pair=createChat(await loadBrowserCore(),(_peer,_route,_channel,data)=>{
+          void window.sendPair(typeof data==="function"?data("test"):data);return true;
+        },e=>{window.fail=String(e);},()=>undefined);
+        window.introduce=()=>window.pair.reconcile({me:ids[i],space:"test",name:"Test",device:"Test",inFleet:true,
+          peers:{[ids[1-i]]:{thread,online:true,name:i?"Chris":"Alex"}}});
+        window.hold=i===1;
+        inbox.play=async(thread,device,value)=>{
+          const packet={action:"play",thread,device,value};
+          if(window.hold){window.proof=packet;return false;}
+          return window.pair.action(packet);
+        };
+        window.addEventListener("allmystuff://chat-play",event=>window.proofReceived=event.detail.data);
+        window.demo.showTask({page:"rooms",selected:thread});
+      },{ids,i,thread});
+      await run(p,"create",{package:JSON.stringify(def)});
+    }
+    const [host,guest]=pages;
+    await Promise.all(pages.map(p=>p.evaluate(()=>window.introduce())));
+    for(const p of pages)await p.waitForFunction(async()=>(await window.pair.action({action:"list"})).securePeers.length===1);
+    const preview=await status(host,"invite",{fleet:thread,...dry});
+    assert.equal(preview.sent,false);
+    assert.equal((await status(host)).status,"Offline");
+    await host.evaluate(thread=>window.demo.showTask({page:"rooms",selected:thread}),thread);
+    await host.locator("button.resource").last().click();
+    await host.getByRole("button",{name:"Play a game",exact:true}).click();
+    await host.getByRole("dialog",{name:"Send an AllMyStuff resource"}).getByRole("button",{name:"High Tide"}).click();
+    await host.getByText(/Waiting for Alex/).waitFor();
+    const card=await host.evaluate(()=>window.player.demo.at(-1));
+    assert.ok(card.text.startsWith("AMS app · High Tide"));
+    await guest.evaluate(async({card,thread,author})=>{
+      window.player.demo.push({...card,author,name:"Chris",thread});
+      await window.player.refresh();
+      window.demo.showTask({page:"rooms",selected:thread});
+    },{card,thread,author:ids[0]});
+    await guest.getByRole("button",{name:"Decline",exact:true}).waitFor();
+    if(process.env.AMS_PLAY_SHOTS)await guest.screenshot({path:process.env.AMS_PLAY_SHOTS+"-invite.png"});
+    assert.equal(await guest.locator(".game-invite .room").count(),0);
+    await guest.getByRole("button",{name:"Join game",exact:true}).click();
+    await guest.waitForFunction(()=>window.proof);
+    const proof=await guest.evaluate(()=>window.proof);
+    // A different thread or a different venue signer must leave both
+    // reviews pending, even when the latter arrives over pinned Chat.
+    await host.evaluate(({device,data})=>window.dispatchEvent(new CustomEvent("allmystuff://chat-play",{
+      detail:{thread:"fleet:other",device,data}})),{device:ids[1],data:proof.value});
+    const packet=JSON.parse(proof.value);
+    packet[8]="0".repeat(64);
+    const invalid=JSON.stringify(packet);
+    await guest.evaluate(value=>window.pair.action({...window.proof,value}),invalid);
+    await host.waitForFunction(value=>window.proofReceived===value,invalid);
+    for(const p of pages)assert.ok((await status(p)).request);
+    await guest.evaluate(()=>{window.hold=false;return window.pair.action(window.proof);});
+    const start=host.getByRole("button",{name:"Start game",exact:true});
+    await host.locator(".seat").filter({hasText:"Alex"}).getByText("Ready").waitFor({timeout:14000}).catch(async e=>{
+      for(const p of pages)console.log("play",await status(p),await p.evaluate(()=>window.fail));
+      throw e;
+    });
+    for(const [i,p] of pages.entries()){
+      const state=await status(p);
+      assert.equal(state.players[0].name,i?"Chris":"Alex");
+      assert.equal(state.connected,0);
+      assert.ok(state.lobby);
+      assert.equal(state.request,undefined);
+    }
+    if(process.env.AMS_PLAY_SHOTS)await host.screenshot({path:process.env.AMS_PLAY_SHOTS+"-host.png"});
+    await start.click();
+    for (const p of pages)await frame(p).getByText("Playing").waitFor();
+    await status(host,"leave");
+    await status(guest,"leave").catch(()=>{});
+    await host.evaluate(thread=>window.demo.showTask({page:"rooms",selected:thread}),thread);
+    await host.locator("button.resource").last().waitFor();
+    const sent=await status(host,"invite",{fleet:thread,yes:true});
+    assert.equal(sent.sent,true);
+    assert.equal(sent.recipient,"Alex");
+    const second=await host.evaluate(()=>window.player.demo.at(-1));
+    await guest.evaluate(({card,author,thread})=>{
+      const message={...card,thread,author,seq:99,id:"second"};
+      window.player.supportsChanges=true;
+      window.player.search=async()=>[message];
+      window.player.originalMessage=async()=>message;
+    },{card:second,author:ids[0],thread});
+    const {items:[invitation]}=await run(guest,"inbox");
+    assert.equal((await status(guest,"join",{request:invitation.key,...dry})).author,ids[0]);
+    await assert.rejects(status(guest,"join",{request:invitation.key,code:"123456789",yes:true}),/matching game/);
+    await status(guest,"decline",{request:invitation.key,...dry});
+    assert.deepEqual((await status(host)).waiting,["Alex"]);
+    const refused=await status(guest,"decline",{request:invitation.key,yes:true});
+    assert.ok(refused.declined && refused.notified);
+    await host.waitForFunction(()=>window.proofReceived?.includes("ams.decline/1"));
+    assert.deepEqual((await status(host)).waiting,[]);
+    await status(host,"leave");
+    await Promise.all(pages.map(p=>p.close()));
+  });
+  await t.test("Group Chat starts Last Light, rotates through three fleets and resumes from the CLI",async()=>{
+    const p=await device(true);
+    const def=JSON.parse(await example("last-light.json"));
+    def.page.html=await example("last-light.html");
+    const {id}=def,group="group:owner:"+"5".repeat(32);
+    const room=(action,options={})=>run(p,"room",{id,action,...options});
+    const board=p.frameLocator('iframe[title="Last Light"]');
+    await run(p,"create",{package:JSON.stringify(def)});
+    await p.evaluate(async thread=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      window.turnChat=inbox;
+      const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+      window.demo.direct={...window.demo.direct,links:["Alex","Jo"].map(name=>({id:name,
+        local:side(window.demo.localId,"Home"),remote:side(name.toLowerCase(),name)}))};
+      inbox.demo.push({thread,id:crypto.randomUUID(),seq:1,at:Date.now(),author:"alex",name:"Alex",text:"Ready?",
+        group:{host:"alex",members:[inbox.me,"alex","jo"].sort(),title:"Game night",policy:{rev:2}}});
+      await inbox.refresh();
+      window.demo.showTask({page:"rooms",selected:thread});
+    },group);
+    const rows=await room("chats");
+    assert.ok(rows.some(t=>t.key===group && t.kind==="group"));
+    await p.getByRole("button",{name:"Send an AllMyStuff resource"}).click();
+    await p.getByRole("button",{name:"Play a game",exact:true}).click();
+    await p.getByRole("button",{name:"Last Light",exact:true}).click();
+    await board.getByText("Choose your move.").waitFor();
+    await board.getByRole("button",{name:"Take one"}).click();
+    await p.getByRole("button",{name:"Send move"}).click();
+    await p.getByText("Waiting for Alex",{exact:true}).waitFor();
+    const first=await room("status");
+    assert.equal(first.players,3);
+    assert.equal(first.nextPlayer,2);
+    assert.equal(first.yourTurn,false);
+    await p.evaluate(async thread=>{
+      const {readMove,moveText,turnId}=await import("/src/game-turns.ts");
+      const inbox=window.turnChat;
+      for(const author of ["alex","jo"]){
+        const prev=inbox.demo.at(-1);
+        const move=readMove(prev.text);
+        inbox.demo.push({...prev,id:crypto.randomUUID(),author,seq:prev.seq+1,at:prev.at+1,
+          text:moveText({...move,number:move.number+1,id:turnId(),previous:move.id,data:[...move.data,1]})});
+      }
+      await inbox.refresh();
+      window.demo.showTask({page:"rooms",selected:thread});
+    },group);
+    await p.getByRole("button",{name:"Your turn",exact:true}).waitFor();
+    assert.equal(await p.locator(".turn-card").count(),1);
+    await run(p,"launch",{id});
+    await board.getByText("Last Light",{exact:true}).waitFor();
+    assert.equal((await room("chats")).find(row=>row.key===group).latest.game,first.game);
+    await room("turns",{group,request:first.game});
+    await board.getByText("Choose your move.").waitFor();
+    const resumed=await room("status");
+    assert.equal(resumed.number,3);
+    assert.equal(resumed.yourTurn,true);
+    assert.equal(resumed.player,1);
+    assert.equal(resumed.nextPlayer,1);
+    await p.close();
+  });
+
+  await t.test("Play by turns with one Chat card, a private save and explicit move approval",async()=>{
+    const left=await device(true), right=await device(true);
+    const def=JSON.parse(await example("last-light.json"));
+    def.page.html=await example("last-light.html");
+    const {id}=def, thread="fleet:table";
+    const status=(p,action="status",options={})=>run(p,"room",{id,action,...options});
+    const log=p=>p.getByRole("log",{name:"Messages"});
+    const board=p=>p.frameLocator('iframe[title="Last Light"]');
+    const deliver=async(from,to)=>{
+      const message=await from.evaluate(()=>window.turnChat.demo.at(-1));
+      assert.ok(message.text.startsWith("Game move · Last Light"));
+      assert.ok(!message.text.includes("private-hand"));
+      await to.evaluate(async message=>{
+        const inbox=window.turnChat;
+        inbox.demo.push({...message,author:"rival",name:"Alex",seq:inbox.demo.length+1});
+        await inbox.refresh();
+        window.demo.showTask({page:"rooms",selected:message.thread});
+      },message);
+      await log(to).getByText("Last Light",{exact:true}).waitFor();
+      assert.equal(await log(to).locator(".turn-card").count(),1);
+    };
+    for (const p of [left,right]) {
+      await p.evaluate(async()=>{
+        const {inbox}=await import("/src/chat.svelte.ts");
+        window.turnChat=inbox;
+        const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+        window.demo.direct={...window.demo.direct,links:[
+          {id:"table",local:side(window.demo.localId,"Home"),remote:side("rival","Alex")}]};
+        await inbox.refresh();
+      });
+      await run(p,"create",{package:JSON.stringify(def)});
+    }
+    await run(left,"launch",{id});
+    await board(left).getByText("Last Light",{exact:true}).waitFor();
+    await board(left).locator("body").evaluate(()=>localStorage.setItem("hand","private-hand"));
+    await left.getByRole("button",{name:"Play together",exact:true}).click();
+    await left.getByText("Play by turns",{exact:true}).waitFor();
+    assert.equal(await left.getByText("Go Online",{exact:true}).count(),0);
+    await left.locator("button.choice").filter({hasText:"Alex"}).click();
+    await board(left).getByText("Choose your move.").waitFor();
+    assert.equal(await board(left).locator("body").evaluate(()=>localStorage.getItem("hand")),null);
+    await board(left).getByRole("button",{name:"Take two"}).click();
+    await left.getByRole("button",{name:"Send move"}).waitFor();
+    const proposal=await status(left);
+    assert.deepEqual(proposal.proposal,[2]);
+    assert.equal(await left.evaluate(()=>window.turnChat.demo.length),0);
+    await left.getByRole("button",{name:"Send move"}).click();
+    await left.getByText("Waiting for a move",{exact:true}).waitFor();
+    await deliver(left,right);
+    if(process.env.AMS_TURN_SHOT) await right.screenshot({path:process.env.AMS_TURN_SHOT});
+    await log(right).getByRole("button",{name:"Your turn"}).click();
+    await board(right).getByText("Choose your move.").waitFor();
+    assert.equal(await board(right).locator("i.on").count(),5);
+    await board(right).getByRole("button",{name:"Take one"}).click();
+    await right.getByText("Send move",{exact:true}).waitFor();
+    const stale=await status(right);
+    await board(right).getByRole("button",{name:"Take two"}).click();
+    const deadline=Date.now()+5000;
+    while ((await status(right)).proposal?.[1]!==2) {
+      if (Date.now()>deadline) assert.fail("Missing revised proposal");
+      await delay(50);
+    }
+    await assert.rejects(status(right,"move",{request:stale.request,yes:true}),/Review/);
+    const {request}=await status(right);
+    await status(right,"move",{request,...dry});
+    assert.equal(await right.evaluate(()=>window.turnChat.demo.length),1);
+    await status(right,"move",{request,yes:true});
+    await right.getByRole("button",{name:"Chat",exact:true}).last().click();
+    await log(right).getByText("Waiting for Alex").waitFor();
+    assert.equal(await log(right).locator(".turn-card").count(),1);
+    await deliver(right,left);
+    await log(left).getByRole("button",{name:"Your turn"}).click();
+    await board(left).getByText("Choose your move.").waitFor();
+    assert.equal(await board(left).locator("i.on").count(),3);
+    assert.equal((await status(left)).game,proposal.game);
+    assert.equal((await status(left)).thread,thread);
+    // Finish from a reopened board. A final position never invites another move.
+    await board(left).getByRole("button",{name:"Take two"}).click();
+    await left.getByRole("button",{name:"Send move"}).click();
+    await left.getByText("Waiting for a move",{exact:true}).waitFor();
+    await deliver(left,right);
+    await run(right,"launch",{id});
+    await board(right).getByText("Last Light",{exact:true}).waitFor();
+    await status(right,"turns",{fleet:thread,request:proposal.game});
+    await board(right).getByText("Choose your move.").waitFor();
+    assert.equal(await board(right).locator("i.on").count(),1);
+    await board(right).getByRole("button",{name:"Take one"}).click();
+    await right.getByRole("button",{name:"Send final move"}).click();
+    await board(right).getByText("You won!").waitFor();
+    await deliver(right,left);
+    await log(left).getByText("Game over",{exact:true}).waitFor();
+    assert.equal(await log(left).getByRole("button",{name:"Your turn"}).count(),0);
+    await log(left).getByRole("button",{name:"View board"}).click();
+    await board(left).getByText("They won!").waitFor();
+    assert.equal((await status(left)).yourTurn,false);
+    await left.close();
+    await right.close();
+  });
+  async function showInChat(p,lines) {
+    await p.evaluate(async lines=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const thread="own";
+      inbox.demo.push(...lines.map((line,i)=>({
+        thread,id:crypto.randomUUID(),seq:i+1,at:Date.now()+i,author:"friend",name:"Alex",...line,
+      })));
+      await inbox.refresh();
+      inbox.originalMessage=async hit=>inbox.demo.find(line=>line.id===hit.id);
+      window.demo.showTask({page:"rooms",selected:thread});
+    },lines);
+  }
+  await t.test("A game invite with an attachment leads to review, then the invited room",async()=>{
+    const phone=await device(true);
+    const line=await phone.evaluate(async()=>{
+      const {prepareAppMessage,verifyDetails}=await import("/src/app-parcel.ts");
+      const {readParcel}=await import("/src/fleet-apps.ts");
+      const app={format:"ams.app/v1",id:"test.cards",name:"Card table",version:"1.0.0",visibility:"public",
+        icon:"game:lagoon",view:"page",page:{multiplayer:true,html:"<h1>Play</h1>"+" ".repeat(8500)}};
+      const {text,file}=await prepareAppMessage({format:"ams.invite/v1",type:"copy",app,link:"ams://app/test.cards/join/012345678"});
+      const header=readParcel(text);
+      const body=file.appPackage;
+      if(header.room!=="012345678")throw Error("Missing room preview");
+      let refused=false;
+      try {verifyDetails({...header,room:"111111111"},body);} catch {refused=true;}
+      if(!refused)throw Error("Mismatched room accepted");
+      if(!verifyDetails({...header,room:undefined},body).link)throw Error("Old package lost its destination");
+      window.gamePackage=file.blob;
+      return {text,attachment:{name:file.name,size:header.size,sha256:header.sha256}};
+    });
+    await showInChat(phone,[line]);
+    const card=phone.getByRole("region",{name:"Game invitation"});
+    await card.getByText("Alex invited you to play").waitFor();
+    assert.doesNotMatch(await card.innerText(),/Download|Independent copy|Review app/);
+    assert.equal(await card.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth),true);
+    if(process.env.AMS_GAME_INVITE_SHOT)await phone.screenshot({path:process.env.AMS_GAME_INVITE_SHOT});
+    await phone.evaluate(async()=>{
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      window.demo.browserWorkspace={};
+      registerBrowserBackend({chat_attachment:async()=>window.gamePackage});
+    });
+    await card.getByRole("button",{name:"Join game"}).click();
+    const review=phone.getByRole("dialog",{name:"Game invitation"});
+    await review.getByText(/Unsigned app/).waitFor();
+    assert.equal(await phone.locator("iframe").count(),0);
+    await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
+    await review.getByRole("button",{name:"Install & continue"}).click();
+    await phone.getByRole("button",{name:"Request to join"}).waitFor();
+    assert.equal(await phone.getByLabel("Room number").inputValue(),"012345678");
+    if(process.env.AMS_GAME_ROOM_SHOT)await phone.screenshot({path:process.env.AMS_GAME_ROOM_SHOT});
+    await phone.close();
+  });
   await t.test("Install, isolate and play without fleet permissions",async()=>{
     for(const extra of [{requests:{"device.name":"No"}},{client:{kind:"binary"}},{setup:{}},{page:{...game.page,players:1}}])
       await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,...extra})}));
@@ -627,16 +1222,22 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(invite.grants,[]);
     assert.equal(invite.sent,false);
     await assert.rejects(run(a,"share",{...request,grant:true}));
-    await a.getByRole("button",{name:"Game room",exact:true}).click();
+    await a.getByRole("button",{name:"Play together",exact:true}).click();
     await a.getByRole("button",{name:"Invite",exact:true}).click();
-    const picker=a.getByRole("dialog",{name:"Invite a player"});
-    await picker.getByText(new RegExp(host.code)).waitFor();
-    await picker.getByRole("button",{name:"Cancel"}).click();
-    await run(b,"launch",{id,link:host.link});
+    await a.getByRole("button",{name:/Studio.*Invite/}).waitFor();
+    await a.getByRole("button",{name:"Back to game"}).click();
+    const play=await a.evaluate(async({app,link})=>{
+      const {chatInvitation}=await import("/src/fleet-apps.ts");
+      return chatInvitation({format:"ams.invite/v1",type:"copy",app,link});
+    },{app:copy,link:host.link});
+    await showInChat(b,[{text:invitation},{text:play}]);
+    await b.getByRole("button",{name:"Open app",exact:true}).waitFor();
+    await b.getByRole("region",{name:"Game invitation"}).getByRole("button",{name:"Join game"}).click();
     const number=b.getByRole("textbox",{name:"Room number"});
     await number.waitFor();
     assert.equal(await number.inputValue(),host.code);
-    await room(b,"join",{code:host.code});
+    assert.equal(await b.getByRole("button",{name:"Go Online"}).count(),0);
+    await b.getByRole("button",{name:"Request to join"}).click();
     await approve();
     for(const p of [a,b]) await frame(p).getByText(/Paired!/).waitFor();
     await frame(a).locator("#hand button").last().click();

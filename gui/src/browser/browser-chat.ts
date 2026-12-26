@@ -1,3 +1,6 @@
+import { hmac } from "@noble/hashes/hmac.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { moveText, readMove, validTurnId } from "../game-turns";
 import { ChatReadiness } from "./chat-readiness";
 import { openChatKeys,type SecureChat } from "./browser-chat-keys";
 import { browserPush } from "./browser-push.svelte";
@@ -28,6 +31,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
   let opened:Promise<SecureChat>|undefined;
   let keys:SecureChat|undefined;
   const intake=new Map<string,Promise<void>>();
+  const pickups=new Map<string,{request:string;left:number}>();
   function secure(s:ChatBook){
     if(!keys || keys.space!==s.space)throw Error("Chat keys are unavailable.");
     return keys;
@@ -68,8 +72,135 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     if(applied===null)throw Error("The message cannot be changed.");
     if(applied)for(const id of result.recipients)wake.add(id);
   }
+  // Only an established conversation receives a write-only address. Neither
+  // the fleet roster nor a bridge identifier travels with it.
+  // Bind each short-lived address to the authenticated sender.
+  function dropAddress(ticket:string,sender:string){
+    const encode=new TextEncoder();
+    const expires=Date.now()+72*3600000;
+    const tag=hmac(sha256,encode.encode(ticket),encode.encode("ams.drop/v1/"+sender+"/"+expires));
+    return expires+"."+btoa(String.fromCharCode(...tag)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
+  }
+  const validAddress=(key:string)=>/^[0-9]{13}\.[A-Za-z0-9_-]{43}$/.test(key) && Number(key.slice(0,13))>Date.now();
+  type Offer={to:string;manager:string;ticket:string;expires:number};
+  const offerKey=(s:ChatBook)=>"ams.chat.offers/v1/"+s.space;
+  function offers(s:ChatBook):Offer[]{
+    try{
+      const rows=JSON.parse(localStorage.getItem(offerKey(s))??"[]");
+      return rows.filter((r:Offer)=>r.expires>Date.now() && validAddress(r.ticket)).slice(-128);
+    }catch{return [];}
+  }
+  async function announce(s:ChatBook,peer:string){
+    const addresses=browserPush.addressesForChat();
+    if(!addresses.length || !valid(s,peer) || !keys?.pins.has(peer))return;
+    const thread=s.peers[peer].thread;
+    const known=thread==="own" || await archive(s.space,"readonly",async db=>
+      !await db.blocked(thread) && (await db.history(thread)).some(l=>l.author===s.me && !l.deleted));
+    if(!known || !valid(s,peer))return;
+    for(const {manager,ticket} of addresses)if(manager!==peer && keys?.pins.has(manager))
+      send(s,peer,{type:"push",action:"offer",request:nonce(),manager,key:dropAddress(ticket,peer)});
+  }
+  // Authorize a write-only mailbox for this game's fixed audience. The host's
+  // personal delivery secret never leaves this device or enters the page app.
+  function hostTable(s:ChatBook,line:ChatLine,recipients:string[]){
+    const move=readMove(line.text);
+    if(!move || line.attachment || line.card || line.reply || line.leave)return;
+    if(line.group && move.seats && move.seats.rev!==line.group.policy?.rev)
+      throw Error("The group changed. Start a new game.");
+    const players=move.seats ? Math.max(...move.seats.order) : 2;
+    if((move.number-1)%players!==0 || move.table || line.author!==s.me ||
+        (line.group ? !move.seats : !line.thread.startsWith("fleet:")))return;
+    const members=[...new Set(line.group?.members ?? [s.me,...recipients])].sort();
+    if(members.length<2 || members.length>128)return;
+    const routes=browserPush.addressesForChat().filter(r=>!members.includes(r.manager) && keys?.pins.has(r.manager))
+      .slice(0,8).map(({manager:gateway,ticket})=>({gateway,
+        key:dropAddress(ticket,"turn/"+move.game+"/"+members.join(","))}));
+    if(!routes.length)return;
+    const text=moveText({...move,table:{owner:s.me,members:line.group ? undefined : members,routes}});
+    // Leave space for a full 4 KiB board on every subsequent turn.
+    const bytes=(s:string)=>new TextEncoder().encode(s).length;
+    if(bytes(text)-bytes(JSON.stringify(move.data))<=4000 && readMove(text))line.text=text;
+  }
+
+  function turnMail(line:ChatLine,gateway:string,recipient:string){
+    const m=readMove(line.text);
+    const table=m?.table;
+    const members=line.group?.members ?? table?.members;
+    const route=table?.routes.find(r=>r.gateway===gateway);
+    if(!m || !table || !route || !members?.includes(table.owner) || !members.includes(line.author) ||
+        !members.includes(recipient) || !line.signature || line.attachment || line.card || line.reply ||
+        line.withdrawn || line.leave || (m.number===1 && line.author!==table.owner) ||
+        (line.group ? !m.seats || m.seats.rev!==line.group.policy?.rev || table.members :
+          m.seats || !line.thread.startsWith("fleet:")))return;
+    return {game:m.game,owner:table.owner,key:route.key,members:[...members].sort()};
+  }
+  function sendTurn(s:ChatBook,row:ChatLine,to:string,gateway:string){
+    if(!valid(s,gateway) || !keys?.pins.has(gateway) || !keys.pins.has(to) || row.author!==s.me ||
+        gateway===to || row.deleted || row.removed || row.edited || Math.abs(row.at-Date.now())>72*3600000)return;
+    const grant=turnMail(row,gateway,to);
+    if(!grant || !validAddress(grant.key))return;
+    const packet=secure(s).seal(to,"ams.turn/v1/"+grant.game,{type:"lines",lines:[row]});
+    send(s,gateway,{type:"push",action:"turn-drop",request:row.id,manager:to,key:grant.key,
+      value:JSON.stringify({game:grant.game,owner:grant.owner,members:grant.members,packet})});
+  }
+  // Only remember gateway IDs for retry. A reconnect re-reads the ordinary
+  // pending queue, including current blocks and membership, before forwarding.
+  const retryKey=(s:ChatBook)=>"ams.turn.retry/"+s.space;
+  function retryList(s:ChatBook):string[]{
+    try{const list=JSON.parse(localStorage.getItem(retryKey(s))??"[]");return Array.isArray(list)?list.slice(-32):[];}
+    catch{return [];}
+  }
+  function dispatchTurns(s:ChatBook,line:ChatLine,recipients:string[]){
+    const table=readMove(line.text)?.table;
+    if(!table)return;
+    const targets=table.routes.map(r=>r.gateway);
+    try{localStorage.setItem(retryKey(s),JSON.stringify([...new Set([...retryList(s),...targets])].slice(-32)));}catch{}
+    for(const gateway of targets)for(const to of recipients)sendTurn(s,line,to,gateway);
+  }
+  async function retryTurns(s:ChatBook,gateway:string){
+    if(!retryList(s).includes(gateway))return;
+    await archive(s.space,"readonly",async db=>{
+      for(const to of Object.keys(s.peers)){
+        if(!valid(s,gateway) || !keys?.pins.has(to))continue;
+        const pending=await db.page(to,async row=>{
+          if(row.author!==s.me || !turnMail(row,gateway,to) || await db.blocked(row.thread) ||
+             (row.group && !await db.active(to,s.me,row,home(s,to))))return;
+          const result=call(s,{action:"pending",line:row});
+          return result.recipients.includes(to)?result.line:undefined;
+        });
+        for(const row of pending)sendTurn(s,row,to,gateway);
+      }
+    });
+  }
+  function resumeTurns(s:ChatBook,peer:string){
+    if(s.peers[peer].thread==="own")return;
+    send(s,peer,{type:"push",request:nonce(),action:"turn-next"});
+    void retryTurns(s,peer).catch(report);
+  }
+  const deferred=new Set<string>();
+  function fallback(s:ChatBook,to:string){
+    const id=s.space+"/"+to;
+    if(deferred.has(id) || !keys?.pins.has(to) || !offers(s).some(r=>r.to===to && valid(s,r.manager)))return;
+    deferred.add(id);
+    setTimeout(()=>{deferred.delete(id);void forward(s,to).catch(report);},2000);
+  }
+  async function forward(s:ChatBook,to:string){
+    if(book.space!==s.space || !s.peers[to] || book.peers[to]?.thread!==s.peers[to].thread)return;
+    const lines=await archive(s.space,"readonly",db=>db.page(to,async row=>{
+      if(row.author!==s.me || !row.signature || row.withdrawn || row.removed || row.deleted ||
+         row.group || row.attachment || row.thread!==s.peers[to].thread || await db.blocked(row.thread) ||
+         Math.abs(row.at-Date.now())>72*3600000)return;
+      const result=call(s,{action:"pending",line:row});
+      return result.recipients.includes(to)?result.line:undefined;
+    }));
+    for(const row of lines){
+      const value=JSON.stringify(secure(s).seal(to,"ams.delivery/direct/v1",{type:"lines",lines:[row]}));
+      for(const offer of offers(s).filter(o=>o.to===to).slice(-8))
+        send(s,offer.manager,{type:"push",request:nonce(),action:"drop",value,manager:to,key:offer.ticket});
+    }
+  }
   function wakePeers(scope:ChatBook,wake:Set<string>) {
-    if(scope.space===book.space)for(const p of wake)flush(p);
+    if(scope.space===book.space)for(const p of wake){flush(p);if(scope.peers[p])fallback(scope,p);}
   }
   function home(scope:ChatBook,peer:string){
     return peer===scope.me || scope.peers[peer]?.thread==="own";
@@ -174,6 +305,30 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     }
     void run();
   }
+  type Relay=ReturnType<typeof browserPush.mailboxes>[number];
+  function pull(scope:ChatBook, route:Relay, ack?:string, left=64) {
+    const {host,manager,bridge}=route;
+    if (scope.peers[host]?.thread!=="own" || !keys?.pins.has(host) ||
+        scope.peers[manager]?.thread==="own") return;
+    const request=nonce();
+    if(send(scope,manager,{type:"push",action:"pull",request,manager:host,bridge,value:ack})){
+      if(left>0)pickups.set(bridge,{request,left});
+      else pickups.delete(bridge);
+    }
+  }
+  function collect(scope:ChatBook, peer?:string){
+    for(const route of browserPush.mailboxes(peer))pull(scope,route);
+  }
+  function refreshManagers(){
+    browserPush.onlineManagers(new Set(Object.keys(book.peers).filter(id=>book.peers[id].online &&
+      book.peers[id].thread!=="own" && !!keys?.pins.has(id))));
+  }
+  browserPush.onRoutes=()=>{
+    if(!book || !keys)return;
+    refreshManagers();
+    collect(book);
+    for(const id of Object.keys(book.peers))void announce(book,id).catch(report);
+  };
   async function ready(scope:ChatBook, peer:string, introduce=true) {
     await opened;
     if(!valid(scope,peer))return;
@@ -189,6 +344,9 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     }
     if(!crypto.pins.has(peer))return;
     const thread=scope.peers[peer].thread;
+    refreshManagers();
+    void announce(scope,peer).catch(report);
+    for(const row of offers(scope))if(row.manager===peer)fallback(scope,row.to);
     if(thread.startsWith("fleet:mesh:"))await archive(scope.space,"readwrite",db=>db.resolvePair(peer,thread));
     if (thread==="own") {
       browserPush.ready(peer);
@@ -197,7 +355,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         return db.setting();
       });
       if (scope.owner && identity.updated) send(scope,peer,{type:"identity",updated:identity.updated,reveal:identity.reveal});
-    }
+    } else {collect(scope,peer);resumeTurns(scope,peer);}
     if (valid(scope,peer)) flush(peer);
   }
   function resume() {
@@ -207,7 +365,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     for(const [peer,r] of Object.entries(book.peers)){
       if(!r.online)continue;
       if(r.thread==="own")void ready(book,peer).catch(report);
-      else flush(peer);
+      else {collect(book,peer);resumeTurns(book,peer);flush(peer);}
     }
   }
   function reconcile(next:ChatBook) {
@@ -218,12 +376,14 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     book=next;
     if(!opened || prior?.space!==next.space){
       keys=undefined;
+      pickups.clear();
       const current=openChatKeys(next);
       opened=current;
       void current.then(k=>{if(opened===current)keys=k;},e=>{
         if(opened===current){opened=undefined;report(e)}
       });
     }
+    refreshManagers();
     readiness.reconcile(peer=>prior?.space===next.space && !!next.peers[peer]?.online &&
       prior.peers[peer]?.thread===next.peers[peer].thread);
     const pending=new Set(active.keys());
@@ -254,10 +414,70 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       return;
     }
     if(packet.type!=="sealed_v2" || !crypto.pins.has(peer))return;
-    const payload=crypto.open(peer,network,packet);
-    if(payload?.type==="push"){
-      if(thread==="own")browserPush.receive(peer,channel,payload);
+    let payload=crypto.open(peer,network,packet);
+    if (payload?.type==="play") {
+      if (thread!=="own" && typeof payload.data==="string" && payload.data.length<=768)
+        window.dispatchEvent(new CustomEvent("allmystuff://chat-play",{detail:{device:peer,thread,data:payload.data}}));
       return;
+    }
+    let collected:{route:Relay;token:string;left:number}|undefined;
+    let turnAck:(()=>void)|undefined;
+    if(payload?.type==="push" && payload.action==="turn-mail"){
+      const gateway=peer, token=payload.key, game=payload.request;
+      if(!validTurnId(token) || !validTurnId(game) || typeof payload.value!=="string" || payload.value.length>65536)return;
+      turnAck=()=>{send(scope,gateway,{type:"push",action:"turn-next",request:nonce(),key:token});};
+      try{
+        const {origin,packet}=JSON.parse(payload.value);
+        if(!crypto.pins.has(origin) || !scope.peers[origin])throw Error();
+        payload=crypto.open(origin,"ams.turn/v1/"+game,packet);
+        const line=payload?.lines?.[0];
+        if(payload?.type!=="lines" || payload.lines.length!==1 || line?.author!==origin || line.handoff?.length ||
+            line.relay || turnMail(line,gateway,scope.me)?.game!==game)throw Error();
+        peer=origin;
+        thread=scope.peers[peer].thread;
+      }catch{turnAck();return;}
+    }
+    if(payload?.type==="push"){
+      if(payload.action==="offer"){
+        const manager=payload.manager,ticket=payload.key;
+        if(typeof manager==="string" && /^[a-z2-7]{52}$/.test(manager) && manager!==peer && scope.peers[manager] &&
+            typeof ticket==="string" && validAddress(ticket)){
+          const rows=offers(scope).filter(r=>r.to!==peer || r.manager!==manager);
+          rows.push({to:peer,manager,ticket,expires:Date.now()+72*3600000});
+          try{localStorage.setItem(offerKey(scope),JSON.stringify(rows.slice(-128)));}catch{/* Direct delivery remains active. */}
+        }
+        return;
+      }
+      if(thread==="own"){browserPush.receive(peer,channel,payload);return;}
+      // The gateway can return ciphertext only. Authenticate the original
+      // sender independently before applying normal Chat author checks.
+      const route=browserPush.mailboxes(peer).find(r=>r.bridge===payload.bridge && r.host===payload.manager);
+      const mailboxRequest=route && pickups.get(route.bridge);
+      if (!route || payload.action!=="envelope" || payload.manager!==route.host ||
+          payload.bridge!==route.bridge || !mailboxRequest ||
+          mailboxRequest.request!==payload.request || typeof payload.key!=="string" ||
+          !/^[a-f0-9]{32}$/.test(payload.key) || typeof payload.value!=="string" ||
+          payload.value.length>65536 || scope.peers[route.host]?.thread!=="own" ||
+          !crypto.pins.has(route.host)) return;
+      const receipt={route,token:payload.key,left:mailboxRequest.left-1};
+      pickups.delete(route.bridge);
+      // A damaged or unknown sender cannot wedge the rest of this inbox.
+      try{
+        const inner=JSON.parse(payload.value);
+        const direct=typeof inner?.origin==="string";
+        peer=direct ? inner.origin : route.host;
+        thread=scope.peers[peer]?.thread;
+        if(!thread || !crypto.pins.has(peer))throw Error();
+        payload=crypto.open(peer,direct?"ams.delivery/direct/v1":"ams.delivery/v1/"+route.bridge,
+          direct?inner.packet:inner);
+        if(payload?.type!=="lines" || !Array.isArray(payload.lines) || payload.lines.length!==1 ||
+            !payload.lines[0]?.signature || payload.lines[0].withdrawn || payload.lines[0].handoff?.length ||
+            (direct && (payload.lines[0].author!==peer || payload.lines[0].group || payload.lines[0].attachment)))throw Error();
+        collected=receipt;
+      }catch{
+        pull(scope,route,receipt.token,receipt.left);
+        return;
+      }
     }
     const wire=call<Wire>(scope,{action:"wire",wire:payload});
     if(wire.type==="identity") {
@@ -338,6 +558,10 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         }
       });
       if(ids.length)send(scope,peer,{type:"saved",ids});
+      // A well-formed copy that no longer passes local policy should not
+      // obstruct the next one. Only the real Chat receipt settles the outbox.
+      turnAck?.();
+      if(collected)pull(scope,collected.route,collected.token,collected.left);
       if(scope.space===book.space && added.length)changed(undefined,added);
       wakePeers(scope,forward);
     }
@@ -354,6 +578,12 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     if (!scope) throw Error("Chat is starting");
     await opened;
     if(scope.space!==book.space)throw Error("Your connections changed. Try again.");
+    if(input.action==="play"){
+      if(!input.device || !input.thread || input.thread==="own" ||
+          scope.peers[input.device]?.thread!==input.thread || typeof input.value!=="string" ||
+          !input.value || input.value.length>768) return false;
+      return send(scope,input.device,{type:"play",data:input.value});
+    }
     if(input.action==="compare_keys" && input.device)return secure(scope).compare(scope,input.device);
     if(input.action==="change")return update(scope,input);
     if(input.action==="read_status") {
@@ -440,6 +670,13 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         }
         if(known && !await db.participates(r.line.thread,scope.me))throw Error("You left this group.");
         if(known && !known.policy && known.host!==scope.me)throw Error("Ask the group owner to update this group.");
+        // A voluntary departure is a signed event independent of policy
+        // revision. Do not seal a move for a seat that is no longer active.
+        if(known?.policy && readMove(r.line.text)?.seats){
+          const active=await Promise.all(known.members.map(id=>db.participates(r.line.thread,id)));
+          if(active.includes(false))throw Error("A player left. Update the group before playing.");
+        }
+        hostTable(scope,r.line,r.recipients);
         r.line=secure(scope).sign(scope,r.line,"",!!r.line.group && !known?.policy,known);
         if(body)await db.saveBody(r.line.id,body,file?.photo?.type);
         const viaFleet=pair && !r.line.group && !r.recipients.some(id=>scope.peers[id]?.thread===pair);
@@ -448,6 +685,8 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       });
       changed();
       wakePeers(scope,new Set(result.recipients));
+      try{dispatchTurns(scope,result.line,result.recipients);}catch(e){report(e);}
+      for(const peer of result.recipients)void announce(scope,peer).catch(report);
       return result.line.thread;
     }
     return archive(scope.space,"readonly",async db=>{
@@ -514,5 +753,6 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     const next=(intake.get(peer)??Promise.resolve()).then(()=>receive(space,peer,thread,payload,network)).catch(report);
     intake.set(peer,next);
     void next.then(()=>{if(intake.get(peer)===next)intake.delete(peer)});
+    return next;
   }};
 }

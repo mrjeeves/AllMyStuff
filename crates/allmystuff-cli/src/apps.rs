@@ -64,6 +64,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         | "sync"
                         | "data"
                         | "room"
+                        | "catalog"
                 ) =>
             {
                 req[flag] = json!(true)
@@ -84,6 +85,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("data", "action" | "limit-mib" | "mode" | "use" | "path" | "out" | "file")
                     | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
+                    | ("catalog", "action" | "fleet" | "request")
                     | ("room", "action" | "request" | "code" | "data" | "fleet" | "group") => {
                         req[flag] = json!(value)
                     }
@@ -109,6 +111,28 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
+        "catalog" => {
+            let action = req["action"].as_str().unwrap_or("browse");
+            let fleet = req["fleet"].is_string();
+            let ticket = req["request"].is_string();
+            let valid = match action {
+                "browse" | "status" => {
+                    positional.is_none()
+                        && !ticket
+                        && req["yes"].is_null()
+                        && (!fleet || action == "browse")
+                }
+                "get" | "request" => positional.is_some() && fleet && !ticket,
+                "approve" | "decline" | "install" => positional.is_none() && !fleet && ticket,
+                _ => false,
+            };
+            if !valid {
+                return Err("Check catalog arguments. See apps catalog --help.".into());
+            }
+            if let Some(id) = positional {
+                req["id"] = json!(id);
+            }
+        }
         "list" | "library" | "storage" | "resources" | "fleets" | "inbox"
             if positional.is_none() => {}
         "create" | "install" | "validate" | "pack" => {
@@ -620,6 +644,19 @@ mod tests {
             assert!(command(args).is_err(), "{args}");
         }
     }
+    #[test]
+    fn catalog_requires_the_right_fleet_or_ticket() {
+        assert!(command("catalog").is_ok());
+        assert!(command("catalog --action status").is_ok());
+        assert!(command("catalog example.app --fleet team --action request --dry-run").is_ok());
+        assert!(command("catalog example.app --fleet team --action get --yes").is_ok());
+        assert!(command("catalog --action approve --request token --yes").is_ok());
+        assert!(command("catalog --action install --request token --dry-run").is_ok());
+        assert!(command("catalog --action approve --yes").is_err());
+        assert!(command("catalog --action request --fleet team --yes").is_err());
+        assert!(command("catalog example.app --action get --yes").is_err());
+    }
+
     #[test]
     fn portable_examples_and_room_commands() {
         for name in [

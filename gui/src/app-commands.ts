@@ -34,6 +34,7 @@ import {
 import { localManagers } from "./sharing-management.svelte";
 import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
+import { fleetLibrary as store } from "./fleet-library.svelte";
 
 type Request = RoomRequest & {
   path?:string; bytes?:number; inputPath?:string;
@@ -338,7 +339,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
   }
   if (op === "list") return library.installed.map(entry => {
     const { id, name, version, view, visibility } = entry.app;
-    return { id, name, version, view, visibility: visibility ?? "private", source: entry.source, delivery: choices(entry),
+    return { id, name, version, view, visibility: visibility ?? "private", tags:entry.app.tags??[], source: entry.source, delivery: choices(entry),
       multiplayer:!!entry.app.page?.multiplayer,players:entry.app.page?.multiplayer ? entry.app.page.players ?? 8 : undefined };
   });
   if (op === "resources") return directory();
@@ -350,15 +351,55 @@ export async function appCommand(library: AppLibrary, req: Request) {
     if (!active()) throw Error("The current fleet changed.");
     return { items: items.map(({hit: _hit, ...row}) => row), before: next };
   }
-  if (op === "validate" || op === "install" || op === "create" || op === "receive") {
-    if (op !== "receive" && !req.package) throw Error("Missing package.");
-    const { audience: _audience, link, ...parsed } = op === "receive" ? (await receivedCard(req.id ?? "")).entry :
+  let download:Installation|undefined;
+  if (op==="catalog") {
+    const action:string=req.action??"browse";
+    if (action==="browse") {
+      store.scan();
+      const until=Date.now()+6200;
+      while (store.scanning && active() && Date.now()<until) await new Promise(resolve=>setTimeout(resolve,80));
+      if (!active()) throw Error("The current fleet changed.");
+      return store.fleets.filter(f=>!req.fleet || req.fleet===f.thread).map(f=>({
+        fleet:f.thread,title:f.title,apps:f.apps.map(({item:{icon:_icon,...item}})=>item)
+      }));
+    }
+    if (action==="status") return {
+      requests:store.requests.map(r=>({request:r.id,fleet:r.thread,title:r.title,id:r.record.app.id,version:r.record.app.version})),
+      downloads:store.jobs.map(j=>({request:j.nonce,fleet:j.thread,title:j.title,id:j.item.id,version:j.item.version,
+        state:j.state,bytes:j.done,total:j.size,error:j.error}))
+    };
+    if (action==="get" || action==="request") {
+      const offer=store.fleets.find(f=>f.thread===req.fleet)?.apps.find(a=>a.item.id===req.id);
+      if (!offer || (offer.item.visibility==="public")!==(action==="get"))
+        throw Error("Browse first. Use get for public apps and request for apps that need approval.");
+      const plan={action,fleet:offer.thread,id:offer.item.id,version:offer.item.version,grants:[]};
+      if (preview) return plan;
+      if (!req.yes) throw Error("Confirm the download or request with --yes.");
+      return {...plan,request:store.request(offer)};
+    }
+    if (action==="approve" || action==="decline") {
+      const r=store.requests.find(r=>r.id===req.request);
+      if (!r) throw Error("Check the pending requests with catalog --action status.");
+      const plan={action,fleet:r.thread,title:r.title,id:r.record.app.id,version:r.record.app.version,grants:[]};
+      if (preview) return plan;
+      if (!req.yes) throw Error("Confirm the decision with --yes.");
+      await store.decide(r,action==="approve");
+      return {...plan,answered:true};
+    }
+    if (action!=="install") throw Error("Unknown catalog action.");
+    download=store.jobs.find(j=>j.nonce===req.request && j.state==="Ready")?.entry;
+    if (!download) throw Error("Choose a ready download with catalog --action status.");
+  }
+  if (op === "validate" || op === "install" || op === "create" || op === "receive" || download) {
+    if (!download && op !== "receive" && !req.package) throw Error("Missing package.");
+    const { audience: _audience, link, ...parsed } = download ? {...download,link:undefined,audience:undefined} :
+      op === "receive" ? (await receivedCard(req.id ?? "")).entry :
       op === "create" ? { ...original(req.package!), link: undefined, audience: undefined } : parsePackage(req.package!);
     if (!active()) throw Error("The current fleet changed.");
     let entry = bind(parsed, req);
     const id = entry.app.id;
-    const existing = op === "receive" || op === "install" ? find(id) : undefined;
-    if (op === "receive" || existing) {
+    const existing = op === "receive" || op === "install" || download ? find(id) : undefined;
+    if (op === "receive" || existing || download) {
       if (existing && sameInvitation(existing,entry)) return { ...describe(existing, library), installed: true, link };
       if (existing) {
         if (req.service || req.folder || req["extra-service"] || req.drive)
@@ -378,6 +419,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
     const saved = find(id);
     if (!active() || !saved || saved.instance !== instance)
       throw Error("Installation changed. Inspect the app before retrying.");
+    if (download) store.dismiss(req.request!);
     return { ...describe(saved, library), installed: true, link, update };
   }
   // Declining an invitation never needs to fetch or install a game.

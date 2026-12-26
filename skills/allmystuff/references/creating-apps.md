@@ -15,7 +15,9 @@ An icon can launch software with the right connections or run a self-contained p
 | Sender-connected app (`hosted` or `client`) | Keep the sender's connections. Receive updates from the sender |
 | A different computer in the same fleet | Find the synced icon, then cache or configure it locally |
 
-A **private** app lets the creating fleet invite others. A **public** app lets recipients share it again, including any connection details in a forwarded invitation. Choosing Public does not publish or send anything. Installation syncs the app to the fleet. Device setup selects local actions. **Sharing** and fleet authority determine who can use the underlying resources.
+Choose `visibility` before creating an original. **Private** (default) stays out of other fleets’ libraries. Send a share card to invite someone. **Requestable** lists the app and requires the creator fleet to approve each download. **Public** allows any connected fleet to get a copy and recipients can share it again. Use `private`, `requestable` or `public` in the manifest. Confirm the intended audience before increasing visibility. The catalog distributes independent copies. Keep secrets out of the package and use explicit sharing for hosted resources.
+
+Give the app up to 12 short tags such as `"tags":["Games","Flying","Multiplayer"]`. App Library groups and searches these labels automatically. Tags and visibility travel with the versioned definition. To change them, edit the original with a newer version and validate it before saving. See [Sharing and maintaining apps](sharing-and-maintaining-apps.md) for the receiving side.
 
 ## Build a self-contained app
 

@@ -39,6 +39,28 @@ import {
   modes,
 } from "./fleet-apps.ts";
 
+test("requestable apps keep directed sharing, normalize tags and stay out of public bundles",()=>{
+  const raw={format:"ams.app/v1",id:"art",name:"Art",view:"page",page:{html:"Draw"},
+    visibility:"requestable",tags:[" Art ","art","#Drawing","Video   tools"]};
+  const app=readApp(raw);
+  assert.deepEqual(app.tags,["Art","Drawing","Video tools"]);
+  assert.equal(visibilityLabel(app),"Requestable");
+  const creator=readInstallation({app,mode:"hubs",source:"own"});
+  assert.equal(canBundle(creator,"public"),false);
+  const invite=sharePackage(creator,"copy");
+  assert.throws(()=>chatInvitation(invite));
+  assert.throws(()=>parsePackage(JSON.stringify(invite)));
+  const text=chatInvitation(invite,{from:"one",to:"two"});
+  assert.equal(privateCard(text),true);
+  const copy=readChatInvitation(text);
+  assert.equal(copy.app.visibility,"requestable");
+  assert.equal(mayShare(copy),false);
+  assert.throws(()=>sharePackage(copy,"copy"));
+  for (const tags of [[""],["a,b"],[123],["x".repeat(33)],Array(13).fill("tag"),["bad\u202e"]])
+    assert.throws(()=>readApp({...raw,tags}));
+  assert.throws(()=>readApp({...raw,visibility:"unlisted"}));
+});
+
 test("shared updates keep a copy and its sender, without trusting publisher labels or exporting provenance", () => {
   const raw={format:"ams.app/v1",id:"table",name:"Table",visibility:"public",view:"page",page:{html:"Deal"}};
   const copy=parsePackage(JSON.stringify(raw));

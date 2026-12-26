@@ -2,6 +2,14 @@
 
 Run `allmystuff apps` on the unlocked desktop. Check `apps list --json` and `apps inspect ID --json` for origin, instance, version, delivery and issues. An original (`own`) and independent copy (`copy`) are editable. A sender-connected installation (`hosted` or `client`) keeps the sender's connections and receives their updates. On another device in the same fleet find the synced icon and complete local setup instead of installing again.
 
+## Browse connected fleets
+
+Use `apps library` for local icons and `apps catalog --json` to browse live fleet libraries. Only reachable fleets with listed originals appear. This uses a direct encrypted AMS connection. Both sides need compatible versions with AMS open and unlocked. Private apps travel only by invitation.
+
+1. Choose the fleet key and exact app ID from the browse result. Preview `apps catalog ID --fleet KEY --action get --dry-run` for public apps or `apps catalog ID --fleet KEY --action request --dry-run` for requestable apps. Replace `--dry-run` with `--yes` for an authorized download or request.
+2. Check `apps catalog --action status --json`. Incoming requests and downloads have separate tokens. On the publishing device, preview `apps catalog --action approve --request TOKEN --dry-run` or use `decline`. Verify the fleet, app and version. Confirm only an authorized decision with `--yes`. Approval releases one independent copy. It grants no resource access.
+3. On the receiving device, wait for **Ready**. Review `apps catalog --action install --request TOKEN --dry-run`. Verify the source, version and any replacement before using `--yes`. A download alone leaves Home unchanged. Requests expire after ten minutes. If the connection goes away, browse again.
+
 ## Send the right invitation
 
 Use `apps fleets --json` for the exact recipient key. Private apps require a verified fleet conversation. Check the installed app's `delivery` options. Preview `apps share ID --fleet KEY --mode MODE --dry-run --json` with one of these modes.

@@ -115,6 +115,14 @@ Both Create and Install let you choose access on this device before
 you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.
 
+Open **App Library** and choose a [fleet library](APPS.md#fleet-libraries)
+to browse apps from people you can reach. Choose **Get** to download a
+public app or **Request** to ask for a copy, then **Review** before installing.
+Publishers approve or decline requests in App Library. In **Create app** or
+**Edit app**, choose **Private** to stay off other fleets’ shelves, or
+**Requestable** or **Public** to appear there. Add tags to organize apps
+automatically.
+
 - **Quick access widgets** sit among the apps on Home. You start with two
   small cards. **Get help** shows your Connect Number. **App Status** lets
   you review devices ready to claim and available updates. It offers

@@ -24,7 +24,7 @@ Read only the relevant guides, relative to this file. For an app task, `apps` be
 | Run a command, view a display, use a KVM or manage a device | Match the exact target in `amst --list` or `allmystuff devices list` | [Devices and remote control](references/devices-and-remote-control.md) |
 | Transfer files, keep a project offline, map a drive or reach a port | Identify the source and consumer account | [Files, Fleetfiles, drives and services](references/files-drives-and-services.md) |
 | Package a page, connect a program or set up Davinci | Check for an existing installation with `apps list` | [Creating apps](references/creating-apps.md) |
-| Send, receive, update or remove an app, make a widget | Check origin and delivery with `apps inspect ID` or `apps inbox` | [Sharing and maintaining apps](references/sharing-and-maintaining-apps.md) |
+| Browse fleet libraries, request, approve, share or maintain an app | Use `apps catalog` for connected fleets, `apps inbox` for cards and `apps inspect ID` for installed apps | [Sharing and maintaining apps](references/sharing-and-maintaining-apps.md) |
 | Play together, relay turns or resume a save | Distinguish the game session from private saves | [Multiplayer and game storage](references/multiplayer-and-game-storage.md) |
 | Send a message, fix notifications, call or provide temporary help | Verify the audience or consent | [Chat, calls and Support](references/chat-and-support.md) |
 | Find nearby devices, manage a remote mesh or change venues | Check the device and `allmystuff meshes list` | [Meshes and networking](references/meshes-and-networking.md) |

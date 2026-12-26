@@ -1,0 +1,194 @@
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { onAmsRefresh } from "../../window-refresh";
+  import { fleetLibrary as store, visibleRoutes } from "../../fleet-library.svelte";
+  import { categories, shelves, type Listing, type Offer } from "../../app-catalog";
+  import type { Installation } from "../../fleet-apps";
+  import type { AppLibrary } from "../../app-library.svelte";
+  import AppIcon from "./AppIcon.svelte";
+  import Icon from "./Icon.svelte";
+
+  let {library,install,term,show,selected=$bindable("")}:{
+    library:AppLibrary;install:(entry:Installation)=>void;term:string;show:boolean;selected:string;
+  }=$props();
+  let tag=$state(""),error=$state("");
+  const routes=$derived(JSON.stringify(visibleRoutes()));
+  const fleet=$derived(store.fleets.find(f=>f.thread===selected));
+  const downloads=$derived(store.jobs.map(j=>({...j})));
+  const matches=(a:Listing)=>[a.name,a.description,a.id,...a.tags].some(v=>v?.toLocaleLowerCase().includes(term));
+  const fleets=$derived(store.fleets.filter(f=>f.title.toLocaleLowerCase().includes(term) || f.apps.some(a=>matches(a.item))));
+  const available=$derived(fleet?.apps.filter(a=>fleet.title.toLocaleLowerCase().includes(term)||matches(a.item))??[]);
+  const tags=$derived(categories(available,a=>a.item.tags));
+  const filtered=$derived(tags.find(t=>t.label===tag)?.items);
+  const groups=$derived(filtered ? [{label:tag,items:filtered}] : shelves(available,a=>a.item.tags));
+  const installed=(offer:Offer)=>library.installed.some(r=>r.app.id===offer.item.id && r.receivedFrom===offer.device && r.app.version===offer.item.version);
+  function choose(thread:string) {selected=thread;tag=error="";}
+  function run(fn:()=>unknown) {
+    error="";
+    void Promise.resolve().then(fn).catch(e=>error=e instanceof Error?e.message:String(e));
+  }
+  function refresh() { store.scan(); }
+  $effect(()=>{
+    void routes;
+    if (library.ready) {
+      const timer=setTimeout(refresh,200);
+      return ()=>clearTimeout(timer);
+    }
+    return;
+  });
+  onMount(()=>{
+    const timer=setInterval(()=>{if (!document.hidden && !store.scanning) refresh();},60_000);
+    return ()=>clearInterval(timer);
+  });
+  onAmsRefresh(refresh);
+  $effect(()=>{
+    const complete=store.jobs.filter(j=>j.state==="Ready" && installed(j));
+    untrack(()=>complete.forEach(j=>store.dismiss(j.nonce)));
+  });
+</script>
+
+{#if error}<p role="alert">{error}</p>{/if}
+{#if store.requests.length}
+  <section aria-label="App requests">
+    <h2>Requests <small>{store.requests.length}</small></h2>
+    {#each store.requests as r}
+      <div class="row box">
+        <AppIcon id={r.record.app.icon??"code:lagoon"} size={44}/>
+        <div class="info"><strong>{r.title} wants {r.record.app.name}</strong>
+          <small>One copy · v{r.record.app.version} · No service or drive access</small>
+        </div>
+        <div class="buttons">
+          <button class="pill" onclick={()=>run(()=>store.decide(r,false))}>Decline</button>
+          <button class="pill yes" onclick={()=>run(()=>store.decide(r,true))}>Approve</button>
+        </div>
+      </div>
+    {/each}
+  </section>
+{/if}
+{#if downloads.length}
+  <section aria-label="App downloads">
+    <h2>Downloads</h2>
+    {#each downloads as j (j.nonce)}
+      <div class="row box">
+        <AppIcon id={j.item.icon??"code:lagoon"} size={42}/>
+        <div class="info"><strong>{j.item.name}</strong>
+          <small role="status">{j.title} · {j.error || (j.state==="Requested" ? "Waiting for approval" : j.state)}
+            {j.state==="Downloading" && j.size ? Math.floor(j.done*100/j.size)+"%" : ""}</small>
+        </div>
+        {#if j.entry}<button class="pill yes" onclick={()=>run(()=>install(j.entry!))}>Review</button>{/if}
+        <button class="icon" aria-label={"Dismiss "+j.item.name} onclick={()=>store.dismiss(j.nonce)}><Icon name="close" size={16}/></button>
+      </div>
+    {/each}
+  </section>
+{/if}
+{#if selected}
+  <section class="detail" aria-label="Fleet apps">
+    <button class="back" onclick={()=>choose("")}>‹ All fleets</button>
+    {#if fleet}
+      <div class="title"><h2>{fleet.title}</h2><small>{fleet.apps.length} {fleet.apps.length===1?"app":"apps"}</small></div>
+      {#if tags.length}
+        <div class="tags" aria-label="Categories">
+          <button class="pill" aria-pressed={!filtered} onclick={()=>tag=""}>All</button>
+          {#each tags as t}
+            <button class="pill" aria-pressed={tag===t.label} onclick={()=>tag=t.label}>{t.label} <span>{t.items.length}</span></button>
+          {/each}
+        </div>
+      {/if}
+      {#each groups as group}
+        <h3>{group.label}</h3>
+        <div class="grid">
+          {#each group.items as a}
+            {@const job=downloads.find(j=>j.thread===selected && j.item.id===a.item.id)}
+            {@const ask=a.item.visibility==="requestable"}
+            <article class="row">
+              <AppIcon id={a.item.icon??"code:lagoon"} size={54}/>
+              <div class="info"><strong>{a.item.name}</strong>
+                {#if a.item.description}<small>{a.item.description}</small>{/if}
+                <small>{ask?"Approval required":"Public"} · v{a.item.version}</small>
+              </div>
+              {#if installed(a)}<small>Installed</small>
+              {:else if job?.entry}<button class="pill" onclick={()=>run(()=>install(job.entry!))}>Review</button>
+              {:else}
+                {@const busy=job && !job.error && job.state!=="Declined"}
+                <button class="pill" class:yes={!ask} disabled={!!busy}
+                  onclick={()=>run(()=>store.request(a))}>{busy?job.state:ask?"Request":"Get"}</button>
+              {/if}
+            </article>
+          {/each}
+        </div>
+      {:else}<p>No matching apps</p>{/each}
+    {:else}
+      <p role="status">{store.scanning?"Checking this fleet…":"This fleet’s apps are unavailable."}</p>
+    {/if}
+    <small>Copies use your own connections. You review each app before installing.</small>
+  </section>
+{:else if show && (fleets.length || (routes!=="[]" && !term))}
+  <section aria-label="Fleet libraries">
+    <div class="title">
+      <h2>Fleet libraries</h2>
+      <button class="icon" aria-label="Refresh fleet libraries" disabled={store.scanning} onclick={refresh}><Icon name="refresh" size={17}/></button>
+    </div>
+    <div class="cards">
+      {#each fleets as f (f.thread)}
+        {@const ask=f.apps.filter(a=>a.item.visibility==="requestable").length}
+        <button class="card" onclick={()=>choose(f.thread)}>
+          <span class="art" class:single={f.apps.length===1} class:pair={f.apps.length===2}>
+            {#each f.apps.slice(0,4) as a}
+              <span><AppIcon id={a.item.icon??"code:lagoon"} size={f.apps.length===1?50:f.apps.length===2?36:26}/></span>
+            {/each}
+          </span>
+          <span class="info"><strong>{f.title}</strong>
+            <small>{[f.apps.length>ask?(f.apps.length-ask)+" public":"",ask?ask+" by request":""].filter(Boolean).join(" · ")}</small>
+          </span>
+          <span class="arrow" aria-hidden="true">›</span>
+        </button>
+      {/each}
+    </div>
+    {#if !fleets.length}<small role="status">{store.scanning?"Looking for apps…":"No apps available from connected fleets right now."}</small>{/if}
+  </section>
+{/if}
+
+<style>
+  section {margin:1.1rem 0 1.4rem;min-width:0}
+  h2,h3,p {margin:0}
+  h2 {font-size:1.38rem;letter-spacing:-.032em;overflow-wrap:anywhere}
+  h2 small {display:inline-flex;vertical-align:middle;padding:.16rem .54rem;margin:0 0 .15rem .3rem;background:var(--fill);border-radius:2rem;color:var(--link)}
+  h3 {margin:1.25rem 0 .3rem;font-size:1.1rem}
+  button {font:inherit;color:inherit;cursor:pointer;border:0}
+  button:disabled {opacity:.65;cursor:default}
+  .title,.row,.buttons,.tags,.card,.icon {display:flex;align-items:center;gap:.72rem}
+  .title {justify-content:space-between;margin:.6rem 0}
+  .cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17.5rem),1fr));gap:.8rem}
+  .card,.box {background:linear-gradient(118deg,color-mix(in srgb,var(--link) 11%,var(--surface)),var(--surface));
+    border:1px solid color-mix(in srgb,var(--link) 22%,var(--line));border-radius:1.12rem;padding:.94rem;text-align:left}
+  .card:nth-child(3n+2) {--link:#b699ff}
+  .card:nth-child(3n) {--link:#45d8b1}
+  .card:hover {border-color:var(--link)}
+  .art {background:#10132742;display:grid;grid-template-columns:repeat(2,26px);grid-auto-rows:26px;
+    gap:4px;padding:6px;border-radius:1rem;flex:none;min-height:56px;box-sizing:content-box}
+  .art>span {display:grid}
+  .art.pair {display:grid;grid-template-columns:56px;grid-template-rows:56px}
+  .pair>span {grid-area:1/1;justify-self:start;align-self:start}
+  .pair>span+span {justify-self:end;align-self:end;filter:drop-shadow(-2px -2px 4px #10102477)}
+  .art.single {display:grid;grid-template-columns:56px;grid-auto-rows:56px;place-items:center}
+  .arrow {font-size:1.65rem;color:var(--link)}
+  .info {flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.3}
+  .info strong {font-size:1.02rem;letter-spacing:-.017em}
+  small {color:var(--ink-soft);font-size:.84rem;display:block;margin-top:.22rem}
+  .title small {flex:none}
+  .grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));column-gap:1.7rem}
+  article {border-top:1px solid var(--line);padding:.95rem 0}
+  .box {margin-top:.5rem;flex-wrap:wrap}
+  .box .info {min-width:min(9rem,100%)}
+  .tags {overflow:auto;padding:.4rem 0;gap:.4rem}
+  .pill,.icon {background:var(--fill);color:var(--link);padding:.54rem .93rem;border-radius:3rem;font-weight:680;font-size:.87rem;white-space:nowrap}
+  .pill.yes,.pill[aria-pressed=true] {background:var(--link);color:#0a1731}
+  .pill span {opacity:.76;margin-left:.28rem}
+  .icon {padding:.6rem;justify-content:center}
+  .back {background:none;color:var(--link);padding:.5rem 0;font-weight:650}
+  @container (max-width:27rem) {
+    .row {gap:.48rem}
+    .pill {font-size:.81rem;padding:.58rem .72rem}
+    .buttons {margin-left:auto}
+  }
+</style>

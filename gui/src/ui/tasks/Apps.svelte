@@ -473,7 +473,8 @@
 {#if !chatDialog}
   <AppShareOverview bind:this={appShares} {tiles} share={shareApp} />
   {#if libraryPage}
-    <HomeLibrary page {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId} />
+    <HomeLibrary page {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId}
+      install={entry=>{void show("Install app");review(entry);}} />
   {:else}
   <AppGrid
     {editApp}
@@ -605,7 +606,9 @@
           {/if}
           <small class="visibility"
             >{visibilityLabel(def)} · {def.visibility === "public"
-              ? "Recipients can share this app."
+              ? "Visible fleets can download and share copies."
+              : def.visibility==="requestable" && creating
+                ? "Visible fleets can request a copy. Your fleet approves each download."
               : creating
                 ? "Only your fleet can invite others."
                 : "You can’t share this app again."}</small

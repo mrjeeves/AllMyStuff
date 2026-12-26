@@ -66,6 +66,129 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("Fleet App Library browses verified peers, transfers public copies and gates requestable packages",async()=>{
+    const pages=await Promise.all([device(),device(true),device()]);
+    const ids=["a".repeat(52),"b".repeat(51)+"a","c".repeat(51)+"a"];
+    const names=["Cloud Harbor","Sky Club","North Studio"];
+    const [host,guest,studio]=pages;
+    const thread=(a,b)=>"fleet:pair-"+[a,b].sort().join("-");
+    for (const [i,p] of pages.entries()) {
+      await p.route(/\/ams-(browser-core|chat-v2)(_bg\.wasm|\.js)(\?.*)?$/,route=>{
+        const file=new URL(route.request().url()).pathname.split("/").at(-1);
+        return route.fulfill({path:fileURLToPath(new URL("./dist-browser/app/runtime/"+file,import.meta.url)),
+          contentType:file.endsWith(".js")?"text/javascript":"application/wasm"});
+      });
+      await p.exposeFunction("deliver",async (peer,packet)=>{
+        assert.ok(!JSON.stringify(packet).includes("app_catalog"));
+        const to=ids.indexOf(peer);
+        if(!pages[to].isClosed()) await pages[to].evaluate(({from,packet,thread})=>window.pair.receive(from,thread,packet,"test"),
+          {from:ids[i],thread:thread(i,to),packet});
+      });
+      await p.evaluate(async({ids,i,names})=>{
+        const {inbox}=await import("/src/chat.svelte.ts");
+        const {loadBrowserCore}=await import("/src/browser/browser-presence.ts");
+        const {createChat}=await import("/src/browser/browser-chat.ts");
+        const {fleetLibrary}=await import("/src/fleet-library.svelte.ts");
+        window.store=fleetLibrary;
+        window.peerInbox=inbox;
+        const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+        const others=ids.map((key,j)=>({key,j,id:"pair-"+[i,j].sort().join("-")})).filter(p=>p.j!==i);
+        const lookup=window.demo.machineByAnyId.bind(window.demo);
+        window.demo.machineByAnyId=id=>ids.includes(id)?{id,online:true,label:names[ids.indexOf(id)]}:lookup(id);
+        window.demo.direct={...window.demo.direct,links:others.map(({key,j,id})=>({
+          id,local:side(window.demo.localId,names[i]),remote:side(key,names[j])
+        }))};
+        await inbox.refresh();
+        window.pair=createChat(await loadBrowserCore(),(peer,_route,_channel,data)=>{
+          void window.deliver(peer,typeof data==="function"?data("test"):data);return true;
+        },e=>window.fail=String(e),()=>undefined);
+        window.introduce=()=>window.pair.reconcile({me:ids[i],space:"test",name:"Test",device:"Test",inFleet:true,
+          peers:Object.fromEntries(others.map(({key,id,j})=>[key,{thread:"fleet:"+id,online:true,name:names[j]}]))});
+        window.traffic=[];
+        inbox.catalog=(thread,device,value)=>{
+          window.traffic.push(JSON.parse(value));
+          return window.pair.action({action:"app_catalog",thread,device,value});
+        };
+      },{ids,i,names});
+    }
+    await Promise.all(pages.map(p=>p.evaluate(()=>window.introduce())));
+    for (const p of pages) await pollUntil(()=>p.evaluate(()=>window.pair.action({action:"list"})),
+      s=>s.securePeers.length===2,"encrypted fleet routes");
+    const add=(p,id,name,visibility,tags,icon="game:lagoon")=>run(p,"create",{package:JSON.stringify({
+      id,name,visibility,tags,icon,format:"ams.app/v1",version:"1.0.0",view:"page",
+      page:{multiplayer:false,html:"<h1>Test flight</h1>"+"z".repeat(160000)}
+    })});
+    await add(host,"example.flight","Daybreak","public",["Games","Flying","games"]);
+    await add(host,"example.crew","Crew Planner","requestable",["Planning","Flying"],"calendar:indigo");
+    await add(host,"example.private","Secret notebook","private",["Secret"]);
+    await studio.evaluate(async()=>{
+      const {prepareFolder}=await import("/src/bundle-cache.ts");
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const bundle=await prepareFolder([{path:"index.html",file:new Blob(["<h1>Storyboard</h1>"])},
+        {path:"scene.bin",file:new Blob([crypto.getRandomValues(new Uint8Array(60000))])}]);
+      const app={format:"ams.app/v1",id:"example.board",name:"Storyboard",visibility:"public",tags:["Creative"],
+        icon:"book:sunset",view:"page",page:{html:"",bundle,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    });
+    const catalog=(p,action,extra={})=>run(p,"catalog",{action,...extra});
+    const first=await catalog(guest,"browse");
+    assert.deepEqual(first.map(f=>f.title),["Cloud Harbor","North Studio"]);
+    assert.deepEqual(first[0].apps.map(a=>a.name),["Crew Planner","Daybreak"]);
+    assert.deepEqual(first[0].apps[1].tags,["Games","Flying"]);
+    assert.ok(!JSON.stringify(first).includes("Test flight"));
+    await guest.evaluate(({thread,host})=>window.peerInbox.catalog(thread,host,JSON.stringify({
+      type:"get",nonce:crypto.randomUUID(),id:"example.private",visibility:"public",version:"1.0.0"
+    })),{thread:thread(0,1),host:ids[0]});
+    await pollUntil(()=>host.evaluate(()=>traffic.some(m=>m.type==="unavailable")),Boolean,"an unavailable reply");
+    assert.ok(!await host.evaluate(()=>traffic.some(m=>m.type==="offer"||m.type==="chunk"||JSON.stringify(m).includes("Secret"))));
+    const open=p=>p.evaluate(()=>window.demo.showTask({page:"library"}));
+    await open(guest);
+    const panel=guest.getByRole("region",{name:"App Library"});
+    await panel.getByRole("button",{name:/Cloud Harbor/}).waitFor();
+    if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-phone.png"});
+    await panel.getByRole("button",{name:/Cloud Harbor/}).click();
+    await panel.getByRole("button",{name:/Flying 2/}).click();
+    assert.equal(await panel.locator("article").count(),2);
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-detail.png"});
+    await panel.getByRole("button",{name:"Request",exact:true}).click();
+    const {requests:[request]}=await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"one approval");
+    assert.equal(request.id,"example.crew");
+    assert.ok(!await host.evaluate(()=>traffic.some(m=>m.type==="offer"||m.type==="chunk")));
+    await open(host);
+    await host.getByRole("button",{name:/North Studio/}).waitFor();
+    if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-approval.png"});
+    await host.getByRole("button",{name:"Approve",exact:true}).click();
+    const ready=async id=>(await pollUntil(()=>catalog(guest,"status"),
+      s=>s.downloads.some(j=>j.id===id && j.state==="Ready"),"verified "+id)).downloads.find(j=>j.id===id);
+    const approved=await ready("example.crew");
+    await assert.rejects(catalog(host,"approve",{request:request.request,yes:true}));
+    const preview=await catalog(guest,"install",{request:approved.request,...dry});
+    assert.equal(preview.record.source,"copy");
+    assert.equal(preview.record.app.visibility,"requestable");
+    assert.equal((await run(guest,"list")).length,0);
+    await catalog(guest,"install",{request:approved.request,yes:true});
+    await panel.getByRole("button",{name:"Get",exact:true}).click();
+    await ready("example.flight");
+    await panel.getByRole("region",{name:"App downloads"}).getByRole("button",{name:"Review",exact:true}).first().click();
+    await guest.getByRole("button",{name:"Install & open",exact:true}).waitFor();
+    assert.equal((await catalog(studio,"browse")).some(f=>f.title==="Sky Club"),false);
+    const ask={id:"example.crew",fleet:thread(0,2)};
+    await catalog(studio,"request",{...ask,yes:true});
+    const incoming=(await pollUntil(()=>catalog(host,"status"),s=>s.requests.length===1,"second request")).requests[0];
+    await catalog(host,"decline",{request:incoming.request,yes:true});
+    await pollUntil(()=>catalog(studio,"status"),s=>s.downloads[0]?.state==="Declined","decline");
+    const get={id:"example.board",fleet:thread(1,2)};
+    await assert.rejects(catalog(guest,"request",{...get,yes:true}));
+    await catalog(guest,"get",{...get,yes:true});
+    const folder=await ready("example.board");
+    await catalog(guest,"install",{request:folder.request,yes:true});
+    assert.ok((await run(guest,"storage")).used>=60000);
+    assert.equal((await catalog(host,"browse")).some(f=>f.title==="Sky Club"),false);
+    await guest.evaluate(()=>{window.demo.direct={...window.demo.direct,links:[]};});
+    assert.equal(await guest.evaluate(()=>window.store.fleets.length),0);
+    await Promise.all(pages.map(p=>p.close()));
+  });
   const a=await device();
   await t.test("Home follows real installs, updates, failures and popout activity without saving temporary icons",async()=>{
     const p=await device();

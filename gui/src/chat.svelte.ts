@@ -30,6 +30,9 @@ class Inbox {
   play(thread:string,device:string,value:string) {
     return request<boolean>({action:"play",thread,device,value});
   }
+  catalog(thread:string,device:string,value:string) {
+    return request<boolean>({action:"app_catalog",thread,device,value});
+  }
   securePeers = $state.raw<string[]>([]);
   encryptedChat = $state(false);
   visible = $state.raw<MeshContact[]>([]);

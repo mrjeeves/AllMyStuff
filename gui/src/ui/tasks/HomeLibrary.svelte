@@ -2,7 +2,9 @@
   import { tick } from "svelte";
   import { app } from "../../store.svelte";
   import { builtInKey } from "../../app-options.svelte";
-  import { appKey, mayShare, type Installation } from "../../fleet-apps";
+  import { appKey, mayShare, visibilityLabel, type Installation } from "../../fleet-apps";
+  import { shelves as byTag } from "../../app-catalog";
+  import FleetCollections from "./FleetCollections.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { AppGroup } from "../../app-layout";
   import type { AppTile } from "./catalog";
@@ -11,8 +13,9 @@
   import { activities, activityLabel } from "../../app-activity";
   import Icon from "./Icon.svelte";
 
-  let { library, tiles, fleet, shareApp, editApp, open, page = false }: {
+  let { library, tiles, fleet, shareApp, editApp, open, install, page = false }: {
     library: AppLibrary; tiles: AppTile[]; fleet: boolean; page?: boolean;
+    install?:(entry:Installation)=>void;
     shareApp:(id:string) => void;
     editApp:(id:string) => void;
     open:(action:"Create app"|"Install app") => void;
@@ -31,6 +34,7 @@
   let dialog: HTMLDialogElement;
   let query = $state("");
   let filter = $state("All");
+  let selectedFleet=$state("");
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");
@@ -59,11 +63,14 @@
   const matches = $derived(tiles.filter(t => {
     const r = t.sharing?.record;
     if (filter !== "All" && filter !== source(r) && !(filter === "Hidden" && library.hidden.has(t.key))) return false;
-    return [t.title, r?.app.id, r?.app.publisher].some(s => s?.toLocaleLowerCase().includes(term));
+    return [t.title, r?.app.id, r?.app.publisher,...(r?.app.tags??[])].some(s => s?.toLocaleLowerCase().includes(term));
   }).sort((a,b) => Number(!a.sharing) - Number(!b.sharing) || a.title.localeCompare(b.title)));
-  const shelves = $derived(categories.map(c => ({
-    ...c, apps:matches.filter(t => source(t.sharing?.record) === c.tab)
-  })).filter(s => s.apps.length));
+  const shelves = $derived(categories.flatMap(c=>{
+    const local=matches.filter(t => source(t.sharing?.record)===c.tab);
+    return byTag(local,t=>t.sharing?.record.app.tags).map(({label,items,tagged})=>({
+      tab:JSON.stringify([c.tab,label,tagged]), title:tagged?label+" · "+c.title:c.title, apps:items
+    }));
+  }));
 
   export async function show(card: Target, remove?: Installation) {
     if (busy) return;
@@ -104,9 +111,10 @@
 {#if page}
   <section class="library" aria-label="App Library">
     <label class="search"><Icon name="search" size={19}/>
-      <input type="search" aria-label="Search App Library" placeholder="Search apps and creators" bind:value={query}
+      <input type="search" aria-label="Search App Library" placeholder="Search apps, fleets and tags" bind:value={query}
         oninput={()=>{expanded=notice=error="";}}/>
     </label>
+    {#if !selectedFleet}
     <div class="features" class:compact={!!term || filter!=="All"}>
       <button class="feature create" aria-label="Create app" disabled={!library.ready} onclick={()=>open("Create app")}>
         <span class="art" aria-hidden="true">
@@ -125,6 +133,11 @@
         <span class="caption">Open an .amsapp file.</span>
       </button>
     </div>
+    {/if}
+    {#if install}
+      <FleetCollections {library} {install} {term} bind:selected={selectedFleet} show={filter==="All"}/>
+    {/if}
+    {#if !selectedFleet}
     <div class="filters" role="group" aria-label="Filter apps">
       {#each ["All","Yours","Received","Built-in","Hidden"] as tab}
         <button aria-pressed={filter===tab} onclick={()=>{filter=tab; expanded=notice="";}}>{tab}</button>
@@ -170,7 +183,7 @@
           {#if expanded===tile.key}
             <div class="more">
               {#if record}
-                <small>{record.app.publisher ? record.app.publisher+" · " : ""}{record.app.visibility==="public" ? "Public" : "Private"} · {record.app.id}</small>
+                <small>{record.app.publisher ? record.app.publisher+" · " : ""}{visibilityLabel(record.app)} · {record.app.id}</small>
                 {#if record.source==="own" || record.source==="copy"}
                   <button class="btn small" onclick={()=>editApp(record.app.id)}><Icon name="edit" size={16}/>Edit app</button>
                 {/if}
@@ -194,8 +207,9 @@
       </div>
     </section>
     {:else}
-      <p class="empty" role="status">{!library.ready ? "Loading apps…" : term ? "No matching apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
+      <p class="empty" role="status">{!library.ready ? "Loading apps…" : term ? "No matching installed apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
     {/each}
+    {/if}
     <details class="space" ontoggle={e=>{if(e.currentTarget.open)void space();}}>
       <summary>App storage</summary>
       <p aria-live="polite">{usage}</p>

@@ -194,7 +194,7 @@
       {/each}
     {/each}
     {#if others.length}<small
-        >{visibility === "public"
+        >{visibility !== "private"
           ? "Only public standalone apps can be included."
           : "Private apps from other fleets can’t be included."} Each app has its own setup.</small
       >{/if}

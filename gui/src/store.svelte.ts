@@ -562,7 +562,7 @@ export interface Toast {
   tag?: "update";
   actions?: Array<{
     label: string;
-    action: "apply_update" | "relaunch_update" | "open_updates";
+    action: "apply_update" | "relaunch_update" | "open_updates" | "open_library";
     primary?: boolean;
   }>;
 }
@@ -11918,8 +11918,13 @@ class AppStore {
 
   async runToastAction(
     id: number,
-    action: "apply_update" | "relaunch_update" | "open_updates",
+    action: "apply_update" | "relaunch_update" | "open_updates" | "open_library",
   ) {
+    if (action === "open_library") {
+      this.openTask("library");
+      this.dismissToast(id);
+      return;
+    }
     if (action === "open_updates") {
       this.openSettings("updates");
       this.dismissToast(id);

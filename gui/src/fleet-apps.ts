@@ -26,7 +26,22 @@ export type Setup = {
   apps: { app: Definition; optional: boolean }[];
 };
 export type Attachments = { services: Binding[]; drives: FolderRef[] };
-export type Visibility = "private" | "public";
+export type Visibility = "private" | "requestable" | "public";
+
+export function appTags(value:unknown):string[] {
+  if (value===undefined) return [];
+  if (!Array.isArray(value) || value.length>12) throw Error("Use up to 12 app tags.");
+  const seen=new Set<string>(), tags:string[]=[];
+  for (const input of value) {
+    if (typeof input!=="string" || /[\p{Cc}\p{Cf},]/u.test(input)) throw Error("Invalid app tag.");
+    const tag=input.normalize("NFC").trim().replace(/^#+/,"").trim().replace(/\s+/g," ");
+    if (!tag || tag.length>32) throw Error("Use 1–32 characters per app tag.");
+    const key=tag.toLowerCase();
+    if (!seen.has(key)) tags.push(tag);
+    seen.add(key);
+  }
+  return tags;
+}
 export type Audience = { from: string; to: string };
 
 // Packages can use a catalog symbol and palette or a bounded inline PNG.
@@ -144,7 +159,8 @@ export function customIcon(icon: string) {
 }
 
 export const appIcon = (def: Definition) => def.icon ?? def.client?.kind ?? (def.page ? "code:lagoon" : def.view);
-export const visibilityLabel = (def: Definition) => (def.visibility === "public" ? "Public" : "Private");
+export const visibilityLabel = (def: Definition) =>
+  def.visibility === "public" ? "Public" : def.visibility === "requestable" ? "Requestable" : "Private";
 export const mayShare = (record: Installation) =>
   record.source === "own" || record.app.visibility === "public";
 export const canBundle = (record: Installation, visibility: Visibility) =>
@@ -157,6 +173,7 @@ export const canBundle = (record: Installation, visibility: Visibility) =>
   record.source !== "client";
 export type Definition = {
   visibility?: Visibility;
+  tags?: string[];
   icon?: string;
   setup?: Setup;
   format: "ams.app/v1";
@@ -486,10 +503,12 @@ export function readApp(raw: unknown): Definition {
     "stun",
     "setup",
     "visibility",
+    "tags",
     "icon",
   ]);
-  if (a.visibility !== undefined && a.visibility !== "public" && a.visibility !== "private")
+  if (a.visibility !== undefined && a.visibility !== "public" && a.visibility !== "private" && a.visibility !== "requestable")
     return invalid("visibility");
+  const tags=appTags(a.tags);
   if (a.icon !== undefined && (typeof a.icon !== "string" || !(iconStyle(a.icon) || customIcon(a.icon))))
     return invalid("icon");
   const requests = fields(a.requests ?? {}, ["fleet.name", "device.name"]);
@@ -563,7 +582,7 @@ export function readApp(raw: unknown): Definition {
   )
     return invalid("STUN address");
   const setup = a.setup === undefined ? undefined : readSetup(a.setup, id, client, view);
-  if (a.visibility === "public" && setup?.apps.some((c) => c.app.visibility !== "public"))
+  if ((a.visibility === "public" || a.visibility === "requestable") && setup?.apps.some((c) => c.app.visibility !== "public"))
     return invalid("companion. A public app can only include public apps.");
   const publisher = label(a.publisher, 80, "publisher", true);
   const version = label(a.version ?? "1.0.0", 40, "version");
@@ -582,6 +601,7 @@ export function readApp(raw: unknown): Definition {
     client,
     ...(setup ? { setup } : {}),
     ...(a.visibility ? { visibility: a.visibility } : {}),
+    ...(tags.length ? {tags} : {}),
     ...(a.icon ? { icon: a.icon } : {}),
     signal,
     stun,
@@ -781,7 +801,7 @@ export function privateCard(text: string) {
 }
 export type Parcel = {
   format: "ams.package/v1";
-  app: { id: string; name: string; version?: string; visibility: "private" | "public" };
+  app: { id: string; name: string; version?: string; visibility: Visibility };
   room?: string;
   size: number;
   sha256: string;
@@ -801,7 +821,7 @@ export function readParcel(text: string): Parcel | undefined {
     if (!Number.isSafeInteger(size) || size < 1 || typeof sha256 !== "string" ||
         !/^[a-f0-9]{64}$/.test(sha256) || !appIdPattern.test(label(app.id,80,"id")) ||
         text.split("\n",1)[0] !== "AMS app · " + label(app.name,48,"name")) return;
-    if (app.visibility === "private") {
+    if (app.visibility === "private" || app.visibility === "requestable") {
       if (![audience?.from, audience?.to].every(v => typeof v === "string" && /^[a-zA-Z0-9_-]{1,256}$/.test(v))) return;
     } else if (app.visibility !== "public" || audience !== undefined) return;
     return header;
@@ -846,7 +866,7 @@ function parsePackageBody(text: string, chat: boolean | "attachment", card = fal
   if (chat === true && app.page?.bundle) return invalid("package attachment required");
   if (length - contentSize(app) > maxPackage) throw Error("App metadata exceeds 6 KiB.");
   let audience: Audience | undefined;
-  if (invite && (invite.audience !== undefined || app.visibility === "private")) {
+  if (invite && (invite.audience !== undefined || app.visibility === "private" || app.visibility === "requestable")) {
     if (!chat || app.visibility === "public")
       return invalid("invitation. Open the private card in its original Chat.");
     const ids = fields(invite.audience, ["from", "to"]);

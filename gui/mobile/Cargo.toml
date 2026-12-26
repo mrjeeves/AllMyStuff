@@ -52,6 +52,7 @@ tauri-build = { version = "2", features = [] }
 default = ["mesh"]
 mesh = [
     "dep:allmystuff-node",
+    "dep:allmystuff-cec-protocol",
     "dep:allmystuff-protocol",
     "dep:myownmesh",
     "dep:myownmesh-protocol",
@@ -99,6 +100,7 @@ allmystuff-node = { path = "../../node", default-features = false, features = [
 ], optional = true }
 # The wire constants the migration shares with the node (the local-claim
 # network id); already in the tree via mobile-core.
+allmystuff-cec-protocol = { path = "../../crates/allmystuff-cec-protocol", optional = true }
 allmystuff-protocol = { path = "../../crates/allmystuff-protocol", optional = true }
 # The mesh daemon itself, also in-process (`embedded::start`) — iOS forbids
 # spawning it as the child process every other platform uses. Same control

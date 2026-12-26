@@ -88,7 +88,8 @@ for (const method of ["Connect Number from phone","Connect Number from phone (de
   t.after(()=>browser.close());
   // Keep the Rust bridge up and permission granted throughout. The only
   // signaling for this flow should be through the simulated secure venue.
-  const fleetRelay=relay("myownmesh.com");
+  const showNearby=method==="Connect Number from phone";
+  const fleetRelay=relay("myownmesh.com",showNearby ? "nearby" : undefined);
   const manual=method.startsWith("Connect Number");
   let offering=manual;
   const pages=await Promise.all([0,1].map(async()=>{
@@ -168,6 +169,11 @@ for (const method of ["Connect Number from phone","Connect Number from phone (de
     assert.ok(await submit.isDisabled());
     await field.fill(homeNumber.replaceAll(" ","-"));
     assert.equal(await field.inputValue(),homeNumber);
+    if (showNearby) {
+      await field.fill("");
+      await phone.getByRole("region",{name:"Possibly nearby"}).getByRole("button",{name:homeNumber}).tap();
+      assert.equal(await field.inputValue(),homeNumber);
+    }
     assert.equal(await owner.getByRole("button",{name:"Send fleet invitation"}).count(),0);
     if (method.endsWith("(closed)")) {
       await tap(owner,"Cancel");

@@ -12,6 +12,17 @@ import { serve } from "./examples/app-rooms/server.mjs";
 import { relay } from "./test-web-fixture.mjs";
 
 const example = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
+// Playwright can treat the promise returned by an async predicate as truthy.
+// Wait for the resolved value and keep the snapshot that passed the check.
+async function pollUntil(read, ready, description) {
+  const deadline=Date.now()+8500;
+  for (;;) {
+    const value=await read();
+    if (ready(value)) return value;
+    if (Date.now()>=deadline) assert.fail("Timed out waiting for "+description);
+    await delay(50);
+  }
+}
 test("Apps CLI and Home run both Davinci roles and a two-player packaged app",async t=>{
   const signal=serve(0);
   await once(signal,"listening");
@@ -323,12 +334,12 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     for(const [p,text] of [[pc,"North"],[phone,"South"]]){
       await files(p,(_body,[name])=>ams.storage.write("world/name",name),text);
       await leave(p);
-      await p.waitForFunction(async id=>!(await window.run("data",{id})).pending,id);
+      await pollUntil(()=>data(p),state=>!state.pending,"the offline write to finish on "+text);
     }
     await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
     await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
-    await pc.waitForFunction(async id=>(await window.run("data",{id})).conflicts.length===1,id);
-    const options=(await data(pc)).conflicts[0];
+    const {conflicts:[options]}=await pollUntil(()=>data(pc),
+      state=>state.conflicts.length===1,"the two world/name versions to reach the desktop");
     assert.equal(options.length,2);
     await run(pc,"launch",{id});
     await pc.getByRole("heading",{name:"Which version do you want to keep?"}).waitFor();
@@ -981,7 +992,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }
     const [host,guest]=pages;
     await Promise.all(pages.map(p=>p.evaluate(()=>window.introduce())));
-    for(const p of pages)await p.waitForFunction(async()=>(await window.pair.action({action:"list"})).securePeers.length===1);
+    for(const p of pages)await pollUntil(()=>p.evaluate(()=>window.pair.action({action:"list"})),
+      state=>state.securePeers.length===1,"the verified Chat peer");
     const preview=await status(host,"invite",{fleet:thread,...dry});
     assert.equal(preview.sent,false);
     assert.equal((await status(host)).status,"Offline");

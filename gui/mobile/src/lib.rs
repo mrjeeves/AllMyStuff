@@ -39,12 +39,12 @@ use tauri::Manager as _;
 // straight into it. See `engine.rs` for why the phone piles the three
 // processes every other platform separates into one.
 #[cfg(feature = "mesh")]
-mod commands;
+#[path = "../../src-tauri/src/app_venue.rs"]
+mod app_venue;
 #[cfg(feature = "mesh")]
 mod chat_upload;
 #[cfg(feature = "mesh")]
-#[path = "../../src-tauri/src/app_venue.rs"]
-mod app_venue;
+mod commands;
 // The installed phone app uses the same verified, seekable attachment
 // handles as desktop. Only the source of the downloaded file differs.
 #[cfg(feature = "mesh")]
@@ -194,6 +194,7 @@ pub fn run() {
             scan_self,
             scan_full,
             client_log,
+            app_venue::nearby_directory,
             app_venue::app_room_codec,
             app_venue::app_launch_hint,
             commands::app_pin_status,

@@ -13,6 +13,15 @@
   const hint = $derived(connectNumberHint(digits, yours));
   const ready = $derived(!disabled && !busy && !hint && digits.length === 9);
   let scanner = $state<InviteCode>();
+  let form = $state<HTMLFormElement>();
+
+  // A prefilled number can open inside a short, scrollable claiming panel.
+  // Reveal the review and submit controls without focusing the keyboard.
+  $effect(() => {
+    if (!ready || !form) return;
+    const frame = requestAnimationFrame(() => form?.scrollIntoView({block:"nearest"}));
+    return () => cancelAnimationFrame(frame);
+  });
 
   function edit(value: string) {
     digits = value;
@@ -34,7 +43,7 @@
   {#if !busy}
     <InviteCode bind:this={scanner} scan={scanPC ? "Scan PC QR code" : "Scan QR code"} accept={scanned} primary={!!scanPC}/>
   {/if}
-  <form onsubmit={request}>
+  <form bind:this={form} onsubmit={request}>
     <label for={id}>{busy ? label : scanPC ? "or enter the PC’s Connect Number" : "or enter their Connect Number"}</label>
     <div class="row">
       <input {id} aria-label={label} placeholder="••• ••• •••" inputmode="numeric" enterkeyhint="send"

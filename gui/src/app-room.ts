@@ -1,5 +1,6 @@
 import { playerTag, type RoomPlayer } from "./room-players";
 import { publicRoom } from "./app-rendezvous";
+import { GameMesh, meshFrame } from "./game-mesh.svelte";
 import { MYOWNMESH_STUN, MYOWNMESH_TURN_URL, MYOWNMESH_TURN_USER, MYOWNMESH_TURN_PASS } from "./tauri";
 import { neighbors, type Installation } from "./fleet-apps";
 
@@ -14,7 +15,7 @@ export type RoomState = {
   review?: string;
   binding?: RoomBinding;
   lobby?: boolean;
-  peers?: {id:string;connected:boolean}[];
+  peers?: {id:string;connected:boolean;mesh?:GameMesh}[];
   hosting?: boolean;
   nearbyOnly?: boolean;
   connected: number;
@@ -22,7 +23,7 @@ export type RoomState = {
   lines: string[];
   ended: boolean;
 };
-type Link = { pc: RTCPeerConnection; channel?: RTCDataChannel };
+type Link = { pc: RTCPeerConnection; channel?: RTCDataChannel; mesh?: GameMesh };
 // Page messages are always JSON. This host-only control frame cannot
 // collide with one, and travels ahead of the host's first move.
 const startFrame = "ams.start/1";
@@ -72,7 +73,10 @@ export function connectRoom(
     state.connected = [...links.values()].filter((l) => l.channel?.readyState === "open").length;
     state.members = members.length;
     state.hosting=action==="host";
-    state.peers=members.filter(id=>id!==me).map(id=>({id,connected:links.get(id)?.channel?.readyState==="open"}));
+    state.peers=members.filter(id=>id!==me).map(id=>{
+      const link = links.get(id);
+      return {id,connected:link?.channel?.readyState==="open",mesh:link?.mesh};
+    });
     if (!state.review) state.binding=undefined;
     changed({ ...state });
   }
@@ -83,7 +87,10 @@ export function connectRoom(
     state.search = undefined;
     ws?.close();
     state.qr = undefined;
-    for (const link of links.values()) link.pc.close();
+    for (const link of links.values()) {
+      link.mesh?.close();
+      link.pc.close();
+    }
     links.clear();
     members = [];
     state.review = state.code = undefined;
@@ -121,6 +128,7 @@ export function connectRoom(
       if (state.ended || links.get(peer) !== link) return;
       state.qr = undefined;
       state.status = "Room open";
+      if (page) link.mesh = new GameMesh(channel);
       if (action === "join") {
         try { sessionStorage.setItem("ams.room.last." + scope,JSON.stringify({code,at:Date.now()})); }
         catch { /* Optional in-tab reconnect shortcut. */ }
@@ -128,6 +136,8 @@ export function connectRoom(
       update();
     };
     channel.onclose = () => {
+      link.mesh?.close();
+      if (state.ended || links.get(peer) !== link) return;
       if (nearby && !state.ended) close("The other participant left.");
       else update();
     };
@@ -136,6 +146,10 @@ export function connectRoom(
       if (state.ended || links.get(peer) !== link) return;
       try {
         if (page) {
+          if (event.data.startsWith(meshFrame)) {
+            link.mesh?.receive(event.data);
+            return;
+          }
           if (event.data===startFrame && state.lobby && peer===members[0] && action==="join") {
             state.lobby=false;
             update();
@@ -182,6 +196,7 @@ export function connectRoom(
     for (const [peer, link] of links)
       if (!wanted.includes(peer)) {
         links.delete(peer);
+        link.mesh?.close();
         link.pc.close();
       }
     for (const peer of wanted) {

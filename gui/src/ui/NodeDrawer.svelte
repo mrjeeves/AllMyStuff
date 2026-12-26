@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
   import { fleetManagement } from "../tauri";
   import { systemLabel } from "../device-map";
   import DeviceArt from "./DeviceArt.svelte";
@@ -195,8 +196,9 @@
   }
 
   let width = $state(loadWidth());
-  // A phone launches with the drawer tucked away — the graph is the screen.
-  // Desktop keeps the details open alongside Tasks navigation.
+  // The drawer overlays the graph at this breakpoint, including a narrow
+  // desktop window. Only an explicit selection should cover Device claiming.
+  const overlay = new MediaQuery("(max-width: 700px)");
   let collapsed = $state(isMobile());
   let resizing = $state(false);
 
@@ -213,17 +215,16 @@
   // fallback — same id, but now a deliberate "open" gesture.
   let shownId = $state<string | null>(null);
   let wasExplicit = $state(false);
+  let wasOverlay = $state(false);
   $effect(() => {
     const id = node?.id ?? null;
     const explicit = !!app.selectedNode;
-    if (id !== shownId || explicit !== wasExplicit) {
+    const coversGraph = isMobile() || overlay.current;
+    if (id !== shownId || explicit !== wasExplicit || coversGraph !== wasOverlay) {
       shownId = id;
       wasExplicit = explicit;
-      if (isMobile()) {
-        collapsed = !explicit;
-      } else {
-        collapsed = false;
-      }
+      wasOverlay = coversGraph;
+      collapsed = coversGraph && !explicit;
     }
   });
 

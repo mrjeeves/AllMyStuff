@@ -7,7 +7,8 @@
   import ComputerSteps from "./ComputerSteps.svelte";
   import RemoteClaimForm from "../settings/RemoteClaimForm.svelte";
 
-  let { review, canReview = !app.nearbyClaimBlockReason, compact = false, onclaimed, beforeList, afterList, refreshMeshes = true }: {
+  let { review, canReview = !app.nearbyClaimBlockReason, compact = false, onclaimed, beforeList, afterList, refreshMeshes = true, digits = $bindable("") }: {
+    digits?: string;
     review: (id: string) => void;
     canReview?: boolean;
     compact?: boolean;
@@ -80,7 +81,7 @@
 {/if}
 {#if !compact}
 {#if !app.canRequestLocalClaim}
-  <RemoteClaimForm {onclaimed} solo={afterList}>
+  <RemoteClaimForm {onclaimed} solo={afterList} bind:digits>
     {#snippet setup()}<ComputerSteps browser={!!app.browserWorkspace} />{/snippet}
     {#snippet mesh()}
       <FleetMesh />

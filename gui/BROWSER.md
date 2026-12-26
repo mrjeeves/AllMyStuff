@@ -59,6 +59,8 @@ Use the same nine-digit **Connect Number** in Home, Support, Chat and Sharing. S
 
 A browser can issue one [headless contact file](../docs/USING-ALLMYSTUFF.md#contact-a-headless-device) at a time. The token lives in memory for up to ten minutes and is consumed by one introduction. The device must approve any subsequent fleet invitation separately.
 
+**Devices → Possibly nearby** suggests Connect Numbers seen through the public MyOwnMesh venue, including other browsers without a fleet or a shared mesh. The server compares internet connections. Shared gateways and VPNs can put unrelated people together. Compare the number on the other screen before sending or accepting a request. The suggestions expire, and never create a device, mesh membership or claim offer. If there is no hint, QR and number entry still work independently.
+
 Browser pairing uses the configured signaling path and does not automatically contact `ams.local`, even after a previous LAN permission grant. Native computers still elect a LAN bridge. The [one-scan local experiment](prototypes/one-qr/README.md) tests a separate transport with temporary identities and requires a helper on the PC.
 
 ### Offline use
@@ -66,6 +68,10 @@ Browser pairing uses the configured signaling path and does not automatically co
 Open the web app online once in the browser or installed Home Screen app you'll use offline. AMS checks the build's public interface, icons, lazy imports and both WebAssembly modules. Look for **Ready offline on this device** in the installation guide. The standalone app offers a retry from Home if setup fails. Each launch checks for missing files and repairs the cache when online. Install any games and their assets on both devices before disconnecting. Browsers can evict site storage. A hosted site still needs its server.
 
 In **Game room**, choose **Go Online** to see other players. Pick one and wait for their approval. **Possibly nearby** is an estimate from MyOwnMesh. The browser does not contact the LAN bridge. Use **Private room** for an invitation or room number.
+
+During a live game, **Play together** checks each connected player for a shared active custom mesh. Both players see **Stay connected?** when AMS can't confirm one. Local discovery, a fleet and the temporary game room don't count. Choose **Join mesh** on one device and **Join together** on the other to save the same new mesh through the public venue. You can find each other in Devices after the game. **Not now** dismisses the suggestion for this connection. The game keeps running either way.
+
+The check runs between updated AMS clients over the established game channel. It uses temporary comparison tags for memberships visible in Devices. The game page receives no device identifiers, mesh names or connection decisions. A mesh gives players visibility in Devices without granting fleet or resource access. Manage the saved mesh in **Settings → Networking**.
 
 For a two-player game without an AMS computer or internet, open the same game on both devices. Under **Game room → Play offline**, choose **Create offline QR** on one device and **Join offline** on the other. Scan the invitation and then the reply. Keep both codes private. The network must allow direct connections.
 
@@ -103,6 +109,7 @@ against both Tauri and the node dispatcher.
 | Status | Area | Browser behavior | Desktop and node names |
 | --- | --- | --- | --- |
 | Connected | Identity and meshes | Browser identity, fleet-wide mesh additions and deletions, per-device switches, venues, relay connections and remembered peers. Export downloads a JSON file. | `mesh_identity`, `mesh_identity_set_label`, `mesh_config_show`, `mesh_networks`, `device_meshes`, `mesh_network_add`, `mesh_network_remove`, `mesh_network_update`, `mesh_network_export_file`, `mesh_peers`, `mesh_roster_list`, `mesh_roster_remove`, `network_set_enabled`, `disabled_networks`, `forget_node` |
+| Adapted | Nearby devices | The browser verifies public Connect Number presence with the same MyOwnMesh venue codec in WebAssembly. Only the primary relay can supply the proximity hint. | `nearby_directory` |
 | Adapted | App launch and public rooms | The browser reads a constrained launch recommendation over an approved service route and uses the WebAssembly MyOwnMesh venue codec for temporary app rooms. | `app_launch_hint`, `app_room_codec` |
 | Adapted | Refresh and status | The browser owns its live catalog. Reconnect can renew the indicated peer or network. | `network_reconnect`, `mesh_status`, `session_snapshot` |
 | Connected | Fleet membership | The owner enters the browser claim code. WASM verifies the signed roster and the browser can leave. | `set_claimable`, `owned_roster`, `fleet_leave` |

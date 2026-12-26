@@ -74,6 +74,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 allmystuff-inventory = { path = "../../crates/allmystuff-inventory" }
 allmystuff-graph = { path = "../../crates/allmystuff-graph" }
 myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.12", features = ["nostr"] }
+allmystuff-cec-protocol = { path = "../../crates/allmystuff-cec-protocol" }
 allmystuff-protocol = { path = "../../crates/allmystuff-protocol" }
 allmystuff-updater = { path = "../../crates/allmystuff-updater" }
 # Install/manage the OS background service in-process — the same crate the CLI

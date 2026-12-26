@@ -140,6 +140,7 @@ dependencies = [
 name = "allmystuff-gui"
 version = "0.6.12"
 dependencies = [
+ "allmystuff-cec-protocol",
  "allmystuff-graph",
  "allmystuff-inventory",
  "allmystuff-node",

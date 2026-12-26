@@ -6564,6 +6564,7 @@ fn main() {
             app_client::local_client,
             #[cfg(windows)]
             widget_snapshot::widget_snapshot,
+            app_venue::nearby_directory,
             app_venue::app_room_codec,
             app_venue::app_launch_hint,
             resize_performance_window,

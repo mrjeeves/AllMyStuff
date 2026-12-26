@@ -1264,6 +1264,28 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     if(process.env.AMS_GAME_ROOM_SHOT)await phone.screenshot({path:process.env.AMS_GAME_ROOM_SHOT});
     await phone.close();
   });
+  await t.test("Game tabs clear the top corners and the Play together menu fits after rotation",async()=>{
+    const phone=await device(true);
+    await run(phone,"create",file);
+    await run(phone,"launch",{id});
+    const viewer=phone.locator(".page-app"), play=viewer.getByRole("button",{name:"Play together",exact:true});
+    await play.waitFor();
+    for (const [width,height] of [[390,844],[844,320]]) {
+      await phone.setViewportSize({width,height});
+      const frame=await viewer.locator("iframe").boundingBox();
+      const back=await viewer.getByRole("button",{name:"Back",exact:true}).boundingBox();
+      const tab=await play.boundingBox();
+      assert.equal(back.y,frame.y+82);
+      assert.equal(tab.y,back.y);
+      await play.tap();
+      const menu=viewer.locator("#game-room");
+      await menu.waitFor();
+      const box=await menu.boundingBox();
+      assert.ok(box.y>=tab.y+tab.height && box.y+box.height<=height);
+      await menu.getByRole("button",{name:"Close game room"}).tap();
+    }
+    await phone.close();
+  });
   await t.test("Install, isolate and play without fleet permissions",async()=>{
     for(const extra of [{requests:{"device.name":"No"}},{client:{kind:"binary"}},{setup:{}},{page:{...game.page,players:1}}])
       await assert.rejects(run(a,"validate",{package:JSON.stringify({...game,...extra})}));
@@ -1433,7 +1455,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const tab=await exit.boundingBox();
     assert.equal(tab.width,44);
     assert.equal(tab.height,44);
-    assert.ok(tab.x===0 && tab.y>=50 && tab.y<100);
+    assert.equal(tab.x,0);
+    assert.equal(tab.y,50+82);
     assert.equal((await viewer.locator("iframe").boundingBox()).y,50);
     await exit.hover({position:{x:10,y:22}});
     await phone.mouse.down();

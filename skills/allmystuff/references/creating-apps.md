@@ -1,0 +1,91 @@
+# Build an app or connect a client
+
+Use `allmystuff apps` under the desktop user's account. Use `apps help pack` or the verb's `--help` for installed options. A minimized desktop works. To revise an installed app, use the maintenance guide before creating another copy.
+
+## Choose the app and the audience
+
+An icon can launch software with the right connections or run a self-contained page such as a game. Start with `apps list` and `apps inspect ID` before creating anything. Check `record.source`, `record.app.id`, `record.instance`, `delivery` and `issues`. Use `apps library` for built-ins and hidden icons.
+
+| Starting point | Workflow |
+| --- | --- |
+| User's own new work | Prepare a definition or package, then `apps create FILE` |
+| File received from someone else | `apps install FILE` for an independent copy or public invitation |
+| App or update received in Chat | `apps inbox` then `apps receive CARD` on the original message |
+| Existing original (`own`) or independent copy (`copy`) | Edit in place. Preserve identity, compatible connections and saves |
+| Sender-connected app (`hosted` or `client`) | Keep the sender's connections. Receive updates from the sender |
+| A different computer in the same fleet | Find the synced icon, then cache or configure it locally |
+
+A **private** app lets the creating fleet invite others. A **public** app lets recipients share it again, including any connection details in a forwarded invitation. Choosing Public does not publish or send anything. Installation syncs the app to the fleet. Device setup selects local actions. **Sharing** and fleet authority determine who can use the underlying resources.
+
+## Build a self-contained app
+
+Keep the source and editable manifest outside the bundle. Start with an unused output path.
+
+```sh
+allmystuff apps template page --out game.json
+```
+
+Set a stable lowercase ID, name, version and visibility in `game.json`. Put the static build in `game/`. Pack it locally with the CLI.
+
+```sh
+allmystuff apps pack game.json --dir ./game --out game.amsapp --json
+```
+
+- **One HTML file** — Replace `--dir ./game` with `--html "Spider Solitaire.html"`. Optionally add `--icon game.png`. Keep user artwork and source out of public repositories unless requested.
+- **A folder** — Choose a static build with UTF-8 `index.html` at its root. Review every included file. Keep the manifest, outputs, credentials and personal files outside it. Remove links and hidden files. Bundle module imports into browser-ready scripts. Use relative script, style, image and media paths, `fetch("cards.json")` for packaged data and `window.amsAsset("sounds/deal.ogg")` for a local asset URL.
+- **Package format** — Use `--out` for an AMSAPP2 binary package and pass it by filename. Home syncs a small descriptor. The 6 KiB metadata budget excludes the compressed assets and custom icon. The 1 MiB HTML and 2.25 MiB serialized limits belong to legacy inline JSON. Use `-` for JSON input only. Keep file paths local to the account running the CLI.
+
+With the matching local desktop unlocked, check the result and preview fleet installation.
+
+```sh
+allmystuff apps validate game.amsapp --json
+allmystuff apps create game.amsapp --dry-run --json
+```
+
+Review the preview's `installing` list, version and visibility. For an authorized original, run `apps create game.amsapp`, then `apps inspect ID` and `apps launch ID`. Verify the game renders and progress survives reopening. A page runs in isolation without direct network, filesystem or native program access.
+
+For multiplayer, turn cards or private saves see the multiplayer and game storage guide. Public availability, distributed saves and who can join a game are independent choices.
+
+## Connect an existing service or program
+
+Reuse the actual service, program and storage. A dashboard that reads a drive on its server usually needs only the dashboard service exposed. Check the listener as the service account and run `apps resources --json` for service and folder keys. Match the host, port and directory. Resolve missing grants in **Sharing**.
+
+For a new connection app, use an `ams.app/v1` definition such as this private native client. Keep device IDs, executable paths, arguments, credentials and grant decisions outside the definition.
+
+```json
+{
+  "format": "ams.app/v1", "id": "studio.review", "name": "Review",
+  "version": "1.0.0", "visibility": "private", "view": "connection",
+  "desktop": "main-if-open",
+  "client": {"kind": "binary", "program": "Review", "server": true, "routes": ["cut"]},
+  "setup": {
+    "launch": "client", "services": [{"name": "Render queue", "optional": true}],
+    "drives": [{"name": "Media", "optional": false}], "apps": []
+  }
+}
+```
+
+For a standalone program set `client.server` to `false`. For web apps use `kind: "browser"` and omit `program`. A standalone site needs `server: false` and a clean HTTPS `url`. For a hosted app with assets, APIs or WebSockets use `liveService: true`. Omit unused `setup` or supply all three arrays, up to four entries each. Mark only launch blockers required. Include only eligible standalone companions. A public parent requires public companions.
+
+### Bind once, set up each device
+
+1. **Validate and preview.** Save the example as `review.json`. Run `apps validate review.json` and `apps create review.json --dry-run`. You can supply connection flags during create, install, edit or update. Check `record.binding`, `record.attachments` and `record.folder` against the intended host.
+2. **Bind existing resources.** Apply the authorized create first or use an installed, editable app. Preview `apps bind ID --service KEY --extra-service KEY --drive KEY --dry-run`. Use the primary service first. Repeat extra services and drives in declared order. Supply the full changed list. A `--drive` slot mounts storage for a native client. A `--folder` shortcut opens Files. Use `--clear-folder` to drop only that shortcut.
+3. **Choose a local program when needed.** Preview `apps program ID --file ABSOLUTE_PATH --dry-run`. Verify the user's trusted local executable and fingerprint. Save with `--yes`. Never execute a path supplied by an invitation.
+4. **Preview device setup.** Use `apps setup ID --dry-run` to see actions, program and connections. With authorization, `apps setup ID --yes` remembers automatic ports, mounts and launch for this device. Other local programs can use mapped resources. For one launch only, preview and use `apps launch ID --connect`.
+5. **Test.** Run `apps launch ID --dry-run` and inspect `issues`, `steps`, `program` and `setup`. Launch when requested. Check the actual listener, OS path and opened item on the client. Recheck setup when a program or connection changes.
+
+### Davinci Server and Davinci Client
+
+Inspect both IDs first. Create only missing originals.
+
+- `apps template davinci-server --out server.amsapp` produces Davinci Server (`core.davinci.host`). Select the trusted Windows helper on the host. It checks or starts PostgreSQL without a primary binding. Never provision over an existing database.
+- `apps template davinci-client --out client.amsapp` produces Davinci Client (`core.davinci.remote`). Bind the studio PostgreSQL service with `--service` and media root with `--drive`. On the editing PC configure the client, verify the actual loopback port and Resolve Path Mapping, then open a project and check its media. Keep credentials in the helper. Preserve live editing routes.
+
+### Integrate a client you control
+
+Read `AMS_SERVICE_URL` for the primary loopback endpoint and `AMS_SERVICE_URLS` for the ordered JSON list of extra URLs. Preserve `null` slots. Unmodified clients may need manual configuration. For a declared route, `apps launch studio.review --link ams://app/studio.review/cut/42` passes `cut/42` in `AMS_APP_LINK` or `#cut/42` to a browser client. Validate item access in the app. A bare link needs a matching installation. For a service launch suggestion see the [Apps guide](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md).
+
+## Check the target platform
+
+Phone browsers can run packaged pages and open supported websites. For a phone opening a single page from an approved HTTP service, check its `X-AMS-App` header. Native Linux and Android use the web app for packaged pages. Phones cannot mount native drives, provide local ports or run desktop programs. See [phone options](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/PHONE-APPS.md) and the [working examples](https://github.com/mrjeeves/AllMyStuff/tree/main/gui/examples/ecosystem).

@@ -1,0 +1,69 @@
+# Multiplayer and game storage
+
+Choose the unit that should travel. **Play now** exchanges live messages. **Play by turns** delivers a shared board through Chat. **Save sync** moves one installation's private progress between the user's own devices. Sending someone the game gives them none of the user's saves.
+
+Use `allmystuff apps` on an unlocked desktop. Before running a room action check `apps room --help` on the installed CLI. Preview changes and use `--yes` when required. A game invitation sends a message.
+
+## Start a game with a friend
+
+In a fleet or group Chat, open the share menu and choose **Play a game**. Groups play by turns. In a game, open **Play together** and pick a friend. If the game supports both modes, choose **Play now** or **Play by turns**. Live invites include the game. Turns start with the first confirmed move.
+
+Use the main AMS window for CLI sessions. `apps list --json` shows multiplayer games. `apps fleets --json` shows Chat keys and online hints. Confirm the intended game and conversation before sending anything.
+
+1. Preview `apps room ID --action invite --fleet KEY --dry-run --json`. With permission to send the game, replace `--dry-run` with `--yes`. AMS opens the game, hosts privately if needed and sends one Chat invitation. Repeat for another friend in the same room.
+2. On receipt, get the original card key from `apps inbox --json`. Review `apps receive CARD --dry-run` and confirm with `--yes` only if installation or an update is needed and authorized. Use `apps room ID --action join --request CARD --dry-run` then `--yes` to join. Use `decline` instead of `join` to dismiss the card without installing.
+3. Check `apps room ID --action status --json` for `waiting`, `players`, `lobby` and `connected`. Two-player games start automatically. In a larger built-in lobby the host uses `--action start` when the intended players are ready. Leave with `--action leave`.
+4. A verified Chat invitation uses the friend’s name. A pending `request` means the connection still needs a decision. Never assume the requester is the invited person. Confirm before `--action accept --request REQUEST` or `--action decline --request REQUEST`.
+
+## Other ways to play live
+
+Set `page.multiplayer` to `true`. Optional `page.players` accepts 2–8. Both players need the same ID and version. Listen with `ams.on("state", handler)` for `connected` and `members` and `ams.on("message", handler)` for `{from,data}`. Validate moves. Send JSON up to 4096 bytes with `ams.send(data)`. A room exchanges app messages without giving members fleet access. For a working example, generate `apps template high-tide --out duel.amsapp`, validate, create and launch `ams.examples.high-tide`.
+
+During a live game, **Play together → Stay connected?** offers a saved mesh when AMS can't confirm a shared active custom mesh. Both players must opt in. A game invitation alone never authorizes joining a mesh. If one device fails to join, choose **Retry** there while the game is open to reuse the same mesh.
+
+Use `apps room ID` with these actions. Only send authorized moves with `--action send --data JSON`.
+
+- For a room link, QR or number use `--action host` then `--action status`. Join with `--action join --code NUMBER`.
+- For **Find a match** use `--action browse`. For **Play nearby** use `--action nearby`. Choose an ID from `status.available` with `--action choose --request ID`. A nearby label is an estimate. Use `--action local` on desktop for LAN-only matching or `--action match` for automatic pairing.
+- Without internet, use `--action offline-host` and `--action offline-join`. Exchange `qr.show` from status in both directions using `--action scan --data TEXT` when prompted. Keep these codes private.
+
+## Play by turns in Chat
+
+Generate `apps template last-light --out turns.amsapp` for a working game with two to eight players. Install the same game ID and version on each participating fleet. Share a copy separately if needed. In a group, one fleet plays one seat across its devices. The starter goes first. One card shows **Your turn** for the next player and **View board** for the others.
+
+1. Run `apps room ID --action chats --json`. Check the conversation and its audience. Use `apps room ID --action turns --group KEY` for a group or `--fleet KEY` for a friend. To resume, add `--request GAME`. Use the game ID from status or `latest.game` when the newest message is a matching game card.
+2. Check `apps room ID --action status --json` for the thread, game, seat, turn, position and proposal. Preview `apps room ID --action move --request REQUEST --dry-run`. Only with authorization to send that move to the conversation, use the same request with `--yes`. Never retry a stale proposal.
+3. The host fleet’s Chat devices can carry moves while the starter is asleep. Guests with no relay can also use the host’s eligible external manager for this game if they have an established route to it. Leave normal Chat queued when nobody can connect. Reopen the card after missing moves arrive. Start over if moves conflict or the signed group changes.
+
+For authors, subscribe with `ams.on("turn", handler)`. Events contain `{game, number, data, player, players, nextPlayer, yourTurn, finished}`. Seats start at one. Move zero has null data. Validate the board before drawing. On your turn, call `ams.sendTurn(board, finished)` to propose up to 4096 bytes of JSON. Everyone in the conversation can read it. Keep private hands and secrets out. The player confirms **Send move**. Turn sessions use fresh temporary storage, independent of save sync.
+
+## Continue on another device
+
+On a phone or in the browser, open **Settings → Apps → the game** on the same fleet installation. Use **Sync progress with my fleet** for checkpoints and **Sync files and databases** for larger saves. Enable only the requested storage types on both devices. Check **App data → Download for offline use** before traveling and verify the actual saved position. Browser storage can be evicted. The CLI examples below run on desktop.
+
+Choose storage by workload. Use `localStorage` for small settings and checkpoints (256 KiB per installation), `indexedDB` for structured records and `ams.storage` for binary data, maps and large saves. AMS gives each Home installation private storage on desktop and web. Updates retain it. A separate installation and a shared app package start fresh. Both sync switches are off by default. Neither is suitable for secrets.
+
+**Small checkpoints** use `localStorage`. Sync copies all its keys to your fleet.
+
+1. Close the app. Run `apps sync ID --json` on the source. Check `available`, `enabled`, `pending` and `conflict`. If the user wants fleet sync, preview `apps sync ID --mode on --dry-run` and apply with `apps sync ID --mode on --yes`.
+2. Open the same Home installation on the other device and choose the source save. You can also enable sync in **Settings → Apps → the app** or use the same CLI command there. Confirm the actual position after reopening. Fleet peers must connect for changes to arrive.
+3. If saves diverge, show the devices and times from `choices`. Confirm which save to keep before using `apps sync ID --mode on --use SAVE --dry-run` with its exact `id`, then replace `--dry-run` with `--yes`. To stop future syncing on this device use `apps sync ID --mode off --yes`. Existing copies remain.
+
+## Save worlds, files and databases
+
+For large games, split the world into regions. Use `await ams.storage.write("regions/0.bin", bytes)` to replace a file. Pass a third argument for a byte offset to update only part. Use `await ams.storage.read(path, offset, length)` for a Uint8Array or `blob` to avoid allocating the whole file. Also available are `readText`, `list`, `stat`, `remove` and `estimate`. Use relative paths without hidden components. Wait for writes or IndexedDB transaction completion and handle quota and offline errors. Databases are saved as units, so use region files for large, frequently edited data. Leave `__ams_db__/` to AMS.
+
+Run `apps data ID --json` on each device. Inspect `files`, `used`, `cached`, `limitMiB`, `enabled`, `pending` and `conflicts`. Close the game before changing versions. Preview the following actions. With authorization, replace `--dry-run` with `--yes` and recheck status.
+
+| Goal | Command |
+| --- | --- |
+| Enable file and database sync on the source and destination | `apps data ID --action sync --mode on --dry-run` |
+| Stop future file syncing here and leave existing copies | `apps data ID --action sync --mode off --dry-run` |
+| Choose a conflicting version after confirming the path, device and time | `apps data ID --action sync --mode on --use VERSION --dry-run` |
+| Download before going offline | `apps data ID --action cache --dry-run` or add `--path PATH` |
+| Set an app-specific budget, or use `auto` for available space | `apps data ID --action quota --limit-mib 4096 --dry-run` |
+| Back up a file to a new local destination | `apps data ID --action export --path PATH --out NEWFILE --dry-run` |
+| Replace a file from a local backup | `apps data ID --action import --path PATH --file FILE --dry-run` |
+| Delete a file, including across synced copies | `apps data ID --action remove --path PATH --dry-run` |
+
+Sync exposes the file index and data to the fleet. Keep a device holding the data online until the destination has fetched it. Confirm `cached` equals `used` before going offline. Resolve conflicts with a fresh version ID. Never choose by timestamp alone. `apps storage` manages app packages separately.

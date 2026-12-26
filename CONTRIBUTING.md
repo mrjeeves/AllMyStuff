@@ -131,22 +131,32 @@ resolved revisions agree.
 
 ## Package the agent skill
 
-Edit [skills/allmystuff/SKILL.md](skills/allmystuff/SKILL.md) for every
-agent. The desktop installer embeds this file. Both GitHub marketplaces
-point at `./skills` so their plugins also use it directly. Keep the common
-metadata in both plugin manifests in sync.
+Keep [SKILL.md](skills/allmystuff/SKILL.md) focused on decisions shared by
+all tasks. Edit the relevant [guide](skills/allmystuff/references) for a
+specific workflow. Link every guide directly from the entry point with a
+relative `references/name.md` link and include its filename in `GUIDES` in
+`gui/src-tauri/src/agent_skills.rs`. The desktop installer embeds these
+guides. Both GitHub marketplaces point at `./skills`. The website mirrors
+the entry point alone, so keep the public raw source fallback usable.
+Keep the common metadata in both plugin manifests in sync.
 
 Run from the repository root with Python 3.11 or newer.
 
 ```sh
 python3 -B scripts/package_skill.tests.py
 python3 scripts/package_skill.py
+cargo build --locked -p allmystuff-cli
+python3 -B scripts/package_skill_cli.py target/debug/allmystuff target/agent-skill/allmystuff-skill-*.zip
 ```
 
 The build produces three ZIPs and SHA-256 checksums under
 `target/agent-skill/`. On a pull request, download the `release-agent-skill`
 artifact from **Agent skill** to inspect the same packages. Extract that outer
-artifact first.
+artifact first. The CLI check uses a temporary directory and only offline
+commands. Run it against one matching ZIP. On Windows supply the full ZIP
+filename and use `allmystuff.exe`. The CLI unit tests also check documented
+app verbs and flags. The GUI tests import the connection app example and
+check that desktop installation preserves existing edits.
 
 | ZIP | Use |
 | --- | --- |

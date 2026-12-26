@@ -7,6 +7,9 @@ on:
       - ".agents/plugins/marketplace.json"
       - ".claude-plugin/marketplace.json"
       - "scripts/package_skill*.py"
+      - "crates/allmystuff-cli/**"
+      - "gui/examples/ecosystem/**"
+      - "gui/src-tauri/src/agent_skills.rs"
       - "scripts/bump-version.sh"
       - "gui/src-tauri/icons/icon.png"
       - "Cargo.toml"
@@ -47,6 +50,14 @@ jobs:
           python3 scripts/package_skill.py ${TAG:+--tag "$TAG"}
           cd target/agent-skill
           sha256sum --check *.sha256
+      # Earlier release tags predate the CLI recipe check.
+      - name: Test the packaged recipes against the matching CLI
+        if: steps.build.outcome == 'success' && hashFiles('scripts/package_skill_cli.py') != ''
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          cargo build --locked -p allmystuff-cli
+          python3 -B scripts/package_skill_cli.py target/debug/allmystuff target/agent-skill/allmystuff-skill-*.zip
       - uses: actions/upload-artifact@v4
         if: steps.build.outcome == 'success'
         with:

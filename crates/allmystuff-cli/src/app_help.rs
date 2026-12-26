@@ -146,7 +146,15 @@ mod tests {
     use super::*;
     #[test]
     fn documented_commands_and_options_are_discoverable() {
-        let skill = include_str!("../../../skills/allmystuff/SKILL.md");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/allmystuff");
+        let mut skill = std::fs::read_to_string(root.join("SKILL.md")).unwrap();
+        for entry in std::fs::read_dir(root.join("references")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "md") {
+                skill.push('\n');
+                skill.push_str(&std::fs::read_to_string(path).unwrap());
+            }
+        }
         let index = render(None).unwrap();
         let commands = index["commands"].as_object().unwrap();
         let mut documented = std::collections::BTreeSet::new();

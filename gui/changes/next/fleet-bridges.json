@@ -1,0 +1,5 @@
+{
+  "icon": "mesh",
+  "title": "Find and disconnect a direct fleet link",
+  "detail": "In Networking → Fleet bridges, choose Disconnect on the device that connected your fleet. This leaves separate shares and management access in place. Nearby devices in a connected fleet keep their names."
+}

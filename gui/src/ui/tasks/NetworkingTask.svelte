@@ -11,7 +11,7 @@
   import { fleetLabel } from "../../claim-destinations";
   import FleetDiagram from "../FleetDiagram.svelte";
   import ClaimDiscovery from "./ClaimDiscovery.svelte";
-  import ManagerMeshes from "../settings/ManagerMeshes.svelte";
+  import FleetBridges from "../settings/FleetBridges.svelte";
   import MeshSettings from "../settings/MeshSettings.svelte";
   import VenueSettings from "../settings/VenueSettings.svelte";
 
@@ -24,6 +24,8 @@
   let joinId = $state("");
   let chosen = $state<string[] | null>(null);
   const selected = $derived(chosen ?? app.venues.map(v => v.id));
+  const showManagers = $derived(!app.browserWorkspace && app.backendConnected
+    && (app.myFleetRole === "owner" || app.myFleetRole === "manager"));
   const invite = $derived(joinId.includes("#"));
   type Mesh = (typeof app.meshRows)[number];
   const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-")).map(mesh => ({
@@ -376,8 +378,10 @@
     {/if}
   </section>
 
-  {#if !app.browserWorkspace && app.backendConnected && (app.myFleetRole==="owner" || app.myFleetRole==="manager")}
-    {#key app.localId + ":" + app.ownedFleet?.key}<ManagerMeshes/>{/key}
+  {#if showManagers || app.direct.links.length}
+    {#key app.localId + ":" + app.ownedFleet?.key + ":" + showManagers}
+      <FleetBridges {showManagers}/>
+    {/key}
   {/if}
   </div>
 </div>

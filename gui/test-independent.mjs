@@ -93,8 +93,8 @@ test("Home refreshes open AMS tabs while an app refresh replaces just its sandbo
   assert.equal(await page.evaluate(()=>performance.timeOrigin),origin);
 });
 
-test("Connect Number delivers a fleet invitation across separate fleets", async t => {
-  const url = await serveBundle(t), pool = relay("myownmesh.com");
+test("Connect Number connects nearby fleets and the direct bridge can be disconnected", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com", "nearby");
   const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);
   async function setup({page,button}, name) {
     await button("Add device").click();
@@ -143,6 +143,35 @@ test("Connect Number delivers a fleet invitation across separate fleets", async 
       await from.button("Send message").click();
       await to.page.getByText(text,{exact:true}).first().waitFor();
     }
+    await a.button("Back").click(); // close the conversation, then Chat
+    await a.button("Back").click();
+    await a.button("Devices").click();
+    const cards = a.page.locator(".device-map .node");
+    await cards.filter({hasText:"Riley PC"}).getByText("Connected fleet",{exact:true}).waitFor();
+    assert.equal(await cards.count(), 2);
+    assert.equal(await cards.filter({hasText:"Possibly nearby"}).count(),0);
+    await a.button("Back").click();
+    await a.button("Networking").click();
+    const bridges = a.page.getByRole("region",{name:"Fleet bridges"});
+    await b.button("Back").click();
+    await b.button("Back").click();
+    await b.button("Networking").click();
+    const other = b.page.getByRole("region",{name:"Fleet bridges"});
+    await other.waitFor();
+    await bridges.locator("summary").click();
+    await bridges.getByText("Direct · No management").waitFor();
+    await bridges.getByText("Riley’s fleet").waitFor();
+    assert.equal(await bridges.getByRole("switch").count(),0);
+    await a.button("Disconnect").click();
+    await bridges.getByRole("button",{name:"Cancel"}).click();
+    await a.button("Disconnect").click();
+    await a.button("Confirm disconnect").click();
+    await bridges.waitFor({state:"hidden"});
+    await other.waitFor({state:"hidden"});
+    await a.button("Back").click();
+    await a.button("Devices").click();
+    await cards.filter({hasText:"Possibly nearby"}).waitFor();
+    assert.equal(await cards.count(), 2);
   } catch(e) {
     for (const p of [a,b]) console.log(await p.page.locator("body").innerText(),await p.page.evaluate(()=>window.rtc.map(x=>x.connectionState)));
     throw e;
@@ -164,6 +193,23 @@ test("a standalone fleet invitation can be reviewed later in Chat and declined",
   await a.page.getByText("Connection request declined.",{exact:true}).waitFor();
   await a.page.getByLabel("Their Connect Number",{exact:true}).waitFor();
   assert.equal(await b.button("Connect fleets").count(),0);
+});
+
+test("An unclaimed Devices card offers joining or starting a fleet without a detour", async t => {
+  const url = await serveBundle(t);
+  const {page,button} = await fresh(t,url,relay());
+  await button("Devices").click();
+  const card = page.locator(".device-map .node.self");
+  await card.getByRole("button",{name:/Make claimable/}).waitFor();
+  const start = card.getByRole("button",{name:/Start fleet/});
+  await start.click();
+  await page.getByRole("dialog").getByRole("button",{name:"Back"}).click();
+  await start.click();
+  await page.getByLabel("Your name",{exact:true}).fill("Casey");
+  await button("Start my fleet").click();
+  await button("Done").click();
+  await card.getByText("Owner",{exact:true}).waitFor();
+  assert.equal(await card.locator(".fleet-choices").count(),0);
 });
 
 test("Local shows fresh browsers in Devices before pairing, in all three views, without granting access", async t => {

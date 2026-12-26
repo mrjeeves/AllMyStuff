@@ -26,6 +26,8 @@ Desktop Sharing grants the receiving fleet access on **all current and future de
 4. Open the resource from the receiving account. For persistent **Remote Control** or **Terminal**, review the broader impact with the user. Use a call for a single presentation.
 5. To revoke a saved outgoing share, deselect it and apply. Verify from the receiving side and check other access paths. Dismissing an incoming item hides it across your fleet. Disconnecting a route or unmapping a drive also leaves the grant intact.
 
+To end a direct fleet connection, use **Networking → Fleet bridges → Disconnect** on the device that connected your fleet. Other devices show **Manage on** with its name. Confirm the fleet and Connect Number before removal. Verify the direct entry disappears. Shared meshes, resource grants and external management remain separate. A Local sighting can remain after disconnecting.
+
 ## External management goes one way at a time
 
 If **we manage Studio**, eligible devices here can manage Studio. Our shares to Studio still carry their own risks. If **Studio manages us** as well, Studio already has broad access and the management warning covers it. Each fleet approves its own direction.

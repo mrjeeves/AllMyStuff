@@ -8,12 +8,13 @@
   import { untrack } from "svelte";
 
   let { close, back, initial = "welcome" }: {
-    close: () => void; back?: () => void; initial?: "welcome" | "phone" | "computer";
+    close: () => void; back?: () => void; initial?: "welcome" | "phone" | "computer" | "solo";
   } = $props();
   type Page = "welcome" | "join" | "phone" | "computer" | "solo";
   const offering = $derived(!app.inFleet && !!(app.localNode?.claimable || app.publicOffer));
   const connected = $derived(app.backendConnected && (app.browserWorkspace ? app.canClaimDevice : !!app.localNode && !!app.ownedFleet));
   let page = $state<Page>(untrack(() => initial));
+  let soloFrom = $state<"join" | "computer">("computer");
   // An existing fleet is only a completion signal during first-time setup.
   const adding = untrack(() => initial === "computer" && app.inFleet);
   const guide = $derived(page === "computer" && (adding || !app.inFleet));
@@ -35,6 +36,7 @@
   }
 
   function show(next: Page) {
+    if (next === "solo") soloFrom = page === "join" ? "join" : "computer";
     if (next === "join" && app.browserWorkspace) {
       if (app.browserWorkspace.setup.step === "done") app.browserWorkspace.restartSetup();
       close();
@@ -77,6 +79,12 @@
     if (startedHere && offering && !await stopOffer()) return;
     if (back && !app.inFleet) show("welcome");
     else close();
+  }
+
+  function goBack() {
+    if (initial === "solo") close();
+    else if (page === "join") void exit(true);
+    else show(page === "solo" ? soloFrom : "phone");
   }
 
   async function act(action: "join" | "public" | "solo" | "review", target?: string) {
@@ -126,7 +134,7 @@
       {#if backToAdd}
         <button class="back" disabled={busy} onclick={backToAdd}><Icon name="back" size={16}/> Back</button>
       {:else if page !== "welcome" && !app.inFleet && !(page === "computer" && initial === "computer")}
-        <button class="back" disabled={busy} onclick={() => page === "join" ? exit(true) : show(page === "solo" ? "computer" : "phone")}>
+        <button class="back" disabled={busy} onclick={goBack}>
           <Icon name="back" size={16}/> Back
         </button>
       {:else if !guide}
@@ -181,6 +189,9 @@
             <div class="note"><Icon name="claim" size={22}/><span>Other devices on this network can claim and control this computer. Only continue if you trust them.</span></div>
             <button class="btn primary wide" disabled={!canSave}>{busy ? "Getting ready…" : "Make claimable"}</button>
           </form>
+          <button class="btn wide" disabled={busy || !app.canClaimDevice} onclick={() => show("solo")}>
+            <Icon name="add" size={16}/> Start a new fleet instead
+          </button>
           <button class="skip" disabled={!canSave} onclick={() => act("public")}>On different networks?</button>
           </details>
         {/if}

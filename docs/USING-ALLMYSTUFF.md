@@ -255,11 +255,17 @@ On a browser that owns or manages a fleet, open **Add device**
 to show a QR code. For a computer, choose **Other device** and
 enter its Connect Number. Offers on shared meshes still appear for review.
 
+On an unclaimed device, open **Devices** and find **This device**.
+Choose **Start fleet** to own a new fleet, or **Make claimable** to let
+another device add this one to an existing fleet.
+
 In **Devices**, filter by **Local** to see nearby devices, including fresh
 browsers. A device on multiple meshes appears once. **Possibly nearby**
 means the devices may share an internet connection. Check the Connect
 Number on the other screen before sending a request. Local discovery
 grants no access. Native AMS computers also discover peers on the LAN.
+A device in a connected fleet keeps its name and connection status even
+if it also appears under Local. A nearby hint alone cannot mark it online.
 
 Return using the same browser profile or Home Screen icon. The site stores
 this device’s identity, saved meshes and roster locally. **Clearing site
@@ -396,9 +402,10 @@ The fleet must keep at least one venue. Roles and permissions stay the same.
 
 **Networking** shows your fleet’s current connection type and how many
 devices are online. Owners and managers can also claim devices there.
-Expand **Fleet manager bridges** to see which private links are online
-or paused. A device reachable through another mesh can still have an
-offline bridge. Pausing a bridge keeps its grant in place.
+Expand **Fleet bridges** to see both kinds of connection. **Direct** lets
+you chat without granting management access. **Manages us** and **We manage**
+show the direction of external management. A management bridge can be offline
+while a device is reachable through another mesh. Pausing it keeps its grant in place.
 
 **Connection type** controls which connections stay open. Select a diagram
 to compare estimated direct links for the devices online now. Active sessions
@@ -978,11 +985,12 @@ Open **Dismissed** to restore an item or all items still shared with you.
 New, different items still appear. Dismissing an item leaves the sender’s
 grant, your outgoing shares and the connection intact.
 
-To revoke an item you shared, deselect it and apply the change. To remove the direct route,
-open **•••** next to the fleet name and select
-**Disconnect** on the computer that manages it. Your permissions stay
-saved. If you share a mesh you can still use them. Otherwise they become
-usable again when the fleets can reach each other.
+To revoke an item you shared, deselect it and apply the change. To remove the
+direct route, open **Networking → Fleet bridges** on the device that connected
+your fleet. Find the other fleet and choose **Disconnect → Confirm disconnect**.
+Other devices show **Manage on** with the device name. You can also disconnect
+from **Sharing → •••** beside the fleet. Shared meshes, saved permissions and
+external management remain in place. The other device may still appear under Local.
 
 ### Bring older shares into a fleet
 

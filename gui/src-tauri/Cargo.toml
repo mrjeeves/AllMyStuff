@@ -7,7 +7,7 @@
 
 [package]
 name = "allmystuff-gui"
-version = "0.6.13"
+version = "0.6.14"
 description = "AllMyStuff GUI — Tauri shell: scans this machine and talks to the myownmesh daemon over its control socket."
 authors = ["AllMyStuff contributors"]
 license = "MIT"

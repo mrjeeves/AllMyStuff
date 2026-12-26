@@ -1,5 +1,36 @@
 [
   {
+    "version": "0.6.13",
+    "date": "2026-12-26",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Pick up where you left off",
+        "detail": "In Settings → Apps, choose a self-contained app and turn on Sync progress with my fleet. Open it on another device to resume. If you played on both devices offline, choose which save to keep."
+      },
+      {
+        "icon": "apps",
+        "title": "See who wants to play",
+        "detail": "Game invites in Chat now show who invited you and which game to join. Choose Join game to open the right room. AMS asks before installing or updating a game."
+      },
+      {
+        "icon": "mesh",
+        "title": "Stay connected after a game",
+        "detail": "If AMS can’t find a shared custom mesh during a live game, both players can choose to join one from Play together. Find each other in Devices later without joining each other’s fleets."
+      },
+      {
+        "icon": "apps",
+        "title": "Play at your own pace",
+        "detail": "Choose Play by turns in a compatible game. Your fleets can pass moves between devices while one phone is offline. Tap Your turn on the game’s Chat card to pick up where you left off."
+      },
+      {
+        "icon": "devices",
+        "title": "Find a new browser in Devices",
+        "detail": "Possibly nearby shows Connect Numbers that may share your internet connection, even before you join a mesh. Match the number on the other screen, send a request and approve it there."
+      }
+    ]
+  },
+  {
     "version": "0.6.12",
     "date": "2026-12-25",
     "items": [

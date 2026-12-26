@@ -900,7 +900,11 @@ pub async fn fleet_set_hubs(
     state
         .engine()?
         .request(
-            if ring == Some(true) { "fleet_set_ring" } else { "fleet_set_hubs" },
+            if ring == Some(true) {
+                "fleet_set_ring"
+            } else {
+                "fleet_set_hubs"
+            },
             json!({ "hubs": hubs, "redundancy": redundancy, "code": code }),
         )
         .await?;

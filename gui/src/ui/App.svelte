@@ -1,5 +1,6 @@
 <script lang="ts">
   import PinGuard from "./PinGuard.svelte";
+  import { PUBLIC_VENUE_ID } from "../venues";
   import { deviceLock } from "../device-lock.svelte";
   import { shouldShowChanges } from "../whats-changed";
   import WhatsChanged from "./WhatsChanged.svelte";
@@ -110,6 +111,13 @@
   const mainWindow = !(appTarget || consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow && !app.browserWorkspace) app.restoreWorkspace();
+  // Stay reachable by Connect Number even on Home layouts without the
+  // Help widget. ensureListening respects Pause.
+  $effect(() => {
+    if (mainWindow && app.browserWorkspace?.setup.step === "done" && app.isVenueActive(PUBLIC_VENUE_ID)) {
+      app.browserSupportReceiver?.ensureListening();
+    }
+  });
   $effect(() => {
     if (!mainWindow) return;
     const device = inbox.me;

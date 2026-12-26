@@ -4,6 +4,7 @@
   import { connectNumberHint, formatConnectNumber } from "../connect-number";
   import { sharingConnection } from "../tauri";
   import ConnectEntry from "./ConnectEntry.svelte";
+  import NearbyDevices from "./NearbyDevices.svelte";
   import DeviceArt from "./DeviceArt.svelte";
   import Icon from "./tasks/Icon.svelte";
 
@@ -40,6 +41,9 @@
       <button type="button" class="btn small" disabled={busy} onclick={() => send(waiting.ticket)}>Cancel request</button>
     </div>
   {:else}
+    {#if digits.length < 9}
+      <NearbyDevices disabled={blocked} pick={number => { digits = number; error = ""; help = false; }}/>
+    {/if}
     <ConnectEntry bind:digits yours={number.raw} send={() => send()} disabled={disabled || !app.canClaimDevice}
       {busy} changed={() => { error = ""; help = false; }} />
     <div class="line">

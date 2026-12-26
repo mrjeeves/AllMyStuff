@@ -275,7 +275,8 @@ Use the running node and start with `allmystuff devices list`. Match the device 
 
 ### Connectivity
 
-- To connect a browser, open **Add device** on the owner. Scan the QR code with the new device or enter its Connect Number and approve on the device being claimed. Discovery alone never offers a device for claiming.
+- Open **Devices** on the owner. **Possibly nearby** can suggest a fresh browser’s Connect Number before it joins a mesh. The public MyOwnMesh venue infers proximity from a shared internet connection. Verify the number on the other device, send the request and approve there. Discovery alone never offers a device for claiming.
+- If no suggestion appears, use **Add device** to scan the QR code or enter the Connect Number directly. Check whether requests are paused in Support.
 - Check **Settings → Networking → Local network** on a native computer for the `ams.local` host or standby. For LAN discovery issues, check mDNS and guest network isolation.
 - In **Play together**, pick a friend or choose **Find a match**. For numbers, QR codes and local-only play use **More ways to connect**. Load both copies before disconnecting.
 - Nearby native devices can discover peers with mDNS. Across networks signaling and STUN help form direct connections. TURN can relay encrypted traffic. Servers can see connection metadata. Check both venue and mesh under **Meshes → Manage Meshes**.

@@ -150,6 +150,7 @@ dependencies = [
 name = "allmystuff-mobile"
 version = "0.6.12"
 dependencies = [
+ "allmystuff-cec-protocol",
  "allmystuff-inventory",
  "allmystuff-mobile-core",
  "allmystuff-node",

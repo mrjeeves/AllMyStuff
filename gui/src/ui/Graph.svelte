@@ -2,6 +2,7 @@
   import { onAmsRefresh } from "../window-refresh";
   import Icon from "./tasks/Icon.svelte";
   import ClaimDiscovery from "./tasks/ClaimDiscovery.svelte";
+  import NearbyDevices from "./NearbyDevices.svelte";
   import FleetOption from "./settings/FleetOption.svelte";
   import { tick } from "svelte";
   import { controlForDevice, type FleetRole } from "../fleet-controls";
@@ -42,6 +43,7 @@
   const coarsePointer = new MediaQuery("(pointer: coarse)");
   const menuOnly = $derived(mobile || coarsePointer.current);
   let claimingOpen = $state(false);
+  let nearbyNumber = $state("");
 
   // Viewport size tracked via ResizeObserver so the layout fits its container
   // (same approach as the MyOwnMesh NodeMap). We OBSERVE the outer canvas —
@@ -1248,14 +1250,17 @@
   {/if}
   <div class="device-claiming">
     <FleetOption icon="claim" title="Device claiming" claiming bind:open={claimingOpen}
-      description={app.browserWorkspace ? "Find devices on your meshes or use a Connect Number." :
-        app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Find a nearby device or use a Connect Number."}
+      description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Find a nearby device or use a Connect Number."}
+      ontoggle={open => { if (!open) nearbyNumber = ""; }}
       status={app.claimStatus} active={!!app.claimStatus}>
       {#if claimingOpen}
         {#if app.nearbyClaimBlockReason}<p>{app.nearbyClaimBlockReason}</p>
-        {:else}<ClaimDiscovery review={id => app.openClaim(id)} onclaimed={() => claimingOpen = false} />{/if}
+        {:else}<ClaimDiscovery bind:digits={nearbyNumber} review={id => app.openClaim(id)} onclaimed={() => claimingOpen = false} />{/if}
       {/if}
     </FleetOption>
+    {#if !claimingOpen}
+      <NearbyDevices pick={number => { nearbyNumber = number; claimingOpen = true; }} />
+    {/if}
   </div>
 <div
   class="canvas"

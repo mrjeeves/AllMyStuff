@@ -25,6 +25,7 @@ export function relay(host = "nos.lol", scope) {
   const sockets = new Set(), presence = new Map();
   let online = true;
   return {
+    seedPresence(event) { presence.set(event.pubkey, event); },
     connect(socket) {
       if (!online || new URL(socket.url()).hostname !== host) return socket.close();
       const filters = new Map();

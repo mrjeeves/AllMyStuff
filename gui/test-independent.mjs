@@ -49,6 +49,76 @@ async function play(a,b) {
   await a.hand.getByText("Your point!").waitFor();
 }
 
+test("nearby Devices finds fresh browsers both ways before joining a mesh and requires approval", async t => {
+  const url = await serveBundle(t), pool = relay("myownmesh.com", "nearby");
+  const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);
+  const nearby = p => p.page.getByRole("region", {name:"Possibly nearby"}).getByRole("button");
+  const find = async p => {
+    await p.button("Devices").click();
+    await nearby(p).first().waitFor({timeout:10000});
+    assert.equal(await nearby(p).count(), 1);
+    assert.equal(await p.page.evaluate(()=>window.rtc.length), 0);
+    assert.ok(!p.attempts.includes("ams.local"));
+    const number = (await nearby(p).innerText()).trim();
+    assert.match(number, /^\d{3} \d{3} \d{3}$/);
+    return number;
+  };
+  // B is still on Home. No Help, Meshes or Make claimable interaction.
+  const numberB = await find(a);
+  const numberA = await find(b);
+  assert.notEqual(numberA,numberB);
+  // A narrow desktop browser uses the same overlay drawer as the phone.
+  await a.page.setViewportSize({width:390,height:735});
+  await nearby(a).click();
+  const input = a.page.getByLabel("Their Connect Number", {exact:true});
+  assert.equal(await input.inputValue(),numberB);
+  await a.page.waitForFunction(() => {
+    const panel = document.querySelector(".device-claiming");
+    const form = panel?.querySelector('input[aria-label="Their Connect Number"]')?.form;
+    return form && form.getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom + 1;
+  });
+  assert.equal(await a.page.evaluate(()=>window.rtc.length), 0);
+  assert.equal(await b.button("Join fleet").count(),0);
+  await a.button("Send request").click();
+  await b.button("Join fleet").waitFor();
+  await b.page.getByText(numberA,{exact:true}).filter({visible:true}).last().waitFor();
+  await b.button("Decline").click();
+  await b.button("Join fleet").waitFor({state:"hidden"});
+});
+
+test("nearby suggestions require fresh scoped presence and expire without changing the device list", async t => {
+  const pool = relay("myownmesh.com");
+  const {page,button} = await fresh(t,await serveBundle(t),pool);
+  const {events,expected} = await page.evaluate(async () => {
+    const core = await import("/app/runtime/ams-browser-core.js");
+    await core.default();
+    const now = Math.floor(Date.now()/1000);
+    function announce(key, scope, age = 0) {
+      const peer_id = key.repeat(51)+"a-AB12C";
+      const codec = new core.BrowserVenue(core.browser_support_directory(),peer_id);
+      const [,event] = JSON.parse(codec.publish(undefined,JSON.stringify({kind:"announce",peer_id}),now-age));
+      codec.free();
+      return {...event,mom_scope:scope};
+    }
+    return {events:[
+      announce("a","remote"), announce("b",undefined), announce("c","nearby",100),
+      {...announce("d","nearby"),sig:"0".repeat(128)}, announce("e","nearby"),
+      announce("e","nearby",1),
+    ],expected:core.browser_support_number("e".repeat(51)+"a")};
+  });
+  for (const event of events) pool.seedPresence(event);
+  await button("Devices").click();
+  const region = page.getByRole("region",{name:"Possibly nearby"});
+  await region.waitFor();
+  assert.equal(await region.getByRole("button").count(),1);
+  assert.equal((await region.getByRole("button").innerText()).replace(/\D/g,""),expected);
+  assert.equal(await page.locator(".device-map .node").count(),1);
+  await page.evaluate(() => { const now = Date.now(); Date.now = () => now + 95000; });
+  await region.waitFor({state:"hidden",timeout:10000});
+  assert.equal(await page.locator(".device-map .node").count(),1);
+  assert.equal(await page.evaluate(()=>window.rtc.length),0);
+});
+
 test("two fresh browsers match without myownmesh.com or a native node and keep playing after all relays drop",async t=>{
   const url = await serveBundle(t);
   const pool = relay();

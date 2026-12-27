@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { appCardPreview,readAppCard,privateCard } from "./fleet-apps";
 import { turnPreview } from "./game-turns";
 import { ChatActivity } from "./chat-activity";
@@ -109,7 +110,11 @@ class Inbox {
   total = $derived(unreadTotal(this.threads, this.unread));
 
   connect() {
-    const stopActivity = this.activity.watch(active => { this.activeSince = active ? Date.now() : 0; });
+    // Removing a focused iframe can fire window blur inside Svelte's render.
+    // Clear attention immediately, independent of the block being removed.
+    const stopActivity = this.activity.watch(active => untrack(() => {
+      this.activeSince = active ? Date.now() : 0;
+    }));
     let stop=false, unlisten:(()=>void) | undefined;
     const changed = (update?:ChatUpdate) => {
       if(update?.thread && !update.arrivals) this.changed.set(update.thread, ++this.changeSeq);

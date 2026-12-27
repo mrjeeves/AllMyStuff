@@ -50,6 +50,14 @@ Only an explicit request for the **entire recipient fleet** to use the listed re
 - **File.** Use `apps validate FILE` and `apps install FILE --dry-run`. Install a new copy without the preview flag. For a replacement add `--yes`. Keep the original source and visibility. Never reclassify another person's work as your own.
 - **Verify.** Inspect the installed ID. Receiving an app does not open it. Launch with `--link AMS_LINK` for a returned destination and join a room explicitly. Report delivery, installation and verified use separately.
 
+## Web apps
+
+- **Take a page with you.** For an online installation, use `apps web ID --action save-page --url URL --dry-run` to review a public page on the same site. With permission to replace the fleet’s saved link for that app, apply with `--yes` instead. Use `apps web ID --action open-page --dry-run` or `clear-page` to see the current address. Confirm with `--url URL --yes` only for the exact reviewed page. This transfers a link. The receiving browser must have its own access.
+
+- **Check the original site.** Run `apps web ID --action check --json` for an app installed from the web. Review the launch address, version and changes. For an approved replacement, run `apps web ID --action update --digest HASH --yes` with the reviewed digest. The existing installation keeps its saves. The new code can read them. An offline update starts with website access off.
+- **Read live files.** Preview `apps web ID --action network --mode on --dry-run` for the current offline package on this device. The app can disclose data in request paths to its original site. Confirm the origin and the user’s intent before replacing `--dry-run` with `--yes`. Use `off` to revoke access. No browser sign-in accompanies these reads.
+- **Continue an online session.** Run `apps web ID --action resume --dry-run`. If available, identify the last computer and explain that this opens its **whole desktop**. With authorization run `apps web ID --action resume --device DEVICE --yes`. Check that the tab is still open. Opening the site locally uses that device’s own profile. Never copy cookies or browser profiles.
+
 ## Revise an app without losing progress
 
 Inspect the exact ID first. Keep the installation, app type and ID. Increase the version. Back up a portable copy with `apps export ID --out previous.amsapp` when export is allowed. This omits bindings, device settings and saves.

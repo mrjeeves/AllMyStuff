@@ -11,6 +11,8 @@
   import { app } from "../../store.svelte";
   import { mapKey, externalBrowser, prefersNative, webAddress } from "../../user-app-launch";
   import Icon from "./Icon.svelte";
+  import WebInstall from "./WebInstall.svelte";
+  let installer:WebInstall;
   import { appOptions } from "../../app-options.svelte";
   import {
     appKey,
@@ -240,6 +242,7 @@
   }
 </script>
 
+<WebInstall bind:this={installer} {library}/>
 <div class="app-frame">
   <div class="web-bar" data-pull-refresh>
     {#if back}<button class="btn small" onclick={back}><Icon name="back" size={16} /> Back</button>{/if}
@@ -248,6 +251,14 @@
       {#if path}<small>{path}</small>{:else if client.url}<small>{new URL(client.url).hostname}</small>{/if}
     </div>
     {#if frame && website}
+      {#if client.url}
+        {@const installed=library.webSources.has(def.id)}
+        <button class="btn small" title={installed?"Check for updates":"Install to Fleet"}
+          aria-label={installed?"Check for updates":"Install to Fleet"} disabled={busy}
+          onclick={()=>installer.open(client.url,installed?record:undefined,installed)}>
+          <Icon name="download" size={17}/><span class="browser-label">{installed?"Check for updates":"Install to Fleet"}</span>
+        </button>
+      {/if}
       <button
         class="btn small"
         title="Open in browser"

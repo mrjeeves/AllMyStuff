@@ -106,6 +106,7 @@ export async function launchUserApp(
     if (address) {
       try {
         await openExternal(address);
+        if(current()) void library.rememberBrowser(record,app.localId).catch(()=>app.toast("warn","Couldn’t save the last browser device."));
         return "browser";
       } catch {
         if (command) throw Error("Could not open the browser.");
@@ -117,5 +118,6 @@ export async function launchUserApp(
     "userApp", link, def.id,
     appOptions.get(appKey(def.id), "inline", def.desktop === "main-if-open")
   );
+  if(current()) void library.rememberBrowser(record,app.localId).catch(()=>app.toast("warn","Couldn’t save the last browser device."));
   return "app";
 }

@@ -50,6 +50,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         match flag {
             "clean" if op == "storage" => req[flag] = json!(true),
+            "sync" if op == "web" => req[flag] = json!(true),
             "dry-run" => req[flag] = json!(true),
             "yes"
                 if matches!(
@@ -65,6 +66,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         | "data"
                         | "room"
                         | "catalog"
+                        | "web"
                         | "make-mine"
                 ) =>
             {
@@ -80,6 +82,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     .ok_or_else(|| format!("Missing value for --{flag}"))?;
                 match (op, flag) {
                     ("inbox", "before")
+                    | ("web", "action" | "mode" | "digest" | "device" | "url")
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html" | "dir" | "icon")
                     | ("storage", "limit-mib")
@@ -113,6 +116,52 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
+        "web" => {
+            let target = positional.ok_or("Supply a public HTTPS address or installed app ID.")?;
+            let action = req["action"].as_str().unwrap_or("install");
+            let mode = req["mode"].as_str();
+            let digest = req["digest"].as_str();
+            let page = req["url"].as_str();
+            let handoff = matches!(action, "save-page" | "open-page" | "clear-page");
+            let valid = match action {
+                "install" => {
+                    target.starts_with("https://")
+                        && !target.contains(['?', '#', '@', '\\'])
+                        && matches!(mode, None | Some("online" | "offline"))
+                        && (req["sync"].is_null() || mode == Some("offline"))
+                }
+                "check" | "update" | "resume" => mode.is_none(),
+                _ if handoff => {
+                    mode.is_none()
+                        && (page.is_some() || (action != "save-page" && req["dry-run"] == true))
+                }
+                "network" => matches!(mode, Some("on" | "off")),
+                _ => false,
+            };
+            if !valid
+                || (action != "install" && (target.contains('/') || !req["sync"].is_null()))
+                || (!req["device"].is_null() && action != "resume")
+                || page.is_some_and(|url| {
+                    !handoff || !url.starts_with("https://") || url.contains(['?', '#', '@', '\\'])
+                })
+                || digest.is_some_and(|s| {
+                    !matches!(action, "install" | "update")
+                        || s.len() != 64
+                        || !s.bytes().all(|c| c.is_ascii_hexdigit())
+                })
+            {
+                return Err("Check arguments with apps web --help.".into());
+            }
+            if action != "check"
+                && req["dry-run"] != true
+                && (req["yes"] != true
+                    || (action == "resume" && req["device"].is_null())
+                    || (matches!(action, "install" | "update") && digest.is_none()))
+            {
+                return Err("Review with --dry-run. Confirm with --yes and the reviewed --digest for installation or updates, or --device for resume.".into());
+            }
+            req["id"] = json!(target);
+        }
         "catalog" => {
             let action = req["action"].as_str().unwrap_or("browse");
             let fleet = req["fleet"].is_string();
@@ -622,6 +671,30 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn web_install_requires_review_and_resume_pins_device() {
+        let run = |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert!(run("web https://example.org/ --mode offline --sync --dry-run").is_ok());
+        assert!(run("web https://example.org/ --sync --dry-run").is_err());
+        assert!(run("web https://example.org/?code=x --dry-run").is_err());
+        assert!(run("web https://example.org/ --yes").is_err());
+        assert!(run(&format!(
+            "web https://example.org/ --yes --digest {}",
+            "a".repeat(64)
+        ))
+        .is_ok());
+        assert!(run("web web.foo --action check").is_ok());
+        assert!(run("web web.foo --action update --yes").is_err());
+        assert!(run("web web.foo --action network --mode on --yes").is_ok());
+        assert!(run("web web.foo --action resume --yes").is_err());
+        assert!(run("web web.foo --action resume --yes --device desktop").is_ok());
+        assert!(run("web web.foo --action save-page --url https://example.org/doc --yes").is_ok());
+        assert!(run("web web.foo --action open-page --dry-run").is_ok());
+        assert!(run("web web.foo --action clear-page --yes").is_err());
+        assert!(
+            run("web web.foo --action save-page --url https://example.org/?key=x --yes").is_err()
+        );
+    }
     #[test]
     fn pack_preserves_page_text_and_fits_custom_artwork() {
         let dir = tempfile::tempdir().unwrap();

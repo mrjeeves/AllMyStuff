@@ -479,16 +479,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.locator("[data-activity]").waitFor({state:"detached"});
     await p.close();
   });
-  await t.test("Opt in to fleet progress, resume on a phone and bring a move back",async()=>{
-    const pc=await device(),phone=await device(true);
-    const id="test.progress";
-    const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
-      `<button id="deal">Deal</button><script>
-        let moves=Number(localStorage.getItem("moves") || 0);
-        deal.onclick=()=>{localStorage.setItem("moves",String(++moves));localStorage.setItem("spider-table-v1","cards "+moves);};
-      </script>`;
-    const game={format:"ams.app/v1",id,version:"1.0.0",name:"Spider Solitaire",icon:"game:lagoon",visibility:"public",view:"page",
-      desktop:"main-if-open",page:{html,multiplayer:false}};
+  async function connectFleet(pc,phone) {
     // Real app transports and separate IndexedDBs. Only replace the peer link.
     for (const [name,peer,p,target] of [["desk","phone",pc,phone],["phone","desk",phone,pc]]) {
       await p.exposeFunction("relay",async(channel,message)=>{
@@ -513,6 +504,162 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }
     await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
     await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+  }
+  await t.test("Install to Fleet finds a PWA, updates in place and resumes offline on a phone",async()=>{
+    const pc=await device(),phone=await device(true);
+    const url="https://weather.example.org/desk/";
+    const api=(id,options={})=>run(pc,"web",{id,...options});
+    const frame=p=>p.frameLocator('iframe[title="Pocket Weather"]');
+    const leave=p=>p.locator(".page-app").getByRole("button",{name:"Back",exact:true}).click();
+    let build=1,reads=0;
+    try {
+      await connectFleet(pc,phone);
+      await pc.context().addCookies([{name:"session",value:"private",url}]);
+      await pc.route("https://weather.example.org/**",route=>{
+        reads++;
+        const path=new URL(route.request().url()).pathname;
+        assert.ok(!route.request().headers().cookie);
+        const files={
+          "/live":"<title>Live weather</title>",
+          "/desk/":'<link rel="manifest" href="./app.webmanifest"><script>fetch("/must-not-run")</script>',
+          "/desk/app.webmanifest":JSON.stringify({name:"Pocket Weather",id:"/weather",start_url:"index.html",ams_offline:["today.json"]}),
+          "/desk/index.html":'<button id="save">Save</button><output></output><script src="main.js"></script>',
+          "/desk/today.json":"sunny",
+          "/desk/live.json":"rain",
+          "/desk/main.js":"(async()=>{ const cache=await caches.open('day');const saved=await cache.match('memo');if(!saved)await cache.put('memo',new Response('saved'));document.querySelector('output').textContent='v"+build+" '+await (await fetch('today.json')).text()+' '+(saved?'saved':'new');save.onclick=()=>localStorage.setItem('note','tomorrow') })()",
+          "/bad/":'<link rel="manifest" href="/bad.webmanifest">',
+          "/bad.webmanifest":JSON.stringify({start_url:"https://other.example.org/login"}),
+        };
+        assert.ok(Object.hasOwn(files,path),path);
+        return route.fulfill({headers:{"access-control-allow-origin":"*"},body:files[path],contentType:"text/plain"});
+      });
+      await assert.rejects(api(url+"?token=private",dry));
+      assert.equal(reads,0);
+      assert.equal((await api("https://weather.example.org/bad/",dry)).manifest,false);
+      await assert.rejects(api("https://weather.example.org/bad/",{...dry,mode:"offline"}));
+      const preview=await api(url,{mode:"offline",...dry});
+      assert.equal(preview.name,"Pocket Weather");
+      assert.equal(preview.start,url+"index.html");
+      assert.equal((await run(pc,"list")).length,0);
+      await assert.rejects(api(url,{yes:true,mode:"offline",digest:"0".repeat(64)}),/digest/);
+      const result=await api(url,{mode:"offline",yes:true,sync:true,digest:preview.digest});
+      const {id,instance}=result;
+      assert.ok(result.installed && instance && !result.warning);
+      await phone.waitForFunction(id=>window.testLibrary.webSources.has(id),id);
+      assert.equal((await run(phone,"inspect",{id})).record.instance,instance);
+      assert.equal((await api(id,{action:"check"})).changed,false);
+      await assert.rejects(api(url,dry),/Already installed/);
+      await run(pc,"launch",{id});
+      await frame(pc).getByText("v1 sunny new").waitFor();
+      const live=()=>frame(pc).locator("output").evaluate(async()=>await (await fetch("live.json")).text());
+      await assert.rejects(live(),/offline/);
+      await api(id,{action:"network",mode:"on",yes:true});
+      assert.equal(await live(),"rain");
+      await frame(pc).locator("button").click();
+      await leave(pc);
+      await pc.locator(".page-app").waitFor({state:"detached"});
+      build++;
+      const check=await api(id,{action:"check"});
+      assert.ok(check.changed);
+      assert.equal((await api(id,{action:"update",digest:check.digest,yes:true})).instance,instance);
+      assert.equal((await api(id,{action:"network",mode:"on",...dry})).enabled,false);
+      await phone.waitForFunction(id=>window.testLibrary.installed.find(r=>r.app.id===id)?.app.version==="1.0.1",id);
+      await phone.waitForFunction(()=>window.progress().offer);
+      await run(phone,"sync",{id,mode:"on",yes:true});
+      await run(phone,"data",{id,action:"sync",mode:"on",yes:true});
+      await run(phone,"data",{id,action:"cache",yes:true});
+      await run(phone,"cache",{id});
+      await phone.evaluate(()=>window.transport.reconcile("progress",[]));
+      const before=reads;
+      await run(phone,"launch",{id});
+      await frame(phone).getByText("v2 sunny saved").waitFor();
+      assert.equal(await frame(phone).locator("output").evaluate(()=>localStorage.getItem("note")),"tomorrow");
+      await run(pc,"launch",{id});
+      await frame(pc).getByText("v2 sunny saved").waitFor();
+      assert.equal(await frame(pc).locator("output").evaluate(()=>localStorage.getItem("note")),"tomorrow");
+      assert.equal(reads,before);
+      await leave(pc);
+      const address="https://weather.example.org/live";
+      const liveSite=await api(address,dry);
+      const liveApp=await api(address,{digest:liveSite.digest,yes:true});
+      const online=liveApp.id;
+      const doc="https://weather.example.org/forecast";
+      await assert.rejects(api(online,{action:"save-page",url:"https://elsewhere.example.org/",yes:true}));
+      await api(online,{action:"save-page",url:doc,yes:true});
+      await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+      await phone.waitForFunction(id=>window.testLibrary.webPages.has(id),online);
+      const page=await run(phone,"web",{id:online,action:"open-page",...dry});
+      assert.equal(page.url,doc);
+      await assert.rejects(run(phone,"web",{id:online,action:"open-page",url:address,yes:true}));
+      await assert.rejects(run(phone,"web",{id:online,action:"resume",device:"desk",yes:true}));
+      await pc.evaluate(()=>{window.open=url=>{window.opened=url;};});
+      await run(pc,"launch",{id:online});
+      assert.equal(await pc.evaluate(()=>window.opened),address);
+      await phone.waitForFunction(id=>window.testLibrary.webDevices.get(id)==="desk",online);
+      // The demo desk is a fleet member. Losing its remote grant must
+      // immediately invalidate the offer, even after reviewing it.
+      const resume=options=>run(phone,"web",{id:online,action:"resume",...options});
+      assert.equal((await resume(dry)).device,"desk");
+      await phone.evaluate(()=>{
+        window.authorization=window.demo.consoleSource;
+        window.demo.consoleSource=()=>null;
+        window.demo.openConsole=id=>{window.opened=id;};
+      });
+      assert.equal((await resume(dry)).available,false);
+      await assert.rejects(resume({device:"desk",yes:true}));
+      await phone.evaluate(()=>{window.demo.consoleSource=window.authorization;});
+      await assert.rejects(resume({device:"other",yes:true}));
+      assert.equal(await phone.evaluate(()=>window.opened),undefined);
+      await resume({device:"desk",yes:true});
+      assert.equal(await phone.evaluate(()=>window.opened),"desk");
+      await api(online,{action:"clear-page",url:doc,yes:true});
+      await phone.waitForFunction(id=>!window.testLibrary.webPages.has(id),online);
+    } finally {await phone.close();await pc.close();}
+  });
+  await t.test("Paste a website in Create App or install from App Library without a manifest",async()=>{
+    const p=await device();
+    const click=(root,name)=>root.getByRole("button",{name,exact:true}).first().click();
+    try {
+      await p.route("https://notes.example.org/**",route=>route.fulfill({status:403,body:""}));
+      await click(p.locator(".pages"),"App Library");
+      const panel=p.getByRole("region",{name:"App Library"});
+      await click(panel,"Install from web");
+      const dialog=p.getByRole("dialog",{name:"Install to Fleet"});
+      await dialog.getByLabel("Website").fill("https://notes.example.org/");
+      await click(dialog,"Review website");
+      await dialog.getByText(/didn’t allow a preview/).waitFor();
+      await click(dialog,"Close");
+      await click(panel,"Create app");
+      const create=p.locator("dialog[open]").last();
+      await create.getByLabel("Website",{exact:true}).first().fill("https://notes.example.org/");
+      await create.getByRole("button",{name:/Install to Fleet|Install web app/}).click();
+      await dialog.getByText(/didn’t allow a preview/).waitFor();
+      await dialog.getByRole("button",{name:/Install to Fleet|Install app/}).click();
+      await dialog.waitFor({state:"hidden"});
+      const [record]=await p.evaluate(()=>window.testLibrary.installed);
+      assert.equal(record.app.client.url,"https://notes.example.org/");
+      assert.ok(record.app.client.external);
+      assert.equal(record.app.visibility,"private");
+      const embedded="https://notes.example.org/embedded";
+      await run(p,"create",{package:JSON.stringify({format:"ams.app/v1",id:"test.embedded",name:"Notes",view:"connection",
+        client:{kind:"browser",server:false,url:embedded}})});
+      await run(p,"launch",{id:"test.embedded"});
+      await click(p.locator(".web-bar"),"Install to Fleet");
+      assert.equal(await dialog.getByLabel("Website").inputValue(),embedded);
+      await click(dialog,"Close");
+    }finally{await p.close();}
+  });
+  await t.test("Opt in to fleet progress, resume on a phone and bring a move back",async()=>{
+    const pc=await device(),phone=await device(true);
+    const id="test.progress";
+    const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
+      `<button id="deal">Deal</button><script>
+        let moves=Number(localStorage.getItem("moves") || 0);
+        deal.onclick=()=>{localStorage.setItem("moves",String(++moves));localStorage.setItem("spider-table-v1","cards "+moves);};
+      </script>`;
+    const game={format:"ams.app/v1",id,version:"1.0.0",name:"Spider Solitaire",icon:"game:lagoon",visibility:"public",view:"page",
+      desktop:"main-if-open",page:{html,multiplayer:false}};
+    await connectFleet(pc,phone);
     await run(pc,"create",{package:JSON.stringify(game)});
     await phone.waitForFunction(id=>window.testLibrary.installed.some(i=>i.app.id===id),id);
     const frame=p=>p.frameLocator('iframe[title="Spider Solitaire"]');

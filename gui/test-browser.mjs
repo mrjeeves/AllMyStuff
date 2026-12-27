@@ -445,6 +445,19 @@ function worker(windows = [], silent = false, suffix = "", cache) {
   return {events,banners,opened,emit};
 }
 
+test("the installed PWA accepts a browser share for review without leaking sign-in parameters", async()=>{
+  const {events}=worker();
+  async function share(text) {
+    let pending;
+    const request={method:"POST",mode:"navigate",url:"https://example.org/app/install-web",
+      formData:async()=>new URLSearchParams({text})};
+    events.get("fetch")({request,respondWith:p=>pending=p});
+    return (await pending).headers.get("location");
+  }
+  assert.equal(await share("Read https://notes.example.org/doc"),"https://example.org/app/#install-web=https%3A%2F%2Fnotes.example.org%2Fdoc");
+  assert.equal(await share("https://notes.example.org/?token=private"),"https://example.org/app/#install-web=");
+});
+
 test("offline fallback is limited to the current app shell and skips update checks", async () => {
   const seen=[];
   const {events}=worker([],false,"",{match:async key=>{seen.push(key);return new Response("cached");}});

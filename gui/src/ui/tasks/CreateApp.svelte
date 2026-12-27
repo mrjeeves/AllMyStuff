@@ -31,6 +31,7 @@
 
   let {
     editing,
+    installWeb,
     initialService,
     scheme,
     servers,
@@ -46,6 +47,7 @@
     fleet,
   }: {
     initialService?: Item;
+    installWeb:(url:string)=>void;
     editing?: Installation;
     scheme?: string;
     servers: Item[];
@@ -379,6 +381,11 @@
                   {:else if browser}
                     <label>Website<input inputmode="url" maxlength="512" autocapitalize="off"
                       spellcheck={false} bind:value={url} placeholder="https://example.org" /></label>
+                    {#if url.trim() && !def}
+                      <button class="btn small" type="button" onclick={()=>installWeb(url)}>
+                        <Icon name="download" size={17}/>{fleet?"Install to Fleet":"Install web app"}
+                      </button>
+                    {/if}
                   {/if}
                   {#if custom && needsProgram}
                     <label>Program name<input maxlength="64" bind:value={program} placeholder="Studio Player" /></label>
@@ -476,6 +483,11 @@
             <small
               >The site connects to its own APIs and WebSockets. No AMS port is needed for those connections.</small
             >
+            {#if !def && url.trim()}
+              <button class="btn small" type="button" onclick={()=>installWeb(url)}>
+                <Icon name="download" size={17}/>{fleet?"Install to Fleet":"Install web app"}
+              </button>
+            {/if}
           {/if}
           {#if connected}
             {@render chooseServer()}

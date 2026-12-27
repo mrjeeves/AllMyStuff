@@ -74,6 +74,7 @@ mod secondary_window;
 mod shell_icon;
 mod site_mapping;
 mod traffic_capture;
+mod web_import;
 #[cfg(windows)]
 mod webview_memory;
 #[cfg(windows)]
@@ -6510,6 +6511,7 @@ fn main() {
             app_commands::app_package_read,
             app_commands::app_package_stage,
             app_commands::connect_app_commands,
+            web_import::web_import_asset,
             app_commands::finish_app_command,
             agent_skills::agent_skill_integrations,
             agent_skills::agent_skill_install,

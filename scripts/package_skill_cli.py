@@ -28,11 +28,15 @@ def check(cli, archive, work):
     commands = apps("--help", "--json")["commands"]
     for verb in ("template", "pack"):
         require(commands[verb]["offline"], f"{verb} now requires a desktop")
-    for verb in ("make-mine", "catalog"):
+    for verb in ("make-mine", "catalog", "web"):
         require(not commands[verb]["offline"] and f"apps {verb}" in sharing,
                 f"Missing desktop app workflow for {verb}")
         focused = apps(verb, "--help", "--json")
         require(focused["commands"][verb] == commands[verb], f"Inconsistent help for {verb}")
+    require("apps web URL --mode online" in creation and "apps web URL --mode offline" in creation,
+            "Missing online or offline installation guide")
+    for action in ("check", "update", "network", "resume", "save-page", "open-page", "clear-page"):
+        require(action in commands["web"]["usage"] and action in sharing, f"Missing browser workflow for {action}")
     for action in ("alerts", "read", "retry", "dismiss", "status", "updates", "approve", "install"):
         require(f"catalog --action {action}" in sharing and action in commands["catalog"]["usage"],
                 f"Catalog workflow missing for {action}")

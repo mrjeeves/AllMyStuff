@@ -772,6 +772,51 @@ State held only in the page’s memory can be lost. **Refresh** from Home
 applies to all open AMS windows, including other AMS tabs in the same
 browser profile. Refresh inside an app affects only its own window.
 
+### Install a web app once for the fleet
+
+Choose **App Library → Install from web** or paste a public HTTPS address in
+**Create app → Browser app** and choose **Install to Fleet**. The embedded
+browser offers the same review for the configured address. On browsers that
+support web share targets, you can also share a page to an installed AMS PWA.
+Review the destination before installing. Use the final URL without login
+codes, parameters or fragments. Installed apps start private.
+
+- **Open online** uses the device's usual browser. The website runs its own
+  live code. Each device keeps its own sign-in. In App Library, manage the
+  app to see the last available fleet desktop. **Continue on** uses ordinary
+  Remote Control and exposes the full desktop. A tab may have closed.
+- **Save a page** by sharing or pasting another public URL from the same
+  website into **Install from web** and choosing **Save page to**. This
+  replaces one fleet bookmark for that app. Open or clear it in the app's
+  Library menu. A recipient still needs access to that page.
+- **Keep offline** packages a compatible static build. Choose **Keep on this
+  device** while a device with the package is online. Enable progress and
+  file sync on participating devices to carry app data. This includes the
+  writable app cache. Download synced files before disconnecting.
+- **Check for updates** compares the site's metadata and, for offline apps,
+  the packaged content. Review the new version before replacing the old
+  one. The installation keeps its ID and saves. The new code can read those
+  saves. Shared copies use the usual App Library update process. Saved links,
+  device history and website access settings stay out of shared packages.
+
+For a portable offline build, link a web manifest and serve a static
+launch document with bundled scripts, styles and media from the same
+origin. Include additional public files fetched by your code in the optional
+manifest array `"ams_offline": ["today.json", "media/intro.mp3"]`.
+Paths in this array resolve relative to the manifest. Browser imports require
+the site to permit anonymous cross-origin reads. The importer accepts up to
+256 declared dependencies, 16 MiB each and 64 MiB combined. Test offline
+before depending on a copy. Runtime imports, private APIs and arbitrary
+service workers require a live browser.
+
+The offline runtime resolves local GETs and provides basic Cache Storage
+operations using the app's IndexedDB. Website access starts off. Enabling it
+allows the reviewed version on this device to request public files from the
+original HTTPS origin without cookies, parameters or redirects. An app can
+send data in a URL path. Only enable it for code you trust.
+
+### Embedded browser apps
+
 AMS embeds the page in a sandboxed frame with scripts enabled and no
 AMS bridge, same-origin access, form submission, popups or top navigation.
 A website can still make its own network requests. Sites that refuse

@@ -110,6 +110,7 @@ against both Tauri and the node dispatcher.
 
 | Status | Area | Browser behavior | Desktop and node names |
 | --- | --- | --- | --- |
+| Adapted | Install to Fleet | Shared importer uses anonymous browser fetch where CORS permits. Restricted sites can still open online. | `web_import_asset` |
 | Connected | Identity and meshes | Browser identity, fleet-wide mesh additions and deletions, per-device switches, venues, relay connections and remembered peers. Export downloads a JSON file. | `mesh_identity`, `mesh_identity_set_label`, `mesh_config_show`, `mesh_networks`, `device_meshes`, `mesh_network_add`, `mesh_network_remove`, `mesh_network_update`, `mesh_network_export_file`, `mesh_peers`, `mesh_roster_list`, `mesh_roster_remove`, `network_set_enabled`, `disabled_networks`, `forget_node` |
 | Adapted | Nearby devices | The browser verifies public Connect Number presence with the same MyOwnMesh venue codec in WebAssembly. Only the primary relay can supply the proximity hint. | `nearby_directory` |
 | Adapted | App launch and public rooms | The browser reads a constrained launch recommendation over an approved service route and uses the WebAssembly MyOwnMesh venue codec for temporary app rooms. | `app_launch_hint`, `app_room_codec` |

@@ -10,6 +10,7 @@
     home: null,
     apps: null,
     library: null,
+    browser: null,
     settings: null,
     agents: null,
     security: null,

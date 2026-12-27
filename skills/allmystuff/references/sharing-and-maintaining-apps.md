@@ -50,6 +50,25 @@ Only an explicit request for the **entire recipient fleet** to use the listed re
 - **File.** Use `apps validate FILE` and `apps install FILE --dry-run`. Install a new copy without the preview flag. For a replacement add `--yes`. Keep the original source and visibility. Never reclassify another person's work as your own.
 - **Verify.** Inspect the installed ID. Receiving an app does not open it. Launch with `--link AMS_LINK` for a returned destination and join a room explicitly. Report delivery, installation and verified use separately.
 
+## Browser sessions
+
+For a live tab with unfinished work, leave it running on one computer. For a Home icon see [Install to Fleet](creating-apps.md#install-to-fleet).
+
+1. On the hosting desktop, run `apps browser --json` for device IDs, access and preferences. `local` selects the local AMS profile. `host` selects a separate profile on this computer. A fleet device ID selects that computer's hosted profile.
+2. Preview `apps browser --action allow --device PHONE --dry-run`. Confirm the exact device with the user. It can control **all hosted tabs, signed-in accounts and downloads** while AMS is running and unlocked. For this and other changes, replace `--dry-run` with `--yes` after approval. Use `apps browser --action revoke --device PHONE --dry-run` to withdraw access.
+3. Run `apps browser --action new --device host --url URL --dry-run` with an HTTP or HTTPS URL without credentials, queries or fragments. After opening, let the user sign in on that profile. Never collect credentials, session cookies or browser profiles.
+4. From another desktop use `apps browser --action tabs --device HOST --json` then `apps browser TAB --action resume --device HOST --dry-run`. Verify the same tab ID. On a phone open Browser and select the computer. Leave the tab open when switching devices. For navigation use that TAB with `--action navigate --url URL`, `--action reload`, `--action back`, `--action forward` or `--action close`. Navigation can lose unfinished work.
+5. Use `apps browser --action default --device HOST --dry-run` to send future website launches from this device to that host. Choose `--device system` for the regular browser. `apps browser --action stop --dry-run` on the host ends its live hosted tabs. Revoke separately to prevent new tabs.
+
+Use `apps browser --action open --dry-run` to open Browser. Private sessions are local and excluded from the CLI. The CLI manages navigation and sessions. It has no page scripting, typing or screen-reading commands.
+
+| Goal | Commands |
+| --- | --- |
+| Save or find a page | `apps browser --action bookmark --url URL --dry-run`, `apps browser --action bookmarks`, `apps browser ID --action forget --dry-run` |
+| Sync addresses | `apps browser --action sync --mode on --dry-run` shares visited addresses across the fleet. Paths can still contain private information. Use `--mode off` to stop new entries, `apps browser --action history` to review and `apps browser --action clear-history --dry-run` to clear fleet history. |
+| Open a service | `apps browser --action services`, then `apps browser ID --action service --dry-run` on the computer with the mapping |
+| Keep a download | `apps browser --action downloads --device HOST`, then `apps browser ID --action save --device HOST --dry-run` for the host's Fleetfiles Desktop. Check the filename and receiving fleet. |
+
 ## Web apps
 
 - **Take a page with you.** For an online installation, use `apps web ID --action save-page --url URL --dry-run` to review a public page on the same site. With permission to replace the fleet’s saved link for that app, apply with `--yes` instead. Use `apps web ID --action open-page --dry-run` or `clear-page` to see the current address. Confirm with `--url URL --yes` only for the exact reviewed page. This transfers a link. The receiving browser must have its own access.

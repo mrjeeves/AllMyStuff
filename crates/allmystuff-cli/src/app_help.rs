@@ -8,6 +8,7 @@ type Section = (&'static str, &'static [Entry]);
 
 const SECTIONS: &[Section] = &[
     ("Find an app", &[
+        ("browser [ID] [--action status|open|tabs|new|resume|navigate|reload|back|forward|close|bookmarks|bookmark|history|forget|clear-history|sync|services|service|downloads|save|allow|revoke|default|stop] [--device DEVICE] [--url URL] [--mode on|off] [--dry-run|--yes]", "Manage Browser, trusted devices, live tabs and Fleetfiles downloads."),
         ("list", "Find installed app IDs, versions, origins and delivery options."),
         ("inspect ID", "Check the definition, bindings, selected program and launch issues."),
         ("library", "Find Home IDs including built-ins, hidden icons, widgets and Quick launch."),
@@ -65,6 +66,7 @@ Supply the full list for each changed group of slots. Binding grants no access."
 
 fn guidance(name: &str) -> &'static str {
     match name {
+        "browser" => "Start with apps browser --json. Use --device local, host (the hosted profile here) or a fleet device ID. On the host, allow a specific device to control ALL hosted tabs and signed-in accounts. Revoke to disconnect it. Stop closes all hosted tabs here. Use tabs, then ID --action resume to view one tab. For new, navigate or bookmark supply --url without secrets, query or fragment. Use --action default --device system to restore the regular browser. Sync shares visited addresses. Save copies a completed download into the host’s Fleetfiles. Preview changes with --dry-run and confirm with --yes. Private tabs are excluded.",
         "web" => "Use apps web https://example.org/ --mode online|offline --dry-run. Online opens the live site in your browser. Offline captures compatible static apps. Add --sync only to an offline install to sync saves and files on this device. Confirm the reviewed content with --digest HASH --yes.\n  apps web ID --action check checks the origin for updates. Use --action update --digest HASH --yes to apply.\n  --action network --mode on|off lets this offline version read public files at its original site on this device. --action resume --dry-run finds the last desktop. --action resume --device DEVICE --yes opens full Remote Control. Use --action save-page --url URL for a same-site link. Review --action open-page or --action clear-page and pin the returned --url for confirmation. Review changes with --dry-run and apply with --yes.",
         "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
         "make-mine" => "Choose your own original or an installed public copy. Defaults to private. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
@@ -197,7 +199,7 @@ mod tests {
     fn focused_help_and_discovery_agree() {
         let index = render(None).unwrap();
         let entries = index["commands"].as_object().unwrap();
-        assert_eq!(entries.len(), 32);
+        assert_eq!(entries.len(), 33);
         for (name, detail) in entries {
             let one = render(Some(name)).unwrap();
             assert_eq!(one["commands"][name], *detail);

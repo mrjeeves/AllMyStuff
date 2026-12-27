@@ -1,7 +1,7 @@
 import { app } from "./store.svelte";
 import { deviceLock } from "./device-lock.svelte";
-import { openExternal } from "./tauri";
 import { webPage } from "./web-origin";
+import { openWebsite } from "./fleet-browser";
 import { appOptions } from "./app-options.svelte";
 import type { AppLibrary } from "./app-library.svelte";
 import { nextVersion, readInstallation, type Installation } from "./fleet-apps";
@@ -177,7 +177,7 @@ export async function openSavedPage(library: AppLibrary, record: Installation, e
     expected !== library.webPages.get(record.app.id)
   )
     throw Error("Review the saved page again.");
-  await openExternal(webPage(record, expected));
+  await openWebsite(library,webPage(record, expected));
   await library.rememberBrowser(record, app.localId);
 }
 

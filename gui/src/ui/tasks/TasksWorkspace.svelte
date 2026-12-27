@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onAmsRefresh } from "../../window-refresh";
   import Apps from "./Apps.svelte";
+  import BrowserTask from "./BrowserTask.svelte";
   import AppSession from "./AppSession.svelte";
   import Security from "../Security.svelte";
   import { deviceLock } from "../../device-lock.svelte";
@@ -138,6 +139,7 @@
   const totals = $derived(deviceTotals(graphFleetDevices(), app.backendConnected));
   const appDetails = $derived<Record<BuiltIn, string>>({
     rooms: inbox.total ? inbox.total + " unread" : "Conversations & calls",
+    browser: "Tabs, bookmarks & fleet sessions",
     files: "Fleetfiles & drives",
     sites: app.siteMappings.length ? app.siteMappings.length + " mapped" : "Hosted & available",
     support: "Get or offer help",
@@ -581,7 +583,7 @@
   {#if page === "devices"}
     {@render devices()}
   {:else}
-  <div class="viewport" class:catalog={page === "library"} class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
+  <div class="viewport" class:catalog={page === "library"} class:filing={page === "files" || page === "rooms" || page === "browser"} bind:this={viewport}>
     {#if standalone && page==="home"}
       <div class="body" role="status">Opening app…</div>
     {:else if app.browserWorkspace && isHome(page) && !app.taskLocation.selected && filter !== "launcher" && app.browserWorkspace.setup.step !== "done"}
@@ -601,6 +603,10 @@
     {:else if page === "library"}
       {#key app.fleetNetworkId}
         <Apps libraryPage {library} {resources} {userApps} {tiles} {go} />
+      {/key}
+    {:else if page === "browser"}
+      {#key JSON.stringify([app.localId,app.fleetNetworkId,app.taskLocation.selected])}
+        <BrowserTask {library} {resources} destination={app.taskLocation.selected} />
       {/key}
     {:else if page === "userApp"}
       {#if launched}

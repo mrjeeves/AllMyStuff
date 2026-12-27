@@ -24,6 +24,7 @@ Read only the relevant guides, relative to this file. For an app task, `apps` be
 | Run a command, view a display, use a KVM or manage a device | Match the exact target in `amst --list` or `allmystuff devices list` | [Devices and remote control](references/devices-and-remote-control.md) |
 | Transfer files, keep a project offline, map a drive or reach a port | Identify the source and consumer account | [Files, Fleetfiles, drives and services](references/files-drives-and-services.md) |
 | Install a website or PWA, package a page, or connect a program | Check `apps list` for an existing installation before creating one | [Creating apps](references/creating-apps.md) |
+| Use the same live browser tab on another device | Check `apps browser --json` on the hosting desktop | [Sharing and maintaining apps](references/sharing-and-maintaining-apps.md) → Browser sessions |
 | Browse, share, update or make an app your own | Use `apps catalog` for fleets, `apps catalog --action status` for live requests and downloads, `apps inbox` for Chat cards or `apps inspect ID` for **Make my own** | [Sharing and maintaining apps](references/sharing-and-maintaining-apps.md) |
 | Play together, relay turns or resume a save | Distinguish the game session from private saves | [Multiplayer and game storage](references/multiplayer-and-game-storage.md) |
 | Send a message, fix notifications, call or provide temporary help | Verify the audience or consent | [Chat, calls and Support](references/chat-and-support.md) |

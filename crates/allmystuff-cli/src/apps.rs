@@ -67,6 +67,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         | "room"
                         | "catalog"
                         | "web"
+                        | "browser"
                         | "make-mine"
                 ) =>
             {
@@ -83,6 +84,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 match (op, flag) {
                     ("inbox", "before")
                     | ("web", "action" | "mode" | "digest" | "device" | "url")
+                    | ("browser", "action" | "mode" | "device" | "url")
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html" | "dir" | "icon")
                     | ("storage", "limit-mib")
@@ -116,6 +118,60 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
+        "browser" => {
+            let action = req["action"].as_str().unwrap_or("status");
+            let device = req["device"].as_str();
+            let tab = matches!(
+                action,
+                "close" | "resume" | "reload" | "back" | "forward" | "navigate"
+            );
+            let read = matches!(
+                action,
+                "status" | "tabs" | "downloads" | "bookmarks" | "history" | "services"
+            );
+            let needs_url = matches!(action, "new" | "navigate" | "bookmark");
+            let host_action = matches!(action, "allow" | "revoke" | "default");
+            let known = read
+                || tab
+                || needs_url
+                || host_action
+                || matches!(
+                    action,
+                    "open" | "save" | "forget" | "clear-history" | "sync" | "stop" | "service"
+                );
+            if !known
+                || positional.is_some() != (tab || matches!(action, "save" | "forget" | "service"))
+                || positional.is_some_and(|s| s.len() > 512 || s.is_empty())
+                || host_action && device.is_none()
+                || device.is_some_and(|s| {
+                    s.len() > 256
+                        || s == "private"
+                        || !(tab
+                            || host_action
+                            || matches!(action, "save" | "new" | "downloads" | "tabs"))
+                })
+                || needs_url != req["url"].is_string()
+                || req["url"].as_str().is_some_and(|s| {
+                    !(s.starts_with("https://") || s.starts_with("http://"))
+                        || s.contains(['@', '?', '#', '\\'])
+                        || s.len() > 1024
+                })
+                || (if action == "sync" {
+                    !matches!(req["mode"].as_str(), Some("on" | "off"))
+                } else {
+                    !req["mode"].is_null()
+                })
+                || (req["yes"] == true && (req["dry-run"] == true || read))
+            {
+                return Err("Check arguments with apps browser --help.".into());
+            }
+            if !read && req["yes"] != true && req["dry-run"] != true {
+                return Err("Review with --dry-run, then confirm with --yes.".into());
+            }
+            if let Some(id) = positional {
+                req["id"] = json!(id);
+            }
+        }
         "web" => {
             let target = positional.ok_or("Supply a public HTTPS address or installed app ID.")?;
             let action = req["action"].as_str().unwrap_or("install");
@@ -671,6 +727,31 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_actions_are_scoped_and_confirmed() {
+        for args in [
+            "browser",
+            "browser --action allow --device phone --dry-run",
+            "browser --action new --device host --url https://example.org/ --yes",
+            "browser TAB --action resume --device desktop --yes",
+            "browser --action sync --mode off --yes",
+            "browser JOB --action save --dry-run",
+        ] {
+            assert!(command(args).is_ok(), "{args}");
+        }
+        for args in [
+            "browser --action allow --yes",
+            "browser --action allow --device phone",
+            "browser --action new --url file:///private --yes",
+            "browser --action new --url https://host/?key=x --yes",
+            "browser --action tabs --device private",
+            "browser --action stop --device other --yes",
+            "browser --action clear-history",
+            "browser --action evaluate --yes",
+        ] {
+            assert!(command(args).is_err(), "{args}");
+        }
+    }
     #[test]
     fn web_install_requires_review_and_resume_pins_device() {
         let run = |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>());

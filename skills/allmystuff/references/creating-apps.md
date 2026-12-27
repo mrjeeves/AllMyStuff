@@ -25,7 +25,7 @@ Give the app up to 12 short tags such as `"tags":["Games","Flying","Multiplayer"
 
 Use the final public HTTPS address. Leave out credentials, query strings, fragments and private links. The preview contacts the site without cookies and runs no site scripts.
 
-1. Run `apps web URL --mode online --dry-run --json`. Check the site, launch address, name and any warning. Online installs open in the device’s browser, so existing sign-ins there can work. The site provides its own updates.
+1. Run `apps web URL --mode online --dry-run --json`. Check the site, launch address, name and any warning. Online installs use the system browser unless the user selected an AMS profile or fleet computer. See [Browser sessions](sharing-and-maintaining-apps.md#browser-sessions) before changing where sites open. The site provides its own updates.
 2. If the user wants a local copy and AMS finds a manifest, try `apps web URL --mode offline --dry-run --json`. This checks the actual files. For a new offline app, add `--sync` only if the user wants this device to sync private saves, files and databases with the fleet. A live service or login may still require the website.
 3. Repeat the chosen command with the same options, replacing `--dry-run` with `--digest HASH --yes` using the returned digest. If the content changed, review it again. Check `apps inspect ID`, launch the app and verify its main task. Installations start private.
 4. On another device use the same installation. For offline use run `apps cache ID` while a replica is available and test reopening without the network. See [app storage](multiplayer-and-game-storage.md) to configure sync on the receiving device and resolve conflicts.

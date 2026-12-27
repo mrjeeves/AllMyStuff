@@ -179,7 +179,7 @@
             checked={mode === "online"}
             disabled={!!waiting}
             onchange={() => check("online")}
-          /><span>Open online<small>Use your usual browser and its sign-in on each device.</small></span
+          /><span>Open online<small>Use the browser chosen on this device. Change it in Browser settings.</small></span
           ></label
         >
         {#if info.offlineAvailable}

@@ -77,6 +77,10 @@ export class AppLibrary {
   webSources = $state.raw(new Map<string, WebSource>());
   webDevices = $state.raw(new Map<string, string>());
   webPages = $state.raw(new Map<string, string>());
+  browserRows = $state.raw<CanvasRecord[]>([]);
+  async browserEdits(edits: [string,object|null][]) {
+    return this.commit(edits.map(([id,value])=>change(":browser/"+id,value)));
+  }
   lists = $state.raw(new Map<string, Entry[]>());
   private layout = $state.raw(new Map<string, unknown>());
   activeLayout = $state("");
@@ -312,6 +316,7 @@ export class AppLibrary {
       })
       .sort((a, b) => b.at - a.at);
     this.source = records;
+    this.browserRows = records.filter(row=>row.kind==="preference" && !row.deleted && row.id.startsWith(":browser/"));
     this.saves = records.filter(r => r.id.startsWith(savePrefix) && !r.deleted);
     this.layouts = savedLayouts(records);
     const selected = readSelection(this.choiceKey, this.scope);
@@ -436,6 +441,7 @@ export class AppLibrary {
     this.webSources = new Map();
     this.webDevices = new Map();
     this.webPages = new Map();
+    this.browserRows = [];
     this.layout = new Map();
     const epoch = ++this.generation;
     let stop: (() => void) | undefined;
@@ -499,6 +505,7 @@ export class AppLibrary {
       this.webSources = new Map();
       this.webDevices = new Map();
       this.webPages = new Map();
+      this.browserRows = [];
       this.layout = new Map();
       this.ready = false;
       disconnectBundles();

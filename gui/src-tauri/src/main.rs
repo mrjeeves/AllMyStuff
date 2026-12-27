@@ -60,6 +60,7 @@ mod backend_recovery;
 mod chat_files;
 mod chat_video;
 mod console_window;
+mod fleet_browser;
 #[allow(dead_code)] // parsers for the other desktop OSes are exercised by this module's tests
 mod host_wifi;
 mod local_file_operations;
@@ -417,6 +418,7 @@ async fn launch_app_view(
 ) -> Result<(), String> {
     let (title, identity) = match page.as_str() {
         "rooms" => ("Chat", "works.allmystuff.inbox"),
+        "browser" => ("Browser", "works.allmystuff.browser"),
         "files" => ("Files & drives", AUMID_FILES),
         "sites" => ("Services", "works.allmystuff.sites"),
         "remote" => ("Remote control", AUMID_CONSOLE),
@@ -6320,6 +6322,9 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             .on_window_event(window, event);
     }
     if matches!(event, tauri::WindowEvent::Destroyed) {
+        if window.label() == "ams-app-browser" {
+            tauri::async_runtime::spawn_blocking(fleet_browser::end_private);
+        }
         let Some(state) = window.try_state::<AppState>() else {
             return;
         };
@@ -6512,6 +6517,7 @@ fn main() {
             app_commands::app_package_stage,
             app_commands::connect_app_commands,
             web_import::web_import_asset,
+            fleet_browser::browser_tab,
             app_commands::finish_app_command,
             agent_skills::agent_skill_integrations,
             agent_skills::agent_skill_install,
@@ -6974,6 +6980,7 @@ fn main() {
                 app.state::<console_window::ConsoleWindows>().begin_exit();
             }
             RunEvent::Exit => {
+                fleet_browser::shutdown();
                 // Flush any last move before shutdown and release the GUI-owned node.
                 app.state::<main_window::MainWindow>().begin_exit(app);
                 app.state::<performance_window::PerformanceWindow>().begin_exit();

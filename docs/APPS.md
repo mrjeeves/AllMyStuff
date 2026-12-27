@@ -772,6 +772,53 @@ State held only in the page’s memory can be lost. **Refresh** from Home
 applies to all open AMS windows, including other AMS tabs in the same
 browser profile. Refresh inside an app affects only its own window.
 
+### Pick up a live browser tab on another device
+
+Open **Browser** on Home. **This computer** uses an AMS profile separate from
+your everyday browser. **Private** uses temporary storage and closes when you
+leave Browser. A phone or web client can open a site locally in a new browser
+tab. To use the same signed-in tab and unfinished work across devices, run it
+on a fleet computer.
+
+1. On that computer, open **Browser → Settings**. Allow only the devices you
+   trust with every tab, account and download in the hosted profile. A device
+   can also reach sites available from that computer's network. Fleet
+   membership by itself gives no access to this profile.
+2. Choose **Host on this computer** from the device menu. Enter a website
+   address and sign in there. The profile is separate from **This computer**.
+3. On the phone, open **Browser**, choose the computer under **Continue on a
+   fleet computer** and tap the tab. Use **Take over** if another viewer has
+   it open. Going back to the tab list leaves the page running. **Close tab**
+   ends it. The keyboard button opens a typing field on touch devices.
+4. To use that profile for your installed websites, select the computer under
+   **Browser → Settings → Open installed websites with** on each device.
+   Reopening the same installation and launch address reuses its live tab.
+   **System browser** restores normal link handling.
+
+The host needs an up-to-date Edge, Chrome or Chromium installation, an online
+connection to the client, and the AMS desktop running and unlocked. Always On
+alone cannot serve tabs. Leaving or closing a client does not close the hosted
+tab. Quitting the host desktop or closing hosted tabs ends live sessions.
+Websites can still expire sign-ins. Revoke a device in Browser settings to
+stop further access. Close hosted tabs separately to discard unsaved work.
+
+The viewer sends pointer, scroll, typing and navigation actions and receives
+page images. Account cookies stay with the profile. Approved devices can see
+and control the hosted account. Treat the host as trusted when typing.
+This works without embedding the site in the PWA. Audio, camera and microphone,
+file uploads, browser extensions and device-bound sign-in prompts may require
+the regular browser. Use **Downloads → Save to Fleetfiles** to copy a completed
+file to the host's Fleetfiles Desktop. Staged downloads are temporary. Private
+tabs disable downloads. Each profile supports 12 live tabs and 16 staged
+downloads of up to 256 MiB each.
+
+Bookmarks sync to your fleet. **Sync tabs and history** is optional on each
+device. It shares the addresses of local pages as links, omitting query strings
+and fragments. A path can still reveal private information. Turning sync off
+stops future entries. Remove existing links or clear history separately.
+Use **Services** to open a mapped web service on the computer with that mapping.
+For automation, start with `allmystuff apps browser --help`.
+
 ### Install a web app once for the fleet
 
 Choose **App Library → Install from web** or paste a public HTTPS address in
@@ -781,10 +828,10 @@ support web share targets, you can also share a page to an installed AMS PWA.
 Review the destination before installing. Use the final URL without login
 codes, parameters or fragments. Installed apps start private.
 
-- **Open online** uses the device's usual browser. The website runs its own
-  live code. Each device keeps its own sign-in. In App Library, manage the
-  app to see the last available fleet desktop. **Continue on** uses ordinary
-  Remote Control and exposes the full desktop. A tab may have closed.
+- **Open online** uses your system browser by default. Choose a fleet computer
+  in Browser settings for a shared hosted session. In App Library, manage the
+  app to see the last available fleet desktop. **Remote Control** uses ordinary
+  desktop access and exposes the full desktop. A tab may have closed.
 - **Save a page** by sharing or pasting another public URL from the same
   website into **Install from web** and choosing **Save page to**. This
   replaces one fleet bookmark for that app. Open or clear it in the app's

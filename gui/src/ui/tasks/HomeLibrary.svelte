@@ -260,7 +260,7 @@
                     </details>
                   {:else if remote}
                     <details class="website">
-                      <summary>Continue on {remote.label}</summary>
+                      <summary>Remote Control · {remote.label}</summary>
                       <p>You last opened this app there. Remote Control opens the whole desktop, including any open tabs.</p>
                       <button class="btn small" onclick={()=>{
                         try {resumeWeb(library,record,remote.id);}

@@ -1,5 +1,5 @@
 const windowApps = {
-  rooms: "Chat", files: "Files & drives", sites: "Services", support: "Support",
+  rooms: "Chat", files: "Files & drives", sites: "Services", browser: "Browser", support: "Support",
   terminal: "Terminal", performance: "Performance", remote: "Remote control", devices: "Devices",
 };
 const builtIns = { ...windowApps, agents: "Agents", security: "Security", sharing: "Sharing", settings: "Settings", library: "App Library" };
@@ -62,6 +62,7 @@ export const shortcuts = [
   { id: "always-on", title: "Always On", detail: "Service and app startup", settings: "always_on" },
   { id: "support", title: pages.support, detail: "Get help or help someone", task: "support" },
   { id: "sites", title: pages.sites, detail: "Host or use a service", task: "sites" },
+  { id: "browser", title: pages.browser, detail: "Browse the web and continue on another device", task: "browser" },
   { id: "mapped-drives", title: "Mapped drives", detail: "Manage drive mappings", task: "drives" },
   { id: "files", title: pages.files, detail: "Browse folders and drives", task: "files" },
   { id: "terminal", title: pages.terminal, detail: "Open or join a shell", task: "terminal" },

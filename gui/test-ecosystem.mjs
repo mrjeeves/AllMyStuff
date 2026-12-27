@@ -505,6 +505,61 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
     await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
   }
+  await t.test("Browser on a phone resumes a live hosted tab through fleet app packets",async()=>{
+    const pc=await device(), phone=await device(true);
+    const api=(action,args={})=>run(phone,"browser",{action,...args});
+    try{
+      await connectFleet(pc,phone);
+      const id="e".repeat(32);
+      const url="https://work.example.org/report";
+      await pc.evaluate(async({id,url})=>{
+        const {tabStream}=await import("/src/browser-stream.ts");
+        const {sendBundle,onBundle}=await import("/src/tauri.ts");
+        const canvas=document.createElement("canvas");
+        const data=canvas.toDataURL("image/jpeg").split(",")[1];
+        window.inputs=[];
+        window.allowTab=true;
+        window.host=tabStream({valid:peer=>peer==="phone",allowed:()=>window.allowTab,
+          send:(peer,p)=>sendBundle("progress",peer,p),
+          serve:async(_,req)=>{
+            if(req.action==="list")return {tabs:[{id,title:"Unfinished report",url}],downloads:[]};
+            if(req.action==="frame")return {url,title:"Unfinished report",data};
+            window.inputs.push(req.action);
+            return {id};
+          }});
+        await onBundle(m=>{if(m.scope==="progress")void window.host.receive(m.peer,m.packet)});
+      },{id,url});
+      await phone.evaluate(()=>{
+        window.demo.isFleetMember=id=>id==="desk"||id==="phone";
+        if(!window.demo.catalog.nodes.some(n=>n.id==="desk"))throw Error("Missing demo computer");
+      });
+      await api("open",{yes:true});
+      const panel=phone.getByRole("region",{name:"Browser",exact:true});
+      await panel.waitFor();
+      await panel.getByText("Continue on a fleet computer").waitFor();
+      assert.deepEqual((await api("status")).hosts,["desk"]);
+      assert.equal(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+      const preview=await api("bookmark",{url,...dry});
+      assert.equal(preview.applied,false);
+      assert.deepEqual(await api("bookmarks"),[]);
+      await api("bookmark",{url,yes:true});
+      await pc.waitForFunction(()=>window.testLibrary.browserRows.some(r=>r.value.url==="https://work.example.org/report"));
+      const tabs=await api("tabs",{device:"desk"});
+      assert.equal(tabs[0].id,id);
+      await panel.getByLabel("Browse on").selectOption("desk");
+      await panel.getByText("Unfinished report",{exact:false}).first().click();
+      await panel.locator(".screen img").waitFor();
+      await panel.locator(".screen").tap();
+      await pc.waitForFunction(()=>window.inputs.includes("up"));
+      await panel.getByRole("button",{name:"All tabs"}).click();
+      await api("resume",{device:"desk",id,yes:true});
+      await panel.locator(".screen img").waitFor();
+      assert.equal(await pc.evaluate(()=>window.inputs.includes("close")),false);
+      await phone.evaluate(()=>{window.demo.isFleetMember=()=>false});
+      await panel.locator(".screen img").waitFor({state:"hidden"});
+      await assert.rejects(api("tabs",{device:"desk"}));
+    }finally{await Promise.all([pc.close(),phone.close()])}
+  });
   await t.test("Install to Fleet finds a PWA, updates in place and resumes offline on a phone",async()=>{
     const pc=await device(),phone=await device(true);
     const url="https://weather.example.org/desk/";

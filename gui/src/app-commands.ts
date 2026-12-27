@@ -227,6 +227,10 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const fleet = app.fleetNetworkId, device = app.localId;
   const active = () => accessible(library) && fleet === app.fleetNetworkId && device === app.localId;
   const find = (id?: string) => library.installed.find(entry => entry.app.id === id);
+  if (op==="browser") {
+    const {browserCommand}=await import("./browser-commands");
+    return browserCommand(library,req,active);
+  }
   if(op==="web") {
     const {reviewWeb,installWeb,allowOrigin,resumeDevice,resumeWeb,openSavedPage}=await import("./web-install");
     const action=String(req.action??"install");

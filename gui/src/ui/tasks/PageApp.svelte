@@ -3,6 +3,8 @@
   import { onAmsRefresh } from "../../window-refresh";
   import Icon from "./Icon.svelte";
   import { appIcon, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
+  import GameChat from "./GameChat.svelte";
+  import type { GameSocial } from "../../game-social";
   import PlayFriends from "./PlayFriends.svelte";
   import { playerTag } from "../../room-players";
   import { checkedFriend, friend, listenForPlayer, playerCheck, refusal, sendGame, takePlay, type Check, type Guest, type Seat } from "../../play-together";
@@ -155,6 +157,8 @@
     return ()=>clearTimeout(timer);
   });
   let session: ReturnType<typeof connectRoom> | undefined;
+  let social=$state.raw<GameSocial>();
+  let socialPanel=$state<GameChat>();
   let port:MessagePort | undefined;
   let frameVersion = $state(0);
   let currentFrame = $state<HTMLIFrameElement>();
@@ -184,6 +188,7 @@
   function sync() {
     post("state",{connected:room?.lobby ? 0 : room?.connected ?? 0, members:room?.ended || room?.lobby ? 0 : room?.members ?? 0});
     if (page.dropIn && !turns) post("session",gameSession(room));
+    if (page.multiplayer && !turns) post("social",active && social ? social.publicState() : null);
   }
   // Replace only the sandbox. The app session owns the room, turn handoff,
   // files and pending save sync, all of which must survive a page reload.
@@ -193,6 +198,8 @@
       if (page.bundle) { received = 0; retry++; }
       return;
     }
+    social?.mute();
+    social?.setScene(null);
     port?.close();
     port = undefined;
     frameReady = supportsTurns = false;
@@ -260,6 +267,13 @@
         return;
       }
       if (blocked || !active) return;
+      if (data?.social && social) {
+        try {
+          if (data.social==="chat") social.send(data.text,data.to,true);
+          if (data.social==="scene") social.setScene(data.scene);
+        } catch (err) { post("error",String(err)); }
+        return;
+      }
       const directed=page.dropIn && typeof data?.player==="string";
       const wire=directed ? data.wire : data;
       if (typeof wire !== "string" || wire.length>4096) return;
@@ -291,6 +305,21 @@
       if (blocked || !supportsTurns || active || !friend || (req.request!==undefined && !validTurnId(req.request)))
         throw Error("Open a turn-based game outside a live room and choose a fleet or group.");
       return {action:req.action,thread:friend.key,game:preview ? req.request : playTurns(record,friend.key,req.request)};
+    }
+    if (req.action && ["messages","voice","chat","game-chat","player","scene"].includes(req.action)) {
+      if (blocked || !active || !social) throw Error("Join a live game first.");
+      const {action,request,mode,data}=req;
+      if (action==="messages") return {action,messages:social.messages()};
+      if (!preview && !req.yes) throw Error("Preview the room action and confirm with --yes.");
+      if (action==="voice") {
+        if (!preview && document.hidden && (mode==="unmute" || mode==="talk")) throw Error("Bring the game to the foreground first.");
+        const target=social;
+        return target.voiceAction(mode??"",preview,data).then(()=>({action,mode,preview,seconds:mode==="talk"?data:undefined,social:target.snapshot()}));
+      }
+      if (action==="player") social.player(request??"",mode??"",preview);
+      else if (action==="scene") social.setScene(data,preview);
+      else return {action,preview,recipients:social.send(data,request,action==="game-chat",preview)};
+      return {action,mode,preview,social:social.snapshot()};
     }
     if (req.action==="invite") return sendInvite(req.fleet??"",preview,req.yes);
     if (req.action==="choose") {
@@ -324,10 +353,18 @@
         guest=action==="join" ? req.guest : undefined;
         session = surface.start(action, req.code ?? "", state=>{
           room=state;
+          if (state.ended) social=undefined;
           if (state.hosting) guest=undefined;
           if (!state.search) sync();
         },
           (from,data)=>post("message",{from,data}),nearby,!!req.lobby);
+        social=session.social;
+        const current=social;
+        current?.observe(line=>{
+          if (closed || blocked || social!==current) return;
+          if (!line) post("social",current.publicState());
+          else if (line.game) post("chat",line);
+        });
       } else if (action==="leave") session?.leave();
       else if (action==="accept" || action==="decline") session?.answer(action==="accept");
       else if (action==="send" && !session?.broadcast(req.data)) throw Error("Room busy. Try again.");
@@ -335,7 +372,8 @@
     return {action, status:room?.status ?? "Offline", connected:room?.lobby ? 0 : room?.connected ?? 0,
       ...(page.dropIn ? {dropIn:true,session:gameSession(room)} : {}),
       ready:frameReady, supportsTurns, live, members:room?.members ?? 0, lobby:!!room?.lobby,
-      players:participants.map(p=>({name:p.name,connected:p.connected})),
+      social:social?.snapshot(),
+      players:participants.map(p=>({id:p.id,name:p.name,connected:p.connected})),
       waiting:active ? waiting.map(s=>s.title) : [], qr:room?.qr,
       available:room?.search?.players.map(p=>({...p,name:playerTag(p.id).name})),
       request:room?.review, code:active ? room?.code : undefined,
@@ -449,7 +487,7 @@
   });
   // A page can put a control anywhere. Let players slide either tab out of the way.
   function movable(button: HTMLButtonElement) {
-    const tab = button.closest<HTMLElement>(".edge") ?? button;
+    const tab = button.closest<HTMLElement>(".edge, .room-tray") ?? button;
     let startY = 0, top = 0, moved = false;
     button.onpointerdown = e => {
       if (!e.isPrimary || e.button !== 0) return;
@@ -500,8 +538,8 @@
       initial = checkpoint = storage.read();
       choices = [];
     });
-    const finish = () => { if (flushTimer) flush(); if(volumeTimer)flushFiles(); };
-    const hidden = () => { if (document.hidden) finish(); else if (!blocked) void turns?.refresh(); };
+    const finish = () => { social?.mute(); if (flushTimer) flush(); if(volumeTimer)flushFiles(); };
+    const hidden = () => { if (document.hidden) {finish();} else if (!blocked) void turns?.refresh(); };
     document.addEventListener("visibilitychange",hidden);
     window.addEventListener("pagehide",finish);
     return ()=>{
@@ -511,8 +549,8 @@
       port?.close();
       stopListening?.();
       turns?.close();
-      session?.leave();
       finish();
+      session?.leave();
     };
   });
 </script>
@@ -543,11 +581,18 @@
       {/if}
     </div>
   {:else if !turns && page.multiplayer && canEmbedWebApp() && choices?.length === 0}
-    <button use:movable class="float room" class:active aria-label="Play together" title="Play together" popovertarget="game-room">
-      {#if room?.reconnecting}<b class="mesh-hint" role="status">Reconnecting…</b>
-      {:else if suggest}<b class="mesh-hint">Stay connected?</b>{/if}
-      <span><Icon name="users" size={19} /></span>
-    </button>
+    <div class="room-tray">
+      <button use:movable class="float room" class:active aria-label="Play together" title="Play together" popovertarget="game-room">
+        {#if room?.reconnecting}<b class="mesh-hint" role="status">Reconnecting…</b>
+        {:else if suggest}<b class="mesh-hint">Stay connected?</b>{/if}
+        <span><Icon name="users" size={19} /></span>
+      </button>
+      {#if social && connected && !blocked}
+        {#key social}
+          <GameChat bind:this={socialPanel} {social} {participants}/>
+        {/key}
+      {/if}
+    </div>
     <div id="game-room" popover="auto" bind:this={controls}>
       <div class="row">
         <strong>Play together</strong>
@@ -573,6 +618,9 @@
             {/if}
             {#if room.members>0}
               <div class="count">{record.app.name}<small>{room.members} of {limit} players</small></div>
+              {#if socialPanel && connected}
+                <button class="btn" onclick={()=>socialPanel?.open()}><Icon name="rooms"/>Game chat &amp; voice</button>
+              {/if}
               <div class="seat"><Icon name="game"/>You<small>{room.hosting ? "Host" : "Playing"}</small></div>
               {#each participants as p (p.id)}
                 <div class="seat"><span class="presence" class:online={p.connected}></span>{p.name}
@@ -718,7 +766,7 @@
     display:flex; flex-direction:column; flex:1;
     padding:var(--safe-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  .edge, .room {
+  .edge, .room-tray {
     position:absolute; z-index:1;
     top:clamp(var(--safe-top), var(--tab-top, var(--game-tab-top)), 100% - var(--tab-height,var(--game-tab-size)) - env(safe-area-inset-bottom));
   }
@@ -728,7 +776,9 @@
     background:transparent; border:0; padding:0; touch-action:none; user-select:none;
   }
   .edge .float {justify-items:start}
-  .room {right:env(safe-area-inset-right); justify-items:end;}
+  .room-tray {right:env(safe-area-inset-right);display:grid;justify-items:end;}
+  .room-tray:has(:global(.tools)) {--tab-height:calc(3 * var(--game-tab-size))}
+  .room {position:relative;justify-items:end;}
   .float span {
     display:grid; place-items:center; height:36px;
     color:rgb(255 255 255 / .82); background:rgb(10 9 20 / .24);

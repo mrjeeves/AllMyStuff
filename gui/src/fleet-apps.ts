@@ -279,7 +279,7 @@ export function appAccess(record: Installation) {
   switch (record.app.view) {
     case "page":
       return ["Run the included page in an isolated frame",
-        ...(record.app.page?.multiplayer ? ["Join an app room when you choose. Only room messages are shared."] : [])];
+        ...(record.app.page?.multiplayer ? ["Play and chat with other players. Voice starts off. AMS keeps your microphone audio out of the game code."] : [])];
     case "checklist":
       return ["Read and edit this app’s fleet checklist"];
     case "room":

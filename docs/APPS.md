@@ -1180,6 +1180,136 @@ install or update if needed. Preview `apps room ID --action join --request
 CARD --dry-run`, then confirm with `--yes`. Use `decline` in place of
 `join` to dismiss an invitation without installing the game.
 
+### Chat and voice in live games
+
+Open **Game chat** beside **Play together**. Every multiplayer page gets
+the same controls in the desktop and web apps. Chat works in a lobby
+and during play. Pick **Everyone**, a player for a private message, or
+**Team** when the game supplies teams. Private messages travel only on
+that player's link. AMS keeps the last 100 messages in memory, clears
+them on leaving and never posts them into fleet Chat. Players running
+older versions of AMS can keep playing without the extra channels.
+
+Choose **Join voice** to listen, then **Hold to talk** or **Unmute** to
+speak. The edge microphone button stays visible while joined. **Players**
+shows who is speaking. Mute silences one player locally. Block stops
+room chat and audio with that player in both directions. Game moves
+continue. A rejoining player with a new room ID needs a new decision.
+
+A new player joining, switching audience, hiding the page, refreshing
+the game or losing all peer links mutes the microphone. Leaving the room
+or locking AMS ends voice. A browser or OS can ask for permission when
+you first speak. Keep the game in the foreground. Turn cards use their
+existing Chat thread and do not open a live microphone.
+
+#### Custom chat and character bubbles
+
+The built-in overlay works without an integration. Use the following
+API for messages authored by the game. The game can read those messages.
+AMS labels them **Game** in the overlay. Text entered in the AMS overlay
+stays outside the game. Keep the microphone, audio samples, real device
+names and fleet contacts outside the page too.
+
+```js
+let roster
+ams.on("social", state => {
+  roster = state
+  for (const player of state?.players ?? []) {
+    showSpeaker(player.id, player.speaking)
+  }
+})
+ams.on("chat", ({from, text, to}) => {
+  const bubble = characterBubble(from)
+  if (bubble) bubble.textContent = text
+})
+ams.on("error", showError)
+
+// Call from your own send controls after connecting.
+function say(text, target) {
+  if (roster?.me) ams.social.send(text, target)
+}
+```
+
+Omit the target for a room message. Pass one player ID or the string
+`"team"` for a narrower audience. Messages allow 500 UTF-16 code units
+and up to eight sends per second per local room. The sender receives
+a local echo. Each chat event includes a local sequence number `seq`,
+`game: true`, `from`, `text` and optional `to`. Always render untrusted
+text with a text node. Regular `ams.send` data stays on the gameplay
+channel and cannot generate an AMS chat event.
+
+The social event reports `null` outside a live room. While connected,
+it contains `me`, `joined` (voice), `speaking` and remote `players`
+with `id`, `ready` (chat), `voice` and `speaking`. Match these IDs to
+the senders of game messages. A repaired link keeps its player ID.
+On older clients check for `ams.social` before subscribing.
+
+#### Proximity voice and teams
+
+Every client supplies its own view of the world. Update as players move,
+and refresh at least once a second while stationary. Use the same units
+for radius and positions. Set the third coordinate to zero in a 2D game.
+
+```js
+function updateVoices(world) {
+  if (!roster?.me) return
+  const local = world.get(roster.me)
+  if (!local) return ams.social.setScene(null)
+  ams.social.setScene({
+    team: local.team,
+    position: [local.x, local.y, local.z],
+    radius: 25,
+    players: roster.players.flatMap(({id}) => {
+      const peer = world.get(id)
+      return peer ? [{id, team: peer.team, position: [peer.x, peer.y, peer.z]}] : []
+    })
+  })
+}
+```
+
+The player selects **Whole room**, **Nearby** or **Team** in AMS.
+The game cannot unmute, select an audience or capture audio. Team names
+and positions stay local to the integration. Supply teams alone for
+team play or positions and a positive radius for proximity. Positions
+fade linearly to silence at the radius. Each side applies its own limit.
+A listener's broader setting cannot override the speaker's narrower
+one. Missing players, clearing the scene with `null` or five seconds
+without a fresh scene stop routed audio. No automatic switch to room
+voice occurs. The game supplies these groups, so use an explicit private
+recipient for sensitive text.
+
+AMS uses separate reliable chat and unordered, non-retransmitted voice
+data channels on each existing game connection. Voice uses the AMS call
+worklet with 20 ms mono PCM packets at 24 kHz, about 384 kbit/s per
+listening peer before overhead. A congested voice channel drops late
+packets. There is no extra signaling server, call invitation or fleet grant.
+
+#### Drive a live room from the CLI
+
+Use the main desktop window. Inspect `allmystuff apps room ID --action
+status --json` for named players, their temporary IDs and the `social`
+snapshot. For each change below, review the preview and replace
+`--dry-run` with `--yes` only for the intended action and audience.
+
+```sh
+allmystuff apps room ID --action messages --json
+allmystuff apps room ID --action chat --data "Ready?" --request PLAYER --dry-run
+allmystuff apps room ID --action game-chat --data "Hello" --dry-run
+allmystuff apps room ID --action voice --mode join --dry-run
+allmystuff apps room ID --action voice --mode nearby --dry-run
+allmystuff apps room ID --action voice --mode unmute --dry-run
+allmystuff apps room ID --action player --request PLAYER --mode mute --dry-run
+allmystuff apps room ID --action scene --data '{"team":"red","players":[]}' --dry-run
+```
+
+For a bounded transmission from a muted mic use `--action voice --mode talk --data 5` with the same preview and confirmation. Choose 1–30 seconds. The timer includes any wait for microphone permission.
+
+Use `voice` with `mute` or `leave` to stop sending, and `room` or
+`team` to change audience. Use `player` with `unmute`, `block` or
+`unblock` for one player. To test game integration, `scene` takes the
+same local object as `setScene`. For game-visible text use `game-chat`.
+For ordinary overlay text use `chat`. Both accept `--request team`.
+
 ### Drop-in play
 
 For a game that can accept new players at any time, choose **Let friends

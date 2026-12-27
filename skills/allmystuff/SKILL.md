@@ -25,7 +25,7 @@ Read only the relevant guides, relative to this file. For an app task, `apps` be
 | Transfer files, keep a project offline, map a drive or reach a port | Identify the source and consumer account | [Files, Fleetfiles, drives and services](references/files-drives-and-services.md) |
 | Package a page, connect a program or set up Davinci | Check for an existing installation with `apps list` | [Creating apps](references/creating-apps.md) |
 | Browse, share, update or make an app your own | Use `apps catalog` for fleets, `apps catalog --action status` for live requests and downloads, `apps inbox` for Chat cards or `apps inspect ID` for **Make my own** | [Sharing and maintaining apps](references/sharing-and-maintaining-apps.md) |
-| Play together, relay turns or resume a save | Distinguish the game session from private saves | [Multiplayer and game storage](references/multiplayer-and-game-storage.md) |
+| Play together, use game chat or voice, relay turns or resume a save | Check the live room, audience and microphone state | [Multiplayer and game storage](references/multiplayer-and-game-storage.md) |
 | Send a message, fix notifications, call or provide temporary help | Verify the audience or consent | [Chat, calls and Support](references/chat-and-support.md) |
 | Find nearby devices, manage a remote mesh or change venues | Check the device and `allmystuff meshes list` | [Meshes and networking](references/meshes-and-networking.md) |
 | Diagnose a failed operation or stale state | Isolate the first failing step | [Troubleshooting](references/troubleshooting.md) |

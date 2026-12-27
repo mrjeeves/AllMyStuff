@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { readFile } from "node:fs/promises";
-import { relay, serveBundle } from "./test-web-fixture.mjs";
+import { relay, serveBundle, syntheticGameAudio } from "./test-web-fixture.mjs";
 
 async function fresh(t,url,relay) {
   const browser = await chromium.launch({channel:process.env.AMS_TEST_BROWSER || "chrome",
@@ -99,6 +99,12 @@ test("drop-in play keeps the page and room through late joins, link repair, hand
     await p.ready(2);
   }
   assert.deepEqual(await b.info(),second);
+  await a.button("Game chat").click();
+  await b.button("Game chat").click();
+  await a.page.getByLabel("Game message",{exact:true}).fill("Back in flight");
+  await a.button("Send game message").click();
+  await b.page.getByText("Back in flight",{exact:true}).waitFor();
+  for (const p of [a,b]) await p.button("Close game chat").click();
   await join(c);
   await Promise.all([a.ready(3),b.ready(3),c.ready(3)]);
   const third=await c.info();
@@ -684,6 +690,24 @@ test("two cold offline PWAs pair by QR, using cached assets and real data channe
     await hand.getByText("Paired!").waitFor().catch(async e=>{await diagnose(a);await diagnose(b);throw e;});
     assert.ok(!attempts.includes("ams.local"));
     const game = hand === a.hand ? a : b;
+    assert.deepEqual(await game.page.evaluate(()=>rtc.map(pc=>pc.getConfiguration().iceServers)),[[]]);
+  }
+  for (const game of [a,b]) {
+    await syntheticGameAudio(game.page);
+    await game.button("Game chat").click();
+    await game.button("Join voice").click();
+    await game.button("Unmute").waitFor();
+  }
+  await a.page.getByLabel("Game message",{exact:true}).fill("Offline and playing");
+  await a.button("Send game message").click();
+  await b.page.getByText("Offline and playing",{exact:true}).waitFor();
+  await a.button("Unmute").click();
+  await b.page.waitForFunction(()=>window.packets>0);
+  await a.button("Mute").click();
+  assert.ok(await a.page.evaluate(()=>window.captures[0]?.readyState==="ended"));
+  for (const game of [a,b]) {
+    await game.button("Leave voice").click();
+    await game.button("Close game chat").click();
     assert.deepEqual(await game.page.evaluate(()=>rtc.map(pc=>pc.getConfiguration().iceServers)),[[]]);
   }
   await play(a,b);

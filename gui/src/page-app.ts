@@ -1,4 +1,5 @@
 import type { RoomState, Action } from "./app-room";
+import type { SocialAction } from "./game-social";
 import type { Installation } from "./fleet-apps";
 
 import { saveLimit } from "./page-saves";
@@ -15,7 +16,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 <script>
 (() => {
   const handlers = new Map();
-  let port, session;
+  let port, session, social;
   // Opaque frames cannot register workers. Make a normal feature check
   // safe for games that also support installation as standalone PWAs.
   try { void navigator.serviceWorker; }
@@ -66,10 +67,26 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   amsDatabase.install(storage);
   window.ams = Object.freeze({
     storage,
+    social: Object.freeze({
+      send(text,to) {
+        if (!port || !social?.me) throw Error("Join a live game first.");
+        if (typeof text!=="string" || !text.trim() || text.length>500 ||
+            (to!==undefined && typeof to!=="string")) throw Error("Check the message and recipient.");
+        port.postMessage({social:"chat",text,to});
+      },
+      setScene(scene) {
+        if (!port || !social?.me) return;
+        port.postMessage({social:"scene",scene});
+      }
+    }),
     on(event, fn) {
-      if (!["state","message","error","turn","session"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
+      if (!["state","message","error","turn","session","social","chat"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
       const list = handlers.get(event) || new Set();
       list.add(fn); handlers.set(event,list);
+      if (event==="social" && social) {
+        const current=social;
+        queueMicrotask(()=>{ if (list.has(fn) && social===current) fn(current); });
+      }
       if (event==="session" && session) {
         const current=session;
         queueMicrotask(()=>{ if (list.has(fn) && session===current) fn(current); });
@@ -113,6 +130,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
         if(wait) data.error ? wait.reject(Error(data.error)) : wait.resolve(data.value);
         return;
       }
+      if (data.event==="social") social=data.value;
       if (data.event==="session") session=data.value;
       for (const fn of handlers.get(data.event) || []) fn(data.value);
     };
@@ -125,7 +143,8 @@ ${snapshot}
 export type RoomRequest = {
   guest?: {thread:string;author:string;code:string};
   lobby?: boolean;
-  action?: Action | "accept" | "decline" | "leave" | "status" | "send" | "chats" | "turns" | "move"
+  mode?: string;
+  action?: Action | SocialAction | "accept" | "decline" | "leave" | "status" | "send" | "chats" | "turns" | "move"
     | "invite" | "start" | "nearby" | "browse" | "choose" | "local" | "offline-host" | "offline-join" | "scan";
   fleet?: string;
   yes?: boolean;

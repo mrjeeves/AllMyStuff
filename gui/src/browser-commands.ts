@@ -3,14 +3,12 @@ import { catalog } from "./ui/tasks/catalog";
 import type { AppLibrary } from "./app-library.svelte";
 import { siteIsWeb } from "./types";
 import {
-  approved,
   browserClient,
   browserDevices,
   clean,
   entries,
   forget,
   launchTab,
-  permission,
   preferred,
   saveEntry,
   setPreferred,
@@ -43,19 +41,14 @@ export async function browserCommand(library: AppLibrary, req: Options, active: 
   if (action === "status") {
     const client = browserClient();
     try {
-      const candidates = devices.filter((d) => d.online && d.computer).slice(0, 24);
-      const hosts = await Promise.all(
-        candidates.map(async (d) =>
-          (await client.call(d.id, { action: "probe" }).catch(() => undefined))?.available ? d.id : null
-        )
-      );
+      const hosts = await client.discover(devices);
       if (!active()) throw Error("Fleet changed.");
       return {
         device: deviceId(),
         native: nativeBrowser(),
         devices,
-        hosts: hosts.filter(Boolean),
-        allowed: approved(),
+        hosts,
+        hosted: "Fleet devices share tabs and sign-ins until the last hosted tab closes.",
         sync: syncEnabled(),
         preferred: preferred(),
       };
@@ -67,20 +60,8 @@ export async function browserCommand(library: AppLibrary, req: Options, active: 
     if (!preview) app.openTask("browser");
     return { opened: !preview };
   }
-  if (action === "allow" || action === "revoke") {
-    if (!req.device || !nativeBrowser() || (!remote && !(action === "revoke" && approved().includes(target))))
-      throw Error("Choose a specific fleet device on the hosting computer.");
-    if (!preview) permission(target, action === "allow");
-    return {
-      device: target,
-      name: remote?.name,
-      action,
-      applied: !preview,
-      access: "All hosted tabs, downloads, signed-in accounts and sites available on this computer's network",
-    };
-  }
   if (action === "default") {
-    if (!req.device || !(target === "system" || remote || (nativeBrowser() && ["host", "local"].includes(target))))
+    if (!req.device || !(target === "system" || remote?.computer || (nativeBrowser() && (target === "local" || (target === "host" && app.fleetNetworkId)))))
       throw Error("Choose a browser or fleet computer.");
     if (!preview) setPreferred(target);
     return { device: target, applied: !preview };
@@ -123,7 +104,7 @@ export async function browserCommand(library: AppLibrary, req: Options, active: 
       active
     ) as Promise<unknown>;
   }
-  if (!["local", "host"].includes(target) && !remote?.online)
+  if (!["local", "host"].includes(target) && !(remote?.online && remote.computer))
     throw Error("Choose an online computer from apps browser.");
   if (target === "host" && !app.fleetNetworkId) throw Error("Join a fleet to host tabs.");
   if (!nativeBrowser() && !remote) throw Error("Choose a computer for a live browser session.");
@@ -134,7 +115,7 @@ export async function browserCommand(library: AppLibrary, req: Options, active: 
       if (!preview) await client.call("host", { action: "stop" });
       return {
         closed: !preview,
-        scope: "All live hosted tabs on this computer. Approved devices can open new tabs.",
+        scope: "All fleet tabs, sign-ins and unsaved downloads on this computer. Fleet devices can start a fresh session.",
       };
     }
     if (

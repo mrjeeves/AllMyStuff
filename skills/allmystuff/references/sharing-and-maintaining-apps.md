@@ -52,15 +52,15 @@ Only an explicit request for the **entire recipient fleet** to use the listed re
 
 ## Browser sessions
 
-For a live tab with unfinished work, leave it running on one computer. For a Home icon see [Install to Fleet](creating-apps.md#install-to-fleet).
+Use a fleet computer to keep a live page open across devices. For a Home icon see [Install to Fleet](creating-apps.md#install-to-fleet).
 
-1. On the hosting desktop, run `apps browser --json` for device IDs, access and preferences. `local` selects the local AMS profile. `host` selects a separate profile on this computer. A fleet device ID selects that computer's hosted profile.
-2. Preview `apps browser --action allow --device PHONE --dry-run`. Confirm the exact device with the user. It can control **all hosted tabs, signed-in accounts and downloads** while AMS is running and unlocked. For this and other changes, replace `--dry-run` with `--yes` after approval. Use `apps browser --action revoke --device PHONE --dry-run` to withdraw access.
-3. Run `apps browser --action new --device host --url URL --dry-run` with an HTTP or HTTPS URL without credentials, queries or fragments. After opening, let the user sign in on that profile. Never collect credentials, session cookies or browser profiles.
-4. From another desktop use `apps browser --action tabs --device HOST --json` then `apps browser TAB --action resume --device HOST --dry-run`. Verify the same tab ID. On a phone open Browser and select the computer. Leave the tab open when switching devices. For navigation use that TAB with `--action navigate --url URL`, `--action reload`, `--action back`, `--action forward` or `--action close`. Navigation can lose unfinished work.
-5. Use `apps browser --action default --device HOST --dry-run` to send future website launches from this device to that host. Choose `--device system` for the regular browser. `apps browser --action stop --dry-run` on the host ends its live hosted tabs. Revoke separately to prevent new tabs.
+1. Run `apps browser --json` on the device where the user wants to browse. Match the computer's name in `devices` to an ID in `hosts`. Use that ID for `HOST` below. To host on this computer use `--device host`. To keep work on this computer alone use `--device local` or choose Private in Browser.
+2. Check `apps browser --action tabs --device HOST --json`. To continue, preview `apps browser TAB --action resume --device HOST --dry-run`. To start, preview `apps browser --action new --device HOST --url URL --dry-run`. Use HTTP or HTTPS without credentials, queries or fragments. For changes, replace `--dry-run` with `--yes` after confirming the user's intended action. No setup on the host is required beyond running an unlocked AMS desktop with Edge, Chrome or Chromium.
+3. Verify the tab ID on that host. Any device in the same fleet can use the hosted tabs, signed-in accounts and downloads. On a phone open Browser and select the same computer. Let the user sign in directly. Never collect credentials, session cookies or profiles.
+4. Use TAB with `--action navigate --url URL`, `--action reload`, `--action back`, `--action forward` or `--action close` and the same host. Navigation may discard work. Leave the tab open to continue elsewhere. **Closing the last hosted tab, quitting AMS on the host or running `apps browser --action stop --yes` there clears the session and unsaved downloads for everyone.** Preview with `apps browser --action stop --dry-run` first.
+5. Use `apps browser --action default --device HOST --dry-run` to send future installed website launches to that session. Choose `--device system` to restore the regular browser.
 
-Use `apps browser --action open --dry-run` to open Browser. Private sessions are local and excluded from the CLI. The CLI manages navigation and sessions. It has no page scripting, typing or screen-reading commands.
+Use `apps browser --action open --dry-run` to open Browser. Local Private tabs are excluded from the CLI. The CLI manages navigation and sessions. It has no page scripting, typing or screen-reading commands.
 
 | Goal | Commands |
 | --- | --- |

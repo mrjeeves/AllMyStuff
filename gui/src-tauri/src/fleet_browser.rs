@@ -1,4 +1,5 @@
-//! Session data lives in a dedicated profile on this desktop. Remote input is
+//! Only local browsing keeps a profile. Fleet tabs share an off-the-record
+//! context until the last tab closes. Remote input is
 //! a small allowlist of tab actions. Never accept raw protocol calls, paths,
 //! JavaScript, shell commands, file upload or requests to join another profile.
 mod pipe;
@@ -31,6 +32,7 @@ struct Tab {
 }
 struct Engine {
     pipe: Pipe,
+    context: Option<String>,
     tabs: HashMap<String, Tab>,
     downloads: HashMap<String, Download>,
     staging: tempfile::TempDir,
@@ -111,7 +113,7 @@ fn filename(s: &str) -> String {
     }
 }
 impl Engine {
-    fn start(path: Option<&Path>) -> Result<Self, String> {
+    fn start(path: Option<&Path>, downloads: bool) -> Result<Self, String> {
         let staging = tempfile::Builder::new()
             .prefix("ams-browser-")
             .tempdir()
@@ -126,14 +128,30 @@ impl Engine {
                 .map_err(|_| "Could not protect the browser profile.")?;
         }
         let mut pipe = Pipe::launch(profile)?;
-        let policy = if path.is_some() {
+        // A separate data directory keeps this engine away from local accounts.
+        // Also use a real incognito context, including for tabs it opens.
+        let context = if path.is_none() {
+            let created = pipe.call(
+                None,
+                "Target.createBrowserContext",
+                json!({"disposeOnDetach":true}),
+            )?;
+            Some(text(&created, "browserContextId")?.to_owned())
+        } else {
+            None
+        };
+        let mut policy = if downloads {
             json!({"behavior":"allowAndName","downloadPath":staging.path(),"eventsEnabled":true})
         } else {
             json!({"behavior":"deny"})
         };
+        if let Some(id) = &context {
+            policy["browserContextId"] = json!(id);
+        }
         pipe.call(None, "Browser.setDownloadBehavior", policy)?;
         Ok(Self {
             pipe,
+            context,
             staging,
             tabs: HashMap::new(),
             downloads: HashMap::new(),
@@ -204,7 +222,12 @@ impl Engine {
         let mut tabs = Vec::new();
         let raw = self.pipe.call(None, "Target.getTargets", json!({}))?;
         for info in raw["targetInfos"].as_array().ok_or("Cannot read tabs.")? {
-            if info["type"] != "page" {
+            if info["type"] != "page"
+                || self
+                    .context
+                    .as_ref()
+                    .is_some_and(|id| info["browserContextId"] != *id)
+            {
                 continue;
             }
             let id = text(info, "targetId")?;
@@ -299,9 +322,11 @@ impl Engine {
             if self.tabs.len() >= MAX_TABS {
                 return Err("Close a tab first. The limit is 12.".into());
             }
-            let tab = self
-                .pipe
-                .call(None, "Target.createTarget", json!({"url":"about:blank"}))?;
+            let mut params = json!({"url":"about:blank"});
+            if let Some(context) = &self.context {
+                params["browserContextId"] = json!(context);
+            }
+            let tab = self.pipe.call(None, "Target.createTarget", params)?;
             let id = text(&tab, "targetId")?;
             self.attach(id)?;
             self.tabs.get_mut(id).ok_or("The tab closed.")?.installation = installation;
@@ -466,6 +491,9 @@ pub async fn browser_tab(
     {
         return Err("Invalid browser session.".into());
     }
+    if request["action"] == "probe" {
+        return Ok(json!({"available":pipe::executable().is_ok()}));
+    }
     let desk = if request["action"] == "save" {
         if mode == "private" || scope.is_empty() {
             return Err("Use your fleet browser to save a download.".into());
@@ -492,43 +520,70 @@ pub async fn browser_tab(
         .join(&key);
     tauri::async_runtime::spawn_blocking(move || {
         let mut engines = ENGINES.lock();
-        let action = text(&request, "action")?;
-        if action == "stop" {
-            engines.remove(&key);
-            return Ok(json!({"ok":true}));
-        }
-        if engines
-            .get_mut(&key)
-            .is_some_and(|engine| engine.pipe.dead())
-        {
-            engines.remove(&key);
-        }
-        if !engines.contains_key(&key) {
-            if action == "list" {
-                return Ok(json!({"tabs":[],"downloads":[]}));
-            }
-            if action != "new" {
-                return Err("That session ended. Open another tab.".into());
-            }
-            url(&request)?;
-            engines.retain(|k, _| !k.starts_with(&format!("{mode}-")));
-            engines.insert(
-                key.clone(),
-                Engine::start((mode != "private").then_some(root.as_path()))?,
-            );
-        }
-        let engine = engines.get_mut(&key).ok_or("Browser unavailable.")?;
-        let res = engine.control(&viewer, &request, desk.as_deref());
-        if action == "close"
-            && engine.tabs.is_empty()
-            && (mode == "private" || engine.downloads.is_empty())
-        {
-            engines.remove(&key);
-        }
-        res
+        session(
+            &mut engines,
+            &key,
+            &mode,
+            &viewer,
+            &request,
+            &root,
+            desk.as_deref(),
+        )
     })
     .await
     .map_err(|_| "The browser closed.")?
+}
+
+fn session(
+    engines: &mut Engines,
+    key: &str,
+    mode: &str,
+    viewer: &str,
+    request: &Value,
+    root: &Path,
+    desk: Option<&Path>,
+) -> Reply {
+    let action = text(request, "action")?;
+    let temporary = mode != "local";
+    if action == "stop" {
+        engines.remove(key);
+        return Ok(json!({"ok":true}));
+    }
+    if let Some(engine) = engines.get_mut(key) {
+        // A page can close itself between requests. Never reuse its cookies
+        // or pending downloads for the first tab of the next session.
+        if engine.pipe.dead()
+            || (temporary && action == "new" && {
+                engine.list()?;
+                engine.tabs.is_empty()
+            })
+        {
+            engines.remove(key);
+        }
+    }
+    if !engines.contains_key(key) {
+        if action == "list" {
+            return Ok(json!({"tabs":[],"downloads":[]}));
+        }
+        if action != "new" {
+            return Err("That session ended. Open another tab.".into());
+        }
+        url(request)?;
+        engines.retain(|k, _| !k.starts_with(&format!("{mode}-")));
+        engines.insert(
+            key.to_owned(),
+            Engine::start((!temporary).then_some(root), mode != "private")?,
+        );
+    }
+    let engine = engines.get_mut(key).ok_or("Browser unavailable.")?;
+    let res = engine.control(viewer, request, desk);
+    if engine.tabs.is_empty() && (temporary || (action == "close" && engine.downloads.is_empty())) {
+        engines.remove(key);
+        if action == "list" {
+            return Ok(json!({"tabs":[],"downloads":[]}));
+        }
+    }
+    res
 }
 
 #[cfg(test)]
@@ -567,7 +622,7 @@ mod tests {
             let _ = client.read(&mut buf);
             client.write_all(b"HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=test.txt\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nBrowser download").unwrap();
         });
-        let mut e = Engine::start(Some(&temp.path().join("profile"))).unwrap();
+        let mut e = Engine::start(None, true).unwrap();
         e.run(&json!({"action":"new","url":address}), None).unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(6);
         let item = loop {
@@ -596,6 +651,104 @@ mod tests {
     }
     #[test]
     #[ignore = "requires a local Chromium installation"]
+    fn hosted_session_lasts_exactly_until_the_last_tab_closes() {
+        use std::io::{Read, Write};
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = socket.local_addr().unwrap();
+        let address = format!("http://{origin}/");
+        // A local test origin marks this session using both a cookie and site storage.
+        let (stop, done) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            for client in socket.incoming().flatten() {
+                if done.try_recv().is_ok() {
+                    break;
+                }
+                std::thread::spawn(move || {
+                    let mut client = client;
+                    client
+                        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                        .unwrap();
+                    let mut buf = [0; 4096];
+                    let _ = client.read(&mut buf);
+                    let _ = client.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n<script>document.title = document.cookie && localStorage.seen ? 'Continuing' : !document.cookie && !localStorage.seen ? 'Fresh' : 'Partial';document.cookie='test=yes';localStorage.seen='yes'</script>");
+                });
+            }
+        });
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("never-persist-hosted-tabs");
+        let mut engines = Engines::new();
+        let mut call = |viewer: &str, request: Value| {
+            session(
+                &mut engines,
+                "host-test",
+                "host",
+                viewer,
+                &request,
+                &root,
+                None,
+            )
+            .unwrap()
+        };
+        let launch = json!({"action":"new","url":address});
+        let mut tabs = vec![];
+        for (device, expected) in [
+            ("phone", "Fresh"),
+            ("desk", "Continuing"),
+            ("laptop", "Continuing"),
+            ("phone", "Fresh"),
+        ] {
+            let id = call(device, launch.clone())["id"].clone();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(6);
+            loop {
+                let state = call("other", json!({"action":"list"}));
+                let current = state["tabs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|t| t["id"] == id)
+                    .unwrap();
+                if current["title"] == expected {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < until,
+                    "Expected {expected}, got {current}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            tabs.push(id);
+            if device == "desk" {
+                call("laptop", json!({"action":"close","id":tabs.remove(0)}));
+            } else if device == "laptop" {
+                for tab in tabs.drain(..) {
+                    call("phone", json!({"action":"close","id":tab}));
+                }
+                assert_eq!(
+                    call("desk", json!({"action":"list"})),
+                    json!({"tabs":[],"downloads":[]})
+                );
+            }
+        }
+        assert!(!root.exists());
+        let staging = engines["host-test"].staging.path().to_owned();
+        session(
+            &mut engines,
+            "host-test",
+            "host",
+            "desk",
+            &json!({"action":"close","id":tabs[0]}),
+            &root,
+            None,
+        )
+        .unwrap();
+        assert!(engines.is_empty());
+        assert!(!staging.exists());
+        stop.send(()).unwrap();
+        let _ = std::net::TcpStream::connect(origin);
+        server.join().unwrap();
+    }
+    #[test]
+    #[ignore = "requires a local Chromium installation"]
     fn tab_survives_client_handoff() {
         use std::io::{Read, Write};
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -606,7 +759,7 @@ mod tests {
             let _ = client.read(&mut buf);
             client.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>Ready</title><input autofocus oninput='document.title=this.value'>").unwrap();
         });
-        let mut e = Engine::start(None).unwrap();
+        let mut e = Engine::start(None, true).unwrap();
         let launch = json!({"action":"new","url":address,"installation":"fleet-test"});
         let id = e.run(&launch, None).unwrap()["id"].clone();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);

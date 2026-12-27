@@ -130,11 +130,11 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 "status" | "tabs" | "downloads" | "bookmarks" | "history" | "services"
             );
             let needs_url = matches!(action, "new" | "navigate" | "bookmark");
-            let host_action = matches!(action, "allow" | "revoke" | "default");
+            let set_default = action == "default";
             let known = read
                 || tab
                 || needs_url
-                || host_action
+                || set_default
                 || matches!(
                     action,
                     "open" | "save" | "forget" | "clear-history" | "sync" | "stop" | "service"
@@ -142,12 +142,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
             if !known
                 || positional.is_some() != (tab || matches!(action, "save" | "forget" | "service"))
                 || positional.is_some_and(|s| s.len() > 512 || s.is_empty())
-                || host_action && device.is_none()
+                || set_default && device.is_none()
                 || device.is_some_and(|s| {
                     s.len() > 256
                         || s == "private"
                         || !(tab
-                            || host_action
+                            || set_default
                             || matches!(action, "save" | "new" | "downloads" | "tabs"))
                 })
                 || needs_url != req["url"].is_string()
@@ -731,7 +731,8 @@ mod tests {
     fn browser_actions_are_scoped_and_confirmed() {
         for args in [
             "browser",
-            "browser --action allow --device phone --dry-run",
+            "browser --action new --device computer --url https://example.org/ --dry-run",
+            "browser --action default --device computer --yes",
             "browser --action new --device host --url https://example.org/ --yes",
             "browser TAB --action resume --device desktop --yes",
             "browser --action sync --mode off --yes",
@@ -740,8 +741,9 @@ mod tests {
             assert!(command(args).is_ok(), "{args}");
         }
         for args in [
-            "browser --action allow --yes",
-            "browser --action allow --device phone",
+            "browser --action allow --device phone --yes",
+            "browser --action revoke --device phone --dry-run",
+            "browser --action default --yes",
             "browser --action new --url file:///private --yes",
             "browser --action new --url https://host/?key=x --yes",
             "browser --action tabs --device private",

@@ -27,8 +27,9 @@ type Link = {
   serve?: (peer: string, request: TabAction) => Promise<TabReply>;
   allowed?: (peer: string) => boolean;
 };
-const tag = "ams-tab/1",
-  block = 41000;
+// Do not connect a temporary session to a preview host with a persistent profile.
+export const tabProtocol = "ams-tab/2";
+const block = 41000;
 const remote = new Set([
   "probe",
   "list",
@@ -48,7 +49,7 @@ const remote = new Set([
   "save",
   "take",
 ]);
-const failure = "That session is unavailable. Check access on the host.";
+const failure = "That fleet browser is unavailable. Check the computer is online and AMS is unlocked.";
 export function tabStream(link: Link) {
   let disposed = false,
     running = 0;
@@ -64,7 +65,7 @@ export function tabStream(link: Link) {
       const parts = new Map<number, string>();
       let total = 0;
       const timer = setTimeout(
-        () => fail("No response. Open Browser on the host and allow this device."),
+        () => fail("No response. Keep AMS running and unlocked on the fleet computer."),
         request.action === "probe" ? 2500 : request.action === "list" ? 4500 : 15000
       );
       function finish() {
@@ -109,11 +110,11 @@ export function tabStream(link: Link) {
           }
         },
       });
-      void link.send(peer, { browser: tag, token, request }).catch(() => fail(failure));
+      void link.send(peer, { browser: tabProtocol, token, request }).catch(() => fail(failure));
     });
   }
   async function receive(peer: string, p: Packet) {
-    if (!valid(peer) || p?.browser !== tag || typeof p.token !== "string" || !/^[a-f0-9-]{36}$/.test(p.token))
+    if (!valid(peer) || p?.browser !== tabProtocol || typeof p.token !== "string" || !/^[a-f0-9-]{36}$/.test(p.token))
       return;
     const { request, token } = p;
     if (!request) {
@@ -149,7 +150,7 @@ export function tabStream(link: Link) {
             controls.set(id, { peer, until: now + 6000 });
         }
         if (!allowed(peer)) return;
-        output = { result: request.action === "probe" ? { available: true } : await link.serve(peer, request) };
+        output = { result: await link.serve(peer, request) };
       } catch (e) {
         output = { error: String(e instanceof Error ? e.message : e).slice(0, 200) };
       }
@@ -163,7 +164,7 @@ export function tabStream(link: Link) {
       for (let part = 0; part < count; part++) {
         if (!allowed(peer)) return;
         await link.send(peer, {
-          browser: tag,
+          browser: tabProtocol,
           token,
           part,
           count,

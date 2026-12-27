@@ -774,43 +774,37 @@ browser profile. Refresh inside an app affects only its own window.
 
 ### Pick up a live browser tab on another device
 
-Open **Browser** on Home. **This computer** uses an AMS profile separate from
-your everyday browser. **Private** uses temporary storage and closes when you
-leave Browser. A phone or web client can open a site locally in a new browser
-tab. To use the same signed-in tab and unfinished work across devices, run it
-on a fleet computer.
+Open **Browser** on Home. Under **Browse on a fleet computer**, choose a
+computer and enter a website or select a live tab. To start on the computer
+you're using, choose **Host on this computer**. No separate pairing or
+approval is needed. Keep the AMS desktop running and unlocked on the host
+with Edge, Chrome or Chromium installed. Always On alone cannot host tabs.
 
-1. On that computer, open **Browser → Settings**. Allow only the devices you
-   trust with every tab, account and download in the hosted profile. A device
-   can also reach sites available from that computer's network. Fleet
-   membership by itself gives no access to this profile.
-2. Choose **Host on this computer** from the device menu. Enter a website
-   address and sign in there. The profile is separate from **This computer**.
-3. On the phone, open **Browser**, choose the computer under **Continue on a
-   fleet computer** and tap the tab. Use **Take over** if another viewer has
-   it open. Going back to the tab list leaves the page running. **Close tab**
-   ends it. The keyboard button opens a typing field on touch devices.
-4. To use that profile for your installed websites, select the computer under
-   **Browser → Settings → Open installed websites with** on each device.
-   Reopening the same installation and launch address reuses its live tab.
-   **System browser** restores normal link handling.
+**Every device in your fleet can use the tabs, signed-in accounts and
+downloads on that host**, including sites accessible through its network.
+Each host runs a separate temporary browser session. **This computer** keeps
+a local AMS profile. **Private** closes local tabs when you leave Browser.
+Neither local option shares its sign-ins with the fleet. On a phone or the
+web, **This browser** opens the site in a regular browser tab.
 
-The host needs an up-to-date Edge, Chrome or Chromium installation, an online
-connection to the client, and the AMS desktop running and unlocked. Always On
-alone cannot serve tabs. Leaving or closing a client does not close the hosted
-tab. Quitting the host desktop or closing hosted tabs ends live sessions.
-Websites can still expire sign-ins. Revoke a device in Browser settings to
-stop further access. Close hosted tabs separately to discard unsaved work.
+- **Continue elsewhere.** Leave the tab open. Choose the same host on the
+  other device and tap the tab. Use **Take over** if someone is using it.
+  The keyboard button opens a typing field on touch devices.
+- **Open installed websites here.** Choose the computer in **Browser →
+  Settings → Open installed websites with**. Reopening the same installation
+  and launch address reuses its live tab. Choose **System browser** to reset.
+- **Finish.** Closing the last hosted tab clears sign-ins, site storage and
+  unsaved downloads. Quitting AMS on the host or choosing **End fleet session
+  here** in its Browser settings also ends the session for everyone. A fleet
+  device can start a fresh one. Save any files first using **Downloads →
+  Save to Fleetfiles**. These copies stay on the host's Fleetfiles Desktop.
 
 The viewer sends pointer, scroll, typing and navigation actions and receives
-page images. Account cookies stay with the profile. Approved devices can see
-and control the hosted account. Treat the host as trusted when typing.
-This works without embedding the site in the PWA. Audio, camera and microphone,
-file uploads, browser extensions and device-bound sign-in prompts may require
-the regular browser. Use **Downloads → Save to Fleetfiles** to copy a completed
-file to the host's Fleetfiles Desktop. Staged downloads are temporary. Private
-tabs disable downloads. Each profile supports 12 live tabs and 16 staged
-downloads of up to 256 MiB each.
+page images. Account cookies stay on the host. Treat it as trusted when
+typing. Audio, camera and microphone, uploads, extensions and device-bound
+sign-in prompts may require the regular browser. Each profile supports 12
+live tabs and 16 staged downloads of up to 256 MiB each. Local Private tabs
+disable downloads.
 
 Bookmarks sync to your fleet. **Sync tabs and history** is optional on each
 device. It shares the addresses of local pages as links, omitting query strings

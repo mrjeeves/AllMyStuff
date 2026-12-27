@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::time::{Duration, Instant};
 
-fn executable() -> Result<PathBuf, String> {
+pub(super) fn executable() -> Result<PathBuf, String> {
     #[cfg(windows)]
     let choices = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
         .iter()

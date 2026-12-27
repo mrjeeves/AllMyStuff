@@ -1,5 +1,5 @@
 {
   "icon": "apps",
-  "title": "Pick up a live browser tab on another device",
-  "detail": "In Browser settings on a computer, allow a trusted fleet device. Choose Host on this computer and open a page. On your phone, select that computer in Browser to continue where you left off."
+  "title": "Browse on a fleet computer",
+  "detail": "Open Browser, choose a computer and enter a website. Any device in your fleet can pick up the tabs and sign-ins there. Close the last tab to clear the session."
 }

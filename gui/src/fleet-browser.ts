@@ -2,9 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { app, canonicalNodeId as key } from "./store.svelte";
 import { deviceLock } from "./device-lock.svelte";
 import { isMobile, isTauri, onBundle, openExternal, sendBundle } from "./tauri";
-import { displayName, isAppNode } from "./types";
+import { displayName } from "./types";
 import type { AppLibrary } from "./app-library.svelte";
-import { tabStream, type TabAction, type TabReply } from "./browser-stream";
+import { tabProtocol, tabStream, type TabAction, type TabReply } from "./browser-stream";
 
 export const nativeBrowser = () => isTauri() && !isMobile();
 export const deviceId = () => key(app.localId);
@@ -30,26 +30,11 @@ export function browserDevices() {
       id: key(n.id),
       name: displayName(n),
       online: n.online,
-      computer: isAppNode(n) && !/browser|android|iphone|ipad|ios/i.test(n.summary?.os ?? ""),
+      // The browser can see the roster before a desktop advertises app capabilities.
+      // Probe candidates over the fleet channel to confirm a usable engine.
+      computer: !/browser|android|iphone|ipad|ios/i.test(n.summary?.os ?? ""),
     }))
     .filter((n, i, all) => all.findIndex((p) => p.id === n.id) === i);
-}
-export function approved() {
-  return read("allow");
-}
-export function permission(peer: string, allow: boolean) {
-  if (
-    !scope() ||
-    !nativeBrowser() ||
-    locked() ||
-    !peer ||
-    key(peer) !== peer ||
-    (allow && (!app.isFleetMember(peer) || app.isMe(peer)))
-  )
-    throw Error("Choose a member of your own fleet.");
-  const next = approved().filter((p) => p !== peer);
-  if (allow) next.push(peer);
-  write("allow", next);
 }
 export function syncEnabled() {
   return !!scope() && read("sync").includes("on");
@@ -149,23 +134,24 @@ function current(fleet: string, local: string) {
 function native(mode: string, request: TabAction, viewer = deviceId()) {
   return invoke<TabReply>("browser_tab", { scope: scope(), mode, request, viewer });
 }
-function transport(fleet: string, local: string, library?: AppLibrary) {
-  const peerOK = (peer: string) => !!fleet && current(fleet, local) && !app.isMe(peer) && app.isFleetMember(peer);
+function transport(fleet: string, local: string, host?: { library: AppLibrary; serve: (peer: string, request: TabAction) => Promise<TabReply> }) {
+  const library = host?.library;
+  const peerOK = (peer: string) =>
+    !!fleet && current(fleet, local) && app.isFleetMember(local) && !app.isMe(peer) && app.isFleetMember(peer);
   const link = tabStream({
     valid: peerOK,
-    allowed: (peer) =>
+    allowed: () =>
       !!library &&
       library.ready &&
       !library.error &&
       library.securityScope === fleet &&
-      library.policy === deviceLock.policy &&
-      approved().includes(peer),
+      library.policy === deviceLock.policy,
     send: (peer, packet) => sendBundle(fleet, peer, packet),
-    serve: library ? (peer, req) => native("host", req, peer) : undefined,
+    serve: host?.serve,
   });
   const listener = onBundle<{ scope: string; peer: string; packet: Parameters<typeof link.receive>[1] }>(
     (message) => {
-      if (message.scope === fleet && typeof message.peer === "string" && message.packet?.browser === "ams-tab/1")
+      if (message.scope === fleet && typeof message.peer === "string" && message.packet?.browser === tabProtocol)
         void link.receive(key(message.peer), message.packet);
     }
   );
@@ -185,9 +171,14 @@ function transport(fleet: string, local: string, library?: AppLibrary) {
 }
 // One responder in the unlocked main desktop window, also while the Browser
 // task is closed. Secondary windows and PWAs can only initiate sessions.
-export function listenForTabs(fleet: string, local: string, library: AppLibrary) {
-  if (!nativeBrowser() || !fleet) return;
-  const link = transport(fleet, local, library);
+export function listenForTabs(
+  fleet: string,
+  local: string,
+  library: AppLibrary,
+  serve?: (peer: string, request: TabAction) => Promise<TabReply>
+) {
+  if (!fleet || (!serve && !nativeBrowser())) return;
+  const link = transport(fleet, local, { library, serve: serve ?? ((peer, req) => native("host", req, peer)) });
   return () => link.close();
 }
 export function browserClient() {
@@ -200,6 +191,7 @@ export function browserClient() {
     let reply: TabReply;
     if (["private", "local", "host"].includes(target)) {
       if (!nativeBrowser()) throw Error("Choose a fleet host or open the site in this browser.");
+      if (target === "host" && (!fleet || !app.isFleetMember(local))) throw Error("Join a fleet to host tabs.");
       reply = await native(target, req);
     } else {
       link ??= transport(fleet, local);
@@ -210,6 +202,21 @@ export function browserClient() {
   }
   return {
     call,
+    async discover(devices: ReturnType<typeof browserDevices>, found?: (id: string) => void) {
+      const candidates = devices.filter((d) => d.online && d.computer);
+      const hosts: string[] = [];
+      // Keep room in the transport for navigation while a large fleet responds.
+      for (let i = 0; i < candidates.length && !disposed; i += 12) {
+        await Promise.all(candidates.slice(i, i + 12).map(async ({ id }) => {
+          const reply = await call(id, { action: "probe" }).catch(() => undefined);
+          if (reply?.available && !disposed) {
+            hosts.push(id);
+            found?.(id);
+          }
+        }));
+      }
+      return hosts;
+    },
     close() {
       disposed = true;
       link?.close();

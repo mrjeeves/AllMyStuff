@@ -8,7 +8,6 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import {
     address,
-    approved,
     browserClient,
     browserDevices,
     clean,
@@ -16,7 +15,6 @@
     entries,
     forget,
     nativeBrowser,
-    permission,
     preferred,
     remember,
     saveEntry,
@@ -36,16 +34,13 @@
   const devices = $derived(browserDevices());
   let hosts = $state<string[]>([]);
   const available = $derived(devices.filter((d) => d.online && hosts.includes(d.id)));
+  let scan = 0;
   function discover() {
+    const generation = ++scan;
     hosts = [];
-    for (const device of devices.filter((d) => d.computer && d.online).slice(0, 24)) {
-      void client
-        .call(device.id, { action: "probe" })
-        .then((reply) => {
-          if (live && reply.available && !hosts.includes(device.id)) hosts = [...hosts, device.id];
-        })
-        .catch(() => {});
-    }
+    void client.discover(devices, (id) => {
+      if (live && generation === scan) hosts = [...hosts, id];
+    });
   }
   const services = $derived(
     resources.filter((r) => r.kind === "Services" && r.mapping && r.live && siteIsWeb(r.mapping))
@@ -72,11 +67,9 @@
   let install: WebInstall;
   let panel = $state("Tabs"),
     filter = $state(""),
-    allowed = $state(approved()),
     sync = $state(syncEnabled()),
     defaultBrowser = $state(preferred());
-  let confirming = $state(""),
-    clear = $state(false),
+  let clear = $state(false),
     keyboard = $state(false),
     keyInput = $state<HTMLTextAreaElement>();
   let live = true,
@@ -89,6 +82,10 @@
   const external = $derived(!native && target === "local");
   const location = $derived(locations.find((d) => d.id === target)?.name ?? "Unavailable host");
   const privateMode = $derived(target === "private");
+  const hosted = $derived(!privateMode && target !== "local");
+  const fleetHosts = $derived(locations.filter((d) => d.id === "host" || available.some((h) => h.id === d.id)));
+  const choices = $derived(locations.filter((d) => d.id === "local" || d.id === target || fleetHosts.some((h) => h.id === d.id)));
+  let field = $state<HTMLInputElement>();
   const book = $derived(records.find((e) => e.kind === "bookmark" && e.url === last));
   const tabsPanel = $derived(panel === "Tabs");
   const channels = $derived([
@@ -111,7 +108,6 @@
     problem = e instanceof Error ? e.message : String(e);
   }
   function settings() {
-    allowed = approved();
     sync = syncEnabled();
     defaultBrowser = preferred();
   }
@@ -120,7 +116,6 @@
       f();
       settings();
       problem = "";
-      confirming = "";
     } catch (e) {
       fail(e);
     }
@@ -139,7 +134,6 @@
     waiting = false;
     busy = false;
     filter = "";
-    confirming = "";
     clear = false;
   }
   function goHome() {
@@ -165,8 +159,11 @@
   }
   async function choose(id: string, select?: string) {
     if (target === "private" && id !== "private") void client.call("private", { action: "stop" }).catch(() => {});
+    const draft = !current && target !== "private" && id !== "private" && !select ? addressBar : "";
     reset();
+    addressBar = draft;
     target = id;
+    if (!select && hosted) field?.focus();
     tabs = [];
     downloads = [];
     waiting = !external;
@@ -400,8 +397,20 @@
       await refresh();
     }
   });
+  // Refresh host choices as computers come online and when a phone returns to Browser.
+  const candidates = $derived(devices.filter((d) => d.online && d.computer).map((d) => d.id).sort().join(","));
+  $effect(() => {
+    void candidates;
+    untrack(discover);
+  });
   onMount(() => {
-    discover();
+    const resumeScan = () => {
+      if (!document.hidden && !current) {
+        discover();
+        void refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", resumeScan);
     const [place, id] = untrack(() => destination?.split(":") ?? []);
     void choose(place && locations.some((t) => t.id === place) ? place : "local", id);
     window.addEventListener("storage", settings);
@@ -412,6 +421,7 @@
       revision++;
       clearTimeout(timer);
       client.close();
+      document.removeEventListener("visibilitychange", resumeScan);
       window.removeEventListener("storage", settings);
       window.removeEventListener("ams-browser-settings", settings);
     };
@@ -431,12 +441,17 @@
       >
     {:else}
       <label class="host"
-        ><Icon name={privateMode ? "shield" : "browser"} />
+        ><Icon name={privateMode ? "shield" : hosted ? "devices" : "browser"} />
         <select aria-label="Browse on" value={target} onchange={(e) => void choose(e.currentTarget.value)}>
-          {#each locations as d}<option value={d.id} disabled={!d.online}
-              >{d.name}{d.online ? "" : " · Offline"}</option
-            >{/each}
+          <option value="local">{native ? "This computer" : "This browser"}</option>
           {#if native}<option value="private">Private</option>{/if}
+          {#if choices.length > 1}
+            <optgroup label="Fleet hosts">
+              {#each choices.filter((d) => d.id !== "local") as d}
+                <option value={d.id} disabled={!d.online}>{d.name}{d.online ? "" : " · Offline"}</option>
+              {/each}
+            </optgroup>
+          {/if}
         </select>
       </label>
     {/if}
@@ -452,6 +467,7 @@
         type="text"
         inputmode="url"
         aria-label="Website address"
+        bind:this={field}
         bind:value={addressBar}
         autocomplete="off"
         autocapitalize="off"
@@ -524,7 +540,7 @@
   {/if}
   {#if current}
     <div class="identity">
-      <span class="dot"></span>{privateMode ? "Private" : location}<span>{title || "Connecting…"}</span>
+      <span class="dot"></span><b>{privateMode ? "Private" : hosted ? "Fleet · " + (target === "host" ? "This computer" : location) : location}</b><span>{title || "Connecting…"}</span>
       <button onclick={() => closeTab(current)}>Close tab</button>
     </div>
     <!-- The pixel surface is an interactive remote viewport with its own keyboard handling. -->
@@ -573,11 +589,9 @@
               ? "Temporary tabs close when you leave Browser."
               : external
                 ? "Sites open in a new browser tab. Choose a fleet computer for a live session."
-                : target === "host"
-                  ? "Only devices you allow in Settings can use this profile."
-                  : target === "local"
-                    ? "Your AMS browser on this computer."
-                    : "Tabs stay open on this computer when you leave."}</small
+                : hosted
+                  ? "Your fleet can use these tabs and sign-ins. Close the last tab to clear the session and unsaved downloads."
+                  : "Your AMS browser on this computer."}</small
           >
         </div>
       </div>
@@ -621,7 +635,7 @@
               onchange={(e) => update(() => setPreferred((e.target as HTMLSelectElement).value))}
             >
               <option value="system">System browser</option>
-              {#each locations.filter((d) => native || d.id !== "local") as d}<option value={d.id}>{d.name}</option
+              {#each locations.filter((d) => d.id === defaultBrowser || fleetHosts.some((h) => h.id === d.id) || (native && d.id === "local")) as d}<option value={d.id}>{d.name}</option
                 >{/each}
             </select>
           </label>
@@ -638,25 +652,8 @@
               Private tabs stay here.</small
             >
             {#if native}
-              <h3>Host on this computer</h3>
-              <small
-                >Allowed devices can use every hosted tab, signed-in account and download, and reach sites on this
-                computer’s network. AMS must stay open and unlocked. Your local profile stays separate.</small
-              >
-              {#each [...new Set([...devices.map((d) => d.id), ...allowed])] as peer}
-                {@const name = devices.find((d) => d.id === peer)?.name ?? peer}
-                <div class="row">
-                  <strong>{name}</strong>
-                  {#if allowed.includes(peer)}<button onclick={() => update(() => permission(peer, false))}
-                      >Revoke</button
-                    >
-                  {:else if confirming === peer}<button
-                      class="danger"
-                      onclick={() => update(() => permission(peer, true))}>Allow all hosted tabs</button
-                    ><button onclick={() => (confirming = "")}>Cancel</button>
-                  {:else}<button onclick={() => (confirming = peer)}>Allow device</button>{/if}
-                </div>
-              {:else}<p>Other fleet devices will appear here.</p>{/each}
+              <h3>Fleet tabs on this computer</h3>
+              <small>While AMS is unlocked, your fleet can browse through this computer. Ending the session closes all fleet tabs and clears their sign-ins and unsaved downloads.</small>
               <button
                 onclick={async () => {
                   try {
@@ -666,7 +663,7 @@
                   } catch (e) {
                     fail(e);
                   }
-                }}>Close all hosted tabs</button
+                }}>End fleet session here</button
               >
             {/if}
           {/if}
@@ -688,12 +685,12 @@
         {:else}<p>Downloads appear here until you save them to Fleetfiles or end the session.</p>{/each}
       {:else}
         {#if tabsPanel}
-          {#if target === "local" && available.length}
-            <h3>Continue on a fleet computer</h3>
+          {#if target === "local" && fleetHosts.length}
+            <h3>Browse on a fleet computer</h3>
             <div class="computers">
-              {#each available as device}
+              {#each fleetHosts as device}
                 <button onclick={() => choose(device.id)}
-                  ><Icon name="browser" />{device.name}<span>›</span></button
+                  ><Icon name="devices" />{device.name}<span>›</span></button
                 >
               {/each}
             </div>
@@ -804,7 +801,13 @@
     padding-block: 3px;
     color: #d5cff4;
   }
-  .identity span:nth-child(2) {
+  .identity b {
+    max-width: 46%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .identity span:last-of-type {
     opacity: 0.75;
     text-align: center;
     flex: 1;
@@ -1006,7 +1009,6 @@
     width: 100%;
   }
   .row span,
-  .row strong,
   .item,
   .tools input,
   .keys textarea {
@@ -1042,11 +1044,8 @@
     height: 20px;
     accent-color: #ff54a6;
   }
-  .warning,
-  .danger {
-    color: #ffcf99;
-  }
   .warning {
+    color: #ffcf99;
     flex-wrap: wrap;
   }
   .keys textarea {
@@ -1093,9 +1092,6 @@
       padding: 0.6rem 0;
       font-size: clamp(10px, 2.85cqw, 13px);
       border-radius: 12px;
-    }
-    .settings .row {
-      flex-wrap: wrap;
     }
     .identity {
       font-size: 0.78rem;

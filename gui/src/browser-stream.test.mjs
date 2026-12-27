@@ -1,9 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tabStream } from "./browser-stream.ts";
+import { tabProtocol, tabStream } from "./browser-stream.ts";
 
 const id = "a".repeat(32);
 const token = () => crypto.randomUUID();
+test("only fleet members can probe a live host, and persistent preview sessions are incompatible", async () => {
+  const replies = [];
+  const host = tabStream({
+    valid: (peer) => peer === "phone" || peer === "laptop",
+    allowed: () => true,
+    serve: async () => ({ available: true }),
+    send: async (peer, packet) => { replies.push([peer, JSON.parse(packet.body).result.available]); },
+  });
+  for (const peer of ["outsider", "phone", "laptop"]) {
+    for (const browser of ["ams-tab/1", tabProtocol])
+      await host.receive(peer, { browser, token: token(), request: { action: "probe" } });
+  }
+  assert.deepEqual(replies, [["phone", true], ["laptop", true]]);
+  host.close();
+});
 test("tab packets bind a reply to its requester and reassemble out of order", async () => {
   const chunks = [];
   let request;
@@ -49,7 +64,7 @@ test("revocation during capture suppresses output and rejects follow-up actions"
     },
   });
   const send = (peer, action) =>
-    host.receive(peer, { browser: "ams-tab/1", token: token(), request: { action, id } });
+    host.receive(peer, { browser: tabProtocol, token: token(), request: { action, id } });
   await send("other", "frame");
   await send("phone", "stop");
   await send("phone", "Runtime.evaluate");
@@ -75,7 +90,7 @@ test("only one remote controller types into a tab until an explicit takeover", a
     },
   });
   const send = (peer, action, nonce = token()) =>
-    host.receive(peer, { browser: "ams-tab/1", token: nonce, request: { action, id } });
+    host.receive(peer, { browser: tabProtocol, token: nonce, request: { action, id } });
   const nonce = token();
   await send("phone", "frame", nonce);
   await send("phone", "frame", nonce);

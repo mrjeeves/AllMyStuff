@@ -2,12 +2,12 @@
 
 # AllMyStuff
 
-**Control a computer, open a terminal, or get a file from a browser.**
+**Reach your computers from a browser. Take your apps anywhere.**
 
-Connect your own devices or give someone else access to just what they need.<br>
+Connect your devices, build an app with your agent, or invite a friend to play.<br>
 No AllMyStuff account or separate VPN required.
 
-**[Open the web app](https://allmystuff.works/app/)** · **[Download for desktop](https://allmystuff.works/download/)** · [User guide](docs/USING-ALLMYSTUFF.md) · [Agent skill](#use-allmystuff-from-codex)
+**[Open the web app](https://allmystuff.works/app/)** · **[Download for desktop](https://allmystuff.works/download/)** · [App Library](#app-library) · [Agent skill](#use-allmystuff-from-your-agent) · [User guide](docs/USING-ALLMYSTUFF.md)
 
 <a href="https://allmystuff.works/app/">
   <picture>
@@ -25,20 +25,106 @@ No AllMyStuff account or separate VPN required.
 
 ## Get started
 
-Install AllMyStuff on the computer you want to reach. On the device in your
-hand, open the web app or use another installed copy. Choose the connection
-that fits the job.
+The [web app](https://allmystuff.works/app/) can start or join a **fleet**,
+the group of devices you manage together. To reach a computer’s desktop,
+files or terminal, [install AllMyStuff](#install) on that computer.
 
 | I want to… | Start here |
 | --- | --- |
-| Reach my computer from my phone | [Pair a phone or tablet](#connect-your-browser) with the web app. |
-| Connect my own computers | [Start a fleet](#your-first-fleet) and claim the other computer. |
-| Work with someone else | [Share a folder, desktop, terminal, or service](docs/USING-ALLMYSTUFF.md#share-with-another-person). Each side decides what to grant. |
-| Help someone once | Ask for their nine-digit [Connect Number](docs/USING-ALLMYSTUFF.md#support). They review the request before the session starts. |
+| Reach my computer from my phone | [Scan the computer’s QR code](#connect-your-browser) or enter its nine-digit Connect Number. |
+| Connect my own computers | [Start a fleet](#your-first-fleet) and invite the second computer to join. |
+| Make an app | [Give your agent an idea](#use-allmystuff-from-your-agent) or open **App Library → Create app**. |
+| Get a friend’s app | [Connect your fleets](#connect-with-a-friend), then browse their [App Library](#app-library). |
+| Help someone once | Enter their Connect Number in [Support](docs/USING-ALLMYSTUFF.md#support). They review the request before the session starts. |
 
 Enable [Always On](docs/USING-ALLMYSTUFF.md#always-on) on a computer that
 should stay reachable after you quit the desktop app. The computer still
 needs power, a network connection, and any required OS permissions.
+
+## App Library
+
+A Home icon can open a [card game](gui/examples/ecosystem/README.md#high-tide)
+that runs entirely inside AllMyStuff. It can also launch a program you already
+use. A [DaVinci Resolve client](gui/examples/ecosystem/README.md#davinci-client),
+for example, can connect to a project server and mount the media drive
+before opening the editor.
+
+Open [App Library](https://allmystuff.works/app/#library) on Home to browse
+apps from connected fleets. Search by name, fleet or tag. Keep AllMyStuff
+open and unlocked on both devices during a download.
+
+<p align="center">
+  <a href="docs/design/fleet-library.png"><img src="docs/design/fleet-library.png" width="29%" alt="Two fleet libraries with counts of public and requestable apps."></a>
+  <a href="docs/design/fleet-updates.png"><img src="docs/design/fleet-updates.png" width="29%" alt="App updates from Cloud Harbor. Crew Planner needs approval and Daybreak can update immediately."></a>
+  <a href="docs/design/make-my-own.png"><img src="docs/design/make-my-own.png" width="29%" alt="Make my own creates Night Flight from Daybreak with separate saves and credit to the original creator."></a>
+</p>
+
+### Share an app
+
+When you create or edit an original, add tags like **Games** or **Cards**
+to organize it and choose who can get a copy.
+
+| Visibility | What a friend can do |
+| --- | --- |
+| **Private** (default) | Open a card you send directly in Chat. The app stays out of their browse results. |
+| **Requestable** | Choose **Request**. You can approve or decline in the bell or App Library. Approval sends one copy of that version. |
+| **Public** | Choose **Get** while connected to your fleet. They can share the app again. |
+
+Friends review the download before installing. A library copy leaves out
+your saves and local connections. It grants no access to your devices.
+
+For a live service, right-click or touch and hold its Home icon and choose
+[Share app](docs/APPS.md#share-in-chat). **Use mine** points your friend
+to your service. **Run their own** gives them the setup to connect to
+theirs. Review any service or folder grant separately in **Sharing**.
+
+### Update it or make it your own
+
+- **Publish an update.** Edit your original on the sending device, keep its
+  ID and type, and raise the version. Friends can get listed updates without
+  another Chat card. For a private app, send a new card.
+- **Get an update.** Choose **Update** or **Request update** in
+  **App Library → Updates**. Review changes from the original sender.
+  Updates keep the icon, saves and compatible connections but can replace
+  local edits.
+- **Make my own.** Choose **••• → Make my own** on an installed public
+  copy or one of your originals. The new app credits its source and starts
+  with its own ID, saves and updates. You can keep both versions.
+
+[Browse the illustrated guide](https://allmystuff.works/features/apps/#fleet-libraries) · [App formats and examples](docs/APPS.md)
+
+<a id="use-allmystuff-from-codex"></a>
+
+## Use AllMyStuff from your agent
+
+Open **Home → Agents → Install skill** on the computer where your agent runs.
+With Node.js, you can also install the [skill and its guides](skills/allmystuff/SKILL.md)
+from a terminal.
+
+```sh
+npx skills add https://allmystuff.works -g
+```
+
+With the desktop app open and unlocked, try this request.
+
+> Use the AllMyStuff skill to make a private card game from the High Tide
+> template. Add a best-of-three mode. Show me the icon and installation plan
+> first. Once I approve, install it and test a solo hand. Keep the source
+> so we can change the rules later.
+
+Your agent uses the same command-line tools and access you have on this
+computer. To browse apps, check updates or review alerts yourself, run
+
+```sh
+allmystuff apps catalog --json
+allmystuff apps catalog --action updates --json
+allmystuff apps catalog --action alerts --json
+allmystuff apps catalog --action status --json
+```
+
+Use `status` to see live requests and downloads even with alerts turned off.
+
+[Codex and Claude Code setup](docs/USING-ALLMYSTUFF.md#install-from-an-agent) · [Create an app](skills/allmystuff/references/creating-apps.md) · [Manage apps and alerts](skills/allmystuff/references/sharing-and-maintaining-apps.md)
 
 ## Install
 
@@ -65,25 +151,46 @@ startup file or Windows user `PATH`. Review the [Unix](scripts/install.sh) or
 
 ## Connect your browser
 
-1. On your computer, choose **Start a fleet** during setup or **Home → Add device → Phone or tablet** in an existing fleet.
-2. On your phone, open [allmystuff.works/app](https://allmystuff.works/app/). If you want a Home Screen icon, add it and open it **before pairing**. A browser tab can have a separate identity.
-3. Follow the [pairing steps](docs/USING-ALLMYSTUFF.md#connect-a-phone). Scan the private PC code inside AllMyStuff, then enter the six digits from the phone on your computer.
+1. On your computer, choose **Start a fleet** during setup or **Home → Add device** in an existing fleet. Leave the private QR code on screen.
+2. On your phone, open the [web app](https://allmystuff.works/app/). If you want a Home Screen icon, add it and open it **before pairing**. A browser tab can have a separate identity.
+3. On the phone, choose **Scan PC QR code**. On the computer, check that the phone’s name and Connect Number match, then choose **Approve phone**.
 
-A [desktop browser](docs/USING-ALLMYSTUFF.md#use-a-browser-as-a-device)
-can also join a fleet. Use a shared mesh or a private claim ID. The browser
-stores its identity locally, so clearing site data can remove access.
+**No camera?** Enter the computer’s Connect Number on the phone and choose
+**Ask to join**. Review the request on the computer and accept the invitation
+on the phone. [See both pairing options](docs/USING-ALLMYSTUFF.md#connect-a-phone).
+
+Return using the same [browser profile or Home Screen icon](docs/USING-ALLMYSTUFF.md#use-a-browser-as-a-device).
+Clearing site data can erase this device’s identity and local files.
 
 ## Your first fleet
 
-On one computer, choose **Start a fleet → Link another computer**. On the
-second, choose **Join my fleet**, name the device, and select **Make claimable**.
-On the first computer, check the name and choose **Review → Claim**.
-Find the computer on the [device graph](docs/design/allmystuff-app.svg)
-and choose **Remote control** to try it.
+On an unclaimed device, open **Devices → This device**. Choose **Start fleet**
+to own a new fleet or **Make claimable** to join an existing one.
+
+To invite another computer by number, choose **Home → Add device → Other
+device** on the first computer. Enter the other computer’s Connect Number.
+On that computer, verify the request and choose **Join fleet**. Fleet owners
+and managers can control the computer and access its files.
 
 [Add another computer](docs/USING-ALLMYSTUFF.md#add-a-computer-to-your-fleet) ·
 [Claim across networks](docs/USING-ALLMYSTUFF.md#claim-a-remote-computer) ·
 [Find a device](docs/USING-ALLMYSTUFF.md#devices-and-fleet-grouping)
+
+## Connect with a friend
+
+In **Sharing → Connect a fleet**, scan your friend’s QR code or enter their
+Connect Number. Compare the codes together before approving. Each of you
+keeps your own fleet. With both sides up to date, the two approving devices
+appear first. Another device introduces itself when it reaches out.
+
+- **Play together.** Choose **Play a game** from the Chat share menu. In
+  [games that support drop-in play](docs/APPS.md#drop-in-play), a friend
+  can join mid-game. For [turn-based games](gui/examples/ecosystem/README.md#last-light),
+  the same Chat card shows whose turn it is.
+- **Share a resource.** Choose a [folder, service, terminal or screen](docs/USING-ALLMYSTUFF.md#share-with-another-person)
+  in **Sharing**. Connecting fleets alone grants no resource access.
+- **Disconnect.** On the device that made the connection, open
+  **Networking → Fleet bridges** and find the **Direct** link.
 
 ## What it does
 
@@ -96,18 +203,16 @@ and choose **Remote control** to try it.
 | [Chat and calls](docs/USING-ALLMYSTUFF.md#chat) | Send files to a fleet or group, browse [shared media](docs/USING-ALLMYSTUFF.md#chat-attachments), or [start a call](docs/USING-ALLMYSTUFF.md#start-or-join-a-call) to share a screen. |
 | [Support and Toolbox](docs/USING-ALLMYSTUFF.md#use-toolbox) | Check a computer’s health, run a repair, or open an authorized remote diagnostic tool in its own window. |
 | [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage and inspect traffic by mesh. |
-| [Agents](#use-allmystuff-from-codex) | Give your agent the skill to work across authorized computers. |
+| [Agents](#use-allmystuff-from-your-agent) | Ask your agent to check whether a dashboard is running on Studio-PC and reachable from your laptop. |
 
 <a id="fleets-meshes-shares-and-rooms"></a>
 
-## Fleets, meshes, shares, and calls
+<a id="fleets-meshes-shares-and-calls"></a>
 
-A [mesh](docs/USING-ALLMYSTUFF.md#meshes) helps devices find each other
-at a venue. Discovering a device gives you no control over it.
-
-- A **fleet** groups your own devices. Owners and managers can add devices. Owners can also [delegate management to another fleet](docs/external-managers.md).
-- A **share** grants another fleet access to selected resources. Revoke it in **Sharing**.
-- A **call** lets participants share screens, cameras, and audio for a session.
+A [mesh](docs/USING-ALLMYSTUFF.md#meshes) helps devices find each other.
+Seeing a device under **Local** gives you no control over it. Review or revoke
+access in **Sharing**. For ongoing administration, fleet owners can
+[delegate management to another fleet](docs/external-managers.md).
 
 ## AMSTerm
 
@@ -124,22 +229,6 @@ amst Studio-PC --attach term-3
 Run `amst Studio-PC` for a new interactive shell. With no target, `amst`
 opens a shell on this computer. On Windows, the installer adds **AMSTerm
 here** to the folder menu. See the [terminal guide](docs/USING-ALLMYSTUFF.md#terminal).
-
-<a id="use-allmystuff-from-codex"></a>
-
-### Use AllMyStuff from your agent
-
-Install the [AllMyStuff skill](https://allmystuff.works/SKILL.md) before or
-after the app. The agent uses the access available on the device where it runs.
-
-```sh
-npx skills add https://allmystuff.works -g
-```
-
-> My home dashboard won’t load. Check whether the service is running on
-> Studio-PC and whether this laptop can reach it. Ask before changing anything.
-
-[Setup and examples](docs/USING-ALLMYSTUFF.md#agents) · [Codex and Claude Code plugins](docs/USING-ALLMYSTUFF.md#install-from-an-agent)
 
 ## Headless machines
 

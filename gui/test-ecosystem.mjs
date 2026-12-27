@@ -1245,6 +1245,37 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       await assert.rejects(run(p,"widget",{id:"builtin:devices",snapshot:"on"}),/web app/);
     } finally { await p.close(); }
   });
+  await t.test("Back from a web app handles window blur during frame removal",async()=>{
+    const errorCount=errors.length;
+    const p=await device();
+    const url="https://studio.example.org/start", id="studio.back";
+    try {
+      await p.route(url,route=>route.fulfill({contentType:"text/html",body:"<input>"}));
+      await run(p,"create",{package:JSON.stringify({format:"ams.app/v1",id,name:"Studio",visibility:"public",
+        view:"connection",client:{kind:"browser",server:false,url}})});
+      await run(p,"launch",{id});
+      const frame=p.locator('iframe[title="Studio"]');
+      await frame.contentFrame().locator("input").click();
+      await frame.evaluate(async el=>{
+        const {inbox}=await import("/src/chat.svelte.ts");
+        // WebView can fire blur inside remove(). Chrome usually fires it earlier.
+        customElements.define("blur-on-remove",class extends HTMLElement {
+          disconnectedCallback() {
+            window.dispatchEvent(new Event("blur"));
+            window.attentiveAfterBlur=inbox.attentive();
+          }
+        });
+        el.parentNode.appendChild(document.createElement("blur-on-remove"));
+      });
+      await p.getByRole("button",{name:"Back",exact:true}).first().click();
+      await frame.waitFor({state:"detached"});
+      assert.equal(await p.evaluate(()=>window.demo.taskLocation.page),"home");
+      assert.equal(await p.evaluate(()=>window.attentiveAfterBlur),false);
+      await p.keyboard.press("Shift");
+      assert.equal(await p.evaluate(async()=>(await import("/src/chat.svelte.ts")).inbox.attentive()),true);
+      assert.deepEqual(errors.slice(errorCount),[]);
+    } finally { await p.close(); }
+  });
   await t.test("A hosted widget requests pixels only from the open site",async()=>{
     const p=await device();
     const url="https://studio.example.org/start";

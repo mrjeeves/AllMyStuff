@@ -1,16 +1,42 @@
 {
-  "version": "0.6.16",
+  "version": "0.6.17",
   "date": "2026-12-28",
   "items": [
     {
-      "icon": "rooms",
-      "title": "Talk while you play",
-      "detail": "Open Game chat to message the room or one player. Join voice muted, hold to talk or turn on your mic. Games can also offer team and proximity voice."
+      "icon": "home",
+      "title": "Give each Home layout its own scenery",
+      "detail": "Choose artwork or a silent movie under Home → Background. Rotate a list, schedule scenes on a calendar or follow a wallpaper feed. The same background appears in AMS app windows."
     },
     {
-      "icon": "apps",
-      "title": "Go back from a web app",
-      "detail": "Using Back after clicking inside a web app no longer opens an error screen."
+      "icon": "sharing",
+      "title": "Share a wallpaper in Chat",
+      "detail": "Choose Wallpaper to send a collection or a feed that friends can follow. Find remote control, drives, sites and terminal under Admin. Preview a card before sending it."
+    },
+    {
+      "icon": "bell",
+      "title": "Keep up with fleet alerts from one device",
+      "detail": "Read or clear matching notifications, mark ongoing issues seen and review device statuses across your fleet. Select an AllMyStuff update to review it. Device update icons show versions and highlight available updates."
+    },
+    {
+      "icon": "mesh",
+      "title": "Manage meshes on a device or across your fleet",
+      "detail": "In Devices, save a mesh for the fleet, switch it on for one device or delete it everywhere. Reconnecting devices can catch up from any fleet member with the changes."
+    },
+    {
+      "icon": "sharing",
+      "title": "Manage direct visibility in Sharing",
+      "detail": "Look for Visibility in List and Map when the direct connection is your only route to a fleet. Review or disconnect it without changing access to shared items."
+    },
+    {
+      "icon": "mesh",
+      "title": "See one connection check when you return",
+      "detail": "When the web app opens or wakes up, one progress panel shows your fleet and saved networks reconnecting. Automatic retries stay quiet while the check runs.",
+      "platform": "web"
+    },
+    {
+      "icon": "claim",
+      "title": "Find your Connect Number while pairing",
+      "detail": "Device claiming and fleet connections show your number above the other device’s entry field. Copy your number or show its QR code without leaving the screen."
     }
   ]
 }

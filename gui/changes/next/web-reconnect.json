@@ -1,6 +1,0 @@
-{
-  "icon": "mesh",
-  "title": "See one connection check when you return",
-  "detail": "When the web app opens or wakes up, one progress panel shows your fleet and saved networks reconnecting. Automatic retries stay quiet while the check runs.",
-  "platform": "web"
-}

@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.6.16",
+    "date": "2026-12-28",
+    "items": [
+      {
+        "icon": "rooms",
+        "title": "Talk while you play",
+        "detail": "Open Game chat to message the room or one player. Join voice muted, hold to talk or turn on your mic. Games can also offer team and proximity voice."
+      },
+      {
+        "icon": "apps",
+        "title": "Go back from a web app",
+        "detail": "Using Back after clicking inside a web app no longer opens an error screen."
+      }
+    ]
+  },
+  {
     "version": "0.6.15",
     "date": "2026-12-26",
     "items": [

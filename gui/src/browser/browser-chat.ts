@@ -420,6 +420,11 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         window.dispatchEvent(new CustomEvent("allmystuff://chat-library",{detail:{device:peer,thread,data:payload.data}}));
       return;
     }
+    if (payload?.type==="game_handoff") {
+      if (thread==="own" && typeof payload.data==="string" && /^[\x20-\x7e]{1,4096}$/.test(payload.data))
+        window.dispatchEvent(new CustomEvent("allmystuff://game-handoff",{detail:{device:peer,thread,data:payload.data}}));
+      return;
+    }
     if (payload?.type==="play") {
       if (thread!=="own" && typeof payload.data==="string" && payload.data.length<=768)
         window.dispatchEvent(new CustomEvent("allmystuff://chat-play",{detail:{device:peer,thread,data:payload.data}}));
@@ -588,6 +593,11 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
           scope.peers[input.device]?.thread!==input.thread || typeof input.value!=="string" ||
           !input.value || new TextEncoder().encode(input.value).length>65536) return false;
       return send(scope,input.device,{type:"app_catalog",data:input.value});
+    }
+    if(input.action==="game_handoff"){
+      if(!input.device || input.thread!=="own" || scope.peers[input.device]?.thread!=="own" ||
+          typeof input.value!=="string" || !/^[\x20-\x7e]{1,4096}$/.test(input.value)) return false;
+      return send(scope,input.device,{type:"game_handoff",data:input.value});
     }
     if(input.action==="play"){
       if(!input.device || !input.thread || input.thread==="own" ||

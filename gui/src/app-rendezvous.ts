@@ -45,12 +45,31 @@ async function venue(mesh: string, session: string): Promise<Codec> {
   };
 }
 type Packet = {
-  type: string; members?: string[]; kind?: string; sdp?: string; to?: string; id?: string; lobby?:boolean;
+  type: string; key?:string; members?: string[]; kind?: string; sdp?: string; to?: string; id?: string; lobby?:boolean;
   session?:string; epoch?:number; revision?:number; keys?:string[]; generation?:number;
 };
 const valid = (v: unknown): v is string =>
   typeof v === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v);
+// Only the AMS shell sees a seat. The replacement device creates its own
+// ephemeral signing key. No key material or Chat identity goes to a game.
+export type RoomSeat = {
+  me:string; members:string[]; keys:string[]; session:string; epoch:number; revision:number;
+  code:string; matching:boolean; local:boolean;
+};
+const keyOk=(s:unknown):s is string=>typeof s==="string" && /^[0-9a-f]{64}$/.test(s);
+export function validSeat(s:RoomSeat,limit:number) {
+  return !!s && valid(s.me) && valid(s.session) && Number.isSafeInteger(s.epoch) && s.epoch>=0 &&
+    Number.isSafeInteger(s.revision) && s.revision>0 && Array.isArray(s.members) &&
+    s.members.length>0 && s.members.length<=limit && (!s.matching || s.members.length===2) && s.members.every(valid) && s.members.includes(s.me) &&
+    new Set(s.members).size===s.members.length && Array.isArray(s.keys) && s.keys.length===s.members.length &&
+    s.keys.every(keyOk) && new Set(s.keys).size===s.keys.length && typeof s.local==="boolean" &&
+    typeof s.matching==="boolean" && (!s.local || s.matching) && typeof s.code==="string" && (s.matching ? s.code==="" : /^\d{9}$/.test(s.code));
+}
 export interface RoomSocket {
+  seat():RoomSeat;
+  approve(key:string,previous:RoomSeat):Promise<void>;
+  signer():string;
+  abandon():void;
   readyState: number;
   close: () => void;
   send: (data: string) => void;
@@ -62,17 +81,18 @@ export interface RoomSocket {
 // Host admission and pair matching live at the edges. A directed invitation
 // and mutual acceptance must precede any exchange of WebRTC descriptions.
 export function publicRoom(record: Installation, action: Action, number: string, nearby: boolean | "browse" | "nearby" = false,
-  hasLink: (id:string)=>boolean = () => false, lobby=false): RoomSocket {
+  hasLink: (id:string)=>boolean = () => false, lobby=false, returning?:RoomSeat): RoomSocket {
   // A secure web page opening the plain LAN socket would run mixed content.
   // Keep the native bridge separate from the offline QR and relay routes.
   if (nearby === true && !isTauri()) throw new Error("Use offline QR pairing in the web app.");
-  const me = crypto.randomUUID(),
+  if(returning && (!record.app.page?.dropIn || !validSeat(returning,record.app.page.players??8)))throw Error("Invalid game seat.");
+  const me = returning?.me ?? crypto.randomUUID(),
     matching = action === "match";
   const dropIn = !!record.app.page?.dropIn;
   let session = "";
   let epoch = 0, revision = 0;
   const code =
-    action === "host" ? String(100000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000000)) : number;
+    returning ? returning.code : action === "host" ? String(100000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000000)) : number;
   const browsing = nearby === "browse" || nearby==="nearby";
   const players = roomPlayers();
   const visible = () => players.list().filter(p=>nearby!=="nearby" || p.source!=="online");
@@ -90,6 +110,51 @@ export function publicRoom(record: Installation, action: Action, number: string,
   const last = new Map<string, number>(),
     ignored = new Set<string>(),
     signers = new Map<string, string>();
+  // A transfer is pinned to this exact roster. Approval alone never moves
+  // a seat. Only a verified event from its designated replacement can do so.
+  const moves = new Map<string,{key:string; until:number}>();
+  let transfer:{key:string; missing:Set<string>; done:()=>void}|undefined;
+  let standby=!!returning;
+  let retries:ReturnType<typeof setInterval>|undefined;
+  function seat():RoomSeat {
+    const snapshot={me,members:[...members],keys:members.map(id=>id===me?signer:signers.get(id)!),
+      session,epoch,revision,code:matching?"":code,matching,local:localMatch};
+    if(!dropIn || closed || standby || pending || !validSeat(snapshot,record.app.page?.players??8) ||
+       api.readyState!==1) throw Error("Wait for the room to reconnect before moving it.");
+    return snapshot;
+  }
+  function approve(key:string, previous:RoomSeat) {
+    if(!keyOk(key) || previous.keys.includes(key) || transfer ||
+        JSON.stringify(seat())!==JSON.stringify(previous)) throw Error("The room changed. Try again.");
+    const missing=new Set(members.filter(id=>id!==me));
+    if(!missing.size)return Promise.resolve();
+    return new Promise<void>((resolve,reject)=>{
+      const ask=()=>{for(const id of missing)transmit(id,{type:"move",session,epoch,key});};
+      const retry=setInterval(ask,1100);
+      const timeout=setTimeout(()=>finishMove(false),9000);
+      function finishMove(ok:boolean){
+        clearInterval(retry);clearTimeout(timeout);transfer=undefined;
+        if(ok)resolve();else reject(Error("A player could not confirm the move. Keep playing here."));
+      }
+      transfer={key,missing,done:()=>finishMove(true)};
+      ask();
+    });
+  }
+  function activate() {
+    if(!returning || !standby || api.readyState!==1) throw Error("Room connection unavailable.");
+    standby=false;
+    members=[...returning.members]; owner=members[0]; session=returning.session;
+    epoch=returning.epoch;revision=returning.revision;localMatch=returning.local;
+    members.forEach((id,i)=>{if(id!==me){signers.set(id,returning.keys[i]);last.set(id,Date.now());}});
+    lastSeen=Date.now();
+    // Re-send the signed arrival until peers have had time to repair their
+    // channels. The same signer cannot trigger a second replacement.
+    const announce=()=>{for(const peer of members)if(peer!==me)transmit(peer,{type:"moved",session,epoch});};
+    announce();
+    let count=0;
+    retries=setInterval(()=>{if(++count>=12)clearInterval(retries);else announce();},1000);
+    roster();
+  }
   const emit = (data: object) => {
     if (!closed) api.onmessage?.({ data: JSON.stringify(data) });
   };
@@ -193,6 +258,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
   }
   function leave(peer: string) {
     if (!members.includes(peer)) return;
+    moves.delete(peer);
     if (matching || (!dropIn && peer === owner)) return finish();
     if (dropIn && peer !== owner && owner !== me) return;
     members = members.filter((m) => m !== peer);
@@ -269,6 +335,15 @@ export function publicRoom(record: Installation, action: Action, number: string,
     else if (members.includes(peer)) {
       last.set(peer, Date.now());
       if (peer === owner) lastSeen = Date.now();
+      if(dropIn && msg.session===session && msg.epoch===epoch && keyOk(msg.key)) {
+        if(msg.type==="move" && msg.key!==signer && ![...signers.values()].includes(msg.key)){
+          moves.set(peer,{key:msg.key,until:Date.now()+30000});
+          transmit(peer,{type:"move-check",session,epoch,key:msg.key});
+        }else if(msg.type==="move-ok" && transfer?.key===msg.key){
+          transfer.missing.delete(peer);
+          if(!transfer.missing.size)transfer.done();
+        }
+      }
       if (msg.type === "bye") leave(peer);
       if (dropIn && owner === me && msg.type === "alive" &&
           (msg.epoch !== epoch || msg.revision !== revision)) publishRoster(peer);
@@ -277,6 +352,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
     }
   }
   function pulse() {
+    if(standby)return;
     if (pending && Date.now() - lastSeen > 60000) cancel();
     refresh();
     if (api.readyState !== 1) return;
@@ -294,6 +370,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
     closed = true;
     api.readyState = 3;
     clearInterval(timer);
+    clearInterval(retries);
     routes?.close();
     codec?.close();
   }
@@ -310,6 +387,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
     }
   }
   const api: RoomSocket = {
+    seat,approve,signer:()=>signer,abandon:cleanup,
     readyState: 0,
     onopen: null,
     onclose: null,
@@ -317,6 +395,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
     onmessage: null,
     close() {
       if (closed) return;
+      if(standby)return cleanup();
       api.readyState = 2;
       clearInterval(timer);
       if (pending) transmit(pending, { type: "decline" });
@@ -326,6 +405,7 @@ export function publicRoom(record: Installation, action: Action, number: string,
     },
     send(raw) {
       const msg: Packet = JSON.parse(raw);
+      if(standby){if(msg.type===action)activate();return;}
       if (msg.type === action) {
         if (action === "host") roster();
         else if (matching) emit({ type: "waiting" });
@@ -405,7 +485,39 @@ export function publicRoom(record: Installation, action: Action, number: string,
           if (!msg || !valid(msg.from) || msg.peer_id !== msg.from) return;
           if (url) routes?.received(url);
           const signer = event.pubkey;
-          if (!signer || (signers.has(msg.from) && signers.get(msg.from) !== signer)) return;
+          if (!signer) return;
+          // Before the old seat leaves, round-trip a signed challenge from
+          // each current player through the replacement's actual room route.
+          // On standby, do not admit players or negotiate data channels.
+          if(standby && returning) {
+            if(msg.kind!=="offer" || msg.offer_id!=="ams-app-room-v1" || !msg.sdp ||
+                returning.keys[returning.members.indexOf(msg.from)]!==signer)return;
+            let check:Packet;
+            try {check=JSON.parse(msg.sdp);} catch {return;}
+            if(check?.type==="move-check" && check.session===returning.session &&
+                check.epoch===returning.epoch && check.key===api.signer())
+              transmit(msg.from,{type:"move-reply",session:check.session,epoch:check.epoch},returning.local);
+            return;
+          }
+          if (signers.has(msg.from) && signers.get(msg.from) !== signer) {
+            const move=moves.get(msg.from);
+            if(!dropIn || msg.kind!=="offer" || !members.includes(msg.from) || !move || move.until<Date.now() ||
+                move.key!==signer || msg.offer_id!=="ams-app-room-v1" || !msg.sdp) return;
+            let arrived:Packet;
+            try {arrived=JSON.parse(msg.sdp);} catch {return;}
+            if(arrived?.session!==session || arrived.epoch!==epoch)return;
+            if(arrived.type==="move-reply"){
+              transmit(msg.from,{type:"move-ok",session,epoch,key:signer});
+              return;
+            }
+            if(arrived.type!=="moved")return;
+            moves.delete(msg.from);
+            signers.set(msg.from,signer);
+            last.set(msg.from,Date.now());
+            emit({type:"replaced",peer:msg.from});
+            if(owner===me)roster();
+            return;
+          }
           const firstSeen = !signers.has(msg.from);
           if (firstSeen && signers.size >= 128) return;
           signers.set(msg.from, signer);

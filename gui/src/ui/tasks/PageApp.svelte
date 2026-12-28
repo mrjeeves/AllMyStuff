@@ -14,7 +14,11 @@
   import RoomOptions from "./RoomOptions.svelte";
   import { gameSession, type connectRoom, type RoomState, type RoomRoute } from "../../app-room";
   import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
-  import type { SaveChoice } from "../../page-saves";
+  import { hash, type SaveChoice } from "../../page-saves";
+  import { gameHandoff, type Offer } from "../../game-handoff";
+  import { validSeat, type RoomSeat } from "../../app-rendezvous";
+  import type { Action } from "../../app-room";
+  import { isTauri, closeThisWindow } from "../../tauri";
   import { dataName } from "../../app-data";
   import AppIcon from "./AppIcon.svelte";
   import { app } from "../../store.svelte";
@@ -193,7 +197,7 @@
   // Replace only the sandbox. The app session owns the room, turn handoff,
   // files and pending save sync, all of which must survive a page reload.
   onAmsRefresh(async () => {
-    if (blocked || app.settingsOpen || saving || !choices || choices.length || conflicts.length) return;
+    if (blocked || moving || app.settingsOpen || saving || !choices || choices.length || conflicts.length) return;
     if (!currentFrame) {
       if (page.bundle) { received = 0; retry++; }
       return;
@@ -218,6 +222,10 @@
     port = channel.port1;
     port.onmessage = ({data}) => {
       if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
+      if(data?.checkpoint && data.checkpoint===barrier?.id){
+        barrier!.finish(!data.failed && data.save===checkpoint && checkpoint===storage.read());
+        return;
+      }
       if(data?.file && Number.isSafeInteger(data.id)){
         const reply=data.id;
         if(turns || !filesReady || requests>=64){
@@ -266,7 +274,7 @@
         catch { error = "Couldn’t save progress on this device. Check available storage."; }
         return;
       }
-      if (blocked || !active) return;
+      if (blocked || moving || !active) return;
       if (data?.social && social) {
         try {
           if (data.social==="chat") social.send(data.text,data.to,true);
@@ -285,7 +293,24 @@
     if(files) frame.contentWindow?.postMessage({kind:"ams.assets/v1",...files},"*");
     else sync();
   }
+  function openRoom(action:Action,number:string,nearby:RoomRoute,lobby:boolean,returning?:RoomSeat){
+    session = surface.start(action, number, state=>{
+      room=state;
+      if (state.ended) social=undefined;
+      if (state.hosting) guest=undefined;
+      if (!state.search) sync();
+    },
+      (from,data)=>post("message",{from,data}),nearby,lobby,returning);
+    social=session.social;
+    const current=social;
+    current?.observe(line=>{
+      if (closed || blocked || social!==current) return;
+      if (!line) post("social",current.publicState());
+      else if (line.game) post("chat",line);
+    });
+  }
   function control(req: RoomRequest, preview = false, nearby: RoomRoute = false) {
+    if((moving || offers.length || retryMove) && req.action!=="status")throw Error("Finish moving the game first.");
     if (turns) {
       const action=req.action ?? "status";
       const status=()=>({action,status:turns.status,connected:0,...turns.info});
@@ -351,20 +376,7 @@
         picking=false;
         seats=[]; guestName="";
         guest=action==="join" ? req.guest : undefined;
-        session = surface.start(action, req.code ?? "", state=>{
-          room=state;
-          if (state.ended) social=undefined;
-          if (state.hosting) guest=undefined;
-          if (!state.search) sync();
-        },
-          (from,data)=>post("message",{from,data}),nearby,!!req.lobby);
-        social=session.social;
-        const current=social;
-        current?.observe(line=>{
-          if (closed || blocked || social!==current) return;
-          if (!line) post("social",current.publicState());
-          else if (line.game) post("chat",line);
-        });
+        openRoom(action,req.code??"",nearby,!!req.lobby);
       } else if (action==="leave") session?.leave();
       else if (action==="accept" || action==="decline") session?.answer(action==="accept");
       else if (action==="send" && !session?.broadcast(req.data)) throw Error("Room busy. Try again.");
@@ -470,7 +482,7 @@
     return ()=>clearTimeout(retry);
   });
   $effect(()=>{
-    if(!frameReady || !controls || !target || blocked || launchedPlay===target)return;
+    if(moving || !frameReady || !controls || !target || blocked || launchedPlay===target)return;
     launchedPlay=target;
     controls.showPopover();
     untrack(()=>{
@@ -522,22 +534,167 @@
   $effect(()=>{
     return page.multiplayer && canEmbedWebApp() ? registerRoom(record,control) : undefined;
   });
+  const home=untrack(()=>app.fleetNetworkId);
+  const device=untrack(()=>app.localId);
+  const transfer=gameHandoff({
+    scope:untrack(()=>hash(JSON.stringify([home,record.app.id,record.instance,record.app.version,record.mode]))),
+    peers:()=>!home || blocked || app.localId!==device || app.fleetNetworkId!==home ||
+      !library.ready || !library.installed.includes(record) ? [] :
+      (app.ownedFleet?.members??[]).map(m=>canonicalNodeId(m.device)).filter(id=>!!id && !app.isMe(id)),
+    send:(id,data)=>inbox.handoff(id,data),
+    available:()=>!!(frameReady && port && !closed && !moving && !saving && !turns &&
+      (storage.status().enabled || fileSync)),
+    multiplayer:()=>!!active,
+    status:(text,committing)=>{moving=text;committed=!!committing;error="";controls?.hidePopover();},
+    async save(signal){
+      const original=active ? session?.seat() : undefined;
+      if(active && !original)throw Error("Wait for the room to reconnect.");
+      social?.mute();
+      const id=crypto.randomUUID();
+      await new Promise<void>((resolve,reject)=>{
+        const timeout=setTimeout(()=>finish(false),6500);
+        const finish=(ok:boolean)=>{
+          clearTimeout(timeout);barrier=undefined;
+          ok ? resolve() : reject(Error("The game couldn’t finish saving. Try again."));
+        };
+        barrier={id,finish};
+        signal.addEventListener("abort",()=>{if(barrier?.id===id)finish(false);},{once:true});
+        post("checkpoint",id);
+      });
+      while(requests){signal.throwIfAborted();await delay(40);}
+      signal.throwIfAborted();
+      clearTimeout(flushTimer);clearTimeout(volumeTimer);
+      flushTimer=volumeTimer=undefined;
+      await pending;
+      await storage.flush();
+      await volume.flush();
+      signal.throwIfAborted();
+      const status=storage.status();
+      const save=status.enabled ? hash(storage.read()) : undefined;
+      const files=await volume.checkpoint();
+      if((!save && !files) || (status.enabled && (status.pending || status.conflict || storage.read()!==checkpoint)))
+        throw Error("Resolve saved progress on the other device first.");
+      if(!files && storage.read()==="[]")throw Error("No progress to move yet. Save the game on the other device first.");
+      const seat=active ? session?.seat() : undefined;
+      if(JSON.stringify(original)!==JSON.stringify(seat))throw Error("The room changed. Try again.");
+      return {save,files,seat};
+    },
+    async stage(snapshot,signal){
+      const {save,files,seat}=snapshot;
+      // Fetch and verify the package before asking the other game to close.
+      await contents;
+      signal.throwIfAborted();
+      if(files && !(await volume.status()).enabled)
+        throw Error("Turn on file sync for this app here, then reopen it.");
+      if(save && storage.optedOut())throw Error("Turn on progress sync here, then reopen the game.");
+      if(seat){
+        if(!page.multiplayer || !page.dropIn || record.app.signal || !validSeat(seat,limit))
+          throw Error("This game can’t resume the live room.");
+        openRoom(seat.matching?"match":seat.members[0]===seat.me?"host":"join",seat.code,seat.local,false,seat);
+      }
+      const until=Date.now()+25000;
+      for(;;){
+        signal.throwIfAborted();
+        if(blocked || closed)throw Error("Game unavailable.");
+        if(files)await volume.sync();
+        const synced=!files || await volume.checkpoint()===files;
+        if(synced && (!save || storage.matches(save)) && (!seat || session?.standbyKey()))break;
+        if(Date.now()>until)throw Error("Waiting for matching saves or room access timed out. Check for conflicts.");
+        await delay(300);
+      }
+      signal.throwIfAborted();
+      if(files){
+        await volume.cache(undefined,signal);
+        if(await volume.checkpoint()!==files)throw Error("App files changed. Try again.");
+      }
+      if((await volume.pin()).length)throw Error("Resolve conflicting files first.");
+      signal.throwIfAborted();
+      if(save){
+        if(!storage.matches(save))throw Error("The save changed. Try again.");
+        undoStage=storage.prepareMove(save);
+        if(hash(storage.read())!==save || storage.status().conflict)throw Error("The save changed. Try again.");
+      }
+      staged=storage.read();
+      return seat ? session!.standbyKey() : undefined;
+    },
+    async authorize(key,snapshot){
+      if(!!snapshot.seat!==!!active)throw Error("Room changed. Try again.");
+      if(snapshot.seat){
+        if(!session || !key)throw Error("Room unavailable.");
+        await session.authorize(key,snapshot.seat);
+      }
+      if(await volume.checkpoint()!==snapshot.files || blocked || closed ||
+          (snapshot.save && (!storage.status().enabled || !storage.matches(snapshot.save) || hash(storage.read())!==snapshot.save)))throw Error("Game changed. Try again.");
+    },
+    release(){
+      // Detach the sandbox before the peer can start playing. Don't send a
+      // departure or elect a replacement host when moving a live seat.
+      port?.close(); port=undefined; frameReady=false;
+      session?.yieldSeat(); session=undefined;
+      committed=true;choices=undefined;moving="Game moved";
+    },
+    activate(){
+      if(blocked || closed || staged!==storage.read())throw Error("Save changed. Reopen the game.");
+      session?.takeSeat();
+      undoStage=undefined;
+      launchedPlay=target;
+      initial=checkpoint=staged;
+      offers=[];moving="";choices=[];
+    },
+    finish:exitGame,
+    rollback(outgoing,why){
+      moving="";
+      error=why;
+      if(outgoing)post("resume-play",null);
+      else {
+        session?.leave();session=undefined;room=undefined;social=undefined;
+        undoStage?.();undoStage=undefined;
+        offers=[];retryMove=true;
+      }
+    }
+  });
+  const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+  let barrier:{id:string;finish:(ok:boolean)=>void}|undefined;
+  let offers=$state.raw<Offer[]>([]),moving=$state(""),retryMove=$state(false),checking=$state(false);
+  let undoStage:(()=>void)|undefined;
+  let staged="",committed=$state(false),fileSync=false;
+  function exitGame(){
+    if(closed)return;
+    if(back)back();
+    else if(isTauri())void closeThisWindow();
+    else window.close();
+  }
+  function sourceLabel(id:string){
+    return app.machineByAnyId(id)?.label ||
+      app.ownedFleet?.members.find(m=>canonicalNodeId(m.device)===id)?.label || "another device";
+  }
+  async function discover(){
+    checking=true;retryMove=false;error="";
+    try{
+      fileSync=filesReady && (await volume.status()).enabled;
+      if(!closed && storage.status().available && (!storage.optedOut() || fileSync))offers=await transfer.find();
+      if(!closed && !offers.length){
+        const options=await storage.open();
+        initial=checkpoint=storage.read();
+        choices=options;
+      }
+    }catch(e){
+      error=String(e);retryMove=true;
+    }finally{checking=false;}
+  }
+  $effect(()=>{if(blocked)transfer.cancel();});
   onMount(()=>{
+    const offHandoff=!turns && home && record.instance && canEmbedWebApp() ? listenForPlayer(msg=>{
+      if(msg?.thread==="own" && !blocked)void transfer.handle(msg.device,msg.data);
+    },"allmystuff://game-handoff"):undefined;
     const stopListening=page.multiplayer ? listenForPlayer(checkPlayer) : undefined;
     // Chat games start in an isolated frame with only their shared position.
     if (turns) choices=[];
     else if (canEmbedWebApp()) void (async()=>{
       try {await volume.sync();} catch(e){error="Couldn’t sync app files. "+String(e);}
       try {conflicts=await volume.pin();filesReady=true;} catch(e){error="Storage unavailable. "+String(e);}
-      return storage.open();
-    })().then(options => {
-      initial = checkpoint = storage.read();
-      choices = options;
-    }).catch(() => {
-      error = "Couldn’t sync. Using the save on this device.";
-      initial = checkpoint = storage.read();
-      choices = [];
-    });
+      if(!closed)await discover();
+    })();
     const finish = () => { social?.mute(); if (flushTimer) flush(); if(volumeTimer)flushFiles(); };
     const hidden = () => { if (document.hidden) {finish();} else if (!blocked) void turns?.refresh(); };
     document.addEventListener("visibilitychange",hidden);
@@ -546,6 +703,7 @@
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",finish);
       closed=true;
+      offHandoff?.();transfer.close();
       port?.close();
       stopListening?.();
       turns?.close();
@@ -701,7 +859,33 @@
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if conflicts.length}
+  {#if moving}
+    <section class="moving resume" role="status">
+      <AppIcon id={appIcon(record.app)} size={50} />
+      <h3>{moving}</h3>
+      {#if !committed}<button class="btn" onclick={()=>transfer.cancel("Transfer cancelled.")}>Cancel</button>{/if}
+    </section>
+  {/if}
+  {#if checking}
+    <p role="status">Checking your devices…</p>
+  {:else if retryMove}
+    <section class="resume">
+      <button class="btn primary" onclick={discover}>Check again</button>
+      <button class="btn" onclick={exitGame}>Back</button>
+    </section>
+  {:else if offers.length}
+    <section class="resume takeover" aria-label="Move game" inert={!!moving}>
+      <AppIcon id={appIcon(record.app)} size={50} />
+      <h3>{offers.length===1 ? "Take control from "+sourceLabel(offers[0].device)+"?" : "Where are you playing?"}</h3>
+      <p>Save and close {record.app.name} there, then resume here.{offers.length===1 && offers[0].multiplayer ? " AMS will reconnect you to the same room." : ""}{!storage.status().enabled && !storage.optedOut() ? " Progress sync will turn on here." : ""}</p>
+      {#each offers as offer}
+        <button class="btn primary" disabled={!!moving} onclick={()=>transfer.take(offer)}>
+          <Icon name="monitorPhone" size={18}/>{offers.length===1 ? "Take control" : sourceLabel(offer.device)}
+        </button>
+      {/each}
+      <button class="btn" disabled={!!moving} onclick={exitGame}>Cancel</button>
+    </section>
+  {:else if conflicts.length}
     <section class="resume" aria-label="Conflicting app files">
       <AppIcon id={appIcon(record.app)} size={50}/>
       <h3>Which version do you want to keep?</h3>
@@ -750,6 +934,11 @@
   {/if}
 </section>
 <style>
+  .takeover {background:color-mix(in srgb,var(--surface) 90%,transparent);border:1px solid var(--line);border-radius:1.6rem;width:calc(100% - 2rem);padding:2rem 1.5rem;box-shadow:0 12px 40px #0003;}
+  .takeover h3 {font-size:1.28rem;margin:.2rem 0;overflow-wrap:anywhere;}
+  .takeover .btn {width:100%;justify-content:center;min-height:44px;}
+  .takeover .primary {margin-top:.35rem;}
+  .moving {position:absolute;inset:0;z-index:15;background:var(--surface);align-content:center;min-width:100%;border-radius:0;}
   .resume {display:grid; justify-items:center; gap:.8rem; margin:auto; padding:2.7rem 1.25rem; max-width:26rem; text-align:center;}
   .turn-bar {order:2;display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.65rem 1rem;background:var(--surface);border-top:1px solid var(--line)}
   .turn-bar div {min-width:0;overflow-wrap:anywhere}

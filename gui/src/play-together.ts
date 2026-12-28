@@ -96,16 +96,16 @@ export function checkedFriend(msg:Check) {
   return appRecipients().find(t=>t.kind==="fleet" && t.key===msg.thread &&
     t.peers.some(p=>canonicalNodeId(p.id)===msg.device));
 }
-export function listenForPlayer(handle:(msg:Check)=>void) {
+export function listenForPlayer(handle:(msg:Check)=>void, eventName="allmystuff://chat-play") {
   if(isTauri()) {
     let stop=false,off:(()=>void)|undefined;
     void import("@tauri-apps/api/event").then(async({listen})=>{
-      off=await listen<Check>("allmystuff://chat-play",({payload})=>handle(payload));
+      off=await listen<Check>(eventName,({payload})=>handle(payload));
       if(stop)off();
     }).catch(()=>{ /* Manual approval stays available. */ });
     return ()=>{stop=true;off?.();};
   }
   const listener=(event:Event)=>handle((event as CustomEvent<Check>).detail);
-  window.addEventListener("allmystuff://chat-play",listener);
-  return ()=>window.removeEventListener("allmystuff://chat-play",listener);
+  window.addEventListener(eventName,listener);
+  return ()=>window.removeEventListener(eventName,listener);
 }

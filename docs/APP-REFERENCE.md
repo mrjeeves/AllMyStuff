@@ -211,18 +211,22 @@ New versions require review. Accepting a newer copy keeps its installation and p
 
 **Continue on another device.** Under **Settings → Apps**, select the app
 and turn on **Sync progress with my fleet**. This is optional on each device.
-Open the same Home installation on another fleet device and pick the offered
-save. On subsequent launches AMS loads the latest progress it has received.
-Close and reopen an already running game to pick up changes. If devices
-played independently, choose which save to continue. The time shown helps
-identify the save but never decides the winner.
+Open the same Home installation on another fleet device. If the original
+game is still open and reachable, choose **Take control** to save there,
+close that copy and resume here. See [Moving a game](GAMES.md#moving-a-game)
+for multiplayer support and the optional save hook.
+
+If the other device is unavailable, AMS offers the latest save it has
+received. An already running game keeps its own state until you reopen it.
+If devices played independently, choose which save to continue. The time
+shown helps identify the save but never decides the winner.
 
 The whole page's `localStorage` travels over the existing fleet app channel.
 All devices in that fleet can receive this data. Keep private keys and
 device-only settings out of it. Neither sharing an app nor joining a room
 includes saved progress. A game must still write and restore its own state.
-Memory, live multiplayer sessions and external web or native apps are outside
-this feature. Offline play works locally until a fleet connection is available.
+Only the built-in drop-in room can move a live multiplayer seat. External
+web apps and native programs manage their own saves. Offline play works locally until a fleet connection is available.
 Turning sync off stops further updates on that device and leaves existing copies.
 
 Run `allmystuff apps sync ID --json` for status and `allmystuff apps help sync`

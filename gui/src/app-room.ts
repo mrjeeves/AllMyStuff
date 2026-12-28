@@ -1,5 +1,5 @@
 import { playerTag, type RoomPlayer } from "./room-players";
-import { publicRoom } from "./app-rendezvous";
+import { publicRoom, type RoomSeat } from "./app-rendezvous";
 import { GameSocial, audioChannel, chatChannel } from "./game-social";
 import { GameMesh, meshFrame } from "./game-mesh.svelte";
 import { MYOWNMESH_STUN, MYOWNMESH_TURN_URL, MYOWNMESH_TURN_USER, MYOWNMESH_TURN_PASS } from "./tauri";
@@ -75,7 +75,8 @@ export function connectRoom(
   changed: (state: RoomState) => void,
   received?: (from:string, data:unknown) => void,
   nearby: RoomRoute = false,
-  lobby = false
+  lobby = false,
+  returning?:RoomSeat
 ) {
   const page = !!record.app.page?.multiplayer;
   const limit = action === "match" ? 2 : record.app.page?.players ?? 8;
@@ -96,9 +97,11 @@ export function connectRoom(
   const host = nearby === "qr-host";
   let local = direct || nearby === true;
   const scope = JSON.stringify([record.app.id,record.app.version,record.mode]);
-  const ws = direct ? undefined : endpoint ? new WebSocket(endpoint, "ams-room-v1")
-    : publicRoom(record, action, code, nearby, id => online(links.get(id)),
-      !dropIn && lobby && action==="host" && page && limit>2);
+  if(returning && !dropIn)throw Error("This room cannot move to another device.");
+  const venue = direct || endpoint ? undefined : publicRoom(record, action, code, nearby, id => online(links.get(id)),
+    !dropIn && lobby && action==="host" && page && limit>2, returning);
+  const ws = endpoint ? new WebSocket(endpoint, "ams-room-v1") : venue;
+  let standby=!!returning;
   const state: RoomState = { status: "Connecting…", connected: 0, members: 0, lines: [], ended: false };
   if (browsing) {
     state.search = { players: [] };
@@ -322,9 +325,10 @@ export function connectRoom(
     update();
   }
   if (ws) {
-    ws.onopen = () =>
-      signal({ type: action, app: record.app.id, mode: record.mode, code: action === "join" ? code : undefined,
+    ws.onopen = () => {
+      if(!standby)signal({ type: action, app: record.app.id, mode: record.mode, code: action === "join" ? code : undefined,
         ...(page ? { page: record.app.version, players: record.app.page?.players ?? 8 } : {}) });
+    };
     const offline = () => {
       // Local matchmaking always has exactly two participants. After admission,
       // the open data channel can outlive the elected bridge.
@@ -363,6 +367,10 @@ export function connectRoom(
             if (link.channel?.readyState==="open") link.channel.send(startFrame);
           }
           state.lobby=false;
+        } else if (msg.type==="replaced" && dropIn && venue) {
+          const old=links.get(msg.peer);
+          if(old){retire(msg.peer,old);reconcile();}
+          return;
         } else if (msg.type === "joined") {
           const list = msg.members;
           if (
@@ -372,8 +380,8 @@ export function connectRoom(
             new Set(list).size !== list.length ||
             list.some((id) => typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) ||
             (me && me !== msg.me) ||
-            (!me && action !== "host" && !accepted) ||
-            (action === "host" && (!me ? list.length !== 1 : !dropIn && !accepted))
+            (!me && !returning && action !== "host" && !accepted) ||
+            (action === "host" && (!me ? !returning && list.length !== 1 : !dropIn && !accepted))
           )
             return failed();
           if (browsing) local = msg.local === true;
@@ -440,6 +448,30 @@ export function connectRoom(
   update();
   return {
     social,
+    seat(){
+      if(!venue || !dropIn || standby || state.review || state.ended || state.search ||
+         state.reconnecting || !me || [...links.values()].some(link=>!online(link)))
+        throw Error("This room can’t move right now. Finish connecting or leave the room first.");
+      return venue.seat();
+    },
+    async authorize(key:string,seat:RoomSeat) {
+      if(!venue)throw Error("No built-in room.");
+      await venue.approve(key,seat);
+      if(JSON.stringify(venue.seat())!==JSON.stringify(seat))throw Error("Room changed.");
+    },
+    standbyKey(){
+      if(!standby || !venue || state.ended)throw Error("Room unavailable.");
+      return venue.readyState===1 ? venue.signer() : "";
+    },
+    takeSeat(){
+      if(!standby || !venue || state.ended)throw Error("Room unavailable.");
+      standby=false;
+      venue.send(JSON.stringify({type:action}));
+    },
+    yieldSeat(){
+      venue?.abandon();
+      close("Game moved");
+    },
     start() {
       if (!state.lobby || action!=="host" || state.ended || state.review ||
           !state.connected || state.connected!==state.members-1) throw Error("Wait for the players to connect.");

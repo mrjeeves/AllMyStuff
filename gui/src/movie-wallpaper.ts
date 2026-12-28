@@ -83,19 +83,18 @@ export async function localMovie(id:string, value?:Blob|null):Promise<Blob|undef
 // clips on the platform video path instead of filling memory with frames.
 export function loopPlan(width:number,height:number,seconds:number,small:boolean,motionStart=0) {
   if (!(seconds > 0 && seconds <= 15 && width > 0 && height > 0)) return;
-  // Store only moving pixels. Slow water can take every second frame
-  // of its 24 fps source, leaving room for a sharper reflection.
+  // Reserve space for every frame of a 24 fps loop. Faster clips stay on the decoder.
   if (!(motionStart >= 0 && motionStart < 1)) return;
   const top = Math.round(height*motionStart);
   const movingHeight = height-top;
   if (movingHeight < 1) return;
-  const frames = Math.ceil(seconds * (small || top > 0 ? 12 : 18));
+  const frames = Math.ceil(seconds * 24);
   const bytes = (small ? 36 : 96) * 1024 * 1024;
   const scale = Math.min(1,Math.sqrt(bytes/(width*movingHeight*4*frames)));
   const w = Math.floor(width*scale), h = Math.floor(movingHeight*scale);
   // Judge sharpness at the full frame's scale. A shoreline strip can be
   // shorter than 160px even when it covers a phone preview at full detail.
-  if (!h || Math.min(w,Math.floor(height*scale)) < Math.min(width,height,small ? 160 : 216)) return;
+  if (!h || Math.min(w,Math.floor(height*scale)) < Math.min(width,height,small ? 112 : 192)) return;
   return {width:w,height:h,frames,top};
 }
 
@@ -105,8 +104,27 @@ export function cacheWidth(width:number, height:number, portrait:boolean) {
   return portrait ? Math.min(width,Math.ceil(.8*height)) : width;
 }
 
+// A late first frame or a hole at the wrap is a stutter every time around.
+// Keep the decoder running when we cannot reproduce the original cadence.
+export function completeLoop(frames:readonly {time:number}[],duration:number) {
+  if (frames.length<2 || frames[0].time>2 || !(duration>0)) return false;
+  const interval=duration/frames.length;
+  return frames.every(({time},i)=>{
+    const gap=(frames[i+1]?.time ?? duration)-time;
+    return gap>0 && gap<=interval*1.6+2;
+  });
+}
+
+export function fitsSurface(width:number,height:number,sourceWidth:number,sourceHeight:number,
+    plan:NonNullable<ReturnType<typeof loopPlan>>,portrait:boolean,dpr:number) {
+  const scale=Math.min(1,Math.max(width/sourceWidth,height/sourceHeight)*dpr);
+  return width>0 && height>0 && plan.width+1>=cacheWidth(sourceWidth,sourceHeight,portrait)*scale &&
+    plan.height+1>=(sourceHeight-plan.top)*scale;
+}
+
 export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false, motionStart=0) {
   const video = silentVideo();
+  video.loop = true;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const small = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
   const canvas = document.createElement("canvas");
@@ -169,13 +187,30 @@ export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false, mo
   }
   function nativeLoop() {
     clearFrames();
-    video.loop = true;
+    plan=undefined;
   }
+  let sourceW=0, sourceH=0;
+  const fits=()=>!!plan && fitsSurface(root.clientWidth,root.clientHeight,sourceW,sourceH,plan,portrait,window.devicePixelRatio);
+  // An enlarged preview must never stretch a tiny cache over the Home screen.
+  const resize=new ResizeObserver(()=>{
+    if(disposed || !plan || fits())return;
+    if(!released)return nativeLoop();
+    clearTimeout(timer);
+    const position=(playing ? performance.now()-started : elapsed)%duration;
+    nativeLoop();
+    released=playing=false;
+    video.onloadedmetadata=()=>{video.currentTime=position/1000;};
+    root.replaceChild(video,canvas);
+    update();
+  });
+  resize.observe(root);
   video.onloadedmetadata = ()=>{
-    const sourceWidth = cacheWidth(video.videoWidth,video.videoHeight,portrait);
+    sourceW=video.videoWidth;
+    sourceH=video.videoHeight;
+    const sourceWidth = cacheWidth(sourceW,sourceH,portrait);
     const left = (video.videoWidth-sourceWidth)/2;
     plan = loopPlan(sourceWidth, video.videoHeight, video.duration,small,motionStart);
-    if (!plan || !video.requestVideoFrameCallback || typeof OffscreenCanvas==="undefined") return nativeLoop();
+    if (!plan || !fits() || !video.requestVideoFrameCallback || typeof OffscreenCanvas==="undefined") return nativeLoop();
     const {width,height,frames:limit,top} = plan;
     duration = video.duration*1000;
     try {
@@ -187,32 +222,27 @@ export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false, mo
       const capture: VideoFrameRequestCallback = (_,metadata) => {
         if (released || !buffer) return;
         const time = metadata.mediaTime*1000;
-        // Tolerate timestamps rounded slightly below a sample boundary.
-        if (time + 1 >= frames.length*duration/limit) {
-          try {
-            context.drawImage(video,left,top,sourceWidth,video.videoHeight-top,0,0,width,height);
-            frames.push({time,image:buffer.transferToImageBitmap()});
-          } catch { return nativeLoop(); }
+        const last=frames.at(-1);
+        if(last && time<last.time) {
+          if (!fits() || !completeLoop(frames,duration)) return nativeLoop();
+          canvas.width=width;
+          canvas.height=height;
+          elapsed=time;
+          root.append(canvas);
+          stopDecoder();
+          playing=false;
+          update();
+          return;
         }
-        if (frames.length<limit) callback = video.requestVideoFrameCallback(capture);
+        if ((!last && time>2) || frames.length>=limit) return nativeLoop();
+        try {
+          context.drawImage(video,left,top,sourceWidth,video.videoHeight-top,0,0,width,height);
+          frames.push({time,image:buffer.transferToImageBitmap()});
+        } catch { return nativeLoop(); }
+        callback=video.requestVideoFrameCallback(capture);
       };
       callback = video.requestVideoFrameCallback(capture);
     } catch { nativeLoop(); }
-  };
-  video.onended = ()=>{
-    if (!plan || frames.length<2 || frames[0].time>200 || frames.at(-1)!.time<duration*.7) {
-      nativeLoop();
-      video.currentTime = 0;
-      playing = false;
-      update();
-      return;
-    }
-    canvas.width = plan.width;
-    canvas.height = plan.height;
-    root.append(canvas);
-    stopDecoder();
-    playing = false;
-    update();
   };
   video.onerror = ()=>{ clearFrames(); stopDecoder(); update(); };
   root.append(video);
@@ -228,6 +258,7 @@ export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false, mo
     disposed = true;
     clearTimeout(timer);
     observer.disconnect();
+    resize.disconnect();
     motion.removeEventListener("change",update);
     window.removeEventListener("focus",focus);
     window.removeEventListener("blur",blur);

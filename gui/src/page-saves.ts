@@ -198,6 +198,35 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
     }
     return [];
   }
-  return { read, write, status, configure, open,
+  // A takeover never resolves a divergent branch or enables a device
+  // whose owner explicitly chose local play.
+  function matches(digest:string) {
+    const {enabled,options}=plan();
+    return enabled!==false && options.length<=1 && (options[0]?.digest ?? hash(read()))===digest;
+  }
+  // Preflight both writes before releasing the source. Keep the old
+  // preference on a failed move, unless another window updated it.
+  function prepareMove(digest:string) {
+    const {enabled,options}=plan();
+    if(enabled===false || options.length>1)throw Error("Resolve saved progress first.");
+    const pick=options[0];
+    if((pick?.digest ?? hash(read()))!==digest)throw Error("The save changed. Try again.");
+    const old=read(), before=preference();
+    const after=pick?.actor ? {enabled:true,base:{digest,clock:pick.clock,at:pick.at}} : {...before,enabled:true};
+    try {
+      if(pick?.actor)write(pick.value);
+      set(after);
+    } catch(e) {
+      if(read()!==old)write(old);
+      throw e;
+    }
+    return ()=>{
+      if(hash(read())===digest && JSON.stringify(preference())===JSON.stringify(after)){
+        write(old);
+        set(before);
+      }
+    };
+  }
+  return { read, write, status, configure, open, matches, prepareMove, optedOut:()=>preference().enabled===false,
     flush: () => publish(preference().base?.clock ?? {}) };
 }

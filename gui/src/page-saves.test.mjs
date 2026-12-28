@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pageStorage, saveLimit } from "./page-saves.ts";
+import { pageStorage, saveLimit, hash } from "./page-saves.ts";
 
 const app = {instance:crypto.randomUUID(), app:{id:"test.game", page:{html:"<canvas>"}}};
 const save = text => JSON.stringify([["table",text]]);
@@ -32,6 +32,28 @@ function fleet(t) {
   }
   return { device, rows, data };
 }
+
+test("a staged handoff can be cancelled and never overrides divergent progress or an explicit opt-out",async t=>{
+  const {device}=fleet(t);
+  const pc=device("pc"),phone=device("phone");
+  pc.write(save("quest"));await pc.configure(true);
+  const digest=hash(pc.read());
+  assert.equal(phone.matches(digest),true);
+  const undo=phone.prepareMove(digest);
+  assert.equal(phone.read(),pc.read());
+  assert.equal(phone.status().enabled,true);
+  undo();
+  assert.equal(phone.read(),"[]");
+  assert.equal(phone.status().offer,true);
+  phone.write(save("my quest"));
+  assert.equal(phone.matches(digest),false);
+  assert.throws(()=>phone.prepareMove(digest));
+  assert.equal(phone.read(),save("my quest"));
+  phone.write("[]");
+  await phone.configure(false);
+  assert.equal(phone.matches(digest),false);
+  assert.throws(()=>phone.prepareMove(digest));
+});
 
 test("old local progress is private until enabled, and stays with the installation",async t=>{
   const {device,rows,data}=fleet(t);

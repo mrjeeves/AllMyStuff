@@ -32,6 +32,9 @@ class Inbox {
   play(thread:string,device:string,value:string) {
     return request<boolean>({action:"play",thread,device,value});
   }
+  handoff(device:string,value:string) {
+    return request<boolean>({action:"game_handoff",thread:"own",device,value});
+  }
   catalog(thread:string,device:string,value:string) {
     return request<boolean>({action:"app_catalog",thread,device,value});
   }

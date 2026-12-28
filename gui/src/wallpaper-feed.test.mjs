@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {buildSync} from "esbuild";
 import {fileURLToPath} from "node:url";
-import {readBackground, setBackground} from "./app-layout.ts";
+import {readBackground, setBackground, sceneArtwork, artwork, motionScenes, liveScenes} from "./app-layout.ts";
 
 const bundle = buildSync({
   entryPoints:[fileURLToPath(new URL("wallpaper-feed.ts",import.meta.url))],
@@ -15,7 +15,10 @@ const {parseSchedule,readSource,frameAt,cardText,readWallpaperCard,defaultFeed,p
 test("short loops stay within decoded memory budgets and long clips use native playback",async()=>{
   const playback=buildSync({entryPoints:[fileURLToPath(new URL("movie-wallpaper.ts",import.meta.url))],
     bundle:true,format:"esm",write:false,platform:"browser"});
-  const {loopPlan,prepareMovie}=await import("data:text/javascript;base64,"+Buffer.from(playback.outputFiles[0].contents).toString("base64"));
+  const {loopPlan,prepareMovie,cacheWidth}=await import("data:text/javascript;base64,"+Buffer.from(playback.outputFiles[0].contents).toString("base64"));
+  assert.equal(cacheWidth(1280,800,false),1280);
+  assert.equal(cacheWidth(1280,800,true),640);
+  assert.equal(cacheWidth(540,1080,true),540);
   for (const small of [false,true]) {
     for (const duration of [1,5,10,15]) {
       const plan=loopPlan(1920,1080,duration,small);
@@ -30,6 +33,23 @@ test("short loops stay within decoded memory budgets and long clips use native p
 const source = {url:"https://wallpapers.example.org/skies.json"};
 const feed = overrides => parseSchedule(JSON.stringify({...defaultFeed,...overrides}));
 const on = (date,preset) => ({date,preset});
+
+test("every original wallpaper is packaged and survives layout and Chat sync",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  for (const preset of [...artwork,...motionScenes,...liveScenes]) {
+    const records=new Map(setBackground({preset},new Map()).filter(m=>!m.deleted).map(m=>[m.id,m.value]));
+    assert.deepEqual(readBackground(records),{preset});
+    const schedule=feed({items:[{preset}]});
+    assert.equal(readWallpaperCard(cardText(schedule)).items[0].preset,preset);
+    assert.equal(approved(schedule),true);
+    const scene=sceneArtwork(preset);
+    const file="../public/wallpapers/";
+    const asset=async part=>readFile(new URL(file+part,import.meta.url));
+    assert.equal((await asset(scene.file+".webp")).toString("ascii",8,12),"WEBP");
+    assert.equal((await asset("thumbs/"+scene.file+".webp")).toString("ascii",8,12),"WEBP");
+    if(scene.live) assert.equal((await asset(scene.file+".mp4")).toString("ascii",4,8),"ftyp");
+  }
+});
 
 test("rotation is independent of when a device opened Home",()=>{
   const list = feed({minutes:5});

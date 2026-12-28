@@ -91,7 +91,13 @@ export function loopPlan(width:number,height:number,seconds:number,small:boolean
   return {width:w,height:h,frames};
 }
 
-export function playWallpaper(root: HTMLElement, movie: Blob) {
+// Keep detail on narrow screens. With cover fitting, the phone can see
+// less than a third of a wide movie. Spend its cache on the visible strip.
+export function cacheWidth(width:number, height:number, portrait:boolean) {
+  return portrait ? Math.min(width,Math.ceil(.8*height)) : width;
+}
+
+export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false) {
   const video = silentVideo();
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const small = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
@@ -158,7 +164,9 @@ export function playWallpaper(root: HTMLElement, movie: Blob) {
     video.loop = true;
   }
   video.onloadedmetadata = ()=>{
-    plan = loopPlan(video.videoWidth, video.videoHeight, video.duration,small);
+    const sourceWidth = cacheWidth(video.videoWidth,video.videoHeight,portrait);
+    const left = (video.videoWidth-sourceWidth)/2;
+    plan = loopPlan(sourceWidth, video.videoHeight, video.duration,small);
     if (!plan || !video.requestVideoFrameCallback || typeof OffscreenCanvas==="undefined") return nativeLoop();
     const {width,height,frames:limit} = plan;
     duration = video.duration*1000;
@@ -166,12 +174,14 @@ export function playWallpaper(root: HTMLElement, movie: Blob) {
       buffer = new OffscreenCanvas(width,height);
       const context = buffer.getContext("2d",{alpha:false});
       if (!context || !canvas.getContext("2d")) return nativeLoop();
+      // Filter once during downsampling, particularly around bright glass edges.
+      context.imageSmoothingQuality = "high";
       const capture: VideoFrameRequestCallback = (_,metadata) => {
         if (released || !buffer) return;
         const time = metadata.mediaTime*1000;
         if (time >= frames.length*duration/limit) {
           try {
-            context.drawImage(video,0,0,width,height);
+            context.drawImage(video,left,0,sourceWidth,video.videoHeight,0,0,width,height);
             frames.push({time,image:buffer.transferToImageBitmap()});
           } catch { return nativeLoop(); }
         }

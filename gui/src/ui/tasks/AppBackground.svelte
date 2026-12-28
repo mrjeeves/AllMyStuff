@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { backgrounds, preparePhoto, type Background } from "../../app-layout";
+  import { artwork, classicScenes, liveScenes, sceneArtwork, preparePhoto, type Background, type Scene } from "../../app-layout";
   import type { AppLibrary } from "../../app-library.svelte";
   import AppWallpaper from "./AppWallpaper.svelte";
   import MovieWallpaper from "./MovieWallpaper.svelte";
@@ -23,12 +23,22 @@
     error = $state("");
   let moviePicker: HTMLInputElement;
   let clip = $state.raw<Blob>();
+  const categories = { Artwork:artwork, Motion:liveScenes, Classic:classicScenes };
+  const groups = Object.keys(categories) as (keyof typeof categories)[];
+  let group = $state<keyof typeof categories>("Artwork");
+  const current = $derived("preset" in draft ? sceneArtwork(draft.preset) : undefined);
+  function select(preset:Scene) {
+    clip = undefined;
+    draft = {preset};
+    error = "";
+  }
   let revision = 0;
   let target = $state.raw<ReturnType<AppLibrary["editBackground"]>>();
   export function open(id = library.activeLayout) {
     layout = id;
     target = library.editBackground(id);
     draft = target.value;
+    group = "preset" in draft && sceneArtwork(draft.preset)?.motion ? "Motion" : "Artwork";
     error = "";
     dialog?.showModal();
   }
@@ -93,57 +103,71 @@
   }}
 >
   <h2>Background for <bdi>{target?.name}</bdi></h2>
-  <div class="preview"><AppWallpaper value={draft} miniature />
-    {#if clip}<MovieWallpaper movie={clip}/>{/if}
-  </div>
-  {#if "feed" in draft}<p><bdi>{feedLabel(draft.feed)}</bdi></p>{/if}
-  <div class="options">
-    {#each backgrounds as preset}
-      <button
-        disabled={busy}
-        aria-pressed={"preset" in draft && draft.preset === preset}
-        onclick={() => {
-          clip = undefined;
-          draft = { preset };
-          error = "";
-        }}
-      >
-        <span class="sample"><AppWallpaper value={{ preset }} miniature /></span>{preset}
+  <div class="content">
+    <div class="preview">
+      <AppWallpaper value={draft} miniature preview />
+      {#if clip}<MovieWallpaper movie={clip}/>{/if}
+      {#if "feed" in draft}<span class="caption"><bdi>{feedLabel(draft.feed)}</bdi></span>
+      {:else if "preset" in draft}<span class="caption">{current?.title ?? draft.preset}</span>{/if}
+      {#if current?.motion}
+        {@const name = current.motion}
+        <button class="toggle" disabled={busy} aria-pressed={current.live} onclick={()=>
+          select(current?.live ? name : `${name} Live`)}>
+          <Icon name={current.live?"film":"picture"} size={16}/>{current.live?"Motion on":"Still"}
+        </button>
+      {/if}
+    </div>
+    <div class="groups" role="group" aria-label="Wallpaper collection">
+      {#each groups as category}
+        <button disabled={busy} aria-pressed={group===category} onclick={()=>group=category}>{category}</button>
+      {/each}
+    </div>
+    <div class="options">
+      {#each categories[group] as preset (preset)}
+        {@const image=sceneArtwork(preset)}
+        <button disabled={busy}
+          aria-pressed={"preset" in draft && (draft.preset===preset || !!image?.motion && current?.motion===image.motion)}
+          onclick={() => select(preset)}>
+          <span class="sample">
+            <AppWallpaper value={{preset}} miniature/>
+            {#if image?.live}<span class="film"><Icon name="film" size={14}/></span>{/if}
+          </span>
+          {image?.title ?? preset}
+        </button>
+      {/each}
+    </div>
+    <div class="sources">
+      <input hidden bind:this={picker} type="file" accept="image/jpeg,image/png,image/webp" onchange={e=>choose(e.currentTarget)}/>
+      <button class="btn small" disabled={busy} onclick={() => picker?.click()}>
+        <Icon name="photos" size={16}/>Photo
       </button>
-    {/each}
+      <input hidden bind:this={moviePicker} type="file" accept="video/mp4,video/webm" onchange={e=>choose(e.currentTarget,true)}/>
+      <button class="btn small" disabled={busy} onclick={()=>moviePicker.click()}>
+        <Icon name="film" size={16}/>Movie
+      </button>
+      {#if !("feed" in draft)}
+        <button class="btn small" disabled={busy} onclick={()=>editor.open(layout)}>
+          <Icon name="picture" size={16}/>Wallpaper feed
+        </button>
+      {/if}
+    </div>
+    <p>
+      {#if "photo" in draft && draft.localMovie}
+        Movies play muted on the device that saved them.
+        {#if fleet}Your fleet gets a still frame. Use a movie URL in a feed for playback across devices.{/if}
+      {:else}
+        {fleet
+          ? "Applies to every device using this layout. Other layouts keep their own backgrounds."
+          : "Applies only to this layout on this device."}
+        {#if "photo" in draft}
+          {fleet
+            ? "Your fleet receives a resized copy without the original file name or photo metadata."
+            : "A resized copy stays on this device."}
+        {/if}
+      {/if}
+    </p>
+    {#if error}<p role="alert">{error}</p>{/if}
   </div>
-  <input
-    hidden
-    bind:this={picker}
-    type="file"
-    accept="image/jpeg,image/png,image/webp"
-    onchange={(e) => choose(e.currentTarget)}
-  />
-  <button class="btn small" disabled={busy} onclick={() => picker?.click()}
-    ><Icon name="photos" size={16} />Choose photo</button
-  >
-  <input hidden bind:this={moviePicker} type="file" accept="video/mp4,video/webm" onchange={e=>choose(e.currentTarget,true)}/>
-  <button class="btn small" disabled={busy} onclick={()=>moviePicker.click()}><Icon name="film" size={16}/>Choose movie</button>
-  {#if !("feed" in draft)}
-    <button class="btn small" disabled={busy} onclick={()=>editor.open(layout)}>
-      <Icon name="picture" size={16}/>Wallpaper feed
-    </button>
-  {/if}
-  <p>
-    {#if "photo" in draft && draft.localMovie}
-      Movies play muted on the device that saved them.
-      {#if fleet}Your fleet gets a still frame. Use a movie URL in a feed for playback across devices.{/if}
-    {:else}
-    {fleet
-      ? "Applies to every device using this layout. Other layouts keep their own backgrounds."
-      : "Applies only to this layout on this device."}
-    {#if "photo" in draft}
-      {fleet
-        ? "Your fleet receives a resized copy without the original file name or photo metadata."
-        : "A resized copy stays on this device."}{/if}
-    {/if}
-  </p>
-  {#if error}<p role="alert">{error}</p>{/if}
   <div class="buttons">
     <button class="btn" onclick={() => dialog?.close()} disabled={busy}>Cancel</button>
     <button class="btn primary" disabled={busy} onclick={()=>"feed" in draft ? editor.open(layout) : apply()}
@@ -160,9 +184,33 @@
     border: 1px solid var(--line-strong);
     border-radius: 1.35rem;
     margin: auto;
-    width: min(27rem, 94vw);
-    padding: 1.35rem;
-    max-height: 90dvh;
+    width: min(33rem, 95vw);
+    box-sizing:border-box;
+    padding:1.15rem;
+    max-height:94dvh;
+    overflow:hidden;
+  }
+  dialog[open] { display:flex; flex-direction:column; }
+  .content { min-height:0; overflow:auto; padding:0 .2rem; margin:0 -.2rem; }
+  .caption,.toggle,.film {
+    display:flex; align-items:center; gap:.35rem; color:white; background:#06051bbd;
+    position:absolute; bottom:.55rem; left:.55rem; padding:.36rem .65rem; border-radius:1rem;
+    font-size:.84rem; max-width:94%; overflow-wrap:anywhere;
+  }
+  .toggle { left:auto; right:.55rem; cursor:pointer; border:1px solid #ffffff46; }
+  .film { left:auto; right:.28rem; bottom:.28rem; padding:.2rem; border-radius:.3rem; }
+  .groups { display:flex; gap:.25rem; margin-top:.8rem; border-radius:.8rem; padding:.23rem; background:var(--surface-2); }
+  .groups button {
+    flex:1; font:inherit; font-size:.9rem; border:none; cursor:pointer;
+    background:none; color:var(--ink-soft); padding:.5rem 0; border-radius:.65rem;
+  }
+  .groups button[aria-pressed=true] { background:var(--surface); color:var(--accent-ink); }
+  .sources { display:flex; gap:.4rem; flex-wrap:wrap; }
+  .sources .btn {flex:auto; justify-content:center}
+  .options button:hover {color:var(--ink)}
+  @media(max-width:440px) {
+    dialog { padding:1rem; }
+    .sources .btn { font-size:.78rem; padding-inline:.46em; }
   }
   dialog::backdrop {
     background: #060514aa;
@@ -175,7 +223,7 @@
     border-radius: 0.7rem;
   }
   .preview {
-    height: clamp(5rem, 20dvh, 11rem);
+    height:clamp(7rem,24dvh,13.5rem);
     border: 1px solid var(--line-strong);
   }
   h2 {
@@ -186,15 +234,16 @@
   .options {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.65rem;
-    margin: 1rem 0;
+    gap:.42rem;
+    margin:.72rem 0;
   }
   .sample {
-    height: clamp(2.3rem, 6dvh, 3.5rem);
+    height:clamp(2.8rem,8.4dvh,5rem);
     margin: 0.22rem;
     border: 1px solid #ffffff30;
   }
   .options button {
+    min-width:0; cursor:pointer;
     background: none;
     border: 0;
     color: var(--ink-soft);
@@ -209,12 +258,14 @@
     outline-offset: 2px;
   }
   .buttons {
+    padding-top:.6rem;
     display: flex;
     justify-content: flex-end;
     gap: 0.6rem;
     flex-wrap: wrap;
   }
   p {
+    margin:.66rem 0 .1rem;
     color: var(--ink-soft);
     line-height: 1.4;
     font-size: 0.9rem;

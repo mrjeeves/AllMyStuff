@@ -4,7 +4,8 @@ Open the **Home** menu and choose **Background**. A layout sets the background f
 
 ## Choose what plays
 
-- **Choose movie** previews a muted MP4 or WebM up to 64 MiB. Select **Apply to layout** to store it on this device. A fleet layout syncs a resized still frame with your other devices. Clearing site data removes the local movie.
+- **Artwork** has nine original stills. **Motion** has six silent eight-second loops. Choose a scene to preview it, then select **Motion on** to keep just its still frame. **Classic** keeps the previous backgrounds available.
+- **Movie** previews a muted MP4 or WebM up to 64 MiB. Select **Apply to layout** to store it on this device. A fleet layout syncs a resized still frame with your other devices. Clearing site data removes the local movie.
 - **Wallpaper feed → Rotate** repeats a list at an interval in minutes. Devices use the same clock, so opening Home later picks up the current item.
 - **Wallpaper feed → Calendar** changes at local midnight. Each date holds until the next one. Sunset appears before the first date.
 - **Wallpaper feed → Feed URL** follows a published list. Choose **Load preview**, check the publisher and select **Follow on this layout**. AMS checks for updates hourly while open and keeps the last successful background if a download fails.
@@ -34,7 +35,15 @@ Open **Publish a feed** and choose **Download JSON**. Host the file and media to
 }
 ```
 
-For rotation, use `"mode": "rotate"`, add a whole-number `"minutes"` from 1 to 525600 and omit the dates. Give each item exactly one of `preset`, `image` or `movie`. The presets are Default, Aurora, Sunset, Lagoon, Iris and Midnight.
+For rotation, use `"mode": "rotate"`, add a whole-number `"minutes"` from 1 to 525600 and omit the dates. Give each item exactly one of `preset`, `image` or `movie`. The built-in names work offline. Use the exact spelling in the table. For a moving wallpaper, add ` Live` to a Motion name, for example `{"preset":"Ebb Live"}`. The same name without the suffix gives you a still.
+
+| Collection | Names |
+| --- | --- |
+| Artwork | Stillwater, Tideline, Badlands, Sky Port, Mosslight, Blue Hour, Prism, Silk, Orbit |
+| Motion | Caustic, Ebb, Lantern Tide, Night Ferry, Solar Wind, First Snow |
+| Classic | Default, Aurora, Sunset, Lagoon, Iris, Midnight |
+
+When one of the new scenes is your background, choosing **Wallpaper** in Chat starts a card for that scene. Sharing a built-in scene sends its name. Each recipient needs a version of AMS that includes it.
 
 Use a name up to 64 characters. A published file can contain up to 1,000 entries within 256 KiB. Use a feed URL if the list is too big for a layout or an 8 KiB Chat message. Serve JPEG, PNG or WebP images up to 20 MiB and MP4 or WebM movies up to 64 MiB with their correct content types. Codec support depends on the device.
 

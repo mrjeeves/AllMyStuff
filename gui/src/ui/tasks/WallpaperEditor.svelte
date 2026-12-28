@@ -1,5 +1,5 @@
 <script lang="ts">
-  import {backgrounds} from "../../app-layout";
+  import {backgrounds, artwork, classicScenes, liveScenes, motionScenes, sceneArtwork} from "../../app-layout";
   import type {AppLibrary} from "../../app-library.svelte";
   import {
     approve, cardText, dayKey, defaultFeed, describe, fetchSchedule, frameAt,
@@ -48,6 +48,9 @@
     let source = shared;
     if (!source && "feed" in target.value) {
       try { source = readSource(target.value.feed); } catch { error = "The current feed is unavailable."; }
+    }
+    if (!source && "preset" in target.value && sceneArtwork(target.value.preset) && destination) {
+      source = {...defaultFeed, name:target.value.preset, items:[target.value]};
     }
     source ??= defaultFeed;
     if ("url" in source) {
@@ -136,7 +139,7 @@
     <div class="scroll">
       <div class="preview">
         {#if still}
-          <AppWallpaper value={still} miniature />
+          <AppWallpaper value={still} miniature preview />
           {#if "movie" in still}<MovieWallpaper movie={still.movie}/>{/if}
         {:else}<Icon name="picture" size={38}/>{/if}
         {#if schedule}<span>{schedule.name} · {describe(schedule)}</span>{/if}
@@ -179,7 +182,15 @@
                     </span>
                   {/if}
                   <select aria-label={"Wallpaper "+(i+1)} bind:value={row.choice}>
-                    {#each backgrounds as preset}<option value={preset}>{preset}</option>{/each}
+                    <optgroup label="Artwork">
+                      {#each [...artwork,...motionScenes] as preset}<option value={preset}>{preset}</option>{/each}
+                    </optgroup>
+                    <optgroup label="Motion">
+                      {#each liveScenes as preset}<option value={preset}>{preset}</option>{/each}
+                    </optgroup>
+                    <optgroup label="Classic">
+                      {#each classicScenes as preset}<option value={preset}>{preset}</option>{/each}
+                    </optgroup>
                     <option value="image">Image URL</option>
                     <option value="movie">Movie URL</option>
                   </select>

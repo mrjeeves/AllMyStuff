@@ -4,6 +4,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 export default defineConfig({
   plugins: [svelte(),sandboxBuild()],
+  define: { "import.meta.env.AMS_WALLPAPERS": JSON.stringify("/app/runtime/wallpapers") },
   resolve: { conditions: ["browser", "module", "import", "default"] },
   build: {
     target: "es2022",

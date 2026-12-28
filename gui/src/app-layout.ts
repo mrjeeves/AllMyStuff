@@ -303,7 +303,18 @@ export function forgetPosition(layout: ReadonlyMap<string, unknown>, key: string
     .map((id) => change(id, null));
 }
 
-export const backgrounds = ["Default", "Aurora", "Sunset", "Lagoon", "Iris", "Midnight"] as const;
+export const classicScenes = ["Default", "Aurora", "Sunset", "Lagoon", "Iris", "Midnight"] as const;
+export const artwork = ["Stillwater", "Tideline", "Badlands", "Sky Port", "Mosslight", "Blue Hour", "Prism", "Silk", "Orbit"] as const;
+export const motionScenes = ["Caustic", "Ebb", "Lantern Tide", "Night Ferry", "Solar Wind", "First Snow"] as const;
+export const liveScenes = motionScenes.map(scene=>`${scene} Live` as const);
+export const backgrounds = [...classicScenes, ...artwork, ...motionScenes, ...liveScenes] as const;
+export type Scene = typeof backgrounds[number];
+export function sceneArtwork(name: Scene) {
+  const motion = motionScenes.find(scene=>scene===name || scene+" Live"===name);
+  const title = motion ?? artwork.find(scene=>scene===name);
+  if (!title) return;
+  return {title, file:title.toLowerCase().replaceAll(" ","-"), live: title!==name, motion};
+}
 export type Still = { preset: (typeof backgrounds)[number] } | { photo: string; localMovie?: string };
 export type Background = Still | { feed: string };
 const size = 3800,

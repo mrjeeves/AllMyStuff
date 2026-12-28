@@ -65,6 +65,9 @@ Turn on **Settings → Apps → your game → Sync progress with my fleet** on
 the device you’re playing on. Keep AMS open and unlocked there. Open the
 same installation and version on a second fleet device. At **Take control
 from …?**, choose **Take control**. Cancel leaves the first game alone.
+During startup AMS rechecks the fleet as devices connect. **Open here
+without waiting** ends that search and opens normally. It leaves the
+other device running.
 
 AMS asks the original game to save, checks that the other device has the
 same progress and closes the old copy before starting the new one.
@@ -104,6 +107,29 @@ a `pagehide` event with `persisted` set to true for synchronous saves.
 It sends `pageshow` if that move is cancelled. Use the handler for
 asynchronous writes. Use the [session events](#drop-in-play) to resend
 the current world when a link returns.
+
+### Resume after taking control
+
+On desktop and web, `window.ams.launchReason` is available before the
+game's first script runs. It is `"handoff"` on the receiving launch after
+AMS verifies the save and the previous device releases the game. A regular
+open or refresh gets `"open"`. Older versions of AMS omit this property.
+
+```js
+const takingControl = window.ams?.launchReason === "handoff";
+await loadWorld();
+if (takingControl && hasPlayableSave()) {
+  continueGame();
+} else {
+  showTitle();
+}
+```
+
+Use your existing Continue logic once, after loading the save. Keep
+normal title and recovery behavior for missing or incompatible saves.
+Leave this flag out of saved progress. For multiplayer, use the existing
+session events to restore the player in the same room. Avoid starting a
+second flight if a room update already started one.
 
 ## Drop-in play
 

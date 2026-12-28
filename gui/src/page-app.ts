@@ -7,7 +7,7 @@ import databaseScript from "virtual:ams-sandbox-data";
 
 // Keep the frame opaque. It gets a synchronous, app-only storage facade
 // and a message port, never the browser's Storage object or AMS APIs.
-export function pageDocument(html: string, saved = "[]", loader = "", snapshot = "") {
+export function pageDocument(html: string, saved = "[]", loader = "", snapshot = "", handoff = false) {
   const local = loader ? " blob:" : "";
   const initial = JSON.stringify(saved).replaceAll("<", "\\u003c");
   return `<!doctype html><meta charset="utf-8">
@@ -67,6 +67,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   ${databaseScript}
   amsDatabase.install(storage);
   window.ams = Object.freeze({
+    launchReason: ${handoff ? '"handoff"' : '"open"'},
     storage,
     social: Object.freeze({
       send(text,to) {

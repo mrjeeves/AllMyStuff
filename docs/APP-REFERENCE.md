@@ -214,7 +214,9 @@ and turn on **Sync progress with my fleet**. This is optional on each device.
 Open the same Home installation on another fleet device. If the original
 game is still open and reachable, choose **Take control** to save there,
 close that copy and resume here. See [Moving a game](GAMES.md#moving-a-game)
-for multiplayer support and the optional save hook.
+for multiplayer support and the optional save hook. On the receiving
+launch, [`ams.launchReason === "handoff"`](GAMES.md#resume-after-taking-control)
+lets a game resume play without asking the player to choose Continue again.
 
 If the other device is unavailable, AMS offers the latest save it has
 received. An already running game keeps its own state until you reopen it.

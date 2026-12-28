@@ -30,6 +30,7 @@ export function gameHandoff(host:Host){
   const offered=new Map<string,{id:string;until:number}>();
   const found=new Map<string,Offer>();
   let query="",closed=false;
+  let wake:(()=>void)|undefined;
   type Move={offer:Offer;out:boolean;stage:Op;abort:AbortController;until:number;
     last?:Packet;checkpoint?:Checkpoint};
   let move:Move|undefined;
@@ -86,7 +87,9 @@ export function gameHandoff(host:Host){
     }
     if(!token(p.source))return;
     if(p.op==="offer" && query===p.id){
+      const first=!found.size;
       found.set(device,{device,id:p.id,source:p.source,multiplayer:p.multiplayer===true});
+      if(first)wake?.();
       return;
     }
     if(p.op==="go" && receipt?.device===device && p.id===receipt.id && p.source===receipt.source){
@@ -144,26 +147,49 @@ export function gameHandoff(host:Host){
       }
     }catch(e){if(move===job)cancel(reason(e));}
   }
-  async function find(){
-    const peers=host.peers();
-    if(!peers.length)return [];
+  function stopFinding(){
+    query="";
+    wake?.();
+  }
+  async function find(extended=true){
+    if(closed || move)return [];
+    stopFinding();
     found.clear();
-    query=crypto.randomUUID();
-    const probe=()=>{for(const device of peers)if(!found.has(device))send(device,{scope:host.scope,id:query,op:"find"});};
-    probe();
-    for(let i=0;i<2 && found.size<peers.length;i++){
-      await new Promise(resolve=>setTimeout(resolve,650));
-      if(closed)return [];
-      if(!i)probe();
+    const id=query=crypto.randomUUID();
+    const wait=(ms:number)=>new Promise<void>(resolve=>{
+      const timer=setTimeout(finish,ms);
+      function finish(){clearTimeout(timer);wake=undefined;resolve();}
+      wake=finish;
+    });
+    // Roster, transport and authenticated Chat can each come up after the
+    // game window. Keep the same request ID so delayed replies still count.
+    const delays=extended ? [450,850,1000,1500,1400,800] : [650,650];
+    for(const ms of delays){
+      const response=wait(ms);
+      for(const device of host.peers())send(device,{scope:host.scope,id,op:"find"});
+      await response;
+      if(query!==id)return [];
+      if(found.size){
+        // Allow simultaneous players to answer without waiting on offline peers.
+        if(host.peers().some(device=>!found.has(device)))await wait(250);
+        if(query!==id)return [];
+        break;
+      }
     }
     query="";
+    const current=host.peers();
+    for(const device of found.keys())if(!current.includes(device))found.delete(device);
     return [...found.values()];
   }
   function take(o:Offer){
-    if(move || closed || found.get(o.device)!==o)return;
+    if(move || closed || query || found.get(o.device)!==o)return;
+    if(!host.peers().includes(o.device)){
+      host.rollback(false,"Device unavailable. Check again.");
+      return;
+    }
     begin(o,false);found.clear();
     host.status("Requesting game…");
     step("take");
   }
-  return {handle,find,take,cancel,close(){cancel();closed=true;}};
+  return {handle,find,stopFinding,take,cancel,close(){stopFinding();cancel();closed=true;}};
 }

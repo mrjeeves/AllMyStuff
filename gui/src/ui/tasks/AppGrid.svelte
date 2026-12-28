@@ -459,6 +459,15 @@
   function outsideMenu(event: Event) {
     if (!menuOpen || !menuHost) return;
     if (!event.composedPath().includes(menuHost)) {
+      // Touch browsers hit-test again for the synthetic click. Keep the
+      // icon surfaces inert through that click, including on Quick launch.
+      if (event.target instanceof Element && event.target.closest(".launcher")) {
+        if (event.type === "pointerdown") return;
+        if (event.type === "click") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      }
       menuOpen = false;
       submenu = null;
     } else if (event.type === "focusin" && event.target instanceof Element &&
@@ -675,6 +684,7 @@
     void homeActions.show(source, tile.title, tile.icon, tileActions(tile));
   }
   function activate(card: Tile | Folder) {
+    if (menuOpen || pending || drag || editing || naming) return;
     if (arranging) {
       if (busy || library.automatic) return;
       if (selected) move(selected.key, card.key);
@@ -803,7 +813,7 @@
   }
 </script>
 
-<svelte:window onkeydown={pageKey} onpointerdown={outsideMenu} onfocusin={outsideMenu} />
+<svelte:window onkeydown={pageKey} onpointerdown={outsideMenu} onclickcapture={outsideMenu} onfocusin={outsideMenu} />
 {#snippet branch(id: Submenu, label: string, title: string, disabled: boolean, children: Snippet)}
   <div class="branch" role="group" aria-label={id === "apps" ? "App actions" : "Layout actions"}
     onpointerenter={e => {
@@ -838,7 +848,7 @@
     class="launcher"
     class:arranging={arranging && !opened && !placing}
     use:appDrag={{
-      enabled: (key) => !dialog?.open && !pending && library.ready && !busy &&
+      enabled: (key) => !menuOpen && !dialog?.open && !pending && library.ready && !busy &&
         (!key || (key.startsWith("widget:") ? arranging : !arranging || !library.automatic || library.shortcuts.includes(key))),
       editing: () => arranging,
       arrange: startArranging,
@@ -850,7 +860,7 @@
   >
     <div class="head" class:active data-pull-refresh>
       <h1>Home</h1>
-      <div class="actions home-actions" role="group" aria-label="Home actions" inert={active}>
+      <div class="actions home-actions" role="group" aria-label="Home actions" inert={active || menuOpen}>
         {@render actions?.(wide)}
       </div>
       {#if !active}
@@ -947,7 +957,7 @@
       class="widgets"
       hidden={shortScreen && !showOnShortScreen}
       bind:offsetHeight={toolbarHeight}
-      inert={active}
+      inert={active || menuOpen}
     >
       {@render utilities?.(wide)}
       {@render board?.results()}
@@ -955,8 +965,10 @@
     {#if error && !dialog?.open}<p role="alert">{error}</p>{/if}
     {#if library.error}<p role="alert">{library.error}</p>
     {:else if !library.ready}<p role="status">Loading apps…</p>{/if}
+    <!-- A click behind the menu only dismisses it, even over an app. -->
     <div
       class="pages"
+      inert={menuOpen}
       style:--page-rows={rows}
       class:compact={appHeight < 550}
       class:landscape
@@ -1135,7 +1147,7 @@
     </div>
     <QuickLaunch
       bind:this={quickLaunch}
-      blocked={!!placing}
+      blocked={menuOpen || !!placing || (!!drag && !arranging)}
       {tiles}
       {library}
       editing={arranging && !opened}

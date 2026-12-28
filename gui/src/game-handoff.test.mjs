@@ -50,6 +50,52 @@ test("only a fresh probe from the same installation and own peer can request a m
   assert.deepEqual(order,[]);
 });
 
+test("a cold roster and missed early messages recover during the same launch",async t=>{
+  let visible=false, misses=0;
+  const {phone,wire}=pair(t,{
+    phone:{peers:()=>visible?["pc"]:[]},
+    drop:p=>p.op==="find" && ++misses<=2
+  });
+  const pending=phone.find();
+  assert.equal(wire.length,0);
+  visible=true;
+  const [offer]=await pending;
+  assert.equal(offer.device,"pc");
+  assert.equal(misses,3);
+  assert.ok(wire.every(p=>p.id===offer.id));
+});
+
+test("opening locally, closing and superseding a search invalidate late offers",async t=>{
+  for(const action of ["skip","close","retry"]){
+    const {phone,wire,order}=pair(t,{drop:p=>p.op==="offer"});
+    const first=phone.find();
+    await wait(0);
+    const late=wire.find(p=>p.op==="offer");
+    assert.ok(late);
+    let second;
+    if(action==="close")phone.close();
+    else if(action==="skip")phone.stopFinding();
+    else second=phone.find();
+    await phone.handle("pc",JSON.stringify(late));
+    assert.deepEqual(await first,[]);
+    if(second){
+      assert.notEqual(wire.at(-1).id,late.id);
+      phone.stopFinding();
+      assert.deepEqual(await second,[]);
+    }
+    assert.deepEqual(order,[]);
+  }
+});
+
+test("revoked fleet membership invalidates an offer before saving",async t=>{
+  let visible=true;
+  const {phone,order}=pair(t,{phone:{peers:()=>visible?["pc"]:[]}});
+  const [offer]=await phone.find();
+  visible=false;
+  phone.take(offer);
+  assert.deepEqual(order,["stop"]);
+});
+
 test("saved progress is verified before release and a dropped receipt never opens the game twice",async t=>{
   let lost=false;
   const {pc,phone,order,wire}=pair(t,{drop:p=>p.op==="done" && !lost && (lost=true)});

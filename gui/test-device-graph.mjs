@@ -618,6 +618,23 @@ test("Fleet settings keep the overview light and expose only the current role's 
   const option = title => settings.locator("summary").filter({hasText:title});
   const roster = settings.locator(".fleet-members > summary").filter({hasText:"devices in your fleet"});
   await roster.waitFor();
+  await settings.getByRole("heading", {name:"Access & security", exact:true}).waitFor();
+  await settings.getByRole("heading", {name:"Connections", exact:true}).waitFor();
+  await roster.getByText(/5 online/).waitFor();
+  assert.match(await roster.innerText(), /1 offline/);
+  const claiming = option("Device claiming");
+  const initialSize = page.viewportSize();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({width, height:844});
+    await settings.locator("nav.sidebar").waitFor({state:"detached"});
+    await claiming.getByText(/Connect Number/).waitFor();
+    await claiming.getByText(/ready/).waitFor();
+    const bounds = await claiming.boundingBox();
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height < 844);
+    assert.ok(await settings.locator("summary.row").evaluateAll(rows =>
+      rows.every(row => row.scrollWidth <= row.clientWidth + 1)));
+  }
+  await page.setViewportSize(initialSize);
   assert.equal(await settings.locator("details[open]").count(), 0);
   assert.equal(await settings.locator(".claim-code-row").count(), 0);
   assert.equal(await settings.locator(".restricted").count(),0);
@@ -733,6 +750,7 @@ test("Fleet settings keep the overview light and expose only the current role's 
   await changeRole("member");
   await settings.locator(".manage").waitFor({state:"detached"});
   assert.equal(await settings.locator(".restricted").count(),5);
+  assert.equal(await settings.locator(".restricted .preview").count(),0);
   assert.equal(await settings.locator(".key-block,.mfa-block,.connections,.discovery").count(),0);
   for (const title of ["Device claiming","External managers","Fleet security"]) {
     const row = locked(title);
@@ -746,11 +764,91 @@ test("Fleet settings keep the overview light and expose only the current role's 
   assert.equal(await settings.locator(".options details[open]").count(),0);
   await changeRole("member");
   await page.setViewportSize({width:390,height:844});
+  // The Settings panel switches out of its two-column layout in ResizeObserver.
+  await settings.locator("nav.sidebar").waitFor({state:"detached"});
   assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await settings.getByRole("button", {name:"Add device", exact:true}).click();
   const picker = page.getByRole("dialog", {name:"Add device"});
   await picker.getByText(/Use an owner or manager/).waitFor();
   assert.equal(await picker.locator("button.choice:disabled").count(), 2);
+  assert.deepEqual(errors, []);
+});
+
+test("Device directory keeps live offers, saved devices, approvals and offline cleanup distinct", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    for (const id of ["Studio A","Studio B","Studio C","Studio D","Elsewhere"]) {
+      app.catalog.nodes.push({id, label:id, kind:"machine", app:true, online:false,
+        relationship:{kind:"unclaimed"}, networks:["Production"]});
+    }
+    app.browserPendingFleet = [{id:"Studio D", name:"Studio D"}];
+  });
+  await page.getByRole("button", {name:"Settings", exact:true}).first().click();
+  const settings = page.getByRole("region", {name:"Settings", exact:true});
+  await settings.getByRole("button", {name:"Devices", exact:true}).click();
+  const directory = settings.getByRole("region", {name:"Device directory"});
+  const button = name => directory.getByRole("button", {name, exact:typeof name === "string"});
+  const search = directory.getByRole("searchbox");
+  await button("Review Spare NUC").waitFor();
+  await button(/^Waiting for approval/).click();
+  assert.equal(await button(/^Studio D/).count(),0);
+  await button(/^Waiting for approval/).click();
+  await button(/^Studio D/).click();
+  assert.equal(await button(/^Save Studio D|^Forget/).count(),0);
+  await button(/^Connections/).click();
+  await directory.getByText("Studio D", {exact:true}).waitFor();
+  await button("1 pending").click();
+  assert.equal(await directory.getByRole("article").count(),1);
+  await button("Show all").click();
+  await button(/^Discovered/).click();
+  await search.fill("Production");
+  await button("Save Elsewhere").click();
+  await button(/^Saved/).click();
+  await button(/^Elsewhere/).click();
+  await button("Remove from saved").waitFor();
+  assert.equal(await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    return app.isFleetMember("Elsewhere") || app.catalog.nodes.find(n => n.id === "Elsewhere").relationship.kind !== "unclaimed";
+  }), false);
+  await button("Remove from saved").click();
+  await directory.getByText("No matching devices.").waitFor();
+  await search.clear();
+  await directory.getByText("No saved devices yet.").waitFor();
+  await button(/^Discovered/).click();
+  await search.fill("Studio");
+  await button("Forget offline (3)").click();
+  // The list can change while the confirmation is open.
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.catalog.nodes.find(n => n.id === "Studio A").online = true;
+    app.browserPendingFleet = [...app.browserPendingFleet, {id:"Studio B"}];
+  });
+  await button("Forget offline").click();
+  await button(/^Studio C/).waitFor({state:"detached"});
+  await search.clear();
+  await button("Show all").click();
+  for (const name of ["Studio A","Studio B","Studio D","Elsewhere"]) {
+    await directory.getByText(name, {exact:true}).waitFor();
+  }
+  await button(/^\d+ offline/).click();
+  assert.equal(await button("Review Spare NUC").count(),0);
+  await button(/^\d+ online/).click();
+  assert.equal(await button(/^Studio B/).count(),0);
+  await button("Show all").click();
+  for (const width of [390,320]) {
+    await page.setViewportSize({width,height:760});
+    await settings.locator("nav.sidebar").waitFor({state:"detached"});
+    await button(/^Desk PC/).click();
+    await button("View in Devices").waitFor();
+    assert.ok(await directory.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await button(/^Desk PC/).click();
+  }
+  await button("Review Spare NUC").click();
+  await page.getByText("A device is ready to claim", {exact:true}).waitFor();
+  assert.equal(await page.locator(".who-name").innerText(), "Spare NUC");
   assert.deepEqual(errors, []);
 });
 
@@ -2172,6 +2270,32 @@ test("Popout Refresh sits before Minimize and runs AMS checks and hooks only in 
   assert.ok(steps.indexOf("view") > steps.indexOf("refreshSession"));
   await popout.locator(controls + " [aria-label=Refresh]:enabled").waitFor();
   assert.equal(await page.evaluate(() => window.mainCalls), 0);
+  // The popout's native Close must stay accessible over both top-layer
+  // popovers and modal dialogs. Do not dismiss the dialog as a substitute.
+  await popout.evaluate(() => {
+    window.__TAURI_INTERNALS__.metadata = {currentWindow:{label:"devices"}};
+    const cover = document.body.appendChild(document.createElement("div"));
+    cover.popover = "manual";
+    cover.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;background:#111";
+    cover.showPopover();
+  });
+  const close = popout.getByRole("button", {name:"Close window", exact:true});
+  await close.click();
+  await popout.waitForFunction(()=>window.steps.includes("plugin:window|close"));
+  await popout.evaluate(() => {
+    const dialog = document.body.appendChild(document.createElement("dialog"));
+    dialog.id = "blocking-dialog";
+    dialog.showModal();
+  });
+  await close.click();
+  await popout.waitForFunction(()=>window.steps.filter(s=>s==="plugin:window|close").length===2);
+  assert.equal(await popout.locator("#blocking-dialog:modal").count(),1);
+  assert.ok(await refresh.evaluate(button=>{
+    const r=button.getBoundingClientRect();
+    button.focus();
+    return document.activeElement!==button &&
+      !button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  }));
   for (const mode of ["mac", "system"]) {
     await popout.goto(page.url() + "?frame=" + mode + "#" + mode);
     await refresh.waitFor();

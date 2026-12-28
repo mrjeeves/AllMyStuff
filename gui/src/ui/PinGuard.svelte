@@ -4,7 +4,9 @@
   import { deviceLock as guard } from "../device-lock.svelte";
   import { notifications } from "../notifications.svelte";
   import { app } from "../store.svelte";
-  import { appPinStatus, isTauri, onApps, onOwned } from "../tauri";
+  import { appPinStatus, isMobile, isTauri, onApps, onOwned } from "../tauri";
+  import { desktopProgress, desktopStartupMs } from "../refresh-flow";
+  import RefreshProgress from "./RefreshProgress.svelte";
   import { firstFrameReady, watchInitialPin } from "../window-security";
   import Icon from "./tasks/Icon.svelte";
 
@@ -14,7 +16,14 @@
     error = $state(""),
     busy = $state(false);
   let field = $state<HTMLInputElement>();
-  let initial = true;
+  let initial = $state(true);
+  const desktop = isTauri() && !isMobile();
+  let expired = $state(false);
+  onMount(() => {
+    if (!desktop) return;
+    const timer = setTimeout(() => expired = true, Math.max(0, desktopStartupMs - performance.now()));
+    return () => clearTimeout(timer);
+  });
   let unprotectedScope = $state<string | null>(null);
   let slow = $state(false);
   $effect(() => {
@@ -30,9 +39,10 @@
     (!app.fleetNetworkId || app.fleetNetworkId === unprotectedScope));
   const pending = $derived((!library.ready && !confirmed) || library.policy !== guard.policy);
   const blocked = $derived(pending || guard.locked);
+  const starting = $derived(desktop && initial && !expired && pending && !library.error);
   $effect(() => {
     if (!pending) { slow = false; return; }
-    const timer = setTimeout(() => { slow = true; }, 2000);
+    const timer = setTimeout(() => { slow = true; }, starting ? 500 : 2000);
     return () => clearTimeout(timer);
   });
   $effect(() => {
@@ -105,9 +115,12 @@
 </script>
 
 <dialog bind:this={dialog} class="lock" class:pending={pending && !slow && !library.error}
-  aria-labelledby="pin-title" oncancel={(e) => e.preventDefault()}>
+  class:starting={starting && slow} aria-label={starting ? "Starting AllMyStuff" : undefined}
+  aria-labelledby={starting ? undefined : "pin-title"} oncancel={(e) => e.preventDefault()}>
   {#if pending}
-    {#if library.error || slow}
+    {#if starting && slow}
+      <RefreshProgress startup={desktopProgress(app.backendConnected, app.localId !== "this")} />
+    {:else if library.error || slow}
       <h2 id="pin-title">{library.error ? "Couldn’t load this device’s settings" : "Waiting for AllMyStuff…"}</h2>
       {#if library.error}<p>{library.error}</p>{/if}
       <button class="btn" onclick={() => location.reload()}>Retry</button>
@@ -179,7 +192,13 @@
   }
   /* Keep the document inert until the node answers, without flashing a
      second dialog or briefly painting private content on a cold launch. */
-  .lock.pending {
+  .lock.starting {
+    width: fit-content;
+    max-width: 100vw;
+    text-align: left;
+    outline: none;
+  }
+  .lock.pending, .lock.starting {
     background: transparent;
     border: none;
     box-shadow: none;

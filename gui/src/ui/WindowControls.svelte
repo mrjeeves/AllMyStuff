@@ -1,5 +1,6 @@
 <script lang="ts">
   import { frame } from "../window-frame.svelte";
+  import { windowClose } from "../window-close";
   import { app } from "../store.svelte";
   let { compact = false, refresh = true }: { compact?: boolean; refresh?: boolean } = $props();
   const maximize = $derived(frame.maximized ? "Restore" : "Maximize");
@@ -29,9 +30,11 @@
           {/if}
         </svg>
       </button>
-      <button type="button" class="close" aria-label="Close window" title="Close" onclick={frame.close}>
-        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9" /></svg>
-      </button>
+      <span class="close-slot">
+        <button type="button" class="close" data-window-close aria-label="Close window" title="Close" use:windowClose={frame.close}>
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9" /></svg>
+        </button>
+      </span>
     {/if}
   </div>
 {/if}
@@ -61,6 +64,17 @@
   }
   button:hover:enabled, button:global(.snap-hover):enabled { background: color-mix(in srgb, currentColor 12%, transparent); }
   button:active:enabled { background: color-mix(in srgb, currentColor 20%, transparent); }
+  .close-slot { width: var(--control-width); min-height: 28px; }
+  .close {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    z-index: 2147483647;
+    color: var(--ink);
+    overflow: hidden;
+  }
+  .close:global([popover]:not(:popover-open)) { display: none; }
+  .close::backdrop { pointer-events: none; background: transparent; }
   .close:hover:enabled { background: #c42b46; color: white; }
   .close:active:enabled { background: #a2213c; }
   button:disabled { opacity: .32; }

@@ -165,6 +165,8 @@
   let socialPanel=$state<GameChat>();
   let port:MessagePort | undefined;
   let frameVersion = $state(0);
+  // Bound to this one sandbox, never stored in the game's synced save.
+  let handoffLaunch = $state(false);
   let currentFrame = $state<HTMLIFrameElement>();
   let attached: HTMLIFrameElement | undefined;
   const blocked = $derived(deviceLock.locked);
@@ -209,6 +211,7 @@
     frameReady = supportsTurns = false;
     live = true;
     if (!turns) initial = checkpoint = storage.read();
+    handoffLaunch = false;
     frameVersion++;
     await tick();
     await turns?.refresh();
@@ -639,6 +642,7 @@
       undoStage=undefined;
       launchedPlay=target;
       initial=checkpoint=staged;
+      handoffLaunch=true;
       offers=[];moving="";choices=[];
     },
     finish:exitGame,
@@ -656,6 +660,8 @@
   const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
   let barrier:{id:string;finish:(ok:boolean)=>void}|undefined;
   let offers=$state.raw<Offer[]>([]),moving=$state(""),retryMove=$state(false),checking=$state(false);
+  let canSkipCheck=$state(false);
+  let offHandoff:ReturnType<typeof listenForPlayer>|undefined;
   let undoStage:(()=>void)|undefined;
   let staged="",committed=$state(false),fileSync=false;
   function exitGame(){
@@ -669,10 +675,29 @@
       app.ownedFleet?.members.find(m=>canonicalNodeId(m.device)===id)?.label || "another device";
   }
   async function discover(){
+    if(checking || closed)return;
     checking=true;retryMove=false;error="";
+    let slow:ReturnType<typeof setTimeout>|undefined;
     try{
       fileSync=filesReady && (await volume.status()).enabled;
-      if(!closed && storage.status().available && (!storage.optedOut() || fileSync))offers=await transfer.find();
+      const progress=storage.status();
+      if(!closed && home && record.instance && progress.available){
+        offHandoff??=listenForPlayer(msg=>{
+          if(msg?.thread==="own" && !blocked)void transfer.handle(msg.device,msg.data);
+        },"allmystuff://game-handoff");
+        if(!await offHandoff.ready){
+          offHandoff();offHandoff=undefined;
+          throw Error("Couldn’t listen for running games. Try again.");
+        }
+        if(closed)return;
+        if(!storage.optedOut() || fileSync){
+          // Keep the short check for ordinary pages without a synced save.
+          const extended=!!page.multiplayer || fileSync || progress.enabled || progress.offer;
+          if(extended)slow=setTimeout(()=>canSkipCheck=true,1300);
+          offers=await transfer.find(extended);
+          if(blocked){retryMove=true;return;}
+        }
+      }
       if(!closed && !offers.length){
         const options=await storage.open();
         initial=checkpoint=storage.read();
@@ -680,13 +705,10 @@
       }
     }catch(e){
       error=String(e);retryMove=true;
-    }finally{checking=false;}
+    }finally{clearTimeout(slow);canSkipCheck=false;checking=false;}
   }
-  $effect(()=>{if(blocked)transfer.cancel();});
+  $effect(()=>{if(blocked){transfer.stopFinding();transfer.cancel();}});
   onMount(()=>{
-    const offHandoff=!turns && home && record.instance && canEmbedWebApp() ? listenForPlayer(msg=>{
-      if(msg?.thread==="own" && !blocked)void transfer.handle(msg.device,msg.data);
-    },"allmystuff://game-handoff"):undefined;
     const stopListening=page.multiplayer ? listenForPlayer(checkPlayer) : undefined;
     // Chat games start in an isolated frame with only their shared position.
     if (turns) choices=[];
@@ -867,7 +889,11 @@
     </section>
   {/if}
   {#if checking}
-    <p role="status">Checking your devices…</p>
+    <section class="resume">
+      <AppIcon id={appIcon(record.app)} size={50} />
+      <p role="status">Checking your devices…</p>
+      {#if canSkipCheck}<button class="btn" onclick={transfer.stopFinding}>Open here without waiting</button>{/if}
+    </section>
   {:else if retryMove}
     <section class="resume">
       <button class="btn primary" onclick={discover}>Check again</button>
@@ -923,7 +949,7 @@
       {#key frameVersion}
         <iframe bind:this={currentFrame} use:watchWidget={{record,library}} title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
           allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-          srcdoc={pageDocument(page.html, initial,files ? loader : "", snapshot)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
+          srcdoc={pageDocument(page.html, initial,files ? loader : "", snapshot, handoffLaunch)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
       {/key}
     {:catch reason}
       <p role="alert">{String(reason)}</p>

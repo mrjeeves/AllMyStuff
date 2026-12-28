@@ -74,6 +74,8 @@ On a phone or in the browser, open **Settings → Apps → the game** on the sam
 
 Choose storage by workload. Use `localStorage` for small settings and checkpoints (256 KiB per installation), `indexedDB` for structured records and `ams.storage` for binary data, maps and large saves. AMS gives each Home installation private storage on desktop and web. Updates retain it. A separate installation and a shared app package start fresh. Both sync switches are off by default. Neither is suitable for secrets.
 
+**Move a running game.** Open the same fleet installation and version on a second device and choose **Take control**. For games you build, finish the save in `ams.on("checkpoint", ...)`. After loading a valid save, use `window.ams?.launchReason === "handoff"` to run the normal Continue path once. Leave the title alone on refresh, normal open and older hosts without the signal. For drop-in games, reuse the transferred seat. Test a delayed first connection, cancellation, the actual playable position and a return trip.
+
 **Small checkpoints** use `localStorage`. Sync copies all its keys to your fleet.
 
 1. Close the app. Run `apps sync ID --json` on the source. Check `available`, `enabled`, `pending` and `conflict`. If the user wants fleet sync, preview `apps sync ID --mode on --dry-run` and apply with `apps sync ID --mode on --yes`.

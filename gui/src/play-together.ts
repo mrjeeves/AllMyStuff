@@ -99,13 +99,14 @@ export function checkedFriend(msg:Check) {
 export function listenForPlayer(handle:(msg:Check)=>void, eventName="allmystuff://chat-play") {
   if(isTauri()) {
     let stop=false,off:(()=>void)|undefined;
-    void import("@tauri-apps/api/event").then(async({listen})=>{
+    const ready=import("@tauri-apps/api/event").then(async({listen})=>{
       off=await listen<Check>(eventName,({payload})=>handle(payload));
       if(stop)off();
-    }).catch(()=>{ /* Manual approval stays available. */ });
-    return ()=>{stop=true;off?.();};
+      return !stop;
+    }).catch(()=>false);
+    return Object.assign(()=>{stop=true;off?.();},{ready});
   }
   const listener=(event:Event)=>handle((event as CustomEvent<Check>).detail);
   window.addEventListener(eventName,listener);
-  return ()=>window.removeEventListener(eventName,listener);
+  return Object.assign(()=>window.removeEventListener(eventName,listener),{ready:Promise.resolve(true)});
 }

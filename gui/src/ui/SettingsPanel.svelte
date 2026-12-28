@@ -34,7 +34,7 @@
     [
       { id:"fleet", label:"Fleet", icon:"mesh", color:"#7750dc", keywords:"manager claim owner add device" },
       { id:"networking", label:"Networking", icon:"sites", color:"#167be9", keywords:"mesh venue connection pairing" },
-      { id:"devices", label:"Devices", icon:"monitorPhone", color:"#04a7b0" }
+      { id:"devices", label:"Devices", icon:"monitorPhone", color:"#04a7b0", keywords:"directory saved remember forget discovered offline claim" }
     ],
     [
       { id:"notifications", label:"Notifications", icon:"bell", color:"#ed384c", keywords:"alerts sounds" },
@@ -211,7 +211,7 @@
       {:else if app.settingsTab === "files" && (!isMobile() || app.browserWorkspace)}
         <FilesSection />
       {:else if app.settingsTab === "devices"}
-        <DevicesSection />
+        <DevicesSection {addDevice} />
       {:else if app.settingsTab === "notifications"}
         <NotificationsSection />
       {:else if app.settingsTab === "always_on" && !isMobile()}

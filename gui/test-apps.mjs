@@ -365,6 +365,7 @@ async function checkFrame(p) {
   await tap("Change background for Home", layouts);
   const background = p.getByRole("dialog", { name: "AllMyStuff background" });
   await background.getByRole("heading", { name: "Background for Home" }).waitFor();
+  await tap("Classic", background);
   await tap("Lagoon", background);
   await tap("Apply to layout", background);
   await background.waitFor({ state: "hidden" });
@@ -379,6 +380,7 @@ async function checkFrame(p) {
   assert.deepEqual(await dockKeys(), travelDock);
   await menu("Background");
   await background.getByRole("heading", { name: "Background for Travel" }).waitFor();
+  await tap("Classic", background);
   await tap("Iris", background);
   await tap("Apply to layout", background);
   await background.waitFor({ state: "hidden" });
@@ -580,6 +582,93 @@ async function checkPages(mobile) {
   await p.context().close();
 }
 
+async function checkDesktopStartup() {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", e => errors.push(e.message));
+  // Hold the native backend offline. The PIN state must remain unknown and
+  // the shell inert until the first successful settings snapshot.
+  await page.addInitScript(() => {
+    let id = 0;
+    window.snapshots = 0;
+    window.closeRequests = 0;
+    window.__AMS_FRAME__ = {height:32,custom:true,windows:true,macos:false};
+    window.__TAURI_INTERNALS__ = {
+      metadata: {currentWindow:{label:"main"}, currentWebview:{label:"main"}},
+      transformCallback: () => ++id, unregisterCallback() {}, convertFileSrc: () => "",
+      async invoke(cmd) {
+        if (cmd === "plugin:window|close") { window.closeRequests++; return; }
+        if (cmd === "plugin:window|is_resizable") return true;
+        if (cmd === "plugin:event|listen") return ++id;
+        if (cmd === "performance_settings")
+          return {overallFontScale:100,featureFontScale:100,graphFontScale:100,consoleFontScale:100};
+        if (cmd === "local_file_locations") return [];
+        if (cmd === "app_library_snapshot") {
+          window.snapshots++;
+          if (window.nodeAvailable) return [];
+        }
+        if (["app_library_snapshot","app_pin_status","scan_self","mesh_networks"].includes(cmd))
+          throw Error("Local process unavailable");
+        return null;
+      },
+    };
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener() {}};
+  });
+  await page.goto(base);
+  const lock = page.locator(".lock[open]");
+  const panel = lock.locator(".refresh-panel");
+  await panel.getByText("Starting AllMyStuff").waitFor();
+  const close = page.getByRole("button", {name:"Close window",exact:true});
+  async function checkClose() {
+    const before = await page.evaluate(() => window.closeRequests);
+    assert.equal(await close.count(),1);
+    const box = await close.boundingBox();
+    assert.ok(box && box.width >= 25 && box.height >= 28 && box.y < 3 &&
+      Math.abs(box.x + box.width - page.viewportSize().width) < 3, JSON.stringify(box));
+    await close.click();
+    await page.waitForFunction(n => window.closeRequests === n+1,before);
+  }
+  assert.equal(await page.locator(".toast.warn").count(),0);
+  assert.equal(await lock.getByRole("button").count(),1);
+  await checkClose();
+  assert.equal(await lock.evaluate(el => el.matches(":modal")),true);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.localId = "startup-test";
+  });
+  await panel.getByText("Loading your apps and security settings").waitFor();
+  await page.waitForFunction(() => window.snapshots > 0);
+  assert.equal(await lock.evaluate(el => el.matches(":modal")),true);
+  await page.evaluate(() => window.nodeAvailable = true);
+  await lock.waitFor({state:"detached"});
+  assert.ok(await page.evaluate(() => window.snapshots >= 2));
+  await checkClose();
+  await page.evaluate(async () => {
+    const {app}=await import("/src/store.svelte.ts");
+    app.updateRepair={title:"Updating",note:"Working",progress:35,phase:"running"};
+  });
+  await page.locator(".update-curtain").waitFor();
+  await checkClose();
+  for (const id of ["first","second"]) {
+    await page.evaluate(id => {
+      const dialog = document.createElement("dialog");
+      dialog.id = id;
+      dialog.textContent = "Testing " + id;
+      document.body.append(dialog);
+      dialog.showModal();
+    }, id);
+    await checkClose();
+    assert.equal(await page.locator("#"+id).evaluate(el => el.matches(":modal")),true);
+  }
+  await page.evaluate(() => document.querySelector("#second").remove());
+  await checkClose();
+  await page.evaluate(() => document.querySelector("#first").close());
+  await page.setViewportSize({width:380,height:660});
+  await checkClose();
+  await page.close();
+}
+
 async function checkIconGestures(mobile) {
   const p = await view(mobile, true);
   const grid = p.locator(".pages .grid:not([inert])");
@@ -625,6 +714,23 @@ async function checkIconGestures(mobile) {
   }
   await p.keyboard.press("Escape");
   await controls.waitFor({ state: "hidden" });
+  // Dismissing the layout editor over a Home icon or shortcut must consume
+  // the whole gesture, even though the menu closes on pointerdown.
+  // The inline layout menu covers the icon grid on narrow phones.
+  const targets=[dock.locator("button").first()];
+  if(!mobile)targets.push(grid.locator(".tile").first());
+  for (const target of targets) {
+    const pos=await point(target);
+    await launcherAction(p, "Layouts");
+    await click(controls,"Save current layout");
+    await controls.locator("form").waitFor();
+    assert.equal(await p.evaluate(({x,y})=>!!document.elementFromPoint(x,y)?.closest(".tools"),pos),false);
+    await down(pos);
+    await up();
+    await controls.waitFor({state:"hidden"});
+    await launcher.waitFor();
+    assert.equal(await p.locator("dialog[open]").count(),0);
+  }
   await grid.locator(".tile").first().click({ button: "right" });
   assert.equal(await controls.count(), 0);
   await p.getByRole("menuitem", {name:"Arrange Home"}).waitFor();
@@ -650,6 +756,10 @@ async function checkIconGestures(mobile) {
   await lift(devices);
   await up();
   await button(p, "Done").waitFor();
+  await devices.focus();
+  await p.keyboard.press("Enter");
+  await button(p,"Cancel move").waitFor();
+  await button(p,"Cancel move").click();
   await lift(devices);
   const gap = grid.locator(".empty-slot").last();
   const address = el => [el.style.gridRow, el.style.gridColumn];
@@ -1211,6 +1321,7 @@ async function checkLayout(mobile) {
   }
   await checkOrder(p, mobile);
   await launcherAction(p, "Background");
+  await click(bg, "Classic");
   await click(p, "Sunset");
   await screenshot(p, "background-" + label);
   await click(p, "Apply to layout");
@@ -1253,14 +1364,14 @@ async function checkLayout(mobile) {
   const file = await p.screenshot();
   await launcherAction(p, "Background");
   await bg
-    .locator("input[type=file]")
+    .locator('input[type=file][accept^="image/"]')
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
   await bg.locator(".preview img").waitFor();
   await click(p, "Cancel");
   await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
   await launcherAction(p, "Background");
   await bg
-    .locator("input[type=file]")
+    .locator('input[type=file][accept^="image/"]')
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
   await bg.locator(".preview img").waitFor();
   await click(p, "Apply to layout");
@@ -1274,6 +1385,7 @@ async function checkLayout(mobile) {
   );
   assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("private-name"))));
   await launcherAction(p, "Background");
+  await click(bg, "Classic");
   await click(p, "Default");
   await click(p, "Apply to layout");
   await bg.waitFor({ state: "hidden" });
@@ -2414,7 +2526,9 @@ async function checkSeparateFlows(mobile) {
   await launcherAction(p, "Create app");
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
-  assert.equal(await create.getByRole("radio").count(), 8);
+  assert.equal(await create.locator('input[name="template"]').count(), 6);
+  assert.deepEqual(await create.locator('input[name="visibility"]').evaluateAll(rows=>rows.map(r=>r.ariaLabel)),
+    ["Private", "Requestable", "Public"]);
   assert.ok(await create.getByRole("radio", {name:"Self-contained app",exact:true}).isVisible());
   await click(create, "Choose app icon");
   await click(create, "Music icon");
@@ -2500,6 +2614,7 @@ async function checkSeparateFlows(mobile) {
 }
 
 try {
+  await checkDesktopStartup();
   await checkIconGestures(false);
   await checkIconGestures(true);
   const securityPage = await view(false);

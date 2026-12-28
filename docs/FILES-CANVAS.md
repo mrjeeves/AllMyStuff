@@ -1,5 +1,5 @@
 # Files canvas
-> **Historical implementation note:** this document describes the first local-filesystem canvas prototype. Start with [Files and drives](USING-ALLMYSTUFF.md#files-and-drives) for the current workflow, or [Fleet Filesystem and Canvas Architecture](fleet-filesystem-design.md) for the authoritative namespace design.
+> **Historical implementation note:** this document describes the first local-filesystem canvas prototype. Start with [Files and drives](FILES.md#files-and-drives) for the current workflow, or [Fleet Filesystem and Canvas Architecture](fleet-filesystem-design.md) for the authoritative namespace design.
 
 
 In this prototype, Files sat between Normal and Advanced in the AllMyStuff

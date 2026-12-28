@@ -6,7 +6,7 @@ regardless of which computer or disk currently holds the bytes. The Navigator
 starts at **Fleetfiles**, while **Local copies** is the explicit diagnostic
 view for physical device paths.
 
-For walkthroughs, see [Files and drives](USING-ALLMYSTUFF.md#files-and-drives).
+For walkthroughs, see [Files and drives](FILES.md#files-and-drives).
 The [Fleet Filesystem and Canvas Architecture](fleet-filesystem-design.md)
 defines the product contract. The
 [Fleetfiles completion plan](FLEETFILES-COMPLETION-PLAN.md) records the original

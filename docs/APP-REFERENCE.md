@@ -1,0 +1,402 @@
+# App definitions and the CLI
+
+[All guides](README.md) · [Get started](USING-ALLMYSTUFF.md) · [Troubleshooting](USING-ALLMYSTUFF.md#when-something-looks-stale)
+
+Start with the [app creation guide](APPS.md#create-your-own-app) or run the
+[DaVinci and High Tide examples](../gui/examples/ecosystem/README.md).
+The [app model](APP-MODEL.md) explains what belongs to the app, the host and the recipient.
+
+[CLI](#manage-apps-from-a-terminal) · [Definition format](#write-a-definition) · [Storage](#private-app-files-and-databases) · [Connected clients](#connected-applications) · [Game APIs](GAMES.md)
+
+## Manage apps from a terminal
+
+Run `allmystuff apps --help` as the OS user running the unlocked desktop.
+The main window can be minimized. Commands use the same library, service
+directory and encrypted Chat as Home. The desktop receives requests through
+a local named pipe on Windows or Unix socket on macOS and Linux. The browser,
+a service-only session and older desktops cannot answer them.
+
+Use `--json` for one compact response. Success returns exit code 0 and
+`{"ok":true,"command":"list","dryRun":false,"result":[]}` for an empty list.
+Failures return a nonzero status and `{"ok":false,"error":"…"}`. Package
+commands read UTF-8 files or standard input with `-`. Use `--dry-run` to
+validate the proposed action without saving, opening a program or sending.
+
+```sh
+allmystuff apps list --json
+allmystuff apps resources --json
+allmystuff apps fleets --json
+allmystuff apps validate ./editor.amsapp --json
+allmystuff apps create ./editor.amsapp --service "Studio database" --drive "Media" --dry-run --json
+```
+
+Use **create** for your own definition. Use **install** for a received
+file or public invitation. For a private invitation use **inbox** to locate
+the original Chat card and **receive CARD --dry-run** to review it. Confirm
+with **receive CARD --yes**. The returned destination can be opened with
+**launch ID --link**. A private file installed as a copy has no forwarding rights.
+Neither operation silently grants access, mounts folders or runs software.
+Required companions are validated along with the app. Use exact keys when
+labels are ambiguous. A defined app can also be installed before binding.
+
+For an original with ID `studio.editor`, a primary service and one drive,
+remove `--dry-run` from the creation command above to install it. Inspect
+the result before applying any further changes.
+
+```sh
+allmystuff apps inspect studio.editor --json
+allmystuff apps update studio.editor --file ./editor.amsapp --dry-run --json
+allmystuff apps bind studio.editor --service "Studio database" --drive "Media" --dry-run --json
+allmystuff apps program studio.editor --file "/absolute/path/to/editor" --dry-run --json
+allmystuff apps setup studio.editor --dry-run --json
+allmystuff apps setup studio.editor --dry-run --json
+allmystuff apps launch studio.editor --connect --dry-run --json
+allmystuff apps share studio.editor --fleet "Studio B" --mode use-mine --dry-run --json
+allmystuff apps share studio.editor --fleet "Studio B" --mode run-their-own --dry-run --json
+allmystuff apps remove studio.editor --dry-run --json
+```
+
+Use `allmystuff apps help COMMAND` for a single command or `allmystuff apps --help --json` for the command index. The `offline` field identifies commands that run without the desktop.
+
+For a title or description change, save `result.record.app` from `allmystuff apps inspect ID --json` as a JSON file. Preserve the ID, app type and complete `page.bundle` descriptor. Increase the version and preview `allmystuff apps edit ID --file revised.json --dry-run`. Only the installed app can reuse those exact assets. Pack a new file when the software changes, and use `allmystuff apps export ID --out FILE` for a portable copy.
+
+- **update** keeps the original ID and compatible connections. **edit** also
+  supports independent copies at a newer version. Both take the same connection
+  options as **bind**. To turn a Files shortcut into a required drive, preview
+  `allmystuff apps edit ID --file revised.amsapp --clear-folder --drive KEY --dry-run --json`.
+  Check the original and proposed bindings, then save the change in one operation.
+- **bind** also accepts repeated `--extra-service` and `--drive` keys in setup
+  order and a single `--folder` shortcut. Supply the complete list for each
+  changed collection. Hosted and connected invitations retain their host.
+- **program** needs `--yes` to save a trusted native executable on this
+  computer. Its fingerprint is checked again on launch. The program path
+  never comes from a definition or Chat. **setup** previews local actions with
+  `--dry-run` and remembers them with `--yes`. **launch** accepts `--link` for
+  a destination and `--connect` for one-time mapping. Sharing controls access.
+  **inspect** shows the program, saved setup, resource steps and current issues.
+  Check whether launch opened an AMS view, browser or program.
+- **share** sends only an invitation by default. **use-mine** keeps existing
+  service and folder references. **run-their-own** sends a separate setup.
+  **join-me** includes a live page room destination and a copy of the app.
+  For a verified recipient, preview `--grant --dry-run` to review additions
+  for the entire fleet. Apply with `--grant --yes` only when intended.
+  Check Sharing and Chat before retrying a failed or interrupted send.
+  A grant can succeed before delivery.
+- **remove** requires `--yes` and removes the installation across the fleet.
+  Saved app data and separate grants remain.
+
+## What a developer can specify
+
+In `ams.app/v1`, optional `setup` adds preparation to a connection or
+Service connection. It holds up to four extra `services`, four `drives` and
+four `apps`. Each resource has a display name and an `optional` boolean.
+Each companion carries its own standalone definition and an `optional`
+boolean. Nested setups and server-dependent companions are rejected. A
+different installed app with the same ID must be resolved explicitly.
+A copy carries the requirements. A connected invitation also carries
+ordered host and resource references in `attachments`. Matching names
+alone never select a share. Metadata excluding icons and standalone page source must fit in 6 KiB.
+
+| `setup.launch` | What happens after required items are ready |
+| --- | --- |
+| `client` | Use the reviewed browser or offer the local program picker and Launch button. |
+| `manual` | Display instructions so the user can start other software independently. |
+| `link` | Offer a declared `ams://app/…` destination in a required companion. |
+| `service` | Let the user request a launch recommendation from the approved primary HTTP service, with manual fallback. |
+
+For the last option, respond to `GET /.well-known/ams-launch.json` with
+HTTP 200 and at most 1 KiB of JSON, for example
+`{"app":"studio.resolve","launch":"client"}`. The app ID must match.
+The only choices are `client`, `manual` and a previously declared `link`.
+The service cannot supply an executable, arguments, new URL or access grant.
+A recommendation never starts a native program on its own.
+
+A cooperating native client can read `AMS_SERVICE_URL` for the primary
+endpoint and `AMS_SERVICE_URLS` for the ordered extra service slots as a
+JSON array of loopback URLs. Unavailable slots are `null`.
+The optional Chat destination is passed in `AMS_APP_LINK`. Mapped drives
+are normal operating system resources. The program runs as the current
+user and keeps the access that account already has.
+
+## Write a definition
+
+Choose **Create app → Self-contained app**. Pick an HTML file or a folder with
+`index.html` at the top. Include only the finished files you intend to share.
+Keep credentials, development files and personal data outside that folder.
+Use relative paths for scripts, CSS, images and media. For dynamic content
+use `fetch("data/cards.json")` or `window.amsAsset("images/card.png")`.
+Use a static build with bundled scripts for projects with module imports.
+The isolated page has no direct network access.
+
+The page fills its window. In the main workspace, the floating Back arrow in
+the top left returns to the previous screen. For app settings, use the Home
+icon menu or open **App Library → Manage → App settings**. Multiplayer pages
+also have a **Play together** button in the top right for hosting, joining and
+inviting players. If a tab overlaps an app control, slide it along the edge.
+
+```sh
+allmystuff apps template page --out game.json
+# Set the ID, name, version and visibility in game.json.
+allmystuff apps pack game.json --dir ./game --out game.amsapp
+allmystuff apps validate game.amsapp --json
+allmystuff apps create game.amsapp --dry-run
+```
+
+For a single file use `--html game.html` in place of `--dir ./game`.
+Keep the output outside the source folder. Install the original with
+`apps create game.amsapp` or open a received file in **Install app**.
+Use **Make Widget** on the Home icon to choose a size and placement.
+The CLI equivalent is `apps widget ID --size small`. For a web app, add
+`--snapshot off` to keep the icon or `--snapshot on` to resume automatic
+updates. `apps library --json` shows the preference on each eligible widget.
+
+### Web app snapshots
+
+Web app widgets show a recent image when one is available. The camera
+symbol marks a still image. Open the widget to use the app. The preview
+can include private information visible in the app. In **Add widget** or
+**Edit widget**, turn off **Automatically update snapshot** and save to
+clear the image for all widgets of this app on this device. The setting
+and image stay here, even when you sync a layout or send the app in Chat.
+
+Snapshots are on by default. AMS takes one after the app opens and updates
+it periodically while the app is visible. Home never opens a hidden page
+to update the picture. Self-contained pages can render a preview inside
+their sandbox. Windows can also capture the embedded page directly.
+External browsers and unsupported sites keep the usual icon.
+
+A hosted web app can provide its own preview where direct capture is
+unavailable. For example, a game can return its board without player
+names. Only send content suitable for display on Home. Verify the
+embedding origin against your deployment’s trusted AMS origin first.
+
+```js
+window.addEventListener("message", async event => {
+  if (event.source !== parent || event.origin !== trustedAmsOrigin ||
+      event.data?.kind !== "ams.widget-snapshot/v1" || !event.ports[0]) return;
+  const board = await createImageBitmap(document.querySelector("#board"));
+  event.ports[0].postMessage(board, [board]);
+});
+```
+
+AMS accepts an ImageBitmap through this one-time channel and stores
+a small JPEG. Sites cannot supply a URL for the widget to fetch.
+
+Home syncs a small description with a SHA-256 digest. **App Library → App
+storage** shows local usage and unused versions. The default 1024 MiB
+limit applies to stored compressed packages together and to each app
+expanded. Available browser or disk space can be smaller. Keep enough
+room for both versions during an update. Use `apps storage --json`,
+`apps storage --limit-mib 2048 --yes` or `apps storage --clean --yes`.
+Cleaning discards unused versions for this fleet on this device and keeps saves.
+First open or `apps cache ID` fetches the content from another fleet device
+with AMS open. Keep a copy of your .amsapp in case the browser clears site data.
+
+The binary AMSAPP2 format stores a UTF-8 definition or Chat invitation
+on one line after `AMSAPP2\n`. Its archive starts with a big-endian 32-bit
+byte count and a JSON index of relative names, expanded and compressed
+sizes, followed by each file gzipped in order. AMS checks the digest,
+paths and expanded sizes before accepting a package. There is no disk
+extraction. Legacy JSON still supports 1 MiB of inline HTML and 2.25 MiB
+serialized. Metadata is limited to 6 KiB plus 32 KiB per custom icon.
+Small apps can travel inside Chat cards. Larger packages go as encrypted
+attachments. Choose **Download & review** to check the package first.
+Desktop downloads can appear in Downloads. The sender or a replica must
+be available for that first download. Use an updated build on both ends.
+Once installed, the game opens from Home offline. Its localStorage methods
+save up to 256 KiB per installation on this device. Updating an original in
+place keeps that progress. A new copy starts fresh. Publishers and
+versions are informational, unsigned and unverified. Check them independently.
+New versions require review. Accepting a newer copy keeps its installation and progress.
+
+**Continue on another device.** Under **Settings → Apps**, select the app
+and turn on **Sync progress with my fleet**. This is optional on each device.
+Open the same Home installation on another fleet device and pick the offered
+save. On subsequent launches AMS loads the latest progress it has received.
+Close and reopen an already running game to pick up changes. If devices
+played independently, choose which save to continue. The time shown helps
+identify the save but never decides the winner.
+
+The whole page's `localStorage` travels over the existing fleet app channel.
+All devices in that fleet can receive this data. Keep private keys and
+device-only settings out of it. Neither sharing an app nor joining a room
+includes saved progress. A game must still write and restore its own state.
+Memory, live multiplayer sessions and external web or native apps are outside
+this feature. Offline play works locally until a fleet connection is available.
+Turning sync off stops further updates on that device and leaves existing copies.
+
+Run `allmystuff apps sync ID --json` for status and `allmystuff apps help sync`
+for enable, disable and conflict resolution options. Close the app before
+selecting a save. The CLI reports metadata only.
+
+### Private app files and databases
+
+Self-contained pages on desktop and web have three storage options.
+
+| Use | Interface | Unit of change |
+| --- | --- | --- |
+| Preferences, small checkpoints | `localStorage` | 256 KiB total per installation |
+| Structured objects, keys and indexes | `indexedDB` | One database image per committed write transaction |
+| Maps, binary assets and large saves | `ams.storage` | Files with 1 MiB blocks and byte ranges |
+
+Each installation has its own storage on this device. Updating in place
+preserves the namespace. Files are private to the app and its user. A person
+installing a shared copy gets an empty namespace. Neither invitations nor app
+package exports include these files. A turn in Chat uses a separate, temporary
+context without access to the player's private files.
+
+For a persistent world, divide the map into regions. A game can update a
+record at a fixed offset without reading the rest of the world into memory.
+
+```js
+const path = "world/region-12.bin";
+if (!await ams.storage.stat(path)) {
+  await ams.storage.write(path, new Uint8Array(4 * 1024 * 1024));
+}
+const offset = 1024 * 1024;
+await ams.storage.write(path, new Uint8Array([4, 12]), offset);
+const tile = await ams.storage.read(path, offset, 2);
+```
+
+Use relative paths. `write(path, data)` replaces the file with a string,
+ArrayBuffer, typed array or Blob. An offset overwrites bytes and may extend
+the file from its end. A gap beyond the current end is invalid. `read`
+returns a Uint8Array. `blob(path, offset?, length?)` returns a Blob and
+`readText(path)` decodes UTF-8. `stat` returns metadata or null. `list()`,
+`remove(path)` and `estimate()` provide inventory, deletion and space estimates.
+Wait for writes to finish and handle rejected promises. A failed replacement
+retains the previous file. Reopen after a stale-window error.
+
+The isolated frame uses the bundled fake-indexeddb engine for the browser
+IndexedDB API. AMS persists each database through the same file store before
+reporting transaction completion. Reserve `__ams_db__/` for database images.
+An open database must fit in memory. Large maps belong in region files. Use
+ordinary structured data, binary buffers, typed arrays, dates, maps, sets and
+blobs. Platform objects such as native file handles are unsupported. Close
+one window before editing the same database in another.
+
+Under **Settings → Apps → the app**, enable **Sync files and databases** on
+both devices. This is independent of small checkpoint sync. With it enabled
+the whole fleet can see file names and retrieve content. A file index is
+published after local saves. Other devices apply it on opening the app or
+requesting a sync. Only missing blocks are fetched on read. Keep AMS open on
+a device with the data for the first fetch. **App data → Download for offline
+use** fetches all current files. Browser eviction, clearing site data and
+running out of device space can affect offline availability. Back up
+important saves separately.
+
+The optional budget in MiB covers the logical size of this installation's
+files and databases, including uncached data. The default uses available
+device and browser storage. Repeated blocks are stored once per installation.
+Fleet sync uses the existing library budget of 20,000 records. Each file
+revision uses a header and one preference per 96 block hashes per writer.
+A synchronized file can have at most 510 index pages (47.8 GiB). Keep file
+counts and the number of writers in mind. Split larger files into regions.
+
+Different files merge independently. If the same file changed on disconnected
+devices, choose a version by device and time when reopening or in Settings.
+Deletion is a synchronized change too. Turning sync off leaves existing copies.
+Fetch any uncached files you need first.
+
+The CLI uses the running unlocked desktop. Check `allmystuff apps data ID
+--json` for usage, cache coverage, limits and conflicts. Preview these
+operations, then replace `--dry-run` with `--yes` after review.
+
+```sh
+allmystuff apps data ID --action quota --limit-mib 4096 --dry-run
+allmystuff apps data ID --action sync --mode on --dry-run
+allmystuff apps data ID --action sync --mode on --use VERSION --dry-run
+allmystuff apps data ID --action cache --dry-run
+allmystuff apps data ID --action export --path world/region-12.bin --out backup.bin --dry-run
+allmystuff apps data ID --action import --path world/region-12.bin --file backup.bin --dry-run
+allmystuff apps data ID --action remove --path world/region-12.bin --dry-run
+```
+
+Use `--limit-mib auto` to remove the user budget. Cache one file with
+`--path PATH`. Export writes a new file. Import stages a temporary copy
+locally, so allow extra free space. File transfer requires a matching desktop
+and CLI. A native game outside the sandbox continues to manage its own saves.
+
+### Connected applications
+
+Use `"view": "connection"` with a `client` object. Set `kind` to `browser`
+or `binary` and `server` to a boolean. Use `url` for a standalone website.
+Use `program` for the native program’s display name. With a server, optional
+`alternative: true` offers the other client too. Optional `routes` lists Chat
+link names. Set `external: true` on a web-capable client to request the
+external browser by default. Server and folder references live on the installation or
+invitation, separate from the definition.
+
+Set `liveService: true` on a server-backed web client that needs ongoing
+requests. Omitting it keeps the existing single-response option for an
+eligible service. Set `desktopOnly: true` on a web client that requires
+a computer. Optional `hardware` is a display label of up to 96 characters.
+AMS does not detect or authorize hardware. Omit unused fields. Older
+strict readers may reject definitions containing these new fields.
+
+The browser receives the selected route as a fragment such as `#cue/break`.
+The desktop picker stores the selected executable and its SHA-256 digest
+locally. Changed files require a new choice. The launcher uses no shell
+or app-supplied arguments. It sets `AMS_SERVICE_URL` for a mapped or hosted
+service (`http`, `https` or `tcp` on 127.0.0.1) and `AMS_APP_LINK` for the
+route, such as `cue/break`. A client that ignores these variables can use
+the endpoint shown in AMS for manual configuration. Native programs run
+with the user’s OS access. Revoking an AMS choice does not stop a process
+already running. Only select installed software you trust.
+
+The following checklist uses the original AMS-rendered view.
+
+```json
+{
+  "format": "ams.app/v1",
+  "id": "studio.checklist",
+  "name": "Studio checklist",
+  "publisher": "Studio",
+  "version": "1.0.0",
+  "description": "Before recording",
+  "view": "checklist",
+  "desktop": "main-if-open",
+  "overview": {
+    "recent": true,
+    "attention": true,
+    "small": "Open list",
+    "large": "Review the recording checklist"
+  }
+}
+```
+
+Keep an ID stable across releases. Open a newer invitation from the original
+sender to update an installation in place. Review any edits it would replace.
+The ID, name, format and view are required. The default
+desktop placement is `window`. Native desktop refocuses an existing window.
+The `main-if-open` preference uses the visible main window or opens a separate
+one when hidden. Services also follows this rule from the tray. Performance
+uses its own native window. Browsers and phones keep a single main view.
+
+Apps appear in the optional Recent widget and can report Needs attention in Notifications by default. A checklist reports
+incomplete items, a service reports missing or unavailable hosts, and a room
+has no background alerts. AMS supplies live counts and status. A widget uses
+the app's `overview.small` or `overview.large` text according to its own
+size. Recent history stays local even when its widget syncs.
+
+## Implementation and verification
+
+The desktop and embedded mobile nodes keep a separate bounded record store
+per fleet. Browsers use IndexedDB scoped by identity and fleet. The
+`allmystuff/apps/v1` channel is accepted only on authenticated fleet links.
+Definitions are fleet-editable metadata. They convey no site permissions.
+Devices exchange changed records and reconcile on reconnect. Edits to the
+same record use the highest counter with device identity as the tie-breaker.
+Tombstones prevent stale records from resurrecting removed apps. The store
+has a 20,000-record ceiling including tombstones, and each value is capped
+at 8 KiB. Older builds do not participate. Update the node and UI together.
+
+From `gui`, run `pnpm test`, `pnpm check` and `pnpm build`. For the interactive
+smoke test run `pnpm test:apps`. Set `CHROME_BIN` to a Chromium executable if Edge
+is unavailable. It uses disposable browser contexts, a local signaling server
+and an in-memory transport between three device stores. No real grants or
+fleet devices are required.
+
+Before release, exercise native window refocus and hidden-main fallback,
+chat notifications, mobile Back, offline reconciliation, one real cross-fleet
+site grant and its revocation. Verify a disconnected client still has its draft.

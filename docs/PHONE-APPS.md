@@ -6,11 +6,13 @@ database and reads media. An editor running Resolve on a workstation needs
 a different set of connections. Both should be able to start from the same
 Chat destination.
 
-## Available paths in this branch
+<a name="available-paths-in-this-branch"></a>
 
-The [phone web app](MOBILE.md) is the current distribution path. The native
-iOS and Android builds are in development. A narrow desktop preview does
-not establish that a feature works on either phone OS.
+## Choose a client
+
+Use the [web app on your phone](USING-ALLMYSTUFF.md#connect-a-phone).
+[Native builds](MOBILE.md) for iOS and Android are in development.
+Test on the phone itself to check how your app works on that platform.
 
 | Client | Connection | Boundary |
 | --- | --- | --- |
@@ -42,6 +44,8 @@ Under **Device requirements** in Source, mark a computer requirement or state
 necessary hardware. The hardware note is for the user to check.
 
 ## Proposed work, in order
+
+The following items are design proposals. For setup today, use the [client comparison](#choose-a-client).
 
 1. **Extend the builder’s device summary to handoff.** Create already
    updates the requirements as the author makes choices. Extend that

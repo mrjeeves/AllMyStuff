@@ -55,7 +55,7 @@
 <details>
   <summary>Skipped setup? Adding a KVM or browser?</summary>
   <p>On a computer, edit the name in <b>This Device</b>. Find its Connect Number in <b>Support</b>.</p>
-  <p>For a KVM, enable claiming in its AllMyStuff controls. For a browser, open <b>allmystuff.works/app</b> and choose <b>Show my number</b> during setup or look in <b>Support</b>.</p>
+  <p>For a KVM, enable claiming in its AllMyStuff controls. For a browser, open <b>allmystuff.works/app</b> and look for <b>Your Connect Number</b> during setup or look in <b>Support</b>.</p>
 </details>
 
 <style>

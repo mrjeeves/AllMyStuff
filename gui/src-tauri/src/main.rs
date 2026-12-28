@@ -4934,12 +4934,13 @@ async fn device_meshes(
     node: Option<String>,
     key: Option<String>,
     enabled: Option<bool>,
+    edit: Option<String>,
 ) -> Result<Value, String> {
     state
         .node
         .request(
             "device_meshes",
-            json!({ "node":node, "key":key, "enabled":enabled }),
+            json!({ "node":node, "key":key, "enabled":enabled, "edit":edit }),
         )
         .await
         .map_err(|e| e.to_string())

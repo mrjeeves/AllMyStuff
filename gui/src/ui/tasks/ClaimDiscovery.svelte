@@ -1,5 +1,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
+  import { useSupportNumber } from "../../support-number.svelte";
+  import YourConnectNumber from "../YourConnectNumber.svelte";
   import { app } from "../../store.svelte";
   import Icon from "./Icon.svelte";
   import { displayName } from "../../types";
@@ -7,16 +9,18 @@
   import ComputerSteps from "./ComputerSteps.svelte";
   import RemoteClaimForm from "../settings/RemoteClaimForm.svelte";
 
-  let { review, canReview = !app.nearbyClaimBlockReason, compact = false, onclaimed, beforeList, afterList, refreshMeshes = true, digits = $bindable("") }: {
+  let { review, canReview = !app.nearbyClaimBlockReason, compact = false, showNumber = true, onclaimed, beforeList, afterList, refreshMeshes = true, digits = $bindable("") }: {
     digits?: string;
     review: (id: string) => void;
     canReview?: boolean;
     compact?: boolean;
+    showNumber?: boolean;
     onclaimed?: () => void;
     beforeList?: Snippet;
     afterList?: Snippet;
     refreshMeshes?: boolean;
   } = $props();
+  const number = useSupportNumber(() => !compact);
   const nearby = $derived(app.nearbyClaimables);
   const local = $derived(!app.browserWorkspace && app.discoveryMeshes.some(mesh => mesh.local && mesh.on));
   const shared = $derived(app.canRequestLocalClaim ? [] : app.discoveryMeshes.filter(mesh => !mesh.local && mesh.on));
@@ -27,6 +31,7 @@
 </script>
 
 {#if !compact}
+{#if showNumber}<div class="your-number"><YourConnectNumber {number} qr/></div>{/if}
 {#each app.incomingClaims as ticket (ticket.id)}
   <button class="choice" onclick={() => app.claimReview = ticket.id}>
     <span class="symbol"><Icon name="claim" size={20}/></span>
@@ -81,7 +86,7 @@
 {/if}
 {#if !compact}
 {#if !app.canRequestLocalClaim}
-  <RemoteClaimForm {onclaimed} solo={afterList} bind:digits>
+  <RemoteClaimForm yours={number.raw} {onclaimed} solo={afterList} bind:digits>
     {#snippet setup()}<ComputerSteps browser={!!app.browserWorkspace} />{/snippet}
     {#snippet mesh()}
       <FleetMesh />
@@ -97,6 +102,7 @@
 {/if}
 
 <style>
+  .your-number {margin-bottom:.85em}
   .ending { white-space:nowrap; }
   /* Discovery may stay open for hours. Let the intro settle on the full
      ellipsis without asking the GPU to composite a ring on every frame. */

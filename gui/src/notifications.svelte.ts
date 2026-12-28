@@ -5,8 +5,10 @@ import { closeChatPush, closeWebAlerts, listenWeb, loadWebOptions, notificationW
 import { untrack } from 'svelte';
 import { chatAlerts, openHistory, readHistory, changeHistory, type HistoryChange, type HistoryPage } from "./notification-storage";
 import { inbox } from "./chat.svelte";
-import { app } from "./store.svelte";
-import { isMobile, isTauri, openChatWindow } from "./tauri";
+import { app, canonicalNodeId } from "./store.svelte";
+import { AttentionMarks } from "./attention";
+import { FleetAlerts, historyKey, noticeKey, type Receipt, type Report, type Message } from "./fleet-alerts";
+import { isMobile, isTauri, onBundle, openChatWindow, sendBundle } from "./tauri";
 import { recentChatPush } from "./browser/chat-readiness";
 import { notificationPrefsKey as key, readAlerts, historyItem, historyLimit, pageSize, parseLimit, redact, type HistoryItem, ChatBursts, NoticeGate, onNotice, preferences, type Notice, type Preferences } from "./notifications";
 
@@ -131,6 +133,29 @@ class Notifications {
   private presenting = new Map<number,Promise<void>>();
   private appItems = new Map<string,HistoryItem>();
 
+  reports = $state.raw<Report[]>([]);
+  marks = $derived(new AttentionMarks(canonicalNodeId(app.localId),app.fleetNetworkId,
+    (keys,seen)=>this.fleet.record(keys,seen?"seen":"unseen")));
+  readonly fleet = new FleetAlerts({
+    send: ({scope,peer,packet})=>{ void sendBundle(scope,peer,packet).catch(()=>{}); },
+    report: reports=>this.reports=reports,
+    apply: changes=>this.applyFleet(changes),
+  });
+
+  private applyFleet(changes: Receipt[]) {
+    const scope=this.fleet.scope;
+    const history=new Map<string,"clear"|"read">();
+    const seen:string[]=[], unseen:string[]=[];
+    for (const [token,action] of changes) {
+      if (action==="read" || action==="clear") history.set(token,action);
+      else (action==="seen" ? seen : unseen).push(token);
+    }
+    if (seen.length) this.marks.mark(seen,true,false);
+    if (unseen.length) this.marks.mark(unseen,false,false);
+    if (this.db && history.size) void this.change({action:"fleet",lookup:item=>
+      scope===this.fleet.scope ? history.get(historyKey(scope,item) ?? "") : undefined});
+  }
+
   reduceAppUpdates(ref:string,title:string) {
     const item=this.appItems.get(ref);
     if (item?.appEvent!=="updates") return;
@@ -142,7 +167,7 @@ class Notifications {
     const item=this.appItems.get(ref);
     if (!item) return;
     this.appItems.delete(ref);
-    void this.change({action:"remove",id:item.id});
+    void this.change({action:"retire",id:item.id});
     if (item.bannerId!=null) void this.dismiss([item]);
   }
 
@@ -186,7 +211,10 @@ class Notifications {
       const changes = this.pending.splice(0);
       await Promise.all([{action:"resetApps"} as const, ...changes, { action: "trim" } as const]
         .map(change => changeHistory(db, change, this.limit)));
-      if (this.db === db) await this.page(0);
+      if (this.db === db) {
+        this.fleet.replay();
+        await this.page(0);
+      }
     } catch {
       if (generation === this.generation) this.storageError = true;
     } finally {
@@ -218,7 +246,16 @@ class Notifications {
       return;
     }
     try {
-      await changeHistory(db, change, this.limit);
+      const scope=this.fleet.scope;
+      const affected=await changeHistory(db, change, this.limit);
+      if (db!==this.db) return;
+      if (change.action==="fleet") {
+        const banners=affected.filter(item=>item.bannerId!=null);
+        if (banners.length) void this.dismiss(banners);
+      } else if (affected.length && scope && scope===this.fleet.scope) {
+        const keys=affected.flatMap(item=>historyKey(scope,item) ?? []);
+        this.fleet.record(keys,["clear","clearRead","remove"].includes(change.action) ? "clear" : "read");
+      }
       if (change.action === "add" && change.item.kind === "security") {
         // Sibling AMS windows can now read the committed notification.
         localStorage.setItem(incidentKey, String(change.item.id));
@@ -363,7 +400,15 @@ class Notifications {
     // A room identifier belongs in the signed conversation, never the OS preview.
     const message = event.kind === "chat" ? { ...event, text: callPreview(event.text) } : event;
     const item = historyItem(message, this.newId(), Date.now(), this.prefs.previews);
-    const banner = alert && !(app.browserWorkspace && this.web.away && (event.kind==="chat" ? inbox.attentive() : document.hasFocus() && !document.hidden))
+    const scope=this.fleet.scope;
+    if (scope) {
+      item.syncScope=scope;
+      item.syncKey=noticeKey(scope,event);
+      const state=this.fleet.status(item.syncKey);
+      if (state==="clear") return;
+      if (state==="read") item.read=1;
+    }
+    const banner = !item.read && alert && !(app.browserWorkspace && this.web.away && (event.kind==="chat" ? inbox.attentive() : document.hasFocus() && !document.hidden))
       && !(app.browserWorkspace && event.kind==="chat" && recentChatPush(item.at))
       && gate.banner(event, this.prefs, item.at);
     if(item.kind==="chat"){
@@ -404,6 +449,35 @@ export function startNotifications() {
   // Coalesce bursts per conversation without polling the fleet.
   const pending=new ChatBursts();
   const stopSync=$effect.root(()=>{
+    const fleet=notifications.fleet;
+    $effect(()=>{
+      const me=canonicalNodeId(app.localId), scope=app.fleetNetworkId;
+      const members=app.ownedFleet?.members.map(m=>canonicalNodeId(m.device)) ?? [];
+      const online=app.onlineFleetIds;
+      untrack(()=>fleet.bind(me,scope,members,online));
+    });
+    $effect(()=>{
+      let stopped=false;
+      const off=onBundle<Message>(message=>{
+        if (!stopped && message?.packet?.alerts===1 && typeof message.peer==="string")
+          fleet.receive({...message,peer:canonicalNodeId(message.peer)});
+      }).catch(()=>undefined);
+      const resume=()=>fleet.tick();
+      const storage=(e:StorageEvent)=>fleet.storage(e.key);
+      window.addEventListener("storage",storage);
+      window.addEventListener("online",resume);
+      window.addEventListener("pageshow",resume);
+      document.addEventListener("visibilitychange",resume);
+      const interval=setInterval(resume,45000);
+      void off.then(()=>{ if (!stopped) resume(); });
+      return ()=>{
+        stopped=true; void off.then(fn=>fn?.()); clearInterval(interval);
+        window.removeEventListener("storage",storage);
+        window.removeEventListener("online",resume);
+        window.removeEventListener("pageshow",resume);
+        document.removeEventListener("visibilitychange",resume);
+      };
+    });
     // The foreground already has a Review banner. Coalesce background
     // requests until the inbox clears, without sending any details to the OS.
     let waiting = false;

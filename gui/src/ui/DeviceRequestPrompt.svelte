@@ -3,6 +3,8 @@
   import { app } from "../store.svelte";
   import { sharingConnection, type DeviceRequest } from "../tauri";
   import { formatConnectNumber } from "../connect-number";
+  import { useSupportNumber } from "../support-number.svelte";
+  import YourConnectNumber from "./YourConnectNumber.svelte";
   import DeviceArt from "./DeviceArt.svelte";
   import Icon from "./tasks/Icon.svelte";
 
@@ -10,6 +12,8 @@
   const contact = $derived(request.preview.intent === "contact");
   const asking = $derived(request.preview.intent === "ask");
   const introduction = $derived(contact || asking);
+  let reveal = $state(false);
+  const number = useSupportNumber(() => reveal);
   let dialog: HTMLDialogElement;
   let busy = $state(false);
   let error = $state("");
@@ -40,12 +44,16 @@
   <div class="number">
     <span class="art"><DeviceArt art={{icon:contact ? "server" : asking ? "phone" : "desktop"}}/></span>
     <div>
-      {#if !introduction && request.preview.device && request.preview.device !== request.preview.name}<bdi>{request.preview.device}</bdi>{:else}Their Connect Number{/if}
+      {#if !introduction && request.preview.device && request.preview.device !== request.preview.name}<bdi>{request.preview.device}</bdi> · {/if}Their Connect Number
       <strong dir="ltr">{formatConnectNumber(request.number)}</strong>
     </div>
   </div>
   <p>Check their number. {introduction ? "They must approve separately." : "Fleet owners and managers can control this device and access its files."}</p>
   {#if introduction && app.browserWorkspace && !app.inFleet}<p>This browser will own the fleet. Clearing site data removes that identity.</p>{/if}
+  <details bind:open={reveal}>
+    <summary>{reveal ? "Hide" : "Show"} your Connect Number</summary>
+    {#if reveal}<YourConnectNumber {number}/>{/if}
+  </details>
   {#if error}<p role="alert">{error}</p>{/if}
   <div class="buttons">
     <button class="btn" disabled={busy} onclick={() => decide(false)}>{contact ? "Dismiss" : "Decline"}</button>
@@ -66,6 +74,7 @@
   .number div {min-width:0;flex:1}
   .number strong {display:block;color:var(--accent-ink);font-size:1.32em;font-variant-numeric:tabular-nums;white-space:nowrap}
   p {font-size:.93em;line-height:1.45;color:var(--ink-soft)}
+  summary {color:var(--accent-ink);cursor:pointer;font-size:.9em;padding:.55em 0}
   .buttons {justify-content:flex-end;margin-top:1.2em}
   @media (max-width:480px) {dialog{padding:1.05em}.buttons {gap:.4em}.buttons button {font-size:.9em;padding-inline:.85em}}
 </style>

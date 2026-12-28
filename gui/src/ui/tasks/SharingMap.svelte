@@ -14,7 +14,7 @@
     focus?: ShareTarget;
     preview?: boolean;
     beforeSettings?: ()=>void;
-    views: Overview[];
+    views: (Overview & {visibility?: () => void})[];
     overview?: boolean;
     compact?: boolean;
     connect?: () => void;
@@ -79,15 +79,17 @@
   function directLinks(base: DOMRect, hubs: HTMLElement[], groups: typeof pairs): Line[] {
     const a = local.getBoundingClientRect();
     const mid = a.top + a.height/2 - base.top;
-    const count = groups.reduce((n,g)=>n+g.lanes.length,0);
+    const count = groups.reduce((n,g)=>n+g.lanes.length+Number(!!g.view.visibility && !g.lanes.some(l=>l.side==="out")),0);
     const step = Math.min(22,(a.height-24)/Math.max(1,count-1));
     let index = 0;
     return hubs.flatMap((hub,i) => {
       const b = hub.getBoundingClientRect();
       const {lanes} = groups[i];
-      return lanes.map(({side,manager}) => {
+      const paths = lanes.map(({side,manager}) => ({side,manager:!!manager}));
+      if (groups[i].view.visibility && !paths.some(p => p.side==="out")) paths.push({side:"out",manager:false});
+      return paths.map(({side,manager}) => {
         const out = side === "out";
-        const offset = lanes.length === 1 ? 0 : out ? -11 : 11;
+        const offset = paths.length === 1 ? 0 : out ? -11 : 11;
         const left = {x:a.right-base.left, y:mid+(index++-(count-1)/2)*step};
         const right = {x:b.left-base.left, y:b.top+b.height/2-base.top+offset};
         const start = out ? left : right;
@@ -274,12 +276,19 @@
         </div>
         {/if}
       {/each}
-      {#if !lanes.length}
+      {#if v.visibility}
+        <button class="direct-visibility" data-port={fleet.id} data-side="out" disabled={locked}
+          onpointerenter={e=>highlight=e.currentTarget} onpointerleave={()=>highlight=undefined}
+          onfocus={e=>highlight=e.currentTarget} onblur={()=>highlight=undefined}
+          aria-label={"Manage Visibility with "+fleet.name} onclick={v.visibility}>
+          <Icon name="sharing"/>Visibility <Icon name="next"/>
+        </button>
+      {:else if !lanes.length}
         <div class="no-shares">Nothing shared yet</div>
       {/if}
     </div>
     {/if}
-    <button class="participant share-hub" data-hub={fleet.id} style:--row={i+1} style:--tint={v.color} onclick={()=>fleet.managementOnly && fleet.management ? settings(fleet.management.out ?? fleet.management.inc!) : inspect(fleet)} disabled={locked}
+    <button class="participant share-hub" data-hub={fleet.id} style:--row={i+1} style:--tint={v.color} onclick={()=>compact && v.visibility ? v.visibility() : fleet.managementOnly && fleet.management ? settings(fleet.management.out ?? fleet.management.inc!) : inspect(fleet)} disabled={locked}
       onpointerenter={e=>highlight=e.currentTarget} onpointerleave={()=>highlight=undefined}
       onfocus={e=>highlight=e.currentTarget} onblur={()=>highlight=undefined}
       aria-label={compact ? undefined : "Devices in "+fleet.audience+(v.hint ? " · "+v.hint : "")}>
@@ -301,8 +310,9 @@
               {:else}{lane.side==="out" ? "→ From you" : "← To you"} <b>{lane.count}</b>{/if}
             </span>
           {:else}
-            <small>Nothing shared yet</small>
+            {#if !v.visibility}<small>Nothing shared yet</small>{/if}
           {/each}
+          {#if v.visibility}<span class="direct-visibility"><Icon name="sharing"/>Visibility ›</span>{/if}
           {#if v.alerts.length}<span class="danger"><Icon name="alert"/>{v.alerts.length} high-risk</span>{/if}
         </span>
       {:else if v.management?.out && v.management?.inc}<small>Mutual management</small>

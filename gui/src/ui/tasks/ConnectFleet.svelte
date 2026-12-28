@@ -1,11 +1,11 @@
 <script lang="ts">
   import VerificationCode from "../VerificationCode.svelte";
   import { app } from "../../store.svelte";
-  import { clipboardWrite, sharingConnection } from "../../tauri";
+  import { sharingConnection } from "../../tauri";
   import { useSupportNumber } from "../../support-number.svelte";
   import { onMount, tick, untrack } from "svelte";
   import type { FleetFinder } from "../../fleet-finder";
-  import InviteCode from "./InviteCode.svelte";
+  import YourConnectNumber from "../YourConnectNumber.svelte";
   import ConnectEntry from "../ConnectEntry.svelte";
   import { formatConnectNumber } from "../../connect-number";
   import Icon from "./Icon.svelte";
@@ -30,7 +30,6 @@
   let digits = $state(untrack(() => initialNumber));
   let pending = $state(false);
   let error = $state("");
-  let copied = $state(false);
 
   const count = (n: number) => n + (n === 1 ? " device" : " devices");
   const previous = new Set(app.direct.links.map(link => link.id));
@@ -49,7 +48,6 @@
   async function show(next: Page) {
     if (pending) return;
     selectedMesh = error = "";
-    copied = false;
     page = next;
     await tick();
     dialog.scrollTop = 0;
@@ -69,10 +67,6 @@
       error = String(reason);
     } finally { pending = false; }
   }
-  async function copyNumber() {
-    try { await clipboardWrite(number.raw); copied = true; error = ""; }
-    catch { error = "Couldn’t copy your Connect Number."; }
-  }
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="connect-title" onclose={close}>
@@ -91,6 +85,9 @@
     {@const id = connected.id}
     <button class="btn primary" onclick={() => { dialog.close(); proceed(id); }}>{caption}</button>
   {:else}
+    {#if !reviewOnly || app.direct.requests.length}
+      <div class="your-number"><YourConnectNumber {number} qr={!app.direct.requests.length}/></div>
+    {/if}
     {#if reviewOnly && !app.direct.requests.length}
       {#if !error && !app.direct.notice}<p role="status">No pending requests.</p>{/if}
       <button class="btn" onclick={() => dialog.close()}>Done</button>
@@ -104,16 +101,6 @@
           <Icon name="next"/>
         </button>
       {/if}
-      {#if number.formatted}
-        <small class="divider">or give them yours</small>
-        <button class="my-number" title="Copy your Connect Number" onclick={copyNumber}>
-          Your Connect Number <b>{number.formatted}</b>
-          <span aria-live="polite"><Icon name="copy" size={15}/>{copied ? "Copied" : "Copy"}</span>
-        </button>
-        <InviteCode value={"ams://connect/"+number.raw}/>
-      {:else if number.error}
-        <button class="btn small" onclick={number.retry}>Retry Connect Number</button>
-      {/if}
       <small class="permissions"><Icon name="lock" size={15}/>{canConnect ? "Connects Chat and Devices. Files and control still need permission." : "A fleet owner or manager needs to connect the fleets."}</small>
     {/if}
     {#if error || app.direct.notice}<p class="warn" role="status">{error || app.direct.notice}</p>{/if}
@@ -125,7 +112,7 @@
               {#if r.inbound}<bdi>{r.preview.name || "Another fleet"}</bdi> wants to connect
               {:else}{r.received ? "Waiting for approval" : "Waiting for delivery confirmation"}{/if}
             </h3>
-            <small><bdi>{formatConnectNumber(r.number)}</bdi> · {#if r.inbound}
+            <small>Their Connect Number <bdi>{formatConnectNumber(r.number)}</bdi> · {#if r.inbound}
               {#if r.preview.device}<bdi>{r.preview.device}</bdi> · {/if}{count(r.preview.count)}
             {:else}You’re showing {count(r.preview.count)}{/if}</small>
           </div>
@@ -160,14 +147,14 @@
     border-radius:20px; box-shadow:0 16px 100px #000a; font:inherit; overflow-wrap:anywhere;
   }
   dialog::backdrop {background:#050510aa}
-  header,.line,.my-number,.choice,.permissions,.my-number span,.round,.divider {display:flex; align-items:center; gap:10px}
+  header,.line,.choice,.permissions,.round {display:flex; align-items:center; gap:10px}
   header {margin-bottom:1em}
   h2,h3,p {margin:0}
   h2 {font-size:1.28em;line-height:1.2;flex:1;outline:none}
   h3 {font-size:1.1em}
-  .round,.choice,.my-number {border:1px solid var(--line-strong);cursor:pointer;background:var(--surface-2);color:inherit}
+  .round,.choice {border:1px solid var(--line-strong);cursor:pointer;background:var(--surface-2);color:inherit}
   .round {width:32px;height:32px;flex:none;border-radius:50%;justify-content:center;color:var(--ink-soft)}
-  .round:hover,.my-number:hover {border-color:var(--accent-ink);color:var(--ink)}
+  .round:hover {border-color:var(--accent-ink);color:var(--ink)}
   .choice {
     --tint:var(--accent-ink); width:100%; text-align:left; gap:.85em; font:inherit;
     padding:1em .88em; border-radius:15px; margin-top:12px; color:var(--tint);
@@ -181,24 +168,17 @@
   .choice span:nth-child(2) {flex:1}
   .choice strong {color:var(--ink)}
   .choice small {margin-top:.32em;font-size:.88em}
-  p,small,.my-number {color:var(--ink-soft);font-size:.86em;line-height:1.5}
+  p,small {color:var(--ink-soft);font-size:.86em;line-height:1.5}
   small {display:block}
   p {font-size:.92em;margin:0 0 1.2em}
-  .permissions,.divider {justify-content:center;margin-top:1.35em}
-  .divider {margin-block:1.1em}
-  .divider::before,.divider::after {content:"";flex:1;height:1px;background:var(--line-strong)}
-  .line,.my-number {justify-content:space-between;flex-wrap:wrap}
-  .line {align-items:center}
-  .my-number {width:100%;background:var(--bg);border:1px solid var(--line-strong);border-radius:11px;padding:.75em}
-  .my-number {margin-bottom:1em;text-align:left}
-  .my-number span {gap:6px;margin-left:auto;color:var(--ink)}
-  .my-number b {color:var(--accent-ink);font-size:1.18em;white-space:nowrap;letter-spacing:.035em}
+  .permissions {justify-content:center;margin-top:1.35em}
+  .line {justify-content:space-between;flex-wrap:wrap}
+  .your-number {margin-bottom:1em}
   .invite {border-top:1px solid var(--line-strong);padding-top:16px;display:grid;gap:12px}
   .grow {flex:1;min-width:min(100%,146px)}
   .warn {margin-top:1em}
   .warn {color:#ffbc75}
   @media (max-width:430px) {
-    .my-number b {order:1;width:100%;text-align:left}
     .choice {gap:.6em;padding:.8em}
     .symbol {width:2.4em;height:2.4em}
   }

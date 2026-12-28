@@ -8,7 +8,8 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import SettingsPanel from "../SettingsPanel.svelte";
   import RefreshButton from "../RefreshButton.svelte";
-  import { AttentionMarks, attentionToken, type Attention } from "../../attention";
+  import { attentionToken, type Attention } from "../../attention";
+  import { concerns, type Concern } from "../../fleet-alerts";
   import { memberKey } from "../../app-layout";
   import { privateCard,appKey, appIcon, clientTitle, allRefs } from "../../fleet-apps";
   import { sharingDirectory } from "../../fleet-groups";
@@ -283,52 +284,77 @@
     if (!first) return "";
     return first.title + (others.length ? " + " + others.length + " more" : "") + " · Open Toolbox to review";
   });
-  const marks = $derived(new AttentionMarks(canonicalNodeId(app.localId), app.fleetNetworkId));
+  const marks = $derived(notifications.marks);
   const conditions = $derived.by(() => {
     const rows: Attention[] = app.claimables.map(device => ({
-      token: attentionToken("claim", canonicalNodeId(device.id)),
+      category:"claim", token: attentionToken("claim", canonicalNodeId(device.id)),
       title: displayName(device), message: "Ready to claim", icon: "claim", run: () => app.openClaim(device.id),
     }));
     for (const ticket of app.incomingClaims) rows.unshift({
-      token: attentionToken("approval", ticket.id),
+      category:"approval", token: attentionToken("approval", ticket.id),
       title: ticket.label || ticket.device.slice(0, 12),
       message: (app.deviceLabel(ticket.requester) || ticket.requester.slice(0, 12)) + " requests fleet approval",
       icon: "claim", run: () => { app.claimReview = ticket.id; },
     });
+    if (app.localUpdate) rows.unshift({
+      category:"update", token: attentionToken("update", canonicalNodeId(app.localId), app.browserUpdate?.id || app.localUpdate),
+      title: app.updateApplied ? "Restart AllMyStuff to update" : "AllMyStuff update available",
+      message: app.localUpdate + " · Review in Updates", icon: "download", run: () => app.openSettings("updates"),
+    });
     if (deviceLock.missing.length) rows.push({
-      token: attentionToken("security", [...deviceLock.missing].sort()),
+      category:"security", token: attentionToken("security", canonicalNodeId(app.localId), [...deviceLock.missing].sort()),
       title:"Security", message:"Review " + deviceLock.missing.join(" and ") + " access on this device",
       icon:"shield", run:()=>app.openTask("security")
     });
     if (app.publicOffer && !app.ownedFleet?.approved_number) rows.push({
-      token: attentionToken("offer", !!app.ownedFleet?.claim_code),
+      category:"offer", token: attentionToken("offer", canonicalNodeId(app.localId), !!app.ownedFleet?.claim_code),
       title: app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on",
       message: "Review or stop this offer", run: reviewPublicClaiming,
     });
     for (const item of alerts) rows.push({
-      token: attentionToken("resource", item.key, item.userApp?.instance, item.warning,
+      category:"resource", token: attentionToken("resource", item.key, item.userApp?.instance, item.warning,
         item.userApp?.app.view === "checklist"
           ? library.lists.get(item.userApp.app.id)?.filter(row => !row.done).map(row => row.id).sort()
           : undefined),
       title:item.title, message:item.warning!, run:() => go(item,false)
     });
     if (storageNotice) rows.push({
-      token: attentionToken("storage", storageAttention?.key),
+      category:"storage", token: attentionToken("storage", canonicalNodeId(app.localId), storageAttention?.key),
       title:"Fleetfiles", message:storageNotice, run:() => { remember("files"); navigate("files"); },
     });
     if (health.alerts.length) rows.push(app.browserWorkspace
-      ? { token:attentionToken("browser", health.description, health.issue),
+      ? { category:"browser", token:attentionToken("browser", canonicalNodeId(app.localId), health.description, health.issue),
           title:"Browser checks", message:health.description, run:() => navigate("device") }
-      : { token:attentionToken("toolbox", toolbox.alerts.map(c => [c.id,c.state]).sort()),
+      : { category:"toolbox", token:attentionToken("toolbox", canonicalNodeId(app.localId), toolbox.alerts.map(c => [c.id,c.state]).sort()),
           title:"Local Toolbox", message:toolboxAlert, detail:toolbox.description,
           run:() => { remember("toolbox"); app.openToolbox(); } });
     return rows;
   });
-  const liveAlerts = $derived({ rows: conditions, marks });
+  const liveAlerts = $derived.by(() => {
+    const rows:Attention[]=[...conditions];
+    const present=new Set(rows.map(row=>row.token));
+    for (const {peer,rows:remote} of notifications.reports) {
+      const device=app.machineByAnyId(peer);
+      if (!device || !app.isFleetMember(peer)) continue;
+      for (const [token,category] of remote) {
+        if (present.has(token)) continue;
+        present.add(token);
+        rows.push({token, title:displayName(device), message:concerns[category],
+          icon:category==="update" ? "download" : "devices",
+          run:()=>app.openTask("devices",undefined,device.id)});
+      }
+    }
+    return { rows, marks };
+  });
   $effect(() => {
     if (standalone) return;
-    const current = liveAlerts;
-    untrack(() => current.marks.observe(current.rows));
+    const active=conditions, current=marks;
+    const reported:Concern[]=active.flatMap(r=>r.category ? [[r.token,r.category] as Concern] : []);
+    untrack(() => {
+      // Losing contact with another reporter does not resolve its condition.
+      current.observe(active);
+      notifications.fleet.setLocal(reported);
+    });
   });
   export function attention() { return liveAlerts; }
 

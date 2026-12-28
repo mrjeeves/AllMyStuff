@@ -8,6 +8,8 @@ const HELP: &str = "allmystuff meshes list [--device ID]
 allmystuff meshes on|off MESH [--device ID]
 allmystuff meshes add MESH [--label NAME] [--config FILE]
 allmystuff meshes delete MESH --yes
+allmystuff meshes add MESH --device ID [--via GATEWAY LINKS FLEET]
+allmystuff meshes delete MESH --yes --device ID [--via GATEWAY LINKS FLEET]
 allmystuff devices list
 allmystuff devices managed GATEWAY [LINK[,LINK...]]
 allmystuff devices refresh ID
@@ -16,7 +18,8 @@ allmystuff devices role ID owner|manager|member --yes
 
 All results are JSON. Optional --json is accepted. Use the running AMS node.
 Add joins here and saves the mesh switched off elsewhere. Delete affects the fleet.
-For a managed mesh list or switch, follow --device ID with --via GATEWAY LINKS FLEET.
+With --device, add saves the public mesh switched off across the target fleet.
+For a managed mesh command, follow --device ID with --via GATEWAY LINKS FLEET.
 Use devices managed to read link IDs and the destination fleet ID. For a custom
 venue, pass a network JSON file containing signaling, stun_servers and turn_servers.
 Fleet role changes and removal accept --code-stdin for a prompted MFA code.";
@@ -47,6 +50,16 @@ fn mesh_call(
         )),
         _ => Err(HELP.into()),
     }
+}
+fn edit_mesh(device: &str, key: &str, op: &str, via: &[&str]) -> Result<Call, String> {
+    let (cmd, mut input) = mesh_call(Some(device), Some(key), None, via)?;
+    let target = if via.is_empty() {
+        &mut input
+    } else {
+        &mut input["input"]["task"]
+    };
+    target["edit"] = json!(op);
+    Ok((cmd, input))
 }
 fn add(key: &str, options: &[&str]) -> Result<Call, String> {
     let mut config = json!({"id":format!("mesh-{:032x}",rand::random::<u128>()),"network_id":key,"auto_approve":true,
@@ -89,6 +102,10 @@ fn parse(args: &[&str]) -> Result<Call, String> {
         ["meshes", op @ ("on" | "off"), key, "--device", id, via @ ..] => {
             mesh_call(Some(id), Some(key), Some(*op == "on"), via)
         }
+        ["meshes", "delete", key, "--yes", "--device", id, via @ ..] => {
+            edit_mesh(id, key, "delete", via)
+        }
+        ["meshes", "add", key, "--device", id, via @ ..] => edit_mesh(id, key, "add", via),
         ["meshes", "delete", key, "--yes"] => Ok(("mesh_network_remove", json!({"network":key}))),
         ["meshes", "add", key, options @ ..] => add(key, options),
         ["devices", "list"] => Ok(("owned_roster", Value::Null)),
@@ -168,7 +185,18 @@ mod tests {
         assert!(parse(&["meshes", "delete", "games"]).is_err());
         assert!(parse(&["devices", "role", "d", "owner"]).is_err());
         assert!(parse(&["devices", "forget", "d"]).is_err());
-        assert!(parse(&["meshes", "delete", "games", "--yes", "--device", "phone"]).is_err());
+        assert!(parse(&["meshes", "delete", "games", "--device", "phone"]).is_err());
+        let (_, args) =
+            parse(&["meshes", "delete", "games", "--yes", "--device", "phone"]).unwrap();
+        assert_eq!(
+            args,
+            json!({"node":"phone","key":"games","enabled":null,"edit":"delete"})
+        );
+        let (_, args) = parse(&[
+            "meshes", "add", "games", "--device", "phone", "--via", "g", "l", "f",
+        ])
+        .unwrap();
+        assert_eq!(args["input"]["task"]["edit"], "add");
         let (_, args) = parse(&[
             "meshes", "list", "--device", "d", "--via", "g", "l1,l2", "f",
         ])

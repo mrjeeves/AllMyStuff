@@ -172,10 +172,10 @@ export function createControls(page: "devices" | "remote", visible: () => Visibl
         roles.set(id, device.role === "controller" ? "manager" : device.role);
       }
       const access = page.device_access && d.route.every(l => l.device_access !== false && !l.moving);
-      const meshes = access ? async (device:string, key?:string, enabled?:boolean) => {
+      const meshes = access ? async (device:string, key?:string, enabled?:boolean, edit?:import("./tauri").MeshEdit) => {
         if (!active || !devices.has(device)) throw new Error("Refresh this fleet before managing meshes.");
         return fleetManagement<import("./tauri").DeviceMesh[]>({ kind:"manage", gateway:d.gateway,
-          route:d.route.map(l=>l.id), task:{op:"meshes",device,destination:endpoint(d).fleet,key,enabled} });
+          route:d.route.map(l=>l.id), task:{op:"meshes",device,destination:endpoint(d).fleet,key,enabled,edit} });
       } : undefined;
       const connect = !app.browserWorkspace && !page.validator && access
         ? async (id:string) => {

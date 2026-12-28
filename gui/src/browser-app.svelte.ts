@@ -330,7 +330,12 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         },
         report
       });
-      setInterval(()=>void fleetMeshes?.probe().catch(report),45000);
+      const checkMeshes = () => void fleetMeshes?.probe().catch(report);
+      setInterval(checkMeshes,45000);
+      window.addEventListener("online",checkMeshes);
+      document.addEventListener("visibilitychange",()=>{
+        if (!document.hidden) checkMeshes();
+      });
     }
     disk ??= createBrowserDisk(identity.id);
     apps ??= createBrowserApps(identity.id, (peer,channel,data)=>app.browserFleet?.send(peer,channel,data) ?? false);
@@ -779,9 +784,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     },
     mesh_identity: () => app.identity,
     mesh_identity_set_label: ({ label }) => runtime.rename(String(label)),
-    device_meshes: ({ node,key,enabled }) => {
+    device_meshes: ({ node,key,enabled,edit }) => {
       const id = String(node ?? app.localId);
-      return fleetMeshes!.request(id,key as string|undefined,enabled as boolean|undefined,app.isKvm(app.machineByAnyId(id)));
+      return fleetMeshes!.request(id,key as string|undefined,enabled as boolean|undefined,app.isKvm(app.machineByAnyId(id)),edit as import("./tauri").MeshEdit|undefined);
     },
     mesh_network_add: ({ config }) => runtime.join(config as NetworkConfigFull),
     mesh_network_update: ({ config }) => runtime.updateNetwork(config as NetworkConfigFull),

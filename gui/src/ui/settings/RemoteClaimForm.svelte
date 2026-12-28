@@ -9,8 +9,8 @@
   import { fleetManagement } from "../../tauri";
   import { endpoint, fleetLabel, managedRequest, routeKey, type Choice, type Destination } from "../../claim-destinations";
 
-  let { fixed, onclaimed, setup, mesh, solo, digits = $bindable("") }: {
-    digits?: string;
+  let { fixed, yours = "", onclaimed, setup, mesh, solo, digits = $bindable("") }: {
+    digits?: string; yours?: string;
     fixed?: Destination; onclaimed?: () => void; setup?: Snippet; mesh?: Snippet; solo?: Snippet;
   } = $props();
   type Panel = "number" | "more" | "file" | "id" | "setup" | "mesh";
@@ -68,7 +68,7 @@
   {#if destination}
     <strong>Claim into {name} by private ID</strong>
   {:else if panel === "number"}
-    <NumberClaim fleet={name} disabled={blocked} bind:digits/>
+    <NumberClaim {yours} fleet={name} disabled={blocked} bind:digits/>
     {#if !waiting}
       <div class="extras">
         <button class="more" type="button" onclick={() => panel = "more"}><Icon name="grid" size={17}/> More options</button>

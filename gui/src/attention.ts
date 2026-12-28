@@ -9,6 +9,7 @@ export function attentionToken(...parts: unknown[]) {
 }
 export type Attention = {
   token: string;
+  category?: keyof typeof import("./fleet-alerts").concerns;
   title: string;
   message: string;
   run: () => void;
@@ -21,7 +22,9 @@ export class AttentionMarks {
   private key: string;
   private seen = new SvelteSet<string>();
   private previous = new Set<string>();
-  constructor(device: string, fleet: string | null) {
+  private changed?: (tokens:string[],seen:boolean)=>void;
+  constructor(device: string, fleet: string | null, changed?: (tokens:string[],seen:boolean)=>void) {
+    this.changed=changed;
     this.key = "ams.attention.seen.v1." + attentionToken(device, fleet);
     this.load();
   }
@@ -40,7 +43,8 @@ export class AttentionMarks {
   has(token: string) {
     return this.seen.has(token);
   }
-  mark(tokens: string[], seen: boolean) {
+  mark(tokens: string[], seen: boolean, publish=true) {
+    if (tokens.length && publish) this.changed?.(tokens,seen);
     for (const token of tokens) {
       if (seen) this.seen.add(token);
       else this.seen.delete(token);

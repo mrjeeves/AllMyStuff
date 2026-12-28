@@ -264,6 +264,13 @@
 :is(#ams-inline-sharing,.sharing-preview) .risky .open-share,:is(#ams-inline-sharing,.sharing-preview) .risky .open-share>svg:first-child {color:#ffc475;font-weight:600}
 :is(#ams-inline-sharing,.sharing-preview) .visibility {border-left:1px solid #ffffff10;color:var(--soft);min-width:36px;padding:0 8px}
 :is(#ams-inline-sharing,.sharing-preview) .visibility:enabled:hover {background:#4d2337;color:#ffaabe}
+#ams-inline-sharing .direct-visibility {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:8px;
+  border:1px solid #89baff66;border-radius:12px;background:#233455;color:#b6d5ff;font-weight:650;
+}
+#ams-inline-sharing .direct-visibility svg {width:16px;height:16px}
+#ams-inline-sharing .routes .direct-visibility {min-height:40px}
+#ams-inline-sharing .direct-visibility:hover {background:#31476f}
 :is(#ams-inline-sharing,.sharing-preview) .no-shares {padding:18px 9px;border:1px dashed #514963;border-radius:14px;color:var(--soft);text-align:center}
 @container ams-share (max-width:950px) {
   :is(#ams-inline-sharing,.sharing-preview) .identity,:is(#ams-inline-sharing,.sharing-preview) .share-summary {gap:8px;padding-inline:9px}

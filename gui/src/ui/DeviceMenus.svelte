@@ -100,11 +100,11 @@
   import { app } from "../store.svelte";
   import { inbox } from "../chat.svelte";
   import NetworkMenu from "./NetworkMenu.svelte";
-  import { deviceMeshes, type DeviceMesh } from "../tauri";
+  import { deviceMeshes, type DeviceMesh, type MeshEdit } from "../tauri";
   import DrivePanel from "./DrivePanel.svelte";
 
   let { expanded = false, actionsFor = deviceActions, menuOnly = true, connect, meshManager, toggleKvmAttach }: {
-    meshManager?: (node: MeshNode) => ((key?:string, enabled?:boolean) => Promise<DeviceMesh[]>) | undefined;
+    meshManager?: (node: MeshNode) => ((key?:string, enabled?:boolean, edit?:MeshEdit) => Promise<DeviceMesh[]>) | undefined;
     actionsFor?: (node: MeshNode, preview?: boolean) => ReturnType<typeof deviceActions>;
     menuOnly?: boolean;
     expanded?: boolean;
@@ -199,7 +199,7 @@
       edge:Math.max(8,(above ? window.innerHeight - rect.top : rect.bottom) + 6), busy:false, rows:[] };
     void loadMeshes();
   }
-  async function loadMeshes(key?:string, enabled?:boolean) {
+  async function loadMeshes(key?:string, enabled?:boolean, edit?:MeshEdit) {
     const menu = meshMenu;
     if (!menu || menu.busy) return;
     menu.error = undefined;
@@ -207,8 +207,8 @@
     try {
       const node = app.machineByAnyId(menu.id);
       if (!node) return;
-      const request = meshManager?.(node) ?? ((name?:string, on?:boolean) => deviceMeshes(menu.id, name, on));
-      menu.rows = await request(key, enabled);
+      const request = meshManager?.(node) ?? ((name?:string, on?:boolean, op?:MeshEdit) => deviceMeshes(menu.id, name, on, op));
+      menu.rows = await request(key, enabled, edit);
       if (app.isMe(menu.id)) await app.refreshNetworkLists();
       // KVM firmware confirms a request in its next presence advert.
       for (let i=0; menu.rows.some(row => row.pending) && i<8; i++) {
@@ -268,7 +268,8 @@
   function updateFromMenu(node: MeshNode) {
     nodeMenu = null;
     if (app.kvmAllowed(node)) void app.updateKvm(node.id);
-    else if (app.canUpdateAllMyStuff(node)) app.updateAllMyStuff(node.id);
+    else if (app.isMe(node.id) || app.canUpdateAllMyStuff(node)) app.updateAllMyStuff(node.id);
+    else if (app.isMyDevice(node.id)) void app.checkDeviceRelease(node);
   }
 
   export function openNodeMenu(e: MouseEvent, nodeId: string, confirm?: DeviceAction) {
@@ -400,7 +401,9 @@
       style:top={meshMenu.above ? undefined : meshMenu.edge+"px"}
       style:bottom={meshMenu.above ? meshMenu.edge+"px" : undefined}
       style:max-height="calc(100dvh - {meshMenu.edge+8}px)">
-      <NetworkMenu device={displayName(target)} rows={meshMenu.rows} busy={meshMenu.busy} error={meshMenu.error} toggle={loadMeshes} />
+      {#key meshMenu.id}
+      <NetworkMenu device={displayName(target)} rows={meshMenu.rows} busy={meshMenu.busy} error={meshMenu.error} toggle={loadMeshes} edit={(key,op)=>loadMeshes(key,undefined,op)} />
+      {/key}
     </div>
   {/if}
 {/if}

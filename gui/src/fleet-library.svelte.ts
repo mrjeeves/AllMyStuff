@@ -78,11 +78,11 @@ class FleetLibrary {
   private syncAlerts() {
     const next:AppNotice[]=[];
     if (notifications.prefs.apps && this.unlocked()) {
-      for (const r of this.requests) next.push({kind:"app",event:"request",id:r.ref,sender:r.title,
+      for (const r of this.requests) next.push({kind:"app",event:"request",id:r.ref,syncId:r.nonce,sender:r.title,
         name:r.record.app.name,version:r.record.app.version});
       for (const j of this.jobs) {
         if (!finished(j)) continue;
-        next.push({kind:"app",id:j.ref,sender:j.title,name:j.item.name,version:j.item.version,
+        next.push({kind:"app",id:j.ref,syncId:j.nonce,sender:j.title,name:j.item.name,version:j.item.version,
           event:j.state==="Ready"?"ready":j.state==="Failed"?"failed":"declined",
           approved:j.item.visibility==="requestable"});
       }
@@ -94,7 +94,7 @@ class FleetLibrary {
         const added=[...releases].some(id=>!this.releases.has(id));
         if (!releases.size) this.updateAlert=undefined;
         else if (added) {
-          this.updateAlert={kind:"app",id:ticket(),sender:"",name:"",event:"updates",count:releases.size};
+          this.updateAlert={kind:"app",id:ticket(),sender:"",name:"",event:"updates",syncId:JSON.stringify([...releases].sort()),count:releases.size};
         } else if (this.updateAlert && releases.size<this.releases.size) {
           this.updateAlert.count=releases.size;
           notifications.reduceAppUpdates(this.updateAlert.id,content(this.updateAlert,false).title);

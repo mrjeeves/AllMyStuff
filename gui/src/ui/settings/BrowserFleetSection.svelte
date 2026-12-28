@@ -65,7 +65,7 @@
   {#if app.browserFleet && !status.offering && !status.joining}
     {#snippet discovery()}
       <section class="discovery" aria-label="Fleet setup">
-        <ClaimDiscovery review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }} />
+        <ClaimDiscovery showNumber={!!fleet?.in_fleet} review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }} />
       </section>
     {/snippet}
     {#if fleet?.in_fleet}

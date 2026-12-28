@@ -183,6 +183,9 @@ Within each fleet, look for **Online**, **Offline · KVM attached**, and
 KVM. The two cards appear together. **Offline** starts collapsed, even for
 one device. Select the count to show or hide those cards.
 
+Hover over the update arrow for the installed version when available. A colored
+arrow means an update is available. On this device it opens **Settings → Updates**.
+
 Select a card to inspect a device. The gear holds available fleet actions,
 **Refresh details** and **Forget this node**. Other actions appear directly
 on the card. **Support** on your own card opens the Support page. On a
@@ -265,9 +268,14 @@ Connect Number below **Scan PC QR code** on the phone and tap **Ask to join**.
 Compare the phone’s name and number on the PC, then choose **Send fleet invitation**.
 Check the PC and fleet on the phone before choosing **Join fleet** or **Decline**.
 
-To type on the PC instead, choose **Show my number** on the phone. Scan its
-QR code or enter its number in **Add device**, then choose **Send request**.
-The phone still needs to approve joining.
+To type on the PC instead, look for **Your Connect Number** on the phone.
+Enter it in **Add device** on the PC, or tap **Show QR** on the phone and
+scan it with the PC. Choose **Send request** and approve on the phone.
+
+In **Device claiming** and **Find a fleet**, **Your Connect Number** belongs
+to the device you’re using. Tap it to copy all nine digits. Enter the other
+device’s number in **Their Connect Number**. When connecting fleets, compare
+the separate verification code before approving.
 
 ### Use a browser as a device
 
@@ -1023,7 +1031,9 @@ To revoke an item you shared, deselect it and apply the change. To remove the
 direct route, open **Networking → Fleet bridges** on the device that connected
 your fleet. Find the other fleet and choose **Disconnect → Confirm disconnect**.
 Other devices show **Manage on** with the device name. You can also disconnect
-from **Sharing → •••** beside the fleet. Shared meshes, saved permissions and
+from **Sharing → •••** beside the fleet. In List and Map, **Visibility** opens
+these controls when the direct connection is your only route to that fleet.
+It disappears when another shared mesh can reach them. Shared meshes, saved permissions and
 external management remain in place. The other device may still appear under Local.
 
 ### Bring older shares into a fleet
@@ -1035,6 +1045,17 @@ to the rest of that fleet, including future members. A view-only screen
 stays view-only. Names alone never identify who gets access.
 
 ## Meshes
+
+The fleet shares the list of saved meshes. Each device keeps its own switches.
+In **Devices**, open **Meshes** on a card to change just that device’s participation.
+**Add mesh** saves a public mesh switched off across that fleet. **Delete from fleet**
+removes it everywhere, including on devices that reconnect later. Owners and
+managers with device access can also do this for a managed fleet. The private
+fleet mesh stays protected.
+
+A device that misses an edit can catch up from another fleet member.
+The devices compare saved revisions when they reconnect and periodically
+while online. A deletion stays recorded so an old copy cannot bring the mesh back.
 
 Hover over **Networking** to switch meshes on or off without leaving your
 current page. With the button focused, press ↑ or ↓ to open the switches
@@ -1310,14 +1331,19 @@ apply, yellow peeks out behind red.
 Choose **Mark seen** beside a status to keep it in the list and stop it
 from lighting the yellow dot. Select **✓ Seen** to undo. **Mark all seen**
 includes collapsed statuses. Opening the list alone leaves the dot alone.
-These choices apply to this device and fleet. New or changed conditions
-can light the dot again. Marking a status seen leaves unread alerts and
-Chat messages alone.
+Seen marks and their undo sync across your fleet. New or changed conditions
+can light the dot again. Select an AllMyStuff update here to review it in
+**Updates**. Statuses reported by other online devices open the corresponding
+device in **Devices**. Marking a status seen leaves unread alerts and Chat messages alone.
 
 Select **View all notifications** for the full history in **This Device**,
 50 at a time. Open an alert to read it, or choose **Mark all read**. Dismiss a
 single item with **×** or use **Clear…** to clear read alerts or the entire
-history. These controls leave conversations and Support requests intact.
+history. Reading and clearing sync for matching notifications across your fleet.
+These controls leave conversations and Support requests intact. AMS exchanges
+event fingerprints and status categories. Each device keeps its own previews.
+The most recent 4,096 status changes and notification receipts are retained for
+devices that reconnect.
 
 **History limit** defaults to 1,000 notifications per device. Enter a positive
 whole number and choose **Apply**. When the list reaches the limit, each new

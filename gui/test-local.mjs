@@ -160,7 +160,10 @@ for (const method of ["Connect Number from phone","Connect Number from phone (de
     }
   }
   const fromPhone=method.includes("from phone");
-  if (!fromPhone && (manual || method==="private ID")) await tap(phone,"Show my number");
+  const ownNumber=await phone.locator(".setup .my-number strong").innerText();
+  assert.match(ownNumber,/^\d{3} \d{3} \d{3}$/);
+  assert.notEqual(ownNumber,homeNumber);
+  if (!fromPhone && (manual || method==="private ID")) await tap(phone,"Show QR");
   if (fromPhone) {
     const field=phone.getByLabel("PC’s Connect Number");
     const submit=phone.getByRole("button",{name:"Ask to join"});
@@ -205,6 +208,9 @@ for (const method of ["Connect Number from phone","Connect Number from phone (de
     const prompt=phone.getByRole("dialog",{name:/^Join .+\?$/});
     await prompt.waitFor({timeout:31000});
     assert.equal(await prompt.locator(".number strong").textContent(),homeNumber);
+    await prompt.getByText("Show your Connect Number").tap();
+    assert.equal(await prompt.locator(".my-number strong").textContent(),ownNumber);
+    await prompt.getByText("Hide your Connect Number").tap();
     await owner.getByText(/Waiting for approval on/).waitFor();
     assert.equal(await phone.getByText("Joining the fleet…").count(),0);
     await prompt.getByRole("button",{name:"Join fleet"}).tap();
@@ -212,6 +218,7 @@ for (const method of ["Connect Number from phone","Connect Number from phone (de
     assert.equal(await owner.getByRole("button",{name:"New code"}).count(),0);
   } else if (manual) {
     const number=await phone.locator(".join-number strong").textContent();
+    assert.equal(number,ownNumber);
     assert.match(number,/^\d{3} \d{3} \d{3}$/);
     assert.equal(await owner.locator("#phone-id").count(),0);
     const entry=owner.getByLabel("Their Connect Number",{exact:true});

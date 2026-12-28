@@ -18,7 +18,8 @@ export function openHistory(device: string): Promise<IDBDatabase> {
 export type HistoryChange =
   | { action: "add"; item: HistoryItem }
   | { action: "updateCount"; id:number; title:string }
-  | { action: "remove" | "read"; id: number }
+  | { action: "remove" | "read" | "retire"; id: number }
+  | { action: "fleet"; lookup: (item:HistoryItem) => "read"|"clear"|undefined }
   | { action: "thread"; thread: string }
   | { action: "receipts"; ids: number[] }
   | { action: "trim" | "clear" | "clearRead" | "readAll" | "redact" | "resetApps" };
@@ -56,16 +57,16 @@ function trim(store: IDBObjectStore, limit: number) {
 // Only read the affected rows. In particular, a banner never rewrites
 // the archive. Insertion and retention run in a single transaction.
 export function changeHistory(db: IDBDatabase, change: HistoryChange, limit: number) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<HistoryItem[]>((resolve, reject) => {
+    const affected:HistoryItem[]=[];
     const tx = db.transaction("history", "readwrite");
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => resolve(affected);
     tx.onabort = () => reject(tx.error);
     const store = tx.objectStore("history");
     switch (change.action) {
       case "add": store.add(change.item); trim(store, limit); return;
       case "trim": trim(store, limit); return;
-      case "clear": store.clear(); return;
-      case "remove": store.delete(change.id); return;
+      case "retire": store.delete(change.id); return;
       case "updateCount": {
         // Never recreate a dismissed alert or mark a smaller group unread.
         const row=store.get(change.id);
@@ -80,14 +81,14 @@ export function changeHistory(db: IDBDatabase, change: HistoryChange, limit: num
           const request=store.get(id);
           request.onsuccess=()=>{
             const item:HistoryItem|undefined=request.result;
-            if(item?.kind==="chat" && !item.read)store.put({...item,read:1});
+            if(item?.kind==="chat" && !item.read) { affected.push(item); store.put({...item,read:1}); }
           };
         }
         return;
     }
-    const rows = change.action === "read" ? store.openCursor(change.id)
+    const rows = change.action === "read" || change.action === "remove" ? store.openCursor(change.id)
       : change.action === "thread" ? store.index("conversation").openCursor([change.thread, 0])
-      : change.action === "redact" || change.action === "resetApps" ? store.openCursor()
+      : change.action === "fleet" || change.action === "clear" || change.action === "redact" || change.action === "resetApps" ? store.openCursor()
       : store.index("read").openCursor(change.action === "clearRead" ? 1 : 0);
     rows.onsuccess = () => {
       const cursor = rows.result;
@@ -96,11 +97,24 @@ export function changeHistory(db: IDBDatabase, change: HistoryChange, limit: num
       if (change.action === "resetApps") {
         // Catalog transfers live only for the current device session.
         if (item.kind==="app") cursor.delete();
-      } else if (change.action === "clearRead") cursor.delete();
+      } else if (change.action === "fleet") {
+        const action=change.lookup(item);
+        if (action==="clear" || (action==="read" && !item.read)) {
+          affected.push(item);
+          if (action==="clear") cursor.delete();
+          else cursor.update({...item,read:1});
+        }
+      } else if (change.action === "clearRead" || change.action === "clear" || change.action === "remove") {
+        affected.push(item);
+        cursor.delete();
+      }
       else if (change.action === "redact") {
         const hidden = redact(item);
         if (hidden !== item) cursor.update(hidden);
-      } else if (!item.read) cursor.update({ ...item, read: 1 });
+      } else if (!item.read) {
+        affected.push(item);
+        cursor.update({ ...item, read: 1 });
+      }
       cursor.continue();
     };
   });

@@ -168,6 +168,7 @@ enum Task {
         destination: String,
         key: Option<String>,
         enabled: Option<bool>,
+        edit: Option<String>,
     },
     Attach {
         device: String,
@@ -1437,16 +1438,17 @@ impl Mesh {
                 device,
                 key,
                 enabled,
+                edit,
                 ..
             } => {
                 if !devices_allowed
                     || !roles.contains_key(device)
-                    || key.is_some() != enabled.is_some()
+                    || key.is_some() != (enabled.is_some() || edit.is_some())
                 {
                     return Err(DENIED.into());
                 }
                 return self
-                    .device_meshes(Some(device.clone()), key.clone(), *enabled)
+                    .device_meshes(Some(device.clone()), key.clone(), *enabled, edit.clone())
                     .await;
             }
             Task::Relocate { .. }

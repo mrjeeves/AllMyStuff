@@ -3852,9 +3852,10 @@ export const meshNetworkAdd = (config: unknown) =>
 export const meshNetworkUpdate = (config: unknown) =>
   invokeReq<unknown>("mesh_network_update", { config });
 
+export type MeshEdit = "add" | "delete";
 export type DeviceMesh = { key: string; label: string; on: boolean; pending?: boolean };
-export const deviceMeshes = (node: string, key?: string, enabled?: boolean) =>
-  invokeReq<DeviceMesh[]>("device_meshes", { node, key, enabled });
+export const deviceMeshes = (node: string, key?: string, enabled?: boolean, edit?: MeshEdit) =>
+  invokeReq<DeviceMesh[]>("device_meshes", { node, key, enabled, edit });
 
 export const meshNetworkRemove = (network: string) =>
   invokeReq<unknown>("mesh_network_remove", { network });

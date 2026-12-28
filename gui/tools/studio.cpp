@@ -1,5 +1,5 @@
 // Offline color studies. A moving optical surface lit by long studio lights
-// and a wind-driven sea. Outputs raw RGB frames, with no external assets.
+// and a wind-driven sea. Outputs raw RGB frames, with no runtime dependencies.
 // Build with C++17 and OpenMP. See README for rendering commands.
 #include <cmath>
 #include <cstdio>
@@ -62,133 +62,145 @@ RGB glass(float x,float y,float t) {
     }
     return c;
 }
-float lattice(int x,int y) {
-    unsigned a=unsigned(x)*14586107u+unsigned(y)*17486321u;
-    a^=a>>15;a*=0x7feb352du;a^=a>>16;
-    return (a&65535)*(.000015258789f);
+// Beacon. Project the fixed, linear-light surroundings onto the water.
+// The renderer reads the RGB24 environment once on stdin.
+namespace beacon {
+constexpr int W=1586,H=992;
+constexpr float waterline=724.f, focal=1168.f, pi=3.14159265f;
+float bell(float x){return 1.f/(1.f+x*x);}
+using Map=vector<RGB>;
+Map env[8];
+RGB look(const Map& m,float x,float y){
+    x=clamp(x,.001f,W-1.01f); y=clamp(y,.001f,H-1.01f);
+    int a=x,b=y,i=b*W+a;
+    return mix(mix(m[i],m[i+1],x-a),mix(m[i+W],m[i+W+1],x-a),y-b);
 }
-float noise(float x,float y) {
-    int a=int(floor(x)),b=int(floor(y));
-    float u=smooth(x-a),v=smooth(y-b);
-    return (1-u)*((1-v)*lattice(a,b)+v*lattice(a,b+1))+u*((1-v)*lattice(a+1,b)+v*lattice(a+1,b+1));
-}
-// Ebb. The sky is a single exposure. Keep the waterline at the exact
-// midpoint so the player can composite the moving half over the still.
-constexpr float sunX=.042f;
-float fbm(float u,float v,int octaves) {
-    float sum=0,amp=.54f;
-    for(int i=0;i<octaves;i++) {
-        sum+=amp*(noise(u,v)-.5f);
-        float x=1.91f*u+.72f*v;
-        v=1.91f*v-.72f*u+7.6f;
-        u=x+4.5f;
-        amp*=.53f;
-    }
-    return sum;
-}
-float ridge(float x,int layer) {
-    float u=x+layer*3.17f;
-    float valley=smooth(abs(x-sunX+.075f*sin(layer*4.f))*2.25f);
-    float h=.041f+.185f*valley+(.055f+.25f*valley)*fbm(u*4.5f,layer+2.f,8);
-    return h*(1-layer*.184f)-layer*.006f;
-}
-RGB sky(float x,float h,float pixel) {
-    float u=x-sunX;
-    float sun=hypot(u,h-.104f);
-    RGB c=mix({1.f,.50f,.27f},{.65f,.27f,.43f},smooth((h-.04f)*4.2f));
-    c=mix(c,{.061f,.052f,.202f},smooth((h-.15f)*2.75f));
-    c=c+RGB{.80f,.37f,.125f}*(.78f*glow(sun,.163f)+.4f*glow(sun,.34f));
-    // Wind-sheared cloud layers catch the last light along their lower edges.
-    float v=h-.092f*u*u+.035f*fbm(3*x,4*h,4);
-    float haze=fbm(2.2f*x,13*v,7);
-    float streaks=fbm(5*x+6,48*v+4*haze,6);
-    float clouds=smooth((haze+.53f*streaks+.035f)*3.5f)*smooth((h-.09f)*7);
-    RGB shade=mix({.93f,.33f,.27f},{.09f,.065f,.24f},smooth((h-.125f)*4));
-    c=mix(c,shade,clouds*.74f);
-    c=c+RGB{1,.44f,.18f}*(smooth((streaks-.035f)*3)*(.12f+.29f*glow(h-.21f,.065f)));
-    c=c+RGB{.28f,.225f,.18f}*(glow(sun,.054f)+.48f*glow(sun,.095f));
-    c=mix(c,{1,1,.93f},smooth(.5f+(.044f-sun)/pixel));
-    // Overlapping headlands, with atmospheric scattering in the valleys.
-    for(int layer=0;layer<5;layer++) {
-        float summit=ridge(x,layer);
-        if(h>summit+pixel) continue;
-        float depth=summit-h;
-        float backlight=glow(u,.16f+.07f*layer);
-        float mist=glow(h,.066f);
-        RGB rock=mix({.73f,.315f,.405f},{.046f,.039f,.135f},smooth(layer*.225f+.05f));
-        float angle=sin(9*x+layer*5.f);
-        float gullies=x+.45f*h*angle+.038f*fbm(11*x,12*h+layer,4);
-        float fluting=fbm(34*gullies,10*h+layer,5);
-        rock=rock+RGB{.19f,.095f,.14f}*(fluting*sat(depth*100)*(.8f-layer*.11f));
-        rock=rock+RGB{1,.42f,.22f}*(backlight*(.39f-layer*.081f)+mist*(.18f-layer*.042f));
-        rock=rock+RGB{.92f,.42f,.25f}*(glow(depth,.002f)*(.08f-.017f*layer));
-        c=mix(c,rock,smooth(.5f+depth/pixel));
-    }
-    return c;
-}
-RGB water(float x,float d,float t) {
-    // A few long swells, with one period per loop. The water near the
-    // horizon is nearly still so distant crests never sparkle on screen.
-    float u=x-sunX;
-    float p=log(1.f+2.7f*d);
-    float w=5.f*x/(1.f+1.25f*d);
-    float swell=sin(26*p-t+.85f*sin(w+.3f*sin(t))+.46f*sin(3.4f*w+3*p));
-    float cross=sin(39*p-1.6f*w+.76f*sin(w+5*p+t));
-    float arc=sin(15*p-t+1.25f*w+.65f*sin(2.2f*w-3*p));
-    float wave=.56f*swell+.25f*cross+.19f*arc;
-    float near=smooth(d*11.f);
-    float tilt=near*wave;
-    float shift=u+(.006f+.028f*d)*near*(.64f*cross+.36f*arc);
-    float light=.5f+.5f*tilt;
-    float crest=near*glow(swell-.48f,.19f)*(.72f+.28f*cross);
-    // The sun casts a continuous ribbon. Its edges expand and recede
-    // with the surface, without switching individual highlights on or off.
-    float width=(.021f+.018f*d)*(1.f+.28f*tilt+.23f*crest);
-    float path=glow(shift,width);
-    float halo=glow(shift,.124f+.085f*d);
-    float distance=smooth(sqrt(d));
-    RGB c=mix({.54f,.225f,.324f},{.042f,.035f,.13f},distance);
-    // The headlands reflect in the smoothest part of the bay.
-    if(d<.5f) {
-        float height=.5f*d+.022f*tilt;
-        float shore=x+.016f*tilt;
-        float reflection=1-smooth(d*2.f);
-        for(int i=1;i<5;i++) {
-            float depth=ridge(shore,i)-height;
-            float mask=smooth(.5f+depth/(.003f+.135f*d));
-            c=mix(c,{.065f,.053f,.16f},mask*reflection*.38f);
+void blur(Map& out,const Map& in,int radius,bool vertical){
+    int c=vertical?W:H,n=vertical?H:W,step=vertical?W:1;
+    out.resize(in.size());
+    #pragma omp parallel for num_threads(8)
+    for(int i=0;i<c;++i){
+        int off=vertical?i:i*W;
+        auto pick=[&](int j){return in[off+clamp(j,0,n-1)*step];};
+        RGB s={};
+        for(int j=-radius;j<=radius;++j)s=s+pick(j);
+        for(int j=0;j<n;++j){
+            out[off+j*step]=s*(1.f/(radius*2+1));
+            s=s+pick(j+radius+1)+pick(j-radius)*-1;
         }
     }
-    c=c+RGB{.073f,.049f,.076f}*(tilt*(.71f-.48f*d));
-    c=c+RGB{.84f,.49f,.40f}*(crest*(.075f+.046f*halo)*(1.f-.51f*d));
-    c=c+RGB{1,.36f,.085f}*(halo*(.36f+.10f*light)*(1.f-.82f*d));
-    c=c+RGB{1,.79f,.465f}*(path*(.68f+.10f*light+.036f*crest)*(1.f-.64f*d));
-    return c;
 }
+void prepare(){
+    auto& sky=env[0];
+    vector<unsigned char> bytes(W*H*3);
+    if(fread(bytes.data(),1,bytes.size(),stdin)!=bytes.size())exit(3);
+    sky.resize(W*H);
+    for(int i=0;i<W*H;++i)sky[i]={sq(bytes[3*i]/255.f),sq(bytes[3*i+1]/255.f),sq(bytes[3*i+2]/255.f)};
+    Map tmp;
+    for(int l=1;l<8;l++){
+        const int r=1<<(l-1);
+        blur(tmp,env[l-1],r,false);
+        blur(env[l],tmp,r*2,true);
+    }
+}
+struct Swell {float dx,dz,amplitude,harmonic,seed;};
+Swell waves[12];
+void initWaves(){
+    int i=0;
+    auto add=[&](float angle,float n,float slope,float phase){
+        float k=.82f*n*n;
+        waves[i++]={sin(angle)*k,cos(angle)*k,slope/k,n,phase};
+    };
+    add(.33f,1,.008f,2.2f);add(-.56f,1,.005f,-.8f);
+    add(-.28f,2,.0062f,.5f);add(.66f,2,.0042f,4.2f);
+    add(.085f,3,.0056f,1.45f);add(-.97f,3,.003f,2.7f);
+    add(-.24f,4,.003f,4.7f);add(.51f,4,.0024f,1.8f);
+    add(.16f,5,.0023f,-.3f);add(-.64f,5,.0018f,3.6f);
+    add(-.08f,6,.0012f,.9f);add(.38f,7,.0009f,2.1f);
+}
+RGB water(float px,float py,float time,float pitch){
+    float d=py/(W*.21875f), vx=(px-W*.5f)/focal, vy=py/focal;
+    constexpr float camera=1.7f;
+    float z=camera/(vy+.0001f),nx=0,nz=0;
+    // Solve the view ray against the wave heights, then evaluate
+    // the analytic normal. Filter waves smaller than the pixel footprint.
+    float footprint=pitch*z/(py+1);
+    for(int j=0;j<2;++j){
+        float y=0;
+        for(auto w:waves){
+            float k=w.dx*vx+w.dz;
+            float atten=bell(footprint*k*.65f);
+            float a=w.amplitude*atten;
+            float phase=k*z+w.seed-time*w.harmonic;
+            if(j==0)y+=sin(phase)*a;
+            else{
+                float slope=cos(phase)*a;
+                nx-=slope*w.dx; nz-=slope*w.dz;
+            }
+        }
+        if(j==0)z=(camera-y)/(vy+.0001f);
+    }
+    float fade=.06f+.94f*smooth(d*3.6f);
+    nx*=fade;nz*=fade;
+    float coeff=2*(vy-vx*nx-nz)/(1+nx*nx+nz*nz);
+    float rx=(vx+coeff*nx)/(1+coeff*nz);
+    float ry=(coeff-vy)/(1+coeff*nz);
+    float x=rx*focal+W*.5f, y=waterline-ry*focal;
+    float lod=1.45f+2.45f*smooth(d*3.5f)+.43f*d;
+    int l=lod;
+    RGB radiance=mix(look(env[l],x,y),look(env[l+1],x,y),lod-l);
+    float cosine=.5f*coeff/sqrt(1+vx*vx+vy*vy);
+    float fresnel=.023f+.977f*pow(sat(1-cosine),5.f);
+    RGB ocean=mix({.008f,.025f,.039f},{.0038f,.009f,.019f},smooth(d));
+    RGB color=radiance*fresnel+ocean*(1-fresnel);
+    // Broad specular lobes for the two light sources under the unresolved
+    // portion of the slope distribution. No per-pixel temporal noise.
+    float slope=clamp((ry-vy)*16.f,-1.f,1.f);
+    float sun=bell((x-648)/(23+56*d+7*slope))*bell((py-40)/(135+23*slope));
+    float lantern=bell((x-948)/(10+45*d+7*slope))*bell((py-185)/(74+19*slope));
+    float warmth=smooth(d*14.f)*(.91f+.09f*slope);
+    color=color+RGB{.48f,.17f,.034f}*(sun*warmth)+RGB{.21f,.085f,.012f}*(lantern*warmth);
+    return color;
+}
+int render(int width,int frames){
+    const int height=5*width/8;
+    float pitch=float(W)/width;
+    vector<unsigned char> data(width*height*3);
+    prepare();initWaves();
+    for(int frame=0;frame<frames;++frame){
+        float t=2*pi*frame/frames;
+        #pragma omp parallel for num_threads(10)
+        for(int i=frame?height*13/20:0;i<height;++i)for(int j=0;j<width;++j){
+            float px=(j+.5f)*pitch,py=(i+.5f-height*13/20)*pitch;
+            RGB c;
+            if(py<0) c=look(env[0],px,waterline+py);
+            else c=water(px,py,t,pitch);
+            int o=3*(i*width+j);
+            for(float channel:{c.r,c.g,c.b})data[o++]=static_cast<unsigned char>(255.f*sqrt(sat(channel))+.5f);
+        }
+        if(fwrite(data.data(),1,data.size(),stdout)!=data.size())return 2;
+    }
+    return 0;
+}
+} // namespace beacon
 int main(int argc,char**argv) {
     if(argc!=4)return 2;
 #ifdef _WIN32
     _setmode(_fileno(stdout),_O_BINARY);
+    _setmode(_fileno(stdin),_O_BINARY);
 #endif
     const int w=atoi(argv[1]),h=w*5/8,frames=atoi(argv[2]),scene=atoi(argv[3]);
+    if(w<=0 || frames<=0)return 2;
+    if(scene==1)return beacon::render(w,frames);
     vector<unsigned char> data(w*h*3);
     for(int f=0;f<frames;f++) {
         float t=6.28318530718f*f/frames;
         #pragma omp parallel for num_threads(10)
         for(int i=0;i<h;i++) for(int j=0;j<w;j++) {
             const float x=float(j)/w,y=float(i)/h;
-            RGB c;
-            if(scene==0) {
-                // Sample the high-contrast refracting edges at four subpixels.
-                const float e=.25f/h;
-                c=(glass(x-e,y-e,t)+glass(x+e,y-e,t)+glass(x-e,y+e,t)+glass(x+e,y+e,t))*.25f;
-            } else if(y<.5f) {
-                if(f) continue; // Keep the full-resolution sky from frame zero.
-                const float e=.25f/h, u=x*1.6f-.8f, v=.5f-y;
-                c=(sky(u-e,v-e,2*e)+sky(u+e,v-e,2*e)+sky(u-e,v+e,2*e)+sky(u+e,v+e,2*e))*.25f;
-            } else {
-                c=water(x*1.6f-.8f,2*y-1,t);
-            }
+            // Sample the high-contrast refracting edges at four subpixels.
+            const float e=.25f/h;
+            RGB c=(glass(x-e,y-e,t)+glass(x+e,y-e,t)+glass(x-e,y+e,t)+glass(x+e,y+e,t))*.25f;
             int off=(i*w+j)*3;
             int k=0;
             for(float val:{c.r,c.g,c.b}) data[off+k++]=(unsigned char)(sat(val)*255+.5f);

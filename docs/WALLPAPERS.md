@@ -35,12 +35,12 @@ Open **Publish a feed** and choose **Download JSON**. Host the file and media to
 }
 ```
 
-For rotation, use `"mode": "rotate"`, add a whole-number `"minutes"` from 1 to 525600 and omit the dates. Give each item exactly one of `preset`, `image` or `movie`. The built-in names work offline. Use the exact spelling in the table. For a moving wallpaper, add ` Live` to a Motion name, for example `{"preset":"Ebb Live"}`. The same name without the suffix gives you a still.
+For rotation, use `"mode": "rotate"`, add a whole-number `"minutes"` from 1 to 525600 and omit the dates. Give each item exactly one of `preset`, `image` or `movie`. The built-in names work offline. Use the exact spelling in the table. For a moving wallpaper, add ` Live` to a Motion name, for example `{"preset":"Beacon Live"}`. The same name without the suffix gives you a still.
 
 | Collection | Names |
 | --- | --- |
 | Artwork | Stillwater, Tideline, Badlands, Sky Port, Mosslight, Blue Hour, Prism, Silk, Orbit |
-| Motion | Caustic, Ebb, Lantern Tide, Night Ferry, Solar Wind, First Snow |
+| Motion | Caustic, Beacon, Lantern Tide, Night Ferry, Solar Wind, First Snow |
 | Classic | Default, Aurora, Sunset, Lagoon, Iris, Midnight |
 
 When one of the new scenes is your background, choosing **Wallpaper** in Chat starts a card for that scene. Sharing a built-in scene sends its name. Each recipient needs a version of AMS that includes it.

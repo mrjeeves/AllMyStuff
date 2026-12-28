@@ -84,7 +84,7 @@ try {
     await click(background,"Motion");
     await checkImages();
     assert.equal(videos.length,0);
-    for (const name of ["Solar Wind","Lantern Tide","First Snow","Night Ferry","Ebb","Caustic"]) {
+    for (const name of ["Solar Wind","Lantern Tide","First Snow","Night Ferry","Beacon","Caustic"]) {
       await click(background,name);
       await background.locator(".preview img[data-preset='"+name+" Live']").waitFor();
       const movie=background.locator(".preview video");
@@ -92,22 +92,28 @@ try {
       await page.waitForFunction(()=>document.querySelector("dialog[open] .preview video")?.currentTime>.08);
       assert.ok(await movie.evaluate(v=>v.muted && v.videoWidth===1280 && v.duration===8));
       assert.equal(await background.locator(".sample video").count(),0);
-      if (name==="Ebb") {
+      if (name==="Beacon") {
         // Only the water should switch to cached playback. The high-res
         // poster must still cover the sky, even in a wide preview.
         const preview=background.locator(".preview");
-        const sky=preview.locator("img[data-preset='Ebb Live']");
+        const sky=preview.locator("img[data-preset='Beacon Live']");
         await sky.evaluate(img=>img.decode());
         assert.equal(await sky.evaluate(img=>img.naturalWidth),2400);
-        assert.ok(await movie.evaluate(video=>getComputedStyle(video).clipPath.startsWith("inset(50%")));
+        const shore=await movie.evaluate(video=>{
+          const {width,height}=video.getBoundingClientRect();
+          const top=height/2+.15*Math.max(height,width*5/8);
+          const clip=getComputedStyle(video).clipPath;
+          if (!clip.startsWith("inset(") || Math.abs(parseFloat(clip.slice(6))-top)>1) throw Error(clip);
+          return top;
+        });
         const strip=preview.locator('[data-playback="cache"] canvas');
         await strip.waitFor({timeout:15000});
         assert.equal(await movie.count(),0);
-        assert.ok(await strip.evaluate(c=>{
+        assert.ok(await strip.evaluate((c,top)=>{
           const box=c.getBoundingClientRect(), scene=c.parentElement.getBoundingClientRect();
-          return Math.abs(box.top-scene.top-scene.height/2)<1 &&
+          return Math.abs(box.top-scene.top-top)<1 &&
             Math.abs(box.bottom-scene.bottom)<1 && getComputedStyle(c).objectPosition==="50% 0%";
-        }));
+        },shore));
       }
     }
     await shot("collection-live");
@@ -131,6 +137,10 @@ try {
     await background.locator('[data-playback="cache"] canvas').waitFor();
     await shot("movie");
     await click(background,"Apply to layout");
+    // Saving the local clip is asynchronous. Wait for its poster before
+    // testing playback so we cannot accidentally select Caustic's canvas.
+    await background.waitFor({state:"hidden"});
+    await page.locator('.workspace-wallpaper img[src^="data:image/jpeg"]').first().waitFor();
     const player=page.locator(".workspace-wallpaper .movie").first();
     await player.locator("canvas").waitFor();
     assert.equal(await player.locator("video").count(),0);
@@ -157,7 +167,7 @@ try {
     await click(background,"Wallpaper feed");
     await click(dialog,"Calendar");
     await dialog.getByLabel("Feed name").fill("Postcards");
-    await dialog.getByLabel("Wallpaper 1",{exact:true}).selectOption("Ebb Live");
+    await dialog.getByLabel("Wallpaper 1",{exact:true}).selectOption("Beacon Live");
     await dialog.locator(".preview video").waitFor();
     await dialog.getByLabel("Wallpaper 1",{exact:true}).selectOption("Iris");
     await dialog.getByLabel("Wallpaper 2",{exact:true}).selectOption("Blue Hour");

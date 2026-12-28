@@ -1,4 +1,4 @@
-import { backgrounds, preparePhoto, validPhoto, type Still } from "./app-layout";
+import { backgrounds, readScene, preparePhoto, validPhoto, type Still } from "./app-layout";
 
 import { prepareMovie, movieLimit, type Movie } from "./movie-wallpaper";
 
@@ -58,7 +58,7 @@ export function parseSchedule(raw: string, base?: string): Schedule {
       if (new URL(media).origin !== new URL(origin).origin) throw Error("Keep pictures and movies on the same site.");
       frame = "movie" in row ? {movie:media} : {image:media};
     } else {
-      const preset = backgrounds.find(p => p === row.preset);
+      const preset = readScene(row.preset);
       if (!preset) throw Error("Unknown wallpaper preset.");
       frame = {preset};
     }
@@ -106,7 +106,11 @@ export function readWallpaperCard(text: string): Source | undefined {
   if (!text.startsWith(cardPrefix) || text.length > 8192 || encoded(text) > 8192) return;
   try {
     const source = readSource(text.slice(text.indexOf("\n") + 1));
-    if (text === cardText(source)) return source;
+    // Only normalize the old preset fields. Keep canonical matching for
+    // the title, URLs and all other parts of a shared card.
+    const normalized = text.replaceAll('"preset":"Ebb"', '"preset":"Beacon"')
+      .replaceAll('"preset":"Ebb Live"', '"preset":"Beacon Live"');
+    if (normalized === cardText(source)) return source;
   } catch { /* malformed cards remain ordinary text */ }
   return;
 }
@@ -217,7 +221,8 @@ export function localPreview(source: Source): Still {
     const last = JSON.parse(localStorage.getItem(cacheKey) ?? "null");
     if (last?.key === JSON.stringify(source)) {
       if (typeof last.photo === "string" && validPhoto(last.photo)) return {photo:last.photo};
-      if (backgrounds.includes(last.preset)) return {preset:last.preset};
+      const preset = readScene(last.preset);
+      if (preset) return {preset};
     }
   } catch { /* use the offline fallback */ }
   return fallback;

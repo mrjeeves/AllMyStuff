@@ -27,15 +27,19 @@ test("short loops stay within decoded memory budgets and long clips use native p
     }
     const width=cacheWidth(1280,800,small);
     const full=loopPlan(width,800,8,small);
-    const water=loopPlan(width,800,8,small,true);
+    const water=loopPlan(width,800,8,small,sceneArtwork("Beacon Live").motionStart);
     assert.equal(full.top,0);
-    assert.equal(water.top,400);
+    assert.equal(water.top,520);
     assert.equal(water.frames,96);
     assert.ok(water.width>full.width);
-    assert.ok(water.height>full.height/2);
+    assert.ok(water.height>full.height*.35);
     assert.ok(water.width*water.height*water.frames*4 <= (small?36:96)*1024*1024);
     for (const seconds of [0,Infinity,16,NaN]) assert.equal(loopPlan(640,360,seconds,small),undefined);
   }
+  const phonePreview=loopPlan(1280,800,8,true,sceneArtwork("Beacon Live").motionStart);
+  assert.ok(phonePreview && phonePreview.top===520 && phonePreview.height>=140);
+  assert.ok(phonePreview.width*phonePreview.height*phonePreview.frames*4 <= 36*1024*1024);
+  assert.equal(loopPlan(1280,800,8,true,1),undefined);
   await assert.rejects(prepareMovie(new Blob(["bad"],{type:"video/mp4"})),/WebM or MP4/);
 });
 
@@ -57,6 +61,20 @@ test("every original wallpaper is packaged and survives layout and Chat sync",as
     assert.equal((await asset(scene.file+".webp")).toString("ascii",8,12),"WEBP");
     assert.equal((await asset("thumbs/"+scene.file+".webp")).toString("ascii",8,12),"WEBP");
     if(scene.live) assert.equal((await asset(scene.file+".mp4")).toString("ascii",4,8),"ftyp");
+  }
+});
+
+test("old Ebb layouts, feeds and canonical Chat cards resolve to Beacon",()=>{
+  for(const suffix of [""," Live"]) {
+    const preset="Beacon"+suffix;
+    const old="Ebb"+suffix;
+    const records=new Map(setBackground({preset},new Map()).filter(m=>!m.deleted).map(m=>[m.id,{preset:old}]));
+    assert.deepEqual(readBackground(records),{preset});
+    const schedule=feed({name:"Ebb",items:[{preset:old}]});
+    assert.deepEqual(schedule.items,[{preset}]);
+    const legacy=cardText(schedule).replace('"preset":"Beacon','"preset":"Ebb');
+    assert.deepEqual(readWallpaperCard(legacy),schedule);
+    assert.equal(readWallpaperCard(legacy+" "),undefined);
   }
 });
 

@@ -81,17 +81,21 @@ export async function localMovie(id:string, value?:Blob|null):Promise<Blob|undef
 
 // Budget decoded pixels, not compressed file size. Leave longer or high-cost
 // clips on the platform video path instead of filling memory with frames.
-export function loopPlan(width:number,height:number,seconds:number,small:boolean,lowerHalf=false) {
+export function loopPlan(width:number,height:number,seconds:number,small:boolean,motionStart=0) {
   if (!(seconds > 0 && seconds <= 15 && width > 0 && height > 0)) return;
   // Store only moving pixels. Slow water can take every second frame
   // of its 24 fps source, leaving room for a sharper reflection.
-  const top = lowerHalf ? Math.floor(height/2) : 0;
-  height -= top;
-  const frames = Math.ceil(seconds * (small || lowerHalf ? 12 : 18));
+  if (!(motionStart >= 0 && motionStart < 1)) return;
+  const top = Math.round(height*motionStart);
+  const movingHeight = height-top;
+  if (movingHeight < 1) return;
+  const frames = Math.ceil(seconds * (small || top > 0 ? 12 : 18));
   const bytes = (small ? 36 : 96) * 1024 * 1024;
-  const scale = Math.min(1,Math.sqrt(bytes/(width*height*4*frames)));
-  const w = Math.floor(width*scale), h = Math.floor(height*scale);
-  if (Math.min(w,h) < Math.min(width,height,small ? 160 : 216)) return;
+  const scale = Math.min(1,Math.sqrt(bytes/(width*movingHeight*4*frames)));
+  const w = Math.floor(width*scale), h = Math.floor(movingHeight*scale);
+  // Judge sharpness at the full frame's scale. A shoreline strip can be
+  // shorter than 160px even when it covers a phone preview at full detail.
+  if (!h || Math.min(w,Math.floor(height*scale)) < Math.min(width,height,small ? 160 : 216)) return;
   return {width:w,height:h,frames,top};
 }
 
@@ -101,7 +105,7 @@ export function cacheWidth(width:number, height:number, portrait:boolean) {
   return portrait ? Math.min(width,Math.ceil(.8*height)) : width;
 }
 
-export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false, lowerHalf=false) {
+export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false, motionStart=0) {
   const video = silentVideo();
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const small = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
@@ -170,7 +174,7 @@ export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false, lo
   video.onloadedmetadata = ()=>{
     const sourceWidth = cacheWidth(video.videoWidth,video.videoHeight,portrait);
     const left = (video.videoWidth-sourceWidth)/2;
-    plan = loopPlan(sourceWidth, video.videoHeight, video.duration,small,lowerHalf);
+    plan = loopPlan(sourceWidth, video.videoHeight, video.duration,small,motionStart);
     if (!plan || !video.requestVideoFrameCallback || typeof OffscreenCanvas==="undefined") return nativeLoop();
     const {width,height,frames:limit,top} = plan;
     duration = video.duration*1000;

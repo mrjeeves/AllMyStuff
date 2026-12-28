@@ -305,15 +305,22 @@ export function forgetPosition(layout: ReadonlyMap<string, unknown>, key: string
 
 export const classicScenes = ["Default", "Aurora", "Sunset", "Lagoon", "Iris", "Midnight"] as const;
 export const artwork = ["Stillwater", "Tideline", "Badlands", "Sky Port", "Mosslight", "Blue Hour", "Prism", "Silk", "Orbit"] as const;
-export const motionScenes = ["Caustic", "Ebb", "Lantern Tide", "Night Ferry", "Solar Wind", "First Snow"] as const;
+export const motionScenes = ["Caustic", "Beacon", "Lantern Tide", "Night Ferry", "Solar Wind", "First Snow"] as const;
 export const liveScenes = motionScenes.map(scene=>`${scene} Live` as const);
 export const backgrounds = [...classicScenes, ...artwork, ...motionScenes, ...liveScenes] as const;
 export type Scene = typeof backgrounds[number];
+// Read the earlier preview's preset names without adding duplicate tiles.
+export function readScene(name: unknown): Scene | undefined {
+  if (name === "Ebb") return "Beacon";
+  if (name === "Ebb Live") return "Beacon Live";
+  return backgrounds.find(p => p === name);
+}
 export function sceneArtwork(name: Scene) {
   const motion = motionScenes.find(scene=>scene===name || scene+" Live"===name);
   const title = motion ?? artwork.find(scene=>scene===name);
   if (!title) return;
-  return {title, file:title.toLowerCase().replaceAll(" ","-"), live: title!==name, motion};
+  return {title, file:title.toLowerCase().replaceAll(" ","-"), live: title!==name, motion,
+    motionStart: title === "Beacon" ? .65 : 0};
 }
 export type Still = { preset: (typeof backgrounds)[number] } | { photo: string; localMovie?: string };
 export type Background = Still | { feed: string };
@@ -325,7 +332,7 @@ export function readBackground(layout: ReadonlyMap<string, unknown>): Background
   if (!layout.has(backdropKey)) return { preset: "Sunset" };
   const fallback: Background = { preset: "Default" };
   const header = layout.get(backdropKey);
-  const preset = backgrounds.find((p) => p === (header as { preset?: unknown } | undefined)?.preset);
+  const preset = readScene((header as { preset?: unknown } | undefined)?.preset);
   if (preset) return { preset };
   if (!header || typeof header !== "object") return fallback;
   const { id, count } = header as { id: string; count: number };

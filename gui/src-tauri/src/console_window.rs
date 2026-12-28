@@ -111,14 +111,9 @@ pub(crate) fn source_key(id: &str) -> String {
     }
 }
 
-// Native window labels must be unique even for two views of the same
-// document. Save placement by app instead of keeping an entry for each
-// terminal session, path, call or short-lived Toolbox child window.
+// Home apps supply their stable key explicitly. For other windows, infer
+// one from the label rather than storing a layout per session or path.
 fn app_key(label: &str) -> Option<&str> {
-    if label.starts_with("ams-app-") {
-        // Built-in pages and individual installed app IDs have stable labels.
-        return Some(label);
-    }
     if let Some(video) = label.strip_prefix("video-app-") {
         // Toolbox tools have stable names, nested applets get a fresh
         // cpl-<nonce> at each launch. Never persist those nonces.
@@ -138,6 +133,17 @@ fn app_key(label: &str) -> Option<&str> {
 }
 
 impl ConsoleWindows {
+    /// Only an opened instance can receive another launch. A closed
+    /// WebView can still be in Tauri's registry after its native window
+    /// has disappeared. Its eventual Destroyed event names that instance.
+    pub(crate) fn live_app_label(&self, key: &str) -> Option<String> {
+        self.state.lock().live.iter().find_map(|(label, window)| {
+            (window.opened
+                && matches!(&window.kind, ConsoleWindow::App { key: active } if active == key))
+            .then(|| label.clone())
+        })
+    }
+
     pub(crate) fn app_placement(
         &self,
         app: &AppHandle,
@@ -419,25 +425,54 @@ mod tests {
     }
 
     #[test]
+    fn reopening_devices_ignores_retired_labels_and_late_close_events() {
+        let windows = ConsoleWindows::load_from(None);
+        let key = "ams-app-devices";
+        let app = || ConsoleWindow::App { key: key.into() };
+        let first = "ams-app-devices-first";
+        let second = "ams-app-devices-second";
+        windows.attach(first, app());
+        assert_eq!(windows.live_app_label(key), None);
+        windows.opened(first);
+        assert_eq!(windows.live_app_label(key).as_deref(), Some(first));
+        windows.record(first, Some(test_frame(250, 110)), false, false, None);
+
+        // CloseRequested can precede native teardown by an arbitrary delay.
+        windows.closed(first);
+        assert_eq!(windows.live_app_label(key), None);
+        windows.attach(second, app());
+        windows.opened(second);
+        windows.closed(first);
+        windows.record(first, Some(test_frame(999, 110)), false, false, None);
+        assert_eq!(windows.live_app_label(key).as_deref(), Some(second));
+        assert_eq!(windows.live_app_label("ams-app-remote"), None);
+        assert_eq!(
+            windows.state.lock().saved[key].frame,
+            Some(test_frame(250, 110))
+        );
+        windows.detach(second);
+        assert_eq!(windows.live_app_label(key), None);
+    }
+
+    #[test]
     fn app_frames_are_local_independent_and_never_auto_open() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("popouts.json");
         let windows = ConsoleWindows::load_from(Some(path.clone()));
-        for (label, x) in [
-            ("ams-app-rooms", -1700),
-            ("ams-app-devices", -880),
-            ("ams-app-userApp-studio.clock", 300),
-            ("ams-app-userApp-studio.notes", 900),
-            ("files-workspace-first", 600),
-            ("files-workspace-second", 750),
+        for (label, key, x) in [
+            ("ams-app-rooms-a", "ams-app-rooms", -1700),
+            ("ams-app-devices-b", "ams-app-devices", -880),
+            ("ams-app-userApp-c", "ams-app-userApp-studio.clock", 300),
+            ("ams-app-userApp-d", "ams-app-userApp-studio.notes", 900),
+            ("files-workspace-first", "files-workspace", 600),
+            ("files-workspace-second", "files-workspace", 750),
         ] {
-            windows.attach(
-                label,
-                ConsoleWindow::App {
-                    key: app_key(label).unwrap().into(),
-                },
-            );
+            if label.starts_with("files-") {
+                assert_eq!(app_key(label), Some(key));
+            }
+            windows.attach(label, ConsoleWindow::App { key: key.into() });
             windows.opened(label);
+            assert_eq!(windows.live_app_label(key).as_deref(), Some(label));
             windows.record(label, Some(test_frame(x, 110)), false, false, None);
             windows.record(label, None, true, false, None);
             windows.closed(label);

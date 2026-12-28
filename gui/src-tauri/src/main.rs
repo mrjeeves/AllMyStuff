@@ -426,7 +426,7 @@ async fn launch_app_view(
         "home" | "apps" | "sharing" | "networking" | "device" | "agents" | "security" => ("", ""),
         _ => return Err("Unknown app".into()),
     };
-    let mut label = format!("ams-app-{page}");
+    let mut key = format!("ams-app-{page}");
     let mut identity = identity.to_owned();
     if page == "userApp" {
         let id = selected.as_deref().unwrap_or_default();
@@ -438,37 +438,67 @@ async fn launch_app_view(
         {
             return Err("Invalid app id".into());
         }
-        label.push('-');
-        label.push_str(id);
+        key.push('-');
+        key.push_str(id);
         // Keep distinct installed apps in separate Windows taskbar groups.
         identity.push('.');
         identity.push_str(id);
     }
-    let destination = if title.is_empty()
+    // Serialize by app through delivery, even though each native WebView
+    // gets a new label. Never send an app-view event to a retired instance.
+    let launch = secondary_window::launch_lock(&key);
+    let _launch = launch.lock().await;
+    let windows = app.state::<console_window::ConsoleWindows>();
+    let mut destination = None;
+    if let Some(label) = windows.live_app_label(&key) {
+        if let Some(existing) = app.get_webview_window(&label) {
+            if reveal_secondary_window(&existing).await {
+                let _ = existing.set_focus();
+                destination = Some(label);
+            } else {
+                // The destroy request is asynchronous. A fresh label lets
+                // us recover even if the old label never gets unregistered.
+                tracing::warn!(window = label, "replacing unresponsive app window");
+                existing.destroy().map_err(|e| e.to_string())?;
+                windows.detach(&label);
+            }
+        } else {
+            windows.detach(&label);
+        }
+    }
+    let destination = if let Some(label) = destination {
+        label
+    } else if title.is_empty()
         || (inline
-            && app.get_webview_window(&label).is_none()
             && app
                 .get_webview_window("main")
                 .is_some_and(|w| w.is_visible().unwrap_or(false)))
     {
         show_main_window(&app);
-        "main"
+        "main".to_string()
     } else {
+        let label = format!("ams-app-{page}-{}", uuid::Uuid::new_v4().simple());
+        let placement = windows.placement(
+            &app,
+            &key,
+            (990.0, 720.0),
+            console_window::ConsoleWindow::App { key: key.clone() },
+        );
         open_secondary_window(
             &app,
             &label,
             format!("index.html?ams-app={page}"),
             &format!("{title} · AllMyStuff"),
-            (990.0, 720.0),
+            placement,
             (360.0, 340.0),
             &identity,
         )
         .await?;
-        &label
+        label
     };
     // main.ts registers the receiver before signalling renderer readiness.
     app.emit_to(
-        destination,
+        destination.as_str(),
         "allmystuff://app-view",
         serde_json::json!({"page":page, "filter":filter, "selected":selected}),
     )
@@ -1444,6 +1474,15 @@ async fn terminal_sessions(
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
+// A live HWND does not prove its renderer is still responding.
+async fn reveal_secondary_window(existing: &tauri::WebviewWindow) -> bool {
+    secondary_window::wait_until_ready(|| webview_ready(existing), Duration::from_secs(2))
+        .await
+        .is_ok()
+        && existing.unminimize().is_ok()
+        && existing.show().is_ok()
+}
+
 /// Open a secondary app window (terminal / files / console / room / video) —
 /// or focus the existing one with this `label` — and stamp the freshly built
 /// window with its own taskbar identity. **Every** secondary window is built
@@ -1471,14 +1510,7 @@ async fn open_secondary_window(
         }
     }
     if let Some(existing) = app.get_webview_window(label) {
-        // A live HWND does not prove that its renderer still works. Ask the
-        // page to answer before treating this click as a successful refocus.
-        if secondary_window::wait_until_ready(|| webview_ready(&existing), Duration::from_secs(2))
-            .await
-            .is_ok()
-            && existing.unminimize().is_ok()
-            && existing.show().is_ok()
-        {
+        if reveal_secondary_window(&existing).await {
             if let Some(tracked) = placement.console {
                 consoles.attach(label, tracked);
                 consoles.opened(label);

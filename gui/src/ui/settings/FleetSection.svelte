@@ -253,8 +253,7 @@
   let rosterOpen = $state(false);
   let connectionsVisited = $state(false);
   let connectionsOpen = $state(false);
-  // ClaimFleet checks remote destinations on mount. Defer that work but
-  // preserve an in-progress ID or a pending review across collapses.
+  // Preserve an in-progress ID or a pending review across collapses.
   let claimVisited = $state(false);
   const query = $derived(search.trim().toLowerCase());
   const visible = $derived(!query ? members : members.filter(member =>

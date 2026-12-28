@@ -904,6 +904,79 @@ test("Home highlights live claim offers and puts them above the regular Add devi
   assert.deepEqual(errors, []);
 });
 
+test("claiming checks managed fleets only when reviewing a device or private ID", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    app.backendConnected = true;
+    const home = {name:"Studio", peer:app.localId, fleet:"home"};
+    const contact = {name:"Workshop", peer:"signer", fleet:"workshop"};
+    window.claimTasks = [];
+    registerBrowserBackend({
+      fleet_management: ({input}) => {
+        if (input.kind !== "manage") return {grants:[],destinations:[]};
+        window.claimTasks.push(input.task);
+        if (input.task.op === "browse") return {home,destinations:[{id:"link",contact}]};
+        if (input.task.op === "claim_options") return {home:contact,available:["nuc"],destinations:[]};
+        if (input.task.op === "claim_by_id") throw Error("Test signer unavailable");
+        throw Error("Unexpected claim operation");
+      }
+    });
+    app.openTask("networking");
+  });
+  const tasks = () => page.evaluate(() => window.claimTasks);
+  const form = page.locator(".content.networking .claim-direction");
+  const picker = page.getByRole("combobox",{name:"Add device to"});
+  const button = name => form.getByRole("button",{name,exact:true});
+  await button("Scan QR code").waitFor();
+  await form.getByLabel("Their Connect Number").fill("012345678");
+  assert.equal(await picker.count(),0);
+  await button("More options").click();
+  await button("Use a remote claim ID").click();
+  const id = form.getByLabel("Remote claim ID");
+  await id.fill("test-claim");
+  assert.deepEqual(await tasks(),[]);
+  await button("Review").click();
+  await picker.selectOption({index:1});
+  const claim = button("Claim into Workshop’s fleet");
+  await claim.waitFor();
+  assert.ok((await tasks()).every(task => !("code" in task)));
+  await claim.click();
+  await form.getByRole("alert").filter({hasText:"Test signer unavailable"}).waitFor();
+  assert.deepEqual((await tasks()).filter(task=>task.code),[
+    {op:"claim_by_id",code:"test-claim",destination:"workshop"}
+  ]);
+  // A failed handoff retains the selected destination. Editing starts a new review.
+  assert.ok(await claim.isEnabled());
+  await id.fill("new-device");
+  assert.equal(await picker.count(),0);
+  await button("Review").click();
+  await picker.waitFor();
+  assert.equal(await picker.inputValue(),"");
+  await button("Cancel").click();
+  assert.equal(await picker.count(),0);
+  await page.getByRole("region",{name:"Settings",exact:true}).getByRole("button",{name:"Back",exact:true}).click();
+
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    window.claimTasks = [];
+    app.openClaim();
+  });
+  const sheet = page.getByRole("dialog",{name:"Devices ready to claim"});
+  const review = sheet.getByRole("button",{name:"Review"}).first();
+  await review.waitFor();
+  assert.deepEqual(await tasks(),[]);
+  await review.click();
+  await picker.waitFor();
+  assert.equal(await sheet.locator(".who-name").count(),1);
+  await sheet.getByRole("button",{name:"Back"}).click();
+  await review.waitFor();
+  assert.equal(await picker.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
 test("Add device waits for an offer on desktop and reviews only the selected device", async t => {
   const { page, errors } = await desktopDemo(t);
   page.setDefaultTimeout(6000);

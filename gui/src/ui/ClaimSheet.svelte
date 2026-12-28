@@ -56,6 +56,9 @@
     ? app.claimables
     : app.claimables.filter(node => node.id === deviceId));
 
+  // A status widget can open a list with no selected device. Wait for the
+  // same explicit review as the Add device and device graph entry points.
+  const chooseDevice = $derived(!deviceId && !app.browserWorkspace && app.canManageFleet && !proxy);
   const busy = $derived(!!sending || claimables.some(n => app.isSendingClaim(n.id)));
   function close() {
     app.claimSheet = null;
@@ -63,8 +66,11 @@
 
   const confirm = $derived(app.claimSheet?.confirmPublic ? claimables[0] : undefined);
   function cancel() {
-    if (app.claimSheet?.fromList) app.openClaim();
-    else close();
+    if (!app.claimSheet?.fromList) return close();
+    choice = null;
+    multiple = false;
+    error = "";
+    app.openClaim();
   }
 
   // Once the last device is adopted, there's nothing left to claim — close,
@@ -100,7 +106,11 @@
       </footer>
     {:else}
     <header class="head">
-      <span class="mark" aria-hidden="true">＋</span>
+      {#if app.claimSheet?.fromList}
+        <button class="btn small" disabled={busy} onclick={cancel}>Back</button>
+      {:else}
+        <span class="mark" aria-hidden="true">＋</span>
+      {/if}
       <div class="head-text">
         <div class="title">
           {claimables.length === 1 ? "A device is ready to claim" : `${claimables.length} devices ready to claim`}
@@ -127,7 +137,7 @@
         {:else}
           <p role="status">Open AMS on an owner or manager computer to request approval.</p>
         {/if}
-      {:else}
+      {:else if !chooseDevice}
         <ClaimFleet bind:choice bind:multiple disabled={busy} onselect={() => error = ""}/>
       {/if}
       <span>Devices in the same fleet trust each other for screen, files and control.</span>
@@ -152,10 +162,14 @@
               <div class="nets">{#each n.networks as net}<span class="net-chip">{net}</span>{/each}</div>
             {/if}
           </div>
-          <button class="btn small primary claim-btn" disabled={busy || (proxy ? !approver || !!app.outgoingClaim : !!choice && (!choice.ready || !visibleToSigner(n.id)))}
-            onclick={() => void claim(n.id)}>
-            {pending ? "Asking…" : proxy ? "Request approval" : multiple ? "Claim into " + name : "Claim"}
-          </button>
+          {#if chooseDevice}
+            <button class="btn small primary claim-btn" disabled={busy} onclick={() => app.openClaim(n.id, true)}>Review</button>
+          {:else}
+            <button class="btn small primary claim-btn" disabled={busy || (proxy ? !approver || !!app.outgoingClaim : !!choice && (!choice.ready || !visibleToSigner(n.id)))}
+              onclick={() => void claim(n.id)}>
+              {pending ? "Asking…" : proxy ? "Request approval" : multiple ? "Claim into " + name : "Claim"}
+            </button>
+          {/if}
         </div>
       {/each}
 

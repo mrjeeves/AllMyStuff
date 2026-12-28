@@ -17,20 +17,30 @@
   let panel = $state<Panel>("number");
   const waiting = $derived(app.direct.deviceRequests?.some(r => !r.inbound && r.preview.intent === "claim"));
   const captions = {more:"More options", file:"Device without a screen", id:"Remote claim ID", setup:"Set up the other device", mesh:"Find on a mesh"};
-  $effect(() => { if (waiting) panel = "number"; });
+  $effect(() => { if (waiting) { resetReview(); panel = "number"; } });
   const progress = $derived(app.browserFleetStatus.progress);
   let choice = $state<Choice | null>(null);
   let multiple = $state(false);
-  const destination = $derived(fixed ?? choice);
-  const target = $derived(destination && endpoint(destination));
-  const name = $derived(target ? fleetLabel(target.name) : app.fleetName ? fleetLabel(app.fleetName) : "my fleet");
   let claimCode = $state("");
   let claiming = $state(false);
   let claimErr = $state<string | null>(null);
   let review = $state("");
-  const attempt = $derived(JSON.stringify([claimCode.trim(), destination && routeKey(destination), name]));
+  // Bind review to the entered ID and the current fleet. A managed route is
+  // chosen within review, before the private ID is shared with any signer.
+  const attempt = $derived(JSON.stringify([claimCode.trim(), app.localId, app.fleetNetworkId,
+    fixed && routeKey(fixed), fixed ? endpoint(fixed).name : app.fleetName]));
   const confirming = $derived(review === attempt);
-  const blocked = $derived(claiming || !!progress || !app.backendConnected || !app.canClaimDevice || (!!choice && !choice.ready));
+  const destination = $derived(fixed ?? (confirming ? choice : null));
+  const target = $derived(destination && endpoint(destination));
+  const name = $derived(target ? fleetLabel(target.name) : app.fleetName ? fleetLabel(app.fleetName) : "my fleet");
+  const blocked = $derived(claiming || !!progress || !app.backendConnected || !app.canClaimDevice || (confirming && !!choice && !choice.ready));
+
+  function resetReview() {
+    review = "";
+    choice = null;
+    multiple = false;
+    claimErr = null;
+  }
 
   async function claimByCode() {
     const code = claimCode.trim();
@@ -38,10 +48,10 @@
     const selected = destination;
     const approved = confirming;
     if (!approved) {
+      resetReview();
       review = attempt;
       return;
     }
-    review = "";
     claiming = true;
     claimErr = null;
     try {
@@ -51,6 +61,7 @@
       } else {
         await app.claimRemoteByCode(code, approved);
       }
+      resetReview();
       claimCode = "";
       onclaimed?.();
     } catch (e) {
@@ -62,10 +73,7 @@
 </script>
 
 <div class="claim-direction" class:browser={!!app.browserWorkspace}>
-  {#if !fixed}
-    <ClaimFleet bind:choice bind:multiple disabled={claiming} onselect={() => { review = ""; claimErr = null; panel = "number"; }}/>
-  {/if}
-  {#if destination}
+  {#if fixed}
     <strong>Claim into {name} by private ID</strong>
   {:else if panel === "number"}
     <NumberClaim {yours} fleet={name} disabled={blocked} bind:digits/>
@@ -77,7 +85,7 @@
     {/if}
   {:else}
     <div class="subhead">
-      <button type="button" class="btn small" disabled={claiming || !!progress} aria-label={panel === "more" ? "Back to Connect Number" : "Back to options"} onclick={() => { review = ""; claimErr = null; panel = panel === "more" ? "number" : "more"; }}>
+      <button type="button" class="btn small" disabled={claiming || !!progress} aria-label={panel === "more" ? "Back to Connect Number" : "Back to options"} onclick={() => { resetReview(); panel = panel === "more" ? "number" : "more"; }}>
         <Icon name="back" size={17}/>
       </button>
       <strong>{captions[panel]}</strong>
@@ -97,23 +105,26 @@
       {@render mesh?.()}
     {/if}
   {/if}
-  {#if destination || panel === "id"}
+  {#if fixed || panel === "id"}
     <form onsubmit={(e) => { e.preventDefault(); void claimByCode(); }}>
   <div class="claim-code-row">
     <input class="mfa-input code-input" aria-label="Remote claim ID"
       placeholder="Remote claim ID (xxxx-xxxx-…)" autocomplete="off" spellcheck="false"
-      bind:value={claimCode} disabled={claiming || !!progress} oninput={() => { claimErr = null; review = ""; }} />
+      bind:value={claimCode} disabled={claiming || !!progress} oninput={resetReview} />
     {#if progress}
       <button type="button" class="btn small" onclick={() => app.browserFleet?.cancelOutgoing()}>Cancel</button>
     {:else if confirming}
-      <button type="button" class="btn small" onclick={() => review = ""}>Cancel</button>
+      <button type="button" class="btn small" disabled={claiming} onclick={resetReview}>Cancel</button>
     {:else}
       <button class="btn small primary" type="submit" disabled={blocked || !claimCode.trim()}>
-        {claiming ? "Claiming…" : target || multiple ? "Claim into " + name : "Claim device"}
+        {fixed ? "Claim into " + name : "Review"}
       </button>
     {/if}
   </div>
   {#if confirming}
+    {#if !fixed}
+      <ClaimFleet bind:choice bind:multiple disabled={claiming || !!progress} onselect={() => claimErr = null}/>
+    {/if}
     <p class="hint">
       {#if target}
         Add this device to <strong>{name} · {target.fleet.slice(0,8)}</strong>?
@@ -124,9 +135,11 @@
         Check that this ID belongs to your device. This one attempt uses the public mesh to add it to {name}.
       {/if}
     </p>
-    <button class="btn small primary" type="submit" disabled={blocked}>
-      {target || multiple ? "Claim into " + name : "Allow once and claim"}
-    </button>
+    {#if !progress}
+      <button class="btn small primary" type="submit" disabled={blocked}>
+        {claiming ? "Claiming…" : target || multiple ? "Claim into " + name : "Allow once and claim"}
+      </button>
+    {/if}
   {/if}
   {#if claiming && target}
     <p class="hint" role="status">Waiting for {name} to find the device and confirm the claim…</p>

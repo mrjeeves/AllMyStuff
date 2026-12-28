@@ -7444,7 +7444,7 @@ class AppStore {
           // Don't reopen a dismissed sheet, or accidentally approve a
           // different device if a new advert arrived while we were asking.
           if (this.claimSheet === sheet && this.claimables.some(item => item.id === nodeId)) {
-            this.claimSheet = { deviceId: nodeId, confirmPublic: true, fromList: !!sheet && !sheet.deviceId };
+            this.claimSheet = { deviceId: nodeId, confirmPublic: true, fromList: sheet?.fromList || (!!sheet && !sheet.deviceId) };
           }
           return;
         }
@@ -10664,9 +10664,9 @@ class AppStore {
   }
 
   /** Overview reviews one device. Add device and the header show the whole queue. */
-  openClaim(deviceId?: string) {
+  openClaim(deviceId?: string, fromList = false) {
     if (!this.claimables.some(node => deviceId === undefined || node.id === deviceId)) return;
-    this.claimSheet = { deviceId };
+    this.claimSheet = { deviceId, fromList };
   }
 
   /** Approve a pending join straight from the popup. */

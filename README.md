@@ -204,6 +204,7 @@ appear first. Another device introduces itself when it reaches out.
 | [Support and Toolbox](docs/USING-ALLMYSTUFF.md#use-toolbox) | Check a computer’s health, run a repair, or open an authorized remote diagnostic tool in its own window. |
 | [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage and inspect traffic by mesh. |
 | [Agents](#use-allmystuff-from-your-agent) | Ask your agent to check whether a dashboard is running on Studio-PC and reachable from your laptop. |
+| [Wallpaper feeds](docs/WALLPAPERS.md) | Rotate scenes, schedule a movie for a special day or send a wallpaper feed in Chat. |
 
 <a id="fleets-meshes-shares-and-rooms"></a>
 

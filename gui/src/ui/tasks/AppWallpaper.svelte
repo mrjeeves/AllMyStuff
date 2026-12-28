@@ -1,10 +1,35 @@
 <script lang="ts">
   import type { Background } from "../../app-layout";
-  let { value, miniature = false }: { value: Background; miniature?: boolean } = $props();
+  import MovieWallpaper from "./MovieWallpaper.svelte";
+  import { localMovie } from "../../movie-wallpaper";
+  import { type Display, readSource, localPreview, watchWallpaper } from "../../wallpaper-feed";
+  let { value: background, miniature = false }: { value: Background; miniature?: boolean } = $props();
+  let frame = $state.raw<Display>({preset:"Sunset"});
+  const source = $derived("feed" in background ? background.feed : "");
+  const value = $derived("feed" in background ? frame : background);
+  let clip = $state.raw<Blob>();
+  const movieId = $derived("photo" in background ? background.localMovie : undefined);
+  $effect(() => {
+    clip = undefined;
+    if (miniature || !movieId) return;
+    let active = true;
+    localMovie(movieId).then(blob=>{if (active) clip=blob}).catch(()=>{ /* keep the fleet poster */ });
+    return ()=>{active=false};
+  });
+  $effect(() => {
+    if (!source) return;
+    if (miniature) {
+      try { frame = localPreview(readSource(source)); } catch { frame = {preset:"Sunset"}; }
+      return;
+    }
+    return watchWallpaper(source, still => { frame = still; });
+  });
 </script>
 
 {#if "photo" in value}
   <img alt="" src={"data:image/jpeg;base64," + value.photo} draggable="false" />
+  {#if !miniature && "movie" in value}<MovieWallpaper movie={value.movie}/>
+  {:else if !miniature && movieId && clip}<MovieWallpaper movie={clip}/>{/if}
 {:else}
   <div class="scene" data-preset={value.preset} aria-hidden="true">
     {#if value.preset === "Sunset" || value.preset === "Iris"}

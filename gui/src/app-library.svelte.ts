@@ -1,3 +1,4 @@
+import { localMovie } from "./movie-wallpaper";
 import { policyId, failurePrefix, isPolicy, readIncident, type Policy, type Failure } from "./security";
 import { canPreview, clearSnapshot, snapshotKey } from "./widget-snapshot";
 import { windowRefresh } from "./window-refresh";
@@ -281,6 +282,7 @@ export class AppLibrary {
   }
   async deleteLayout(id: string) {
     if (!this.layouts.some((l) => l.id === id)) throw Error("Layout unavailable.");
+    const previous = this.backgroundFor(id);
     const key = layoutKey(id);
     const changes = this.source
       .filter((r) => !r.deleted && r.id.startsWith(key + "/"))
@@ -289,6 +291,7 @@ export class AppLibrary {
     const epoch = this.generation;
     changes.unshift(change(key, null));
     while (changes.length && epoch === this.generation) await this.apply(changes.splice(0, 512));
+    if (epoch === this.generation) this.releaseMovie(previous);
   }
   private read(records: CanvasRecord[]) {
     this.securityScope = this.scope;
@@ -583,9 +586,20 @@ export class AppLibrary {
       return this.saveBackground(value, id);
     }};
   }
-  saveBackground(value: Background, id = this.activeLayout) {
+  private releaseMovie(previous: Background) {
+    if (!("photo" in previous) || !previous.localMovie) return;
+    const id = previous.localMovie;
+    if (!["", ...this.layouts.map(l=>l.id)].some(layout=>{
+      const bg = this.backgroundFor(layout);
+      return "photo" in bg && bg.localMovie===id;
+    })) void localMovie(id,null).catch(()=>{});
+  }
+  async saveBackground(value: Background, id = this.activeLayout) {
     // Backgrounds follow the layout, even when it shares pages with other layouts.
-    return this.commit(routeHome(setBackground(value, this.backgroundRecords(id)), id));
+    const previous = this.backgroundFor(id);
+    const epoch = this.generation;
+    await this.commit(routeHome(setBackground(value, this.backgroundRecords(id)), id));
+    if (epoch===this.generation) this.releaseMovie(previous);
   }
   // Build the same validated batch for previews and commits. No state changes
   // until install() applies it.

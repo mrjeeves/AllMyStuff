@@ -1,0 +1,185 @@
+// Synthetic local fleet, with all wallpaper traffic intercepted. No live Chat or accounts.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
+
+const preview = await createServer({
+  root:fileURLToPath(new URL(".",import.meta.url)),
+  server:{host:"127.0.0.1", port:5489, strictPort:false, open:false, hmr:false, watch:null},
+  optimizeDeps:{entries:["index.html"]},
+});
+await preview.listen();
+const browser = await chromium.launch(process.env.CHROME_BIN ? {executablePath:process.env.CHROME_BIN} : {channel:"msedge"});
+const click = (scope,name)=>scope.getByRole("button",{name,exact:true}).first().click();
+const errors = [];
+const sample = "https://wallpapers.example.org/seasons.json";
+const origin = new URL(sample).origin;
+// Record a silent, synthetic one-second color sweep.
+async function makeClip(page) {
+  const bytes = Buffer.from(await page.evaluate(async()=>{
+    const canvas=document.createElement("canvas");
+    canvas.width=320; canvas.height=180;
+    const ctx=canvas.getContext("2d");
+    const stream=canvas.captureStream(20);
+    const recorder=new MediaRecorder(stream,{mimeType:"video/webm;codecs=vp8"});
+    const chunks=[];
+    recorder.ondataavailable=e=>chunks.push(e.data);
+    const done=new Promise(resolve=>recorder.onstop=resolve);
+    recorder.start();
+    for(let i=0;i<20;i++){
+      ctx.fillStyle="hsl("+(160+5*i)+" 75% 30%)";
+      ctx.fillRect(0,0,320,180);
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    recorder.stop();
+    await done;
+    stream.getTracks().forEach(track=>track.stop());
+    return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
+  }));
+  return bytes;
+}
+try {
+  for (const mobile of [false,true]) {
+    const page = await browser.newPage(mobile ? {viewport:{width:390,height:844},userAgent:"Android Mobile",isMobile:true,hasTouch:true} :
+      {viewport:{width:1100,height:810}});
+    page.setDefaultTimeout(10000);
+    page.on("pageerror",error=>errors.push(error.message));
+    let downloads = 0, clip;
+    const shot = async name=>{
+      if(process.env.WALLPAPER_SHOTS) await page.screenshot({path:process.env.WALLPAPER_SHOTS+"/"+name+"-"+(mobile?"phone":"desktop")+".png"});
+    };
+    await page.route(origin+"/**",async route=>{
+      downloads++;
+      const headers = {"Access-Control-Allow-Origin":"*"};
+      if (route.request().url().endsWith("/sky.webm")) {
+        await route.fulfill({headers,contentType:"video/webm",body:clip});
+        return;
+      }
+      const payload = {kind:"ams.wallpaper/v1",name:"Blue hour",mode:"rotate",minutes:5,items:[{preset:"Lagoon"}]};
+      await route.fulfill({headers,json:payload});
+    });
+    await page.goto(preview.resolvedUrls.local[0]);
+    await page.locator(".tile").first().waitFor();
+    const dialog = page.getByRole("dialog",{name:"Wallpaper feed",exact:true});
+    const background = page.getByRole("dialog",{name:"AllMyStuff background"});
+    await click(page,"Launcher menu");
+    await click(page,"Background");
+    clip=await makeClip(page);
+    await background.locator('input[accept*="video/mp4"]').setInputFiles({name:"sky.webm",mimeType:"video/webm",buffer:clip});
+    await background.locator('[data-playback="cache"] canvas').waitFor();
+    await shot("movie");
+    await click(background,"Apply to layout");
+    const player=page.locator(".workspace-wallpaper .movie").first();
+    await player.locator("canvas").waitFor();
+    assert.equal(await player.locator("video").count(),0);
+    await page.evaluate(()=>{
+      Object.defineProperty(document,"hidden",{configurable:true,value:true});
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    assert.equal(await player.getAttribute("data-playback"),"paused");
+    await page.evaluate(()=>{
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    assert.equal(await player.getAttribute("data-playback"),"cache");
+    await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+    assert.equal(await player.getAttribute("data-playback"),"paused");
+    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    assert.equal(await player.getAttribute("data-playback"),"cache");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.locator('.workspace-wallpaper [data-playback="still"]').first().waitFor({state:"attached"});
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await player.locator("canvas").waitFor();
+    await click(page,"Launcher menu");
+    await click(page,"Background");
+    await click(background,"Wallpaper feed");
+    await click(dialog,"Calendar");
+    await dialog.getByLabel("Feed name").fill("Postcards");
+    await dialog.getByLabel("Wallpaper 1",{exact:true}).selectOption("Iris");
+    await dialog.getByLabel("Date 2",{exact:true}).fill(await dialog.getByLabel("Date 1",{exact:true}).inputValue());
+    await dialog.getByRole("alert").waitFor();
+    await dialog.getByLabel("Date 2",{exact:true}).fill("2098-01-01");
+    assert.ok(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    if (process.env.WALLPAPER_SHOTS) await page.screenshot({path:process.env.WALLPAPER_SHOTS+"/calendar-"+(mobile?"phone":"desktop")+".png"});
+    await dialog.locator("summary").click();
+    const download=page.waitForEvent("download");
+    await click(dialog,"Download JSON");
+    const exported = JSON.parse(await readFile(await (await download).path(),"utf8"));
+    assert.equal(exported.name,"Postcards");
+    assert.equal(exported.mode,"calendar");
+    await click(dialog,"Apply to layout");
+    await page.locator('.workspace-wallpaper [data-preset="Iris"]').waitFor();
+    await page.locator(".dock").getByRole("button",{name:"Chat",exact:true}).click();
+    const message=page.getByLabel("Message",{exact:true});
+    if (!await message.isVisible()) await page.locator("button").filter({hasText:"My devices"}).first().click();
+    await message.waitFor();
+    assert.equal(await player.count(),0);
+    await page.evaluate(async()=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      inbox.encryptedChat=true;
+      inbox.supportsChanges=true;
+    });
+    await click(page,"Send an AllMyStuff resource");
+    const menu=page.getByRole("dialog",{name:"Send an AllMyStuff resource"});
+    assert.equal(await menu.getByRole("button",{name:"Device",exact:true}).count(),0);
+    await menu.getByText(/confirm before sending/).waitFor();
+    await shot("chat-cards");
+    await click(menu,"Admin");
+    for(const name of ["Remote Control","Drive","Site","Terminal"]) await menu.getByRole("button",{name,exact:true}).waitFor();
+    assert.equal(await menu.getByRole("button",{name:/Send card/}).count(),0);
+    await click(menu,"Terminal");
+    await menu.getByRole("button",{name:/Send card/}).waitFor();
+    assert.ok(await menu.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+    await shot("chat-admin");
+    await click(menu,"All cards");
+    await click(menu,"Cancel");
+    const share=async()=>{
+      await click(page,"Send an AllMyStuff resource");
+      await click(page,"Wallpaper");
+      await dialog.waitFor();
+    };
+    await share();
+    assert.equal(await dialog.getByLabel("Feed name").inputValue(),"Postcards");
+    await click(dialog,"Send card ↑");
+    const cards=page.getByRole("group",{name:"Wallpaper feed",exact:true});
+    await cards.filter({hasText:"Postcards"}).first().waitFor();
+    await share();
+    await click(dialog,"Feed URL");
+    await dialog.getByLabel("Public feed URL").fill(sample);
+    await click(dialog,"Send card ↑");
+    const card = cards.filter({hasText:"wallpapers.example.org"}).first();
+    await card.waitFor();
+    assert.equal(downloads,0);
+    if(process.env.WALLPAPER_SHOTS) await page.screenshot({path:process.env.WALLPAPER_SHOTS+"/wallpaper-chat-"+(mobile?"phone":"desktop")+".png"});
+    await click(card,"Preview");
+    await dialog.waitFor();
+    assert.equal(downloads,0);
+    await click(dialog,"Load preview");
+    await dialog.getByText(/Blue hour/).waitFor();
+    assert.equal(downloads,1);
+    await click(dialog,"Follow on this layout");
+    await page.locator('.workspace-wallpaper [data-preset="Lagoon"]').waitFor();
+    await click(card,"Preview");
+    await click(dialog,"Cancel");
+    assert.equal(await dialog.isVisible(),false);
+    await click(card,"Preview");
+    await click(dialog,"Rotate");
+    for(const n of [4,3,2]) await click(dialog,"Remove wallpaper "+n);
+    await dialog.getByLabel("Wallpaper 1",{exact:true}).selectOption("movie");
+    await dialog.getByLabel("Movie URL 1").fill(origin+"/sky.webm");
+    const before=downloads;
+    await click(dialog,"Load preview");
+    await dialog.locator('[data-playback="cache"]').waitFor();
+    await click(dialog,"Apply to layout");
+    await player.locator("canvas").waitFor();
+    assert.equal(downloads,before+1);
+    await page.close();
+    console.log(mobile?"Phone":"Desktop","calendar, export, Admin, Chat, external consent, local and feed movies, memory playback and reduced motion passed");
+  }
+  assert.deepEqual(errors,[]);
+} finally {
+  await browser.close();
+  await preview.close();
+}

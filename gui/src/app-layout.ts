@@ -304,7 +304,8 @@ export function forgetPosition(layout: ReadonlyMap<string, unknown>, key: string
 }
 
 export const backgrounds = ["Default", "Aurora", "Sunset", "Lagoon", "Iris", "Midnight"] as const;
-export type Background = { preset: (typeof backgrounds)[number] } | { photo: string };
+export type Still = { preset: (typeof backgrounds)[number] } | { photo: string; localMovie?: string };
+export type Background = Still | { feed: string };
 const size = 3800,
   slots = 15;
 export const photoLimit = size * slots;
@@ -332,12 +333,23 @@ export function readBackground(layout: ReadonlyMap<string, unknown>): Background
       return fallback;
     photo += part.data;
   }
-  return validPhoto(photo) ? { photo } : fallback;
+  if ("format" in header && header.format === "wallpaper/v1") {
+    try {
+      const feed = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(photo), c => c.charCodeAt(0)));
+      // This is opaque data. Only the feed reader can interpret it, after
+      // validation and a local check for permission to contact its source.
+      return feed ? { feed } : fallback;
+    } catch { return fallback; }
+  }
+  if (!validPhoto(photo)) return fallback;
+  if ("localMovie" in header && typeof header.localMovie === "string" && uuid.test(header.localMovie))
+    return { photo, localMovie:header.localMovie };
+  return { photo };
 }
 
-// A fleet record never supplies a URL or CSS. Accept only the bounded JPEG
+// Never put a fleet-supplied URL or CSS into an image. Accept only the bounded JPEG
 // that the picker emits. Inspect the frame size before giving it to a decoder.
-function validPhoto(photo: string) {
+export function validPhoto(photo: string) {
   if (
     !photo.startsWith("/9j/") ||
     photo.length > photoLimit ||
@@ -365,7 +377,13 @@ function validPhoto(photo: string) {
 
 export function setBackground(value: Background, layout: ReadonlyMap<string, unknown>): CanvasMutation[] {
   if ("preset" in value && !backgrounds.includes(value.preset)) throw Error("Unknown background.");
-  const photo = "photo" in value ? value.photo : "";
+  let photo = "photo" in value ? value.photo : "";
+  if ("feed" in value) {
+    const bytes = new TextEncoder().encode(value.feed);
+    if (!bytes.length || bytes.length > photoLimit * 3 / 4)
+      throw Error("For a longer feed, export the JSON and follow its published URL.");
+    photo = btoa(String.fromCharCode(...bytes));
+  }
   if ("photo" in value && !validPhoto(photo)) throw Error("Choose a different photo.");
   const id = crypto.randomUUID(),
     count = Math.ceil(photo.length / size);
@@ -378,11 +396,13 @@ export function setBackground(value: Background, layout: ReadonlyMap<string, unk
     // updates therefore give header and slots the same winner.
     else if (count || layout.has(partKey(i))) edits.push(change(partKey(i), null));
   }
-  edits.push(change(backdropKey, "preset" in value ? { preset: value.preset } : { id, count }));
+  edits.push(change(backdropKey, "preset" in value ? { preset: value.preset }
+    : "feed" in value ? { id, count, format: "wallpaper/v1" }
+    : value.localMovie && uuid.test(value.localMovie) ? { id, count, localMovie:value.localMovie } : { id, count }));
   return edits;
 }
 
-export async function preparePhoto(file: File): Promise<Background> {
+export async function preparePhoto(file: File): Promise<Still> {
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 20 * 1024 * 1024)
     throw Error("Choose a JPEG, PNG or WebP up to 20 MB.");
   const image = await createImageBitmap(file);

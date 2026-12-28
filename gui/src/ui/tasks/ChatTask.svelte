@@ -6,6 +6,18 @@
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
   import AppIcon from "./AppIcon.svelte";
   import MeshInvitation from "./MeshInvitation.svelte";
+  import WallpaperEditor from "./WallpaperEditor.svelte";
+  import AppWallpaper from "./AppWallpaper.svelte";
+  import { describe, feedTitle, readWallpaperCard, wallpaperPreview } from "../../wallpaper-feed";
+  let wallpaper:ReturnType<typeof WallpaperEditor>;
+  function shareWallpaper(to: Conversation) {
+    wallpaper.open(library.activeLayout, undefined, {
+      title:to.title, send:async text=>{
+        if (current?.key !== to.key) throw Error("This conversation changed. Open Share again.");
+        await inbox.send(address(current),text);
+      },
+    });
+  }
   import { readMeshCard } from "../../mesh-card";
   import AppInvitation from "./AppInvitation.svelte";
   import GameInvitation from "./GameInvitation.svelte";
@@ -289,7 +301,7 @@
   const games = $derived(gamesInChat(lines,inbox.ownDevices));
   const shown = $derived(lines.filter(m=>!m.withdrawn && !games.hidden.has(m.id)));
   function previewCard(text:string,thread=false,mine=false,roster?:ChatLine['group']) {
-    return turnPreview(text,mine,roster,inbox.ownDevices) ?? appCardPreview(text,thread);
+    return wallpaperPreview(text) ?? turnPreview(text,mine,roster,inbox.ownDevices) ?? appCardPreview(text,thread);
   }
 
 
@@ -504,6 +516,7 @@
 {#snippet chatSearch()}
     <label class="find"><Icon name="search" size={16}/><input type="search" bind:this={searchBox} aria-label="Search chats" placeholder={within?"Search this chat":"Search chats"} bind:value={query} oninput={()=>{if(filter==="Saved")filter="All";}}/></label>
 {/snippet}
+<WallpaperEditor bind:this={wallpaper} {library} fleet={!!app.fleetNetworkId}/>
 <div class="chat" class:expanded bind:clientWidth={layoutWidth}>
   <aside>
     <div class="tools">
@@ -627,6 +640,7 @@
             {@const card = parcel ?? entry}
             {@const gameRoom = parcel ? parcel.room : entry ? invitedGameRoom(entry.app,entry.link) : undefined}
             {@const meshCard = !m.deleted && !m.attachment && !m.card && readMeshCard(m.text)}
+            {@const wallpaperCard = !m.deleted && !m.attachment && !m.card && readWallpaperCard(m.text)}
             {@const shortcut = !m.deleted && !m.attachment && readShortcut(m.text)}
             {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000}
             {#if !prev || new Date(prev.at).toDateString()!==new Date(m.at).toDateString()}
@@ -669,6 +683,28 @@
                     </div>
                   {:else if m.card && !m.deleted}
                     <ChatResource card={m.card}/>
+                  {:else if wallpaperCard}
+                    <div class="invitation wallpaper" role="group" aria-label="Wallpaper feed">
+                      {#if "items" in wallpaperCard}
+                        <span class="swatches" aria-hidden="true">
+                          {#each wallpaperCard.items.slice(0,4) as frame}
+                            <span>
+                              {#if "preset" in frame}<AppWallpaper value={{preset:frame.preset}} miniature/>
+                              {:else if "movie" in frame}<Icon name="film" size={20}/>
+                              {:else}<Icon name="picture" size={20}/>{/if}
+                            </span>
+                          {/each}
+                        </span>
+                      {:else}
+                        <Icon name="picture" size={24}/>
+                      {/if}
+                      <div>
+                        <strong><bdi>{feedTitle(wallpaperCard)}</bdi></strong>
+                        <small>Wallpaper feed · {describe(wallpaperCard)}</small>
+                      </div>
+                      <button class="btn small" disabled={!library.ready}
+                        onclick={()=>wallpaper.open(library.activeLayout,wallpaperCard)}>Preview</button>
+                    </div>
                   {:else if meshCard}
                     <MeshInvitation card={meshCard} text={m.text}/>
                   {:else if shortcut}
@@ -857,7 +893,7 @@
             <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
               {jump} {startCall} {callLabel} {inviting}/>
           {:else if offering}
-            <ChatOffer {library} simple={!(full && !current.viaFleet && inbox.encryptedChat)} shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
+            <ChatOffer {library} {shareWallpaper} simple={!(full && !current.viaFleet && inbox.encryptedChat)} shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
           {/if}
         {/key}
       {/if}
@@ -872,6 +908,9 @@
 <style>
   .invitation { display:flex; align-items:center; flex-wrap:wrap; gap:.75em; padding:.3em; white-space:normal; max-width:22em; }
   .invitation div { flex:1 1 8em; }
+  .wallpaper div { min-width:0; overflow-wrap:anywhere; }
+  .swatches { display:flex; flex:1 0 100%; overflow:hidden; border-radius:.8em; gap:2px; }
+  .swatches > span { position:relative; display:grid; place-items:center; height:3.8em; background:var(--surface-2); flex:1; }
   .invitation small { display:block; margin-top:.25em; line-height:1.35; color:inherit; }
   .shortcut {display:flex;align-items:center;text-align:left;gap:.7em;max-width:100%;padding:.5em;
     background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:1em;font:inherit;cursor:pointer}

@@ -10,23 +10,41 @@
   import { appIcon } from "../../fleet-apps";
   import { openPlay } from "../../play-together";
   import AppIcon from "./AppIcon.svelte";
-  let { library, conversation, close, shareApp, simple=false }:{library:AppLibrary;conversation:Conversation;shareApp:()=>void;close:()=>void;simple?:boolean}=$props();
+  let { library, conversation, close, shareApp, shareWallpaper, simple=false }:{library:AppLibrary;conversation:Conversation;shareApp:()=>void;shareWallpaper:(to:Conversation)=>void;close:()=>void;simple?:boolean}=$props();
   let playing=$state(false);
   const games=$derived(library.installed.filter(r=>r.app.page?.multiplayer));
-  let showMesh = $state(false), includeVenues = $state(false), includeLogin = $state(false);
-  const mesh = $derived(simple || showMesh);
+  let mesh = $state(false), includeVenues = $state(false), includeLogin = $state(false);
+  const adminKinds = ["control","drive","site","terminal"] as const;
+  const standard = $derived(app.browserWorkspace ? ["screen","support"] as const : ["folder","screen","support"] as const);
+  let admin = $state(false), chosen = $state(false);
+  let adminButton = $state<HTMLButtonElement>(), adminBack = $state<HTMLButtonElement>();
+  function reset() {
+    mesh = chosen = includeVenues = includeLogin = false;
+    item = recipient = error = "";
+  }
+  function toggleAdmin(open:boolean) {
+    reset();
+    admin = open;
+    queueMicrotask(()=> (open ? adminBack : adminButton)?.focus());
+  }
+  function choose(next: ResourceKind) {
+    reset();
+    admin = adminKinds.some(k=>k===next);
+    kind = next;
+    chosen = true;
+  }
   const meshes = $derived(app.shareableMeshes);
   const selected = $derived(meshes.find(v=>v.key===item) ?? meshes[0]);
   const venues = $derived(mesh && selected ? app.meshCardVenues(selected) : []);
   const included = $derived(includeVenues ? venues : []);
   const custom = $derived(included.filter(v=>!v.builtin));
-  let kind=$state<ResourceKind>("device");
+  let kind=$state<ResourceKind>("screen");
   let item=$state("");
   let recipient=$state("");
   let error=$state("");
   let busy=$state(false);
   const spec=$derived(resourceKinds[kind]);
-  const support=useSupportNumber(()=>kind==="support");
+  const support=useSupportNumber(()=>chosen && kind==="support");
   const peers=$derived(conversation.peers.filter(p=>!inbox.ownDevices.has(p.id)));
   const target=$derived(peers.find(p=>p.id===recipient)?.id??peers[0]?.id??null);
   const folders=$derived(app.existingShareFolders(app.localId,target));
@@ -37,7 +55,7 @@
   const title=$derived(kind==="support"?support.formatted:selection?.label??local);
   const ready=$derived(kind==="support"?!!support.raw:kind==="site"||kind==="folder"?!!selection:true);
   async function send(){
-    if((mesh ? !selected || !venues.length : !ready) || busy)return;
+    if((!mesh && (simple || (admin && app.browserWorkspace))) || (mesh ? !selected || !venues.length : !chosen || !ready) || busy)return;
     busy=true;
     try{
       if (mesh) {
@@ -52,7 +70,10 @@
     finally{busy=false;}
   }
 </script>
-<div class="offer" role="dialog" aria-label="Send an AllMyStuff resource">
+<div class="offer" class:admin role="dialog" tabindex="-1" aria-label="Send an AllMyStuff resource"
+  onkeydown={event=>{
+    if(event.key==="Escape" && admin) { event.stopPropagation(); toggleAdmin(false); }
+  }}>
   <div class="row"><strong>Send to {conversation.title}</strong><button class="btn small" onclick={close}>Cancel</button></div>
   {#if playing}
     <button class="btn small" onclick={()=>playing=false}><Icon name="back"/>Play a game</button>
@@ -69,19 +90,40 @@
     </div>
     {#if error}<p role="alert">{error}</p>{/if}
   {:else}
-  <p>From {local}</p>
-  <div class="choices">
+  <div class="panels">
+  <div class="choices main-choices">
     <button onclick={()=>{close();shareApp();}}><Icon name="apps"/>App</button>
+    <button disabled={!library.ready} onclick={()=>{shareWallpaper(conversation);close();}}><Icon name="picture"/>Wallpaper</button>
     {#if conversation.key!=="own" && !conversation.inactive}
-      <button onclick={()=>{playing=true;error="";}}><Icon name="game"/>Play a game</button>
+      <button onclick={()=>{reset();admin=false;playing=true;}}><Icon name="game"/>Play a game</button>
     {/if}
-    <button aria-pressed={mesh} onclick={()=>{showMesh=true;includeVenues=includeLogin=false;item=error="";}}><Icon name="mesh"/>Mesh</button>
+    <button aria-pressed={mesh} onclick={()=>{reset();admin=false;mesh=true;}}><Icon name="mesh"/>Mesh</button>
     {#if !simple}
-    {#each Object.entries(resourceKinds).filter(([id])=>!app.browserWorkspace || ["device","screen","support"].includes(id)) as [id,entry]}
-      <button aria-pressed={!mesh && id===kind} onclick={()=>{showMesh=false;kind=id as ResourceKind;item=error="";}}><Icon name={entry.icon}/>{entry.title}</button>
-    {/each}
+      {#each standard as id}
+        <button aria-pressed={chosen && id===kind} onclick={()=>choose(id)}><Icon name={resourceKinds[id].icon}/>{resourceKinds[id].title}</button>
+      {/each}
+      {#if !app.browserWorkspace}
+        <button bind:this={adminButton} aria-expanded={admin} onclick={()=>toggleAdmin(!admin)}>
+          <Icon name="shield"/>Admin<Icon name="next" size={15}/>
+        </button>
+      {/if}
     {/if}
   </div>
+  {#if admin}
+    <div class="choices side" role="group" aria-label="Admin">
+      <button bind:this={adminBack} class="all" onclick={()=>toggleAdmin(false)}><Icon name="back" size={15}/>All cards</button>
+      {#each adminKinds as id}
+        <button aria-pressed={chosen && id===kind} onclick={()=>choose(id)}>
+          <Icon name={resourceKinds[id].icon}/>{resourceKinds[id].title}
+        </button>
+      {/each}
+    </div>
+  {/if}
+  </div>
+  {#if !mesh && !chosen}
+    <p class="hint">Choose a card to preview. You confirm before sending.</p>
+  {:else}
+  <p>From {local}</p>
   {#if mesh}
     {#if selected}
       <label class="mesh-picker">
@@ -126,8 +168,10 @@
       <button class="btn small" onclick={()=>target && app.reviewShare({peer:target,source:app.localId,direction:"out",
         choice:selection ? (kind==="site"?"site:":"folder:")+selection.id : spec.cap ?? undefined})}>Review sharing</button>
     {/if}
+    <p class="reminder">Preview only until you send.</p>
     <button class="btn primary" disabled={busy || (mesh ? !selected || !venues.length : !ready)} onclick={send}>Send card ↑</button>
   </div>
+  {/if}
   {/if}
 </div>
 <style>
@@ -135,7 +179,22 @@
   .row{display:flex;align-items:center;justify-content:space-between;gap:.7em;flex-wrap:wrap}
   .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4em;margin-bottom:1em}
   .choices button{display:flex;align-items:center;gap:.55em;padding:.85em .65em;font:inherit;color:var(--ink);background:var(--surface-2);border:1px solid transparent;border-radius:.8em;text-align:left;cursor:pointer}
-  .choices button:hover,.choices button[aria-pressed=true]{border-color:var(--accent-ink);color:var(--accent-ink);background:#fc41a219}
+  .choices button:hover,.choices button[aria-pressed=true],.choices button[aria-expanded=true]{border-color:var(--accent-ink);color:var(--accent-ink);background:#fc41a219}
+  .offer {container-type:inline-size}
+  .offer.admin {width:min(40em,100% - 1.6em)}
+  .hint {margin:.9em 0 0; text-wrap:pretty}
+  .reminder {flex:1 1 9em;margin:0;font-size:.86em;text-wrap:balance}
+  .panels {margin-top:.85em}
+  .panels .choices {margin-bottom:0}
+  .admin .panels {display:grid;grid-template-columns:2fr 1.1fr;align-items:start;gap:.85em}
+  .choices.side {grid-template-columns:minmax(0,1fr);border-left:1px solid var(--line-strong);padding-left:.8em}
+  .side .all {font-size:.9em;padding:.35em .55em;color:var(--accent-ink);background:transparent}
+  @container (max-width:34em) {
+    .admin .panels {display:block}
+    .admin .main-choices {display:none}
+    .choices.side {border:0;padding:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .side .all {grid-column:1/-1}
+  }
   select{width:100%;margin:.4em 0;padding:.6em}
   .mesh-picker {display:grid;position:relative;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.55em;
     background:var(--surface-2);border:1px solid var(--line-strong);border-radius:1em;padding:.9em;font-size:1em}

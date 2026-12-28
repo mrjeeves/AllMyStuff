@@ -263,13 +263,13 @@
         </div>
       </div>
       {#if expires && Date.now() >= expires}<p role="alert">Time’s up. Get a new code on your PC.</p>{/if}
-      <div class="identity">
-        <YourConnectNumber {number} {busy} show={() => { error = ""; showNumber = true; }}/>
-      </div>
       <ConnectEntry bind:digits yours={number.raw} submit="Ask to join"
         scanPC={start} send={requestInvitation} {busy} disabled={!app.canClaimDevice}
         changed={() => {error = ""; requested = false;}} />
       {#if requested && app.direct.deviceNotice}<p role="status">{app.direct.deviceNotice}</p>{/if}
+      <div class="identity">
+        <YourConnectNumber {number} {busy} show={() => { error = ""; showNumber = true; }}/>
+      </div>
       <div class="number-links">
         <details><summary>Need help?</summary>
           <p>On your PC, open Add device. Scan its QR code or enter the nine digits below it. To type on the PC instead, use Your Connect Number above.</p>

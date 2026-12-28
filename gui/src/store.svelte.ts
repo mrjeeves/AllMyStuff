@@ -10637,7 +10637,8 @@ class AppStore {
     let removed = 0;
     for (const id of new Set(ids.map(canonicalNodeId))) {
       const node = this.nodeByCanonical(id);
-      if (!node || node.online || node.recentlyConnected || this.isCecOnlyNode(node) || this.deviceRetention(node)) continue;
+      if (!node || node.online || node.recentlyConnected || this.pendingFleetDevices.has(id) ||
+        this.isCecOnlyNode(node) || this.deviceRetention(node)) continue;
       if (await this.forgetNodeLocal(node.id, true)) removed += 1;
     }
     if (removed > 0) {

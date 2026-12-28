@@ -527,6 +527,26 @@ async function seedTestFleet(page, manager, withMember = false) {
   await page.reload();
 }
 
+test("phone Device directory shows the signed fleet and opens the existing device setup", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(7500);
+  await seedTestFleet(page, true, true);
+  await button("Settings").click();
+  await page.getByRole("navigation", {name:"Settings sections"}).getByRole("button", {name:"Devices", exact:true}).click();
+  const directory = page.getByRole("region", {name:"Device directory"});
+  await directory.getByRole("group", {name:"Filter devices"}).getByRole("button", {name:/Your fleet.*3/}).click();
+  assert.equal(await directory.getByRole("article").count(),3);
+  await directory.getByRole("button", {name:/2 offline/}).click();
+  assert.equal(await directory.getByRole("article").count(),2);
+  await directory.getByRole("article").first().getByRole("button").first().click();
+  await directory.getByRole("button", {name:"Manage fleet"}).waitFor();
+  assert.equal(await directory.getByRole("button", {name:/Forget/}).count(),0);
+  await page.setViewportSize({width:320,height:700});
+  assert.ok(await directory.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await directory.getByRole("button", {name:"Add device"}).click();
+  await page.getByRole("dialog", {name:"Add device", exact:true}).waitFor();
+});
+
 test("phone Fleet locks explain access and a signed manager can manage another manager", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(7500);

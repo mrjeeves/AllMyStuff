@@ -265,21 +265,25 @@ need to release or reclaim devices to refresh the grouping.
 
 ### Find or forget a device
 
-Open **Settings → Devices** to search by device name, fleet, mesh or device
-ID. Your fleet comes first. Expand an offline device to check its last known
-system details and when this computer last saw it. These details are local
-to this computer and can be a few minutes behind.
+Open **Settings → Devices** to find a computer by name, fleet, mesh or ID.
+Use **Add device** to pair one. If a device is already offering to join,
+choose **Review** under **Ready to claim** to check its identity first.
 
-- **Known** explains why a device is listed, such as fleet membership,
-  shared access or a saved device. Use **Manage fleet** for fleet members.
-- **Pending** means the private mesh has seen a device whose ID still
-  needs approval. Check its identity before approving it. **Offline** can
-  show a previously known computer by its last saved name.
-- **Discovered** shows devices seen on a mesh that have no other known
-  relationship with you. **Save** remembers a device without granting access.
-- **Forget offline** applies only to the filtered discoveries in the
-  confirmation. Devices that come online or become known are kept.
-  A device can reappear the next time you share a mesh.
+- **Your fleet** shows your devices. Expand one for **Manage fleet** or
+  open an online computer with **View in Devices**.
+- **Connections** includes shared access, Support, active sessions and
+  requests waiting for fleet approval. A pending device hasn’t joined yet.
+- **Saved** lists devices you chose to remember on this computer or browser.
+  Saving a device or removing it from this list leaves access unchanged.
+- **Discovered** shows other devices seen on your meshes. Choose **Save**
+  to find one later. Choose **Show all** to clear the category filter.
+
+Select a status count like **offline** to narrow the list. Expand a device for the last
+time it was seen and its last known details. These local records can be a few
+minutes behind. **Discovered → Forget offline** only clears matching offline
+discoveries after confirmation. Devices that reconnect, gain a relationship
+or start joining your fleet are kept. A forgotten device can appear again on
+a shared mesh.
 
 ## Meshes
 

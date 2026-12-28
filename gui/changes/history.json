@@ -1,5 +1,37 @@
 [
   {
+    "version": "0.6.15",
+    "date": "2026-12-26",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Refresh a desktop app from its floating controls",
+        "detail": "In a self-contained app, click Refresh just below Back to reload that app. Drag either button to move both out of the way.",
+        "platform": "desktop"
+      },
+      {
+        "icon": "apps",
+        "title": "Invite friends into a game in progress",
+        "detail": "Games that support drop-in play can welcome friends while you keep playing. AMS retries lost connections and passes hosting to another player when you leave."
+      },
+      {
+        "icon": "mesh",
+        "title": "Find and disconnect a direct fleet link",
+        "detail": "Connect fleets introduces only the two devices that approve. Other devices appear when they reach out. Update both sides for this privacy change. To disconnect, open Networking → Fleet bridges on the device that connected your fleet."
+      },
+      {
+        "icon": "apps",
+        "title": "Browse apps from connected fleets",
+        "detail": "Browse tagged apps from connected fleets. Approve requests and find updates in the bell. Choose Make my own for a separate app with its own saves and updates."
+      },
+      {
+        "icon": "devices",
+        "title": "Start or join a fleet from Devices",
+        "detail": "On your device card, choose Start fleet to own a new fleet or Make claimable to let another device add you to an existing one."
+      }
+    ]
+  },
+  {
     "version": "0.6.14",
     "date": "2026-12-26",
     "items": [

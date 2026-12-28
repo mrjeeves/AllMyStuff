@@ -17,6 +17,14 @@
   <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background={"linear-gradient(150deg,"+colors+")"}>
     <Icon name={symbol} size={size*.66}/>
   </span>
+{:else if id === "browser"}
+  <span aria-hidden="true" data-app-icon="browser" style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(150deg,#34ded2,#1674df 55%,#4336b9)">
+    <svg viewBox="0 0 48 48" fill="none">
+      <circle cx="24" cy="24" r="18" stroke="white" stroke-width="2.6"/>
+      <circle cx="24" cy="24" r="14" stroke="white" stroke-opacity=".75" stroke-width="2.5" stroke-dasharray="1.1 4.4"/>
+      <path d="M34 12 20 21 28 27Z" fill="#ff779b"/><path d="M14 36 20 21 28 27Z" fill="white"/>
+    </svg>
+  </span>
 {:else if id === "library"}
   <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(145deg,#6279ff,#5423ac)">
     <svg viewBox="0 0 48 48" fill="white">

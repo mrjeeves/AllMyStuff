@@ -772,6 +772,129 @@ State held only in the page’s memory can be lost. **Refresh** from Home
 applies to all open AMS windows, including other AMS tabs in the same
 browser profile. Refresh inside an app affects only its own window.
 
+### Sign in once and resume Chrome on your phone
+
+**Chrome desktop** runs a normal, visible Chrome window on a virtual screen
+inside a dedicated Ubuntu guest. This preview supports Windows x64 hosts
+with WSL 2. Other fleet devices can view it in AMS, including the PWA on
+phones that support live fragmented MP4 with H.264 and AAC. Both ends need
+this version. Existing fleet membership is enough. Every fleet device can
+take over the signed-in window. Other fleets, ordinary shares and Support
+sessions have no access through this feature.
+
+1. On the host, use the current WSL 2 release and run
+   `./scripts/setup-browser-guest.ps1 -Location 'L:\WSL\AMS-Browser'`
+   from a Windows checkout in your desktop account. Choose a new directory
+   on a local drive with several GB free. The script installs Ubuntu 24.04,
+   Chrome and a private display and audio server in **AMS-Browser**. It
+   disables Windows drive mounts and interop for that distribution. It does
+   not change your other WSL installations. To update Chrome and the guest
+   packages later, end the session and repeat the command with `-Update`.
+2. Open **Browser → Chrome desktop → This computer**. Sign in directly in
+   Chrome. Your regular Windows profile stays separate. Leave the tab open.
+3. On your phone, open **Browser → Chrome desktop** and choose the same
+   computer. Choose **Sound** to hear the guest and **Keyboard** to type.
+   The previous viewer loses control. Returning to Browser disconnects the
+   viewer while the page keeps running. The host must stay awake with AMS
+   unlocked. The guest shares the host's network and computing resources.
+4. Close the last Chrome tab to end this desktop. Its profile and downloads
+   are temporary. Quitting AMS on the host or using **End fleet session
+   here** also ends the session. Browser bookmarks, address syncing and
+   saving downloads to Fleetfiles below apply to the regular AMS tabs.
+
+Video and guest audio travel over the authenticated fleet app transport.
+No remote desktop port is published. The viewer sends pointer and keyboard
+events to the virtual display. It cannot move the Windows pointer or capture
+the Windows speakers. Disconnecting the viewer retains the signed-in session.
+Some services may require a second factor or refuse a sign-in. Protected
+playback and every audio/video codec are not guaranteed.
+
+### Pick up a live browser tab on another device
+
+Open **Browser** on Home. Under **Browse on a fleet computer**, choose a
+computer and enter a website or select a live tab. To start on the computer
+you're using, choose **Host on this computer**. No separate pairing or
+approval is needed. Keep the AMS desktop running and unlocked on the host
+with Edge, Chrome or Chromium installed. Always On alone cannot host tabs.
+
+**Every device in your fleet can use the tabs, signed-in accounts and
+downloads on that host**, including sites accessible through its network.
+Each host runs a separate temporary browser session. **This computer** keeps
+a local AMS profile. **Private** closes local tabs when you leave Browser.
+Neither local option shares its sign-ins with the fleet. On a phone or the
+web, **This browser** opens the site in a regular browser tab.
+
+- **Continue elsewhere.** Leave the tab open. Choose the same host on the
+  other device and tap the tab. Use **Take over** if someone is using it.
+  The keyboard button opens a typing field on touch devices.
+- **Open installed websites here.** Choose the computer in **Browser →
+  Settings → Open installed websites with**. Reopening the same installation
+  and launch address reuses its live tab. Choose **System browser** to reset.
+- **Finish.** Closing the last hosted tab clears sign-ins, site storage and
+  unsaved downloads. Quitting AMS on the host or choosing **End fleet session
+  here** in its Browser settings also ends the session for everyone. A fleet
+  device can start a fresh one. Save any files first using **Downloads →
+  Save to Fleetfiles**. These copies stay on the host's Fleetfiles Desktop.
+
+The viewer sends pointer, scroll, typing and navigation actions and receives
+page images. Account cookies stay on the host. Treat it as trusted when
+typing. Audio, camera and microphone, uploads, extensions and device-bound
+sign-in prompts may require the regular browser. Each profile supports 12
+live tabs and 16 staged downloads of up to 256 MiB each. Local Private tabs
+disable downloads.
+
+Bookmarks sync to your fleet. **Sync tabs and history** is optional on each
+device. It shares the addresses of local pages as links, omitting query strings
+and fragments. A path can still reveal private information. Turning sync off
+stops future entries. Remove existing links or clear history separately.
+Use **Services** to open a mapped web service on the computer with that mapping.
+For automation, start with `allmystuff apps browser --help`.
+
+### Install a web app once for the fleet
+
+Choose **App Library → Install from web** or paste a public HTTPS address in
+**Create app → Browser app** and choose **Install to Fleet**. The embedded
+browser offers the same review for the configured address. On browsers that
+support web share targets, you can also share a page to an installed AMS PWA.
+Review the destination before installing. Use the final URL without login
+codes, parameters or fragments. Installed apps start private.
+
+- **Open online** uses your system browser by default. Choose a fleet computer
+  in Browser settings for a shared hosted session. In App Library, manage the
+  app to see the last available fleet desktop. **Remote Control** uses ordinary
+  desktop access and exposes the full desktop. A tab may have closed.
+- **Save a page** by sharing or pasting another public URL from the same
+  website into **Install from web** and choosing **Save page to**. This
+  replaces one fleet bookmark for that app. Open or clear it in the app's
+  Library menu. A recipient still needs access to that page.
+- **Keep offline** packages a compatible static build. Choose **Keep on this
+  device** while a device with the package is online. Enable progress and
+  file sync on participating devices to carry app data. This includes the
+  writable app cache. Download synced files before disconnecting.
+- **Check for updates** compares the site's metadata and, for offline apps,
+  the packaged content. Review the new version before replacing the old
+  one. The installation keeps its ID and saves. The new code can read those
+  saves. Shared copies use the usual App Library update process. Saved links,
+  device history and website access settings stay out of shared packages.
+
+For a portable offline build, link a web manifest and serve a static
+launch document with bundled scripts, styles and media from the same
+origin. Include additional public files fetched by your code in the optional
+manifest array `"ams_offline": ["today.json", "media/intro.mp3"]`.
+Paths in this array resolve relative to the manifest. Browser imports require
+the site to permit anonymous cross-origin reads. The importer accepts up to
+256 declared dependencies, 16 MiB each and 64 MiB combined. Test offline
+before depending on a copy. Runtime imports, private APIs and arbitrary
+service workers require a live browser.
+
+The offline runtime resolves local GETs and provides basic Cache Storage
+operations using the app's IndexedDB. Website access starts off. Enabling it
+allows the reviewed version on this device to request public files from the
+original HTTPS origin without cookies, parameters or redirects. An app can
+send data in a URL path. Only enable it for code you trust.
+
+### Embedded browser apps
+
 AMS embeds the page in a sandboxed frame with scripts enabled and no
 AMS bridge, same-origin access, form submission, popups or top navigation.
 A website can still make its own network requests. Sites that refuse

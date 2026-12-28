@@ -95,7 +95,7 @@ async function view(mobile, emptyGrid = false) {
   await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
   await page.locator(".tile").first().waitFor();
   await button(page, "Tools group").waitFor();
-  assert.equal(await page.locator(".tile").count(), 7);
+  assert.equal(await page.locator(".tile").count(), 8);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Settings",
     "Support",
@@ -107,7 +107,7 @@ async function view(mobile, emptyGrid = false) {
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
   assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
-  for (const name of ["Devices", "Agents", "Sharing", "Performance", "App Library"]) await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Devices", "Agents", "Sharing", "Performance", "Browser", "App Library"]) await button(page.locator(".pages"), name).waitFor();
   for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
   assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
@@ -431,7 +431,7 @@ async function checkFrame(p) {
   assert.deepEqual(await titles(), changed);
   await tap("Scroll down for more apps");
   await p.waitForFunction(() => document.querySelector(".grid.frame")?.scrollTop > 0);
-  // The six default tiles can now fill more than one scroll step.
+  // The default tiles can fill more than one scroll step.
   await frame.evaluate(grid => grid.scrollTo({top: grid.scrollHeight, behavior: "instant"}));
   await btn("Top of page").waitFor();
   await p.setViewportSize({ width: 390, height: 844 });
@@ -462,7 +462,8 @@ async function checkPages(mobile) {
     strip.locator(".tile").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label")));
   if (mobile) await p.setViewportSize({ width: 319, height: 808 });
   const size = mobile ? 12 : 18;
-  const ids = Array.from({ length: size + 1 - (await names()).length }, (_, i) => String(i).padStart(2, "0"));
+  const defaults = await names();
+  const ids = Array.from({ length: size + 1 - defaults.length }, (_, i) => String(i).padStart(2, "0"));
   for (const id of ids) {
     await install(p, { format: "ams.app/v1", id: "test.page" + id, name: "List " + id, view: "checklist" });
   }
@@ -524,7 +525,7 @@ async function checkPages(mobile) {
   assert.match(await p.locator(".hint").innerText(), /1\s*\/\s*2/);
   await click(shown, "Tools group");
   const manual = await names();
-  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "Performance"]);
+  assert.deepEqual(manual, [last, ...defaults, ...ids.slice(0, -1).map(id => "List " + id)]);
   assert.equal(new Set(manual).size, size + 1);
   await click(p, "Auto A–Z");
   assert.deepEqual(await names(), [...manual].sort());
@@ -892,7 +893,7 @@ async function checkWidgets(mobile) {
   await act("Done");
   assert.equal(await p.locator(".pages .grid").count(), 1);
   assert.equal(await performance.count(), 1);
-  assert.equal(await visible.locator(".tile").count(), 7);
+  assert.equal(await visible.locator(".tile").count(), 8);
   await p.context().close();
 }
 
@@ -1244,7 +1245,7 @@ async function checkLayout(mobile) {
   await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
   await button(p, "Services").waitFor();
-  assert.equal(await p.locator(".tile").count(), 10);
+  assert.equal(await p.locator(".tile").count(), 11);
   await launcherAction(p, "New group");
   await title.fill("Studio");
   for (const name of ["Studio notes", "Before recording"]) await p.getByRole("checkbox", { name }).check();
@@ -2414,7 +2415,9 @@ async function checkSeparateFlows(mobile) {
   await launcherAction(p, "Create app");
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
-  assert.equal(await create.getByRole("radio").count(), 8);
+  assert.equal(await create.locator("input[name=template]").count(), 6);
+  assert.deepEqual(await create.locator("input[name=visibility]").evaluateAll(els => els.map(el => el.value)),
+    ["private", "requestable", "public"]);
   assert.ok(await create.getByRole("radio", {name:"Self-contained app",exact:true}).isVisible());
   await click(create, "Choose app icon");
   await click(create, "Music icon");

@@ -65,6 +65,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   });
   ${databaseScript}
   amsDatabase.install(storage);
+  if (${!!loader}) window.__amsWebRead = path => file("web-read",path);
   window.ams = Object.freeze({
     storage,
     social: Object.freeze({

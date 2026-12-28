@@ -1,6 +1,7 @@
 import { additionalServices, preparation, prepareConnections, prepared } from "./app-preparation";
 import { app } from "./store.svelte";
 import { isTauri, localClient, openExternal } from "./tauri";
+import { openWebsite } from "./fleet-browser";
 import { appOptions } from "./app-options.svelte";
 import { setupScope } from "./app-setup";
 import { deviceLock } from "./device-lock.svelte";
@@ -105,7 +106,10 @@ export async function launchUserApp(
     const address = webAddress(record, resources(), link);
     if (address) {
       try {
-        await openExternal(address);
+        if (library.webSources.has(def.id) && !link) {
+          await openWebsite(library,address,record.instance);
+        } else await openExternal(address);
+        if(current()) void library.rememberBrowser(record,app.localId).catch(()=>app.toast("warn","Couldn’t save the last browser device."));
         return "browser";
       } catch {
         if (command) throw Error("Could not open the browser.");
@@ -117,5 +121,6 @@ export async function launchUserApp(
     "userApp", link, def.id,
     appOptions.get(appKey(def.id), "inline", def.desktop === "main-if-open")
   );
+  if(current()) void library.rememberBrowser(record,app.localId).catch(()=>app.toast("warn","Couldn’t save the last browser device."));
   return "app";
 }

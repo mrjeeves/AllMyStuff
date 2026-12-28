@@ -41,8 +41,23 @@ if (self.registration.scope === appRoot.href) {
   })()));
   self.addEventListener("fetch", event => {
     const req = event.request;
+    // Browser share sheets sometimes put the URL in text. Never put it in
+    // the server request or fetch it before the user reviews it in Library.
+    if (req.method==="POST" && req.mode==="navigate" && req.url===new URL("install-web",appRoot).href) {
+      event.respondWith((async()=>{
+        const data=await req.formData();
+        const candidate=String(data.get("url")||data.get("text")||"").match(/https:\/\/\S+/i)?.[0]||"";
+        const result=new URL(appRoot);
+        result.hash="install-web="+(candidate.length<=512 && !/[?#@\\]/.test(candidate)?encodeURIComponent(candidate):"");
+        return Response.redirect(result.href,303);
+      })());
+      return;
+    }
     if (req.method !== "GET" || req.cache === "no-store" || req.headers.has("Range")) return;
     const url = new URL(req.url);
+    // Hash destinations such as #library and a share-sheet handoff still
+    // navigate to the same cached shell. Never include them in cache keys.
+    url.hash = "";
     const page = req.mode === "navigate" && (url.href.split("?")[0] === appRoot.href ||
       url.href.split("?")[0] === new URL("index.html",appRoot).href);
     if (!page && url.search && url.search !== "?build=" + build) return;

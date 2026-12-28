@@ -36,6 +36,9 @@
   import {openBundle} from "../../bundle-cache";
   import {bytesLabel} from "../../app-bundle";
   import loader from "../../bundle-loader.js?raw";
+  import {allowOrigin} from "../../web-install";
+  import {webUrl} from "../../web-origin";
+  import {readPublic} from "../../web-import";
   let received = $state(0), retry = $state(0);
   const contents = $derived.by(() => {
     void retry;
@@ -226,7 +229,16 @@
           return;
         }
         requests++;
-        void volume.request(data.file).then(value=>{
+        async function publicAsset(path:string) {
+          const target=webUrl(path);
+          const origin=allowOrigin(library,record);
+          if (!origin || new URL(target).origin!==origin || deviceLock.locked || closed)
+            throw Error("This web app is offline. Review website access in App Library.");
+          const file=await readPublic(target,4*1024*1024);
+          if (origin!==allowOrigin(library,record)) throw Error("Website access changed.");
+          return file;
+        }
+        void (data.file.action==="web-read"?publicAsset(data.file.path):volume.request(data.file)).then(value=>{
           if(data.file.action==="write" || data.file.action==="remove"){
             if(closed)flushFiles();
             else volumeTimer??=setTimeout(flushFiles,800);

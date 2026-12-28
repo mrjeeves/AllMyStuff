@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Fleet Compute · AllMyStuff</title>
+<style>
+:root{color-scheme:dark;--bg:#0c0c18;--card:#191928;--edge:#333347;--muted:#acadc5;--quiet:#9394ae;--ink:#f6f5ff;--pink:#ff67b7;--green:#58e2b2;--yellow:#fac274;--red:#ff8897;--soft:#242437}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse 95% 430px at 69% -114px,#50283f 0%,#24182f 44%,transparent 93%),var(--bg);color:var(--ink);font:15px/1.42 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body:has(dialog[open]){overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button{border:0;padding:0;cursor:pointer;background:transparent;text-align:inherit;-webkit-tap-highlight-color:transparent}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ffa8db;outline-offset:3px}
+button:disabled{cursor:default;opacity:.4}
+button{transition:background .16s,box-shadow .16s,transform .16s}
+button:active:not(:disabled){transform:scale(.985)}
+button:hover:not(:disabled){filter:brightness(1.1)}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(24px,3vw,32px);letter-spacing:-1.15px;line-height:1.15;font-weight:760}
+h2{font-size:22px;letter-spacing:-.7px;line-height:1.22}
+h3{font-size:17px;letter-spacing:-.3px}
+svg{display:block;flex:none}
+.icon{width:19px;height:19px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.row,.btn,.symbol,.pill,.astatus,.who,.toolbar,.tag{display:flex;align-items:center}
+.row{gap:10px}
+.between{justify-content:space-between}
+.spacer{flex:1}
+.muted,small{color:var(--muted);font-size:13px;font-weight:450;line-height:1.45}
+.fine{color:var(--muted);font-size:14px}
+.pink{color:var(--pink)}
+.btn,.iconbtn{justify-content:center;font-weight:620;gap:8px;border:1px solid #ffffff26;border-radius:23px;min-height:40px;padding:0 16px;color:#f5f3ff;background:#242336;white-space:nowrap;font-size:14px;box-shadow:0 2px 4px #03031430,inset 0 1px #ffffff08}
+.iconbtn{display:inline-grid;place-items:center;padding:0;width:40px;height:40px;flex:none}
+.btn:hover,.iconbtn:hover{background:#333148}
+.primary{background:linear-gradient(#ff69b7,#ee258e);border-color:#ff81bd77;box-shadow:0 3px 15px #fc19852a,inset 0 1px #ffffff30;color:white}
+.primary:hover{background:#ff4aa7}
+.btn.plain{background:none;border-color:transparent;box-shadow:none}
+.tag,.pill{font-size:12px;line-height:1.1;border-radius:8px;background:#d5c4ff12;color:#e1d5fa;padding:6px 9px;gap:6px;font-weight:600}
+.tag .icon,.pill .icon{width:15px;height:15px}
+.tag{color:#d6c5e8;border:1px solid #e6ccff1f}
+.wrap{width:min(1136px,92%);margin:auto;padding-bottom:max(28px,env(safe-area-inset-bottom))}
+.toolbar{gap:13px;padding:32px 0 30px}
+.brand{width:48px;height:48px;display:grid;place-items:center;background:linear-gradient(153deg,#fc8cc2,#ed309c 39%,#8032ed);box-shadow:inset 0 1px 2px #ffffff75,0 6px 28px #ed408333;border-radius:14px}
+.brand .icon{width:32px;height:32px;stroke-width:1.6}
+#agent .icon{color:#e29cff}
+.toolbar .btn,.toolbar .iconbtn{background:#2b233b;border-color:#ffffff26}
+.toolbar button:hover{background:#40304f}
+.heading{gap:10px;margin:0 0 15px}
+.heading .num{font-size:14px;color:var(--muted);font-weight:500;white-space:nowrap}
+.hosts{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(286px,100%),1fr))}
+.machine{position:relative;min-width:0;overflow:hidden;border:1px solid color-mix(in srgb,var(--c) 21%,#1a192a);background:radial-gradient(ellipse 100% 126% at 0 0,color-mix(in srgb,var(--c) 14%,transparent),transparent 96%),#191928;border-radius:20px;padding:19px 20px 20px;box-shadow:0 4px 14px #00000016}
+.machine:hover,.machine.related{box-shadow:inset 0 0 0 1px var(--c)}
+.machine.off{--c:#9393a6!important;background:#171723;border-color:#424151}
+.machine.off .device{filter:grayscale(1);opacity:.6}
+.device{width:64px;height:51px}
+.machine .title{font-weight:700;line-height:1.25;font-size:18px;letter-spacing:-.3px;display:flex;gap:8px;align-items:center}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px #58e2b214;flex:none}
+.off .dot{background:var(--red);box-shadow:none}
+.machine .row{gap:13px}
+.machine .sub{font-size:13px;display:block;color:#c1c0d4;margin-top:3px}
+.machine .adj{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:#ffffff0a;color:#c7c5dd}
+.machine .adj .icon{width:17px}
+.meter{display:grid;align-items:center;grid-template-columns:32px minmax(30px,1fr) 93px;gap:9px;font-size:13px;color:#cdcde0;margin-top:10px;font-variant-numeric:tabular-nums}
+.machine .meter:nth-child(2){margin-top:19px}
+.meter>span:last-child{text-align:right;white-space:nowrap;font-size:12.5px}
+.meter b{color:white}
+.track,.seg{height:7px;border-radius:6px;overflow:hidden;background:#ffffff12;display:flex}
+.track span,.seg span{background:var(--c);border-radius:inherit;transition:width .3s}
+.hostnote{margin:10px 3px 0;color:var(--quiet);display:flex;align-items:center;gap:6px;font-size:12px}
+.hostnote .icon{width:14px;height:14px}
+.work{margin-top:26px}
+.test{background:#271f32;border-color:#6a435f;color:#ffb0d7}
+.test:hover{background:#39283e}
+.menu{position:relative}
+#outages{position:absolute;top:calc(100% + 8px);right:0;background:#232134;border:1px solid #444056;padding:7px;width:min(304px,88vw);border-radius:17px;box-shadow:0 20px 70px #03030adc;z-index:4}
+#outages button{width:100%;padding:11px 10px;border-radius:11px;font-weight:600}
+#outages button:hover,.choice:hover{background:#ffffff0c}
+#outages .muted{padding:9px 11px}
+#outages .icon{width:17px}
+.panel{border:1px solid var(--edge);border-radius:20px;overflow:hidden;background:var(--card);box-shadow:0 6px 26px #0001}
+.workrow{display:grid;grid-template-columns:28% minmax(0,1fr) 26% 16px;align-items:center;width:100%;gap:12px;padding:15px 22px;min-height:81px;border-top:1px solid #ffffff11}
+.workrow.head{font-size:13px;color:#b2b1c9;font-weight:570;background:#ffffff04;min-height:42px;padding-top:10px;padding-bottom:10px;border:0}
+button.workrow:hover{background:#222236}
+.workrow .app{display:flex;align-items:center;gap:13px}
+.symbol{width:44px;height:44px;justify-content:center;flex:none;border-radius:13px;box-shadow:0 3px 6px #06061a44,inset 0 1px 2px #fff6}
+.symbol svg{height:33px;width:33px}
+.symbol.browser{background:linear-gradient(150deg,#49dfff,#1268ec 68%,#3447d5)}
+.symbol.video{background:linear-gradient(145deg,#fa91af,#e33788 60%,#b51e7b)}
+.symbol.model{background:linear-gradient(135deg,#d697fd,#7640de 70%)}
+.symbol.db{background:linear-gradient(165deg,#38475f,#111621 85%);border:1px solid #5c6075}
+.appname{letter-spacing:-.25px;font-weight:660;font-size:16px;line-height:1.35}
+.app small{display:block;margin-top:2px}
+.who{gap:7px;flex-wrap:wrap;font-size:14px;font-weight:610}
+.bullet{display:inline-block;width:9px;height:9px;background:var(--c);border-radius:50%;flex:none}
+.dist{max-width:390px;margin-right:16px}
+.portions{display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap}
+.portions .who{font-size:13px;gap:5px}
+.portions .who span:last-child{font-weight:500;color:#d6d6e6}
+.seg{height:7px;margin-top:8px;gap:2px;border-radius:6px}
+.seg span{border-radius:1px}
+.astatus{gap:8px;line-height:1.3;font-weight:570;font-size:14px}
+.astatus .icon{width:18px;height:18px}
+.ok{color:var(--green)}.warn{color:var(--yellow)}.bad{color:var(--red)}.dim{color:var(--muted)}
+.next{color:#aaa8c3}
+.next .icon{width:16px}
+.sim{display:flex;align-items:center;gap:13px;padding:15px 18px;background:#382536;border:1px solid #8e5165;border-radius:17px;margin-bottom:15px}
+.sim .btn{margin-left:auto;background:#523246}
+.sim p{font-size:13px;color:#e2c8d6;margin-top:2px}
+.empty{display:flex;gap:6px;flex-direction:column;padding:24px;border:1px dashed #494855;border-radius:16px;color:var(--muted)}
+.foot{display:flex;gap:12px;align-items:center;font-size:14px;margin-top:18px;padding:2px 5px;color:#c9c6dc;line-height:1.5;width:100%}
+.foot>.icon{color:#d69bff}
+.foot b{color:#eeeaf9}
+.foot .pink{margin-left:auto;font-size:13px;font-weight:620;white-space:nowrap}
+dialog{background:#161625;color:var(--ink);border:1px solid #37354e;padding:0;position:fixed;inset:0 0 0 auto;margin:0;width:min(475px,100vw);height:100dvh;max-width:100%;max-height:100dvh;box-shadow:-10px 0 80px #04040f66}
+dialog[open]{display:flex;flex-direction:column;animation:arrive .19s ease-out}
+dialog::backdrop{background:#040412a6;backdrop-filter:blur(5px)}
+@keyframes arrive{from{opacity:.4;transform:translateX(25px)}}
+.sheethead,.sheetfoot{padding:20px 24px;gap:14px;background:#191829}
+.sheethead{border-bottom:1px solid var(--edge);padding-top:max(20px,env(safe-area-inset-top))}
+.sheethead h2{font-size:21px}
+.sheetfoot{border-top:1px solid var(--edge);padding-bottom:max(20px,env(safe-area-inset-bottom))}
+.sheetfoot .btn{flex:1;min-height:44px}
+.sheetfoot:empty{display:none}
+.sheetbody{flex:1;overflow:auto;overscroll-behavior:contain;padding:22px 24px 32px}
+.sheetbody h3{margin:24px 0 10px;display:flex;align-items:center;gap:9px}
+.sheetbody h3:first-child{margin-top:0}
+.box{background:#202031;border:1px solid #34334a;border-radius:16px;overflow:hidden;margin:11px 0}
+.inset{padding:15px 16px}
+.box p,.inset p{color:#c4c2d8;font-size:14px;margin-top:5px}
+.box .choice,.box .line{padding:14px 15px;width:100%}
+.box>*+*:is(.choice,.line){border-top:1px solid #ffffff12}
+.choice small,.line small{display:block;margin-top:3px}
+.choice strong,.line strong{font-size:15px;font-weight:630}
+.choice .device{width:49px;height:43px}
+.choice>.icon{margin-left:auto;color:var(--pink)}
+.stepcheck{margin-top:8px}
+.stepcheck .icon{width:17px;height:17px}
+input[type=range]{display:block;width:100%;margin:12px 0 0;accent-color:var(--c,var(--pink));cursor:pointer;min-height:22px}
+input[type=checkbox]{appearance:none;cursor:pointer;width:44px;height:26px;border-radius:16px;background:#55556b;flex:none;margin:0;transition:background .2s}
+input[type=checkbox]:checked{background:#f23394}
+input[type=checkbox]::before{content:'';display:block;background:white;border-radius:50%;width:20px;height:20px;margin:3px;box-shadow:0 1px 4px #1115;transition:transform .2s}
+input[type=checkbox]:checked::before{transform:translateX(18px)}
+select{max-width:100%;border-radius:12px;padding:12px 32px 12px 12px;width:100%;font-size:15px;border:1px solid #535268;background:#252538;margin-top:6px}
+label.control{display:block;margin-top:15px;color:#d1cfe5;font-size:14px}
+label.control select{color:white}
+.callout{border-radius:14px;background:#33253c;font-size:14px;line-height:1.5;padding:13px 15px;color:#ecd8ef;margin-top:16px}
+.callout.warm{background:#362a27;color:#fed39b}
+.fixedNote{font-size:12px;color:var(--muted);margin:10px 0 4px}
+#toast{position:fixed;z-index:8;bottom:28px;left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;border:1px solid #5f5e72;padding:12px 20px;font-size:14px;background:#29293c;border-radius:17px;box-shadow:0 5px 18px #0005}
+[hidden]{display:none!important}
+@media(max-width:1000px){
+ .wrap{width:94%}.machine{padding:15px}.device{width:50px;height:43px}.hosts{grid-template-columns:repeat(auto-fit,minmax(min(236px,100%),1fr));gap:10px}
+ .machine .title{font-size:16px}.machine .row{gap:9px}.machine .sub{font-size:12px}.workrow{grid-template-columns:29% 1fr 26% 14px;padding:15px 16px;gap:10px}
+ .workrow .app{gap:9px}.portions{gap:4px 10px}.appname{font-size:15px}.dist{margin-right:0}
+}
+@media(max-width:790px){
+ .wrap{width:92%}.toolbar{padding:22px 0;gap:9px}.toolbar .tag{display:none}.mobileTag{display:block!important}
+ .hosts{grid-template-columns:1fr}.machine{padding:13px 16px;display:grid;grid-template-columns:1fr 1fr;column-gap:18px;border-radius:16px}
+ .machine .row{grid-row:1/3;gap:10px}.machine .meter,.machine .meter:nth-child(2){margin:0}
+ .workrow{grid-template-columns:1fr auto 16px;min-height:0;gap:12px 6px}
+ .workrow.head{display:none}.workrow:nth-child(2){border:0}.dist{grid-column:1/3;grid-row:2}.workrow .next{grid-column:3;grid-row:1}.astatus{font-size:13px}
+ .symbol{width:40px;height:40px;border-radius:12px}.symbol svg{width:30px;height:30px}
+}
+@media(max-width:550px){
+ .wrap{width:auto;padding:0 15px 22px}.toolbar{gap:7px;padding:max(20px,env(safe-area-inset-top)) 0 25px}
+ .toolbar .btn{padding:0 11px;gap:5px;font-size:13px}.toolbar .iconbtn{width:35px;height:35px}
+ .toolbar .iconbtn,.toolbar .btn{min-height:36px}.toolbar .btn .icon{width:16px}
+ .brand{width:38px;height:38px;border-radius:11px}.brand .icon{width:27px;height:27px}
+ .heading{gap:8px;margin-bottom:12px}.heading h2{font-size:20px}.heading .num{font-size:13px}.heading .btn{min-height:36px;padding:0 12px;font-size:13px;gap:5px}
+ .heading .btn .icon{width:16px}.machine{display:block;padding:12px 14px}.machine .row{gap:12px}.machine .device{width:46px;height:37px}
+ .machine .sub{font-size:12px;margin-top:0}.machine .meter,.machine .meter:nth-child(2){margin-top:6px;font-size:12px;grid-template-columns:26px minmax(25px,1fr) 92px}
+ .meter>span:last-child{font-size:12px}.track{height:6px}.machine .adj{width:30px;height:30px}
+ .hosts{gap:9px}.hostnote{font-size:11.5px;margin:9px 0 0}
+ .work{margin-top:22px}.workrow{padding:14px 13px;gap:11px 5px;grid-template-columns:1fr minmax(70px,auto) 14px}
+ .workrow .astatus{font-size:12px;max-width:114px;gap:5px}.astatus .icon{width:16px}
+ .symbol{width:36px;height:36px;border-radius:10px}.symbol svg{width:28px;height:28px}.app small{font-size:12px}.appname{font-size:15px}
+ .who,.portions .who{font-size:12px}.portions{gap:5px 11px}.bullet{width:8px;height:8px}.seg{height:6px}
+ .foot{align-items:flex-start;font-size:13px;gap:9px}.foot .pink{display:none}
+ .sim{padding:12px;gap:10px}.sim>.icon{display:none}.sim .btn{padding:0 12px;font-size:13px}.sim p{font-size:12px}
+ .sheetbody,.sheetfoot,.sheethead{padding-left:17px;padding-right:17px}
+}
+@media(max-width:410px){.brand{display:none}h1{font-size:23px}.workrow .astatus{max-width:96px}.toolbar .btn{padding:0 9px}.workrow .next .icon{width:13px}.portions{column-gap:9px}}
+@media(max-width:360px){h1{font-size:21px}.toolbar .btn .icon,.heading .num,.workrow .next{display:none}.workrow{grid-template-columns:1fr auto}.workrow .symbol{width:30px;height:30px}.appname{font-size:14px}.app small{font-size:11px}.workrow .astatus{max-width:86px;font-size:11.5px}.heading .btn{padding:0 9px}.toolbar .btn{font-size:12px;padding:0 8px}.wrap{padding:0 11px 18px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:790px){
+  .workrow.head{display:flex;justify-content:space-between;min-height:36px;font-size:12px;padding:9px 14px}
+  .workrow.head span:nth-child(2){display:none}
+  .workrow:nth-child(2){border-top:1px solid #ffffff11}
+}
+@media(min-width:1020px) and (max-height:810px){
+  .toolbar{padding:21px 0}.work{margin-top:17px}.heading{margin-bottom:11px}
+  .workrow{min-height:73px;padding:12px 22px}.machine{padding:16px 19px}.machine .meter:nth-child(2){margin-top:14px}
+}
+</style>
+</head>
+<body>
+<main class="wrap" id="main">
+  <header class="toolbar">
+    <div class="brand" data-icon="cube"></div>
+    <div><h1>Fleet Compute</h1><small class="mobileTag" style="display:none">Interactive preview</small></div>
+    <span class="tag"><span data-icon="flask"></span>Interactive preview</span>
+    <div class="spacer"></div>
+    <button class="iconbtn" id="reset" data-icon="undo" aria-label="Reset sample plan" title="Reset sample plan"></button>
+    <button class="btn" id="agent"><span data-icon="spark"></span>Agent plan</button>
+  </header>
+  <section aria-labelledby="hostLabel">
+    <div class="row heading"><h2 id="hostLabel">Hosts</h2><span class="num" id="online"></span><span class="spacer"></span>
+      <button id="add" class="btn primary"><span data-icon="plus"></span>Add host</button>
+    </div>
+    <div id="notice" aria-live="polite"></div>
+    <div class="hosts" id="machines"></div>
+    <p class="hostnote"><span data-icon="info"></span>Sample devices · In use / offered to the fleet</p>
+  </section>
+  <section class="work" aria-labelledby="workLabel">
+    <div class="row heading"><h2 id="workLabel">Workloads</h2><span class="num" id="running"></span>
+      <div class="spacer"></div>
+      <div class="menu">
+        <button id="test" class="btn test" aria-expanded="false" aria-controls="outages"><span data-icon="plug"></span>Test an outage<span data-icon="down"></span></button>
+        <div id="outages" hidden></div>
+      </div>
+    </div>
+    <div id="tasks" class="panel"></div>
+    <button id="summary" class="foot"></button>
+  </section>
+</main>
+<dialog aria-labelledby="sheetTitle" id="sheet">
+  <div class="sheethead row"><div id="sheetArt"></div><div><h2 id="sheetTitle"></h2><small id="sheetSub"></small></div>
+  <div class="spacer"></div><button class="iconbtn" aria-label="Close" id="close" data-icon="close"></button></div>
+  <div id="sheetContent" class="sheetbody"></div>
+  <div id="sheetFoot" class="sheetfoot row"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script id="engine">
+// Plain data, independent of the view. Slots represent ten parallel proxy workers.
+const hosts = {
+  studio: { name:'Studio PC', os:'Windows', color:'#b195ff', hardware:[24,96], chrome:true, model:'r7', library:true },
+  tower:{ name:'Tower', os:'Windows', color:'#4bdccb', hardware:[16,64], chrome:true, model:'r7' },
+  mac:   { name:'MacBook', os:'macOS', color:'#75b6ff', hardware:[10,24] },
+  edit:  { name:'Edit PC', os:'Windows', color:'#ffa987', hardware:[16,64], chrome:true, model:'r6' },
+  files: { name:'File Server', os:'Linux', color:'#e5a1ff', hardware:[8,32] }
+};
+const apps = {
+  browser:{ name:'Fleet Browser', detail:'Chrome desktop', cost:[2,4] },
+  video:  { name:'Video proxies', detail:'10 parallel jobs', cost:[1,2] },
+  model:  { name:'MyOwnLLM', detail:'18 GB model · r7', cost:[3,22] },
+  db:     { name:'DaVinci Server', detail:'Project library', cost:[2,8] }
+};
+const keys = Object.keys(hosts);
+const appKeys = Object.keys(apps);
+const slots = 10;
+function sample() {
+  return {
+    limits:{ studio:[12,48], tower:[10,40], mac:[4,12], edit:[6,32], files:[4,16] },
+    allowed:['studio','tower','mac'],
+    weights:{ studio:5, tower:3, mac:2, edit:0, files:0 },
+    browser:'studio', model:'studio', standby:'tower', library:'studio',
+    enabled:{ browser:true, video:true, model:true, db:true }
+  };
+}
+function compatible(id, key) {
+  const h=hosts[id];
+  if (key==='browser' && !h.chrome) return 'Needs a Chrome guest';
+  if (key==='model' && h.model!=='r7') return h.model ? 'Model '+h.model+' installed · needs r7' : 'Model r7 missing';
+  if (key==='db' && !h.library) return 'No current writable library';
+  return '';
+}
+function place(plan, down=[], fresh=null) {
+  const used = Object.fromEntries(keys.map(id=>[id,[0,0]]));
+  const counts = Object.fromEntries(appKeys.map(key=>[key,{}]));
+  const reason = {};
+  function check(id,key) {
+    if (!id) return 'No host selected';
+    if (!plan.allowed.includes(id)) return 'Hosting off';
+    if (down.includes(id)) return 'Offline';
+    const needs = compatible(id,key);
+    if (needs) return needs;
+    if (used[id][0]+apps[key].cost[0]>plan.limits[id][0]) return 'Too few CPU cores';
+    if (used[id][1]+apps[key].cost[1]>plan.limits[id][1]) return 'Too little memory';
+    return '';
+  }
+  function assign(id,key) {
+    const blocked=check(id,key);
+    if (blocked) { reason[key]=blocked; return false; }
+    used[id][0]+=apps[key].cost[0];
+    used[id][1]+=apps[key].cost[1];
+    counts[key][id]=(counts[key][id]||0)+1;
+    return true;
+  }
+  // One writable database. A lost Chrome session never silently starts elsewhere.
+  if (plan.enabled.db) assign(plan.library,'db');
+  if (plan.enabled.browser) assign(fresh || plan.browser,'browser');
+  if (plan.enabled.model && !assign(plan.model,'model') && plan.standby) {
+    const primary=reason.model;
+    if (assign(plan.standby,'model')) delete reason.model;
+    else reason.model=primary+' · Standby unavailable';
+  }
+  // Weighted fair assignment. Interactive apps can reclaim capacity from these jobs.
+  if (plan.enabled.video) {
+    for (let n=0; n<slots; n++) {
+      let best=null, score=0;
+      for (const id of plan.allowed) {
+        if (check(id,'video')) continue;
+        const next=plan.weights[id]/((counts.video[id]||0)+0.5);
+        if (next>score) { best=id; score=next; }
+      }
+      if (!best) { reason.video='Waiting for capacity'; break; }
+      assign(best,'video');
+    }
+  }
+  const totals=Object.fromEntries(appKeys.map(key=>[key,Object.values(counts[key]).reduce((a,b)=>a+b,0)]));
+  return {used,counts,totals,reason};
+}
+function coverage(plan) {
+  const baseline=place(plan);
+  return plan.allowed.map(id=>{
+    const after=place(plan,[id]);
+    const stopped=appKeys.filter(k=>baseline.totals[k]>0 && !after.totals[k]);
+    const moved=appKeys.filter(k=>baseline.counts[k][id] && after.totals[k]===baseline.totals[k]);
+    return { id, stopped, moved, queued:plan.enabled.video?slots-after.totals.video:0, after };
+  });
+}
+// Try the smallest useful change to one host and re-run every outage.
+function suggestion(plan, tests=coverage(plan)) {
+  if (!plan.enabled.video || !tests.some(t=>t.queued)) return null;
+  const name=tests.find(t=>t.queued).id;
+  for(let extra=1;extra<=slots;extra++) {
+    for(const id of plan.allowed) {
+      if (!plan.weights[id] || plan.limits[id][0]+extra>hosts[id].hardware[0]) continue;
+      const changed=structuredClone(plan);
+      changed.limits[id][0]+=extra;
+      const improved=coverage(changed);
+      if (improved.every(t=>!t.queued && t.stopped.every(k=>tests.find(old=>old.id===t.id).stopped.includes(k)))) {
+        return {id,extra,name,changed};
+      }
+    }
+  }
+  return null;
+}
+</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const svgPaths={
+ cube:'<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5v5"/>',
+ close:'<path d="m6 6 12 12M6 18 18 6"/>',
+ flask:'<path d="M9 3h6m-5 0v7l-6 9q-.8 2 1.5 2h13q2.3 0 1.5-2l-6-9V3M8 14h8"/>',
+ spark:'<path d="m10 4 1.9 6.1L18 12l-6.1 1.9L10 20l-1.9-6.1L2 12l6.1-1.9L10 4Zm9-2v6m-3-3h6m-3 12v4m-2-2h4"/>',
+ undo:'<path d="M3 5v6h6M3.4 10A9 9 0 1 1 5 18"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+ next:'<path d="m9 5 7 7-7 7"/>',
+ down:'<path d="m6 9 6 6 6-6"/>',
+ sliders:'<path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
+ plug:'<path d="m13 4 3 3 3-4m-3 4 4 4-2 2M3 21l4-4M3 14l4 4q3 3 6 0l2-2-7-7-3 3Zm8-2 2-2m1 5 2-2M2 3l19 18"/>',
+ check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+ shield:'<path d="m12 2 8 3v6c0 6-6 10-8 11-2-1-8-5-8-11V5zM8 12l3 3 5-6"/>',
+ switch:'<path d="M3 8h17l-4-4m4 12H3l4 4"/>',
+ manual:'<path d="M10 4a2.3 2.3 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3zM12 10v4m0 3h.01"/>',
+ stop:'<circle cx="12" cy="12" r="9"/><path d="m8.5 8.5 7 7m0-7-7 7"/>',
+ download:'<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>',
+ pause:'<circle cx="12" cy="12" r="9"/><path d="M10 9v6m4-6v6"/>'
+};
+function icon(key){return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${svgPaths[key]}</svg>`}
+document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));
+const art={
+  browser:'<circle cx="20" cy="20" r="16" stroke="white" stroke-width="1.9" fill="#43b6fa"/><path d="M20 6v4m0 20v4M6 20h4m20 0h4" stroke="#fffe" stroke-width="2"/><path d="m30 10-7 13-6-6z" fill="#ff4070"/><path d="m10 30 7-13 6 6z" fill="white"/>',
+  video:'<g stroke="#fff" stroke-width="2.4" fill="none"><rect x="5" y="8" width="30" height="24" rx="5"/><path d="M11 8v24M29 8v24M5 16h6m-6 8h6m18-8h6m-6 8h6"/></g><path d="M17 14v12l9-6z" fill="white"/>',
+  model:'<g fill="none" stroke="#fff" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.9"><path d="M17 6c1 10 4 13 13 14-9 1-12 4-13 14-1-10-4-13-13-14 9-1 12-4 13-14Z"/><path d="M30 3v10m-5-5h10m-4 19v7m-3.5-3.5h7"/></g>',
+  db:'<path d="M20 18C9 14 12 4 20 4s11 10 0 14" fill="#52d3ff"/><path d="M18 21C8 15 1 22 6 29s14 3 12-8" fill="#fbd459"/><path d="M22 21c10-6 17 1 12 8s-14 3-12-8" fill="#ff6576"/><circle cx="20" cy="20" r="2" fill="#fff"/>'
+};
+function tile(key){return `<span class="symbol ${key}"><svg viewBox="0 0 40 40" aria-hidden="true">${art[key]}</svg></span>`}
+let graphicId=0;
+function device(id){
+  const h=hosts[id], c=h.color, gid='screen'+graphicId++, lap=id==='mac';
+  const server=id==='files';
+  return `<svg class="device" viewBox="0 0 76 58" fill="none" aria-hidden="true">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0.8" y2="1">
+      <stop stop-color="#30335b"/><stop offset=".7" stop-color="${c}"/><stop offset="1" stop-color="#ffdfa2"/>
+    </linearGradient></defs>
+    ${server ? [5,22,39].map(y=>`<rect x="10" y="${y}" width="56" height="14" rx="4" fill="#303247" stroke="${c}" stroke-width="1.7"/><circle cx="57" cy="${y+7}" r="2.5" fill="${c}"/><path d="M17 ${y+7}h18" stroke="#a5a8c8" stroke-width="2"/>`).join('') : `
+    <rect x="5" y="3" width="66" height="42" rx="5.5" fill="#0d0d21" stroke="#c9cce4" stroke-width="2.1"/>
+    <rect x="8.5" y="6.5" width="59" height="35" rx="2.5" fill="url(#${gid})"/>
+    <circle cx="${lap?26:49}" cy="17" r="7.4" fill="#fff0ca"/>
+    <path d="m9 30 14-15 13 12 6-5 9 9 9-7 7 6v11H9z" fill="#302c60" opacity=".65"/>
+    <path d="m9 26 15 8 7-6 9 4 12-9 15 9v9H9Z" fill="#191939"/>
+    <path d="M9 37q13-6 23-2t35 0v6H9" fill="${c}" opacity=".48"/>
+    ${lap?'<path d="M6 46 0 53q0 3 5 3h66q5 0 5-3l-6-7z" fill="#bdc3e0"/><path d="M28 50h20" stroke="#737b97" stroke-width="2"/>':'<path d="M32 46h12l2 7h8v2H22v-2h8z" fill="#c5c9e0"/>'}`}
+  </svg>`;
+}
+let plan=sample(), down=[], fresh=null, changes=[], timer;
+const dot=id=>`<i class="bullet" style="--c:${hosts[id].color}"></i>`;
+const who=(id,tail='')=>`<span class="who">${dot(id)}${hosts[id].name}${tail}</span>`;
+const status=(color,ico,text)=>`<span class="astatus ${color}">${icon(ico)}${text}</span>`;
+function meter(i,used,limit){
+  return `<div class="meter"><span>${i?'RAM':'CPU'}</span><span class="track"><span style="width:${100*used/limit}%"></span></span>
+    <span><b>${used}</b> / ${limit} ${i?'GB':'cores'}</span></div>`
+}
+function machine(id,used){
+  const off=down.includes(id), h=hosts[id];
+  return `<button class="machine ${off?'off':''}" style="--c:${h.color}" data-host="${id}" aria-label="Manage ${h.name}, ${off?'offline':'online'}">
+    <div class="row">${device(id)}<div><span class="title">${h.name}<i class="dot"></i></span>
+    <span class="sub">${off?'Offline in test':h.os+(id==='studio'?' · This computer':'')}</span></div><span class="spacer"></span><span class="adj">${icon('sliders')}</span></div>
+    ${used.map((n,i)=>meter(i,n,plan.limits[id][i])).join('')}</button>`;
+}
+function distribution(r,key){
+  const parts=Object.entries(r.counts[key]);
+  if (!plan.enabled[key]) return '<span class="muted">Paused</span>';
+  if (!parts.length) return `<span class="muted">${r.reason[key]||'Waiting for a host'}</span>`;
+  if (key!=='video') return who(parts[0][0]);
+  const waiting=slots-r.totals.video;
+  return `<div class="portions">${parts.map(([id,n])=>who(id,`<span>${10*n}%</span>`)).join('')}
+    ${waiting?`<small>${waiting} queued</small>`:''}</div>
+    <div class="seg">${parts.map(([id,n])=>`<span style="flex:${n};--c:${hosts[id].color}"></span>`).join('')}
+    ${waiting?`<span style="flex:${waiting};--c:transparent"></span>`:''}</div>`
+}
+function protection(key,r,tests){
+  if (!plan.enabled[key]) return status('dim','pause','Paused');
+  if (!r.totals[key]) return status('bad','stop',key==='browser'?'Session lost':key==='db'?'Library offline':key==='video'?'Jobs waiting':'Unavailable');
+  if (key==='video' && r.totals.video<slots) return status('warn','pause',slots-r.totals.video+' queued');
+  if (down.length) {
+    if (key==='browser' && fresh) return status('warn','undo','Fresh session');
+    const before=place(plan);
+    if(key==='model' && r.counts.model[plan.standby]) return status('ok','switch','On standby host');
+    if(key==='video' && down.some(id=>before.counts.video[id])) return status('ok','switch','Jobs reassigned');
+    return status('ok','check','Still running');
+  }
+  if(key==='browser') return status('warn','undo','Sign in again');
+  if(key==='db') return status('warn','manual','Manual recovery');
+  if(key==='model') return tests.some(t=>t.stopped.includes(key))?
+     status('warn','manual','No standby'):status('ok','shield','Standby ready');
+  return tests.some(t=>t.queued)?status('warn','pause','Some jobs wait'):status('ok','switch','Jobs move');
+}
+function render(){
+  const r=place(plan,down,fresh), tests=coverage(plan), has=plan.allowed.length;
+  $('online').textContent=(has-down.length)+' of '+has+' online';
+  $('running').textContent=appKeys.filter(k=>r.totals[k]).length+' running';
+  $('add').hidden=has===keys.length;
+  $('test').disabled=!has;
+  $('machines').innerHTML=plan.allowed.map(id=>machine(id,r.used[id])).join('') || '<div class="empty"><strong>No hosts yet</strong>Choose Add host to offer a computer to your fleet.</div>';
+  $('notice').innerHTML=down.length?`<div class="sim">${icon('flask')}<div><b>Testing offline · ${down.map(id=>hosts[id].name).join(', ')}</b><p>Only the preview changes. Your devices stay online.</p></div><button class="btn" id="restore">End test</button></div>`:'';
+  $('outages').innerHTML=`<div class="muted">Choose hosts to take offline in this test.</div>`+plan.allowed.map(id=>`<button class="row between" data-down="${id}">${who(id)}<span class="${down.includes(id)?'ok':'pink'}">${down.includes(id)?'Restore':'Take offline'}</span></button>`).join('');
+  $('tasks').innerHTML=`<div class="workrow head"><span>App</span><span>Runs on</span><span>${down.length?'Test result':'If a host goes offline'}</span></div>`+
+    appKeys.map(k=>`<button class="workrow" data-app="${k}"><div class="app">${tile(k)}<div><div class="appname">${apps[k].name}</div><small>${apps[k].detail}</small></div></div>
+      <div class="dist">${distribution(r,k)}</div>${protection(k,r,tests)}<span class="next">${icon('next')}</span></button>`).join('');
+  const issues=appKeys.filter(k=>plan.enabled[k] && (!r.totals[k] || (k==='video' && r.totals.video<slots)));
+  const safe=appKeys.filter(k=>r.totals[k] && tests.every(t=>!t.stopped.includes(k) && (k!=='video'||!t.queued)));
+  const risks=appKeys.filter(k=>r.totals[k]&&!safe.includes(k));
+  const names=items=>new Intl.ListFormat('en').format(items.map(k=>apps[k].name));
+  const tip=suggestion(plan,tests);
+  const note=issues.length?`<b>${names(issues)}</b> ${issues.length===1?'needs':'need'} attention.${issues.includes('browser')?' Open Fleet Browser to check restart options.':''}`:
+    down.length?'All active workloads are running in this test.':
+    tip?`Offering <b>${tip.extra} more ${tip.extra===1?'core':'cores'} on ${hosts[tip.id].name}</b> keeps all ten jobs running if ${hosts[tip.name].name} goes offline.`:
+    risks.length?`<b>${names(risks)}</b> ${risks.length===1?'needs':'need'} a recovery step if a host goes offline.`:
+    safe.length?'All active workloads passed the single-host outage tests.':'No active workloads.';
+  $('summary').innerHTML=icon('spark')+`<span>${note}</span><span class="pink">Review plan ›</span>`;
+  for(const row of $('tasks').querySelectorAll('button')) {
+    const highlight=on=>document.querySelectorAll('[data-host]').forEach(b=>b.classList.toggle('related',!!(on&&r.counts[row.dataset.app][b.dataset.host])));
+    row.onmouseenter=row.onfocus=()=>highlight(true);
+    row.onmouseleave=row.onblur=()=>highlight(false);
+  }
+}
+function msg(s){
+  clearTimeout(timer);$('toast').textContent=s;$('toast').hidden=false;
+  timer=setTimeout(()=>$('toast').hidden=true,2900);
+}
+function show(title,sub,main,foot='',art=''){
+  $('sheetContent').oninput=null;
+  $('sheetTitle').textContent=title;$('sheetSub').textContent=sub;
+  $('sheetArt').innerHTML=art;$('sheetArt').hidden=!art;
+  $('sheetContent').innerHTML=main;$('sheetFoot').innerHTML=foot;
+  $('sheetContent').scrollTop=0;
+  if(!$('sheet').open) $('sheet').showModal();
+  $('close').focus({preventScroll:true});
+}
+function finish(){ $('sheet').close();render() }
+function save(next,summary){
+  if (JSON.stringify(plan)!==JSON.stringify(next)) changes.push(summary);
+  plan=next;down=down.filter(id=>plan.allowed.includes(id));
+  if (!down.length || !plan.allowed.includes(fresh) || !plan.enabled.browser) fresh=null;
+  finish();msg('Sample plan updated');
+}
+const btn=(id,txt,style='primary')=>`<button class="btn ${style}" id="${id}">${txt}</button>`;
+const controls=(label='Apply to preview')=>btn('cancel','Cancel','')+btn('apply',label);
+function switcher(id,title,desc,enabled){
+  return `<label class="row between line"><span><strong>${title}</strong><small>${desc}</small></span><input type="checkbox" id="${id}" role="switch" ${enabled?'checked':''} aria-label="${title}"></label>`
+}
+function range(id,label,value,min,max,unit,color){
+  return `<label class="line" style="display:block;--c:${color}"><span class="row between"><strong>${label}</strong><b style="color:var(--c)" id="${id}Out">${value}${unit}</b></span><input type="range" value="${value}" min="${min}" max="${max}" id="${id}" aria-label="${label}"></label>`
+}
+function addHost(){
+  show('Add host','Sample fleet',`<p class="fine">Choose a computer, then decide how much it can offer. Only the apps you select can use it.</p>
+    <div class="box">${keys.filter(id=>!plan.allowed.includes(id)).map(id=>{
+      const h=hosts[id];return `<button class="choice row" data-join="${id}">${device(id)}<span><strong>${h.name}</strong><small>${h.os} · ${h.hardware[0]} cores · ${h.hardware[1]} GB</small></span>${icon('next')}</button>`;
+    }).join('')}</div>`);
+}
+function preview(next){
+  const r=place(next,down,fresh);
+  return appKeys.filter(k=>next.enabled[k]).map(k=>`<div class="line"><strong>${apps[k].name}</strong><div style="margin-top:6px">${distribution(r,k)}</div></div>`).join('')||'<div class="line">All workloads paused.</div>';
+}
+function editHost(id){
+  const h=hosts[id], [cpu,ram]=plan.limits[id], active=plan.allowed.includes(id);
+  const cap=h.hardware;
+  show(h.name,h.os+' · '+cap[0]+' cores · '+cap[1]+' GB installed',
+    `<div class="box">${switcher('offer','Host on this computer','Offer part of this machine to your fleet.',true)}</div>
+    <div id="budget"><h3>Offered to the fleet</h3><div class="box">${range('cpu','CPU cores',cpu,1,cap[0],'',h.color)}${range('ram','Memory',ram,1,cap[1],' GB',h.color)}</div>
+    <p id="reserve" class="fine"></p>
+    <h3>Installed software</h3><div class="box">${appKeys.map(k=>{
+      const why=compatible(id,k);
+      return `<div class="line row">${why?status('dim','info',''):status('ok','check','')}<div><strong>${apps[k].name}</strong><small>${why||'Compatible'}</small></div></div>`;
+    }).join('')}</div>
+    <div class="box">${switcher('useVideo','Accept proxy jobs','Share the batch with other computers.',plan.weights[id]>0)}</div></div>
+    <h3>Planned placement</h3><div class="box" id="before"></div>
+    <p class="fixedNote">This preview models CPU and memory limits. It never installs software or changes your computers.</p>`,controls(active?'Apply to preview':'Add to preview'),device(id));
+  const next=structuredClone(plan);
+  function refresh(){
+    const a=$('cpu').valueAsNumber,b=$('ram').valueAsNumber, on=$('offer').checked;
+    $('budget').hidden=!on;
+    $('cpuOut').textContent=a;$('ramOut').textContent=b+' GB';
+    $('reserve').textContent=(cap[0]-a)+' cores and '+(cap[1]-b)+' GB stay outside this budget.';
+    next.limits[id]=[a,b];next.weights[id]=$('useVideo').checked?(plan.weights[id]||2):0;
+    next.allowed=keys.filter(x=>x===id?on:plan.allowed.includes(x));
+    $('before').innerHTML=preview(next);
+    $('apply').disabled=!on&&!active;
+    $('apply').textContent=on?(active?'Apply to preview':'Add to preview'):'Stop hosting';
+  }
+  $('sheetContent').oninput=refresh;refresh();
+  $('apply').onclick=()=>save(next,h.name+' · '+(next.allowed.includes(id)?next.limits[id].join(' cores / ')+' GB offered':'Hosting turned off'));
+}
+function selectHost(label,id,k,current,exclude=null,optional=false){
+  const choices=keys.filter(x=>plan.allowed.includes(x)||x===current);
+  return `<label class="control">${label}<select id="${id}">${optional?'<option value="">No standby</option>':''}${choices.map(x=>{
+    const h=hosts[x],skip=!plan.allowed.includes(x)?'Hosting off':x===exclude?'Primary':compatible(x,k);
+    return `<option value="${x}" ${x===current?'selected':''} ${skip?'disabled':''}>${h.name}${skip?' · '+skip:''}</option>`;
+  }).join('')}</select></label>`;
+}
+function editApp(k){
+  const next=structuredClone(plan), a=apps[k], r=place(plan,down,fresh);
+  const policies={
+    browser:['One live desktop','Your phone can pick up the same Chrome window while its host stays online. A new desktop starts empty, including its sign-ins.'],
+    video:['Split the work','Each job uses one core and 2 GB. Raise a computer’s share to give it more work. Zero keeps it out. Busy hosts pass work to the others.'],
+    model:['Use an installed model','Both computers need the same 18 GB model, revision r7. If the primary drops out, new requests can go to the standby. An interrupted request needs a retry.'],
+    db:['One writable library','Only Studio PC has the current project database. A copy of the media cannot take over. Restore and verify the database before switching writers.']
+  };
+  let settings='';
+  if(k==='video') settings=`<h3>Relative shares</h3><div class="box">${plan.allowed.map(id=>range('wt'+id,hosts[id].name,plan.weights[id],0,10,'',hosts[id].color)).join('')||'<div class="line">Add a host first.</div>'}</div>`;
+  if(k==='model') settings=selectHost('Primary computer','primary',k,plan.model)+`<div id="second">${selectHost('Standby computer','standby',k,plan.standby,plan.model,true)}</div>`;
+  if(k==='browser') settings=selectHost('Start new desktops on','primary',k,plan.browser);
+  if(k==='db') settings=`<div class="box"><div class="line row between"><strong>Library host</strong>${who(plan.library)}</div></div>`;
+  const restart=k==='browser' && down.length && plan.enabled.browser && !r.totals.browser ?
+    plan.allowed.find(id=>!down.includes(id)&&place(plan,down,id).totals.browser) : null;
+  const freshOption=restart?`<div class="callout warm">The test lost the running session. Try a clean desktop on another computer.<div style="margin-top:12px">${btn('fresh','Start fresh on '+hosts[restart].name,'')}</div></div>`:'';
+  show(a.name,a.cost[0]+' CPU '+(a.cost[0]===1?'core':'cores')+' · '+a.cost[1]+' GB'+(k==='video'?' per job':''),
+    `<h3>${policies[k][0]}</h3><p class="fine">${policies[k][1]}</p>${freshOption}
+    <div class="box">${switcher('run','Run in preview','Pause to release the assigned capacity.',plan.enabled[k])}</div>
+    <div id="settings">${settings}</div>
+    <div class="callout" id="outcome"></div>
+    <h3>Planned placement</h3><div class="box" id="before"></div>`,controls(),tile(k));
+  function refresh(){
+    next.enabled[k]=$('run').checked;$('settings').hidden=!next.enabled[k];
+    if(k==='model') {
+      if (next.model!==$('primary').value) {
+        const last=next.model;
+        next.model=$('primary').value;
+        if(next.standby===next.model) next.standby=last;
+        $('second').innerHTML=selectHost('Standby computer','standby',k,next.standby,next.model,true);
+      }
+      next.standby=$('standby').value||null;
+    }
+    if(k==='browser')next.browser=$('primary').value;
+    if(k==='video') plan.allowed.forEach(id=>{
+      next.weights[id]=$('wt'+id).valueAsNumber;
+      $('wt'+id+'Out').textContent=next.weights[id];
+    });
+    const sim=place(next,down,fresh), counts=sim.counts[k];
+    $('outcome').innerHTML=protection(k,sim,coverage(next))+`<div style="margin-top:8px">${distribution(sim,k)}</div>`;
+    if (k==='browser'&&next.browser!==plan.browser) $('outcome').innerHTML+='<div class="fixedNote">Changing hosts starts a clean desktop in the plan.</div>';
+    if (k==='model' && counts[next.standby]) $('outcome').innerHTML+='<div class="fixedNote">The primary is unavailable. The standby is serving requests.</div>';
+    $('before').innerHTML=preview(next);
+  }
+  if (restart) $('fresh').onclick=()=>{fresh=restart;finish();msg('New desktop simulated · sign-in required')};
+  $('sheetContent').oninput=refresh;refresh();
+  $('apply').onclick=()=>save(next,a.name+' · '+(!next.enabled[k]?'Paused':k==='video'?'Updated shares':k==='db'?'Resumed':'Placement updated'));
+}
+function agent(){
+  const tests=coverage(plan);
+  const r=place(plan);
+  const tip=suggestion(plan,tests);
+  const recommend=tip?`<div class="callout">
+    <h3>Keep all ten jobs running</h3>
+    Offer ${tip.extra} more ${tip.extra===1?'core':'cores'} on ${hosts[tip.id].name}. That covers the queue if ${hosts[tip.name].name} goes offline.
+    <div style="margin-top:12px">${btn('compare','Preview change','')}</div>
+  </div>`:'';
+  const standbyTest=tests.find(t=>t.id===plan.model);
+  const standbyReady=r.counts.model[plan.model] && standbyTest && standbyTest.after.counts.model[plan.standby];
+  const weighted=plan.allowed.filter(id=>plan.weights[id]).map(id=>hosts[id].name+' '+plan.weights[id]).join(' · ');
+  const rationale={
+    db:'Keep a single writer on '+hosts[plan.library].name+'. No verified database replica is available.',
+    browser:'Start Chrome on '+hosts[plan.browser].name+'. Keep logins there. A host failure ends the session.',
+    model:standbyReady?'Use '+hosts[plan.model].name+' first. '+hosts[plan.standby].name+' has the same model and enough room for new requests.':'No working backup for '+hosts[plan.model].name+'. Check the model revision and available memory.',
+    video:'Distribute spare capacity after interactive apps. '+(weighted?'Shares by weight — '+weighted+'.':'No hosts are accepting jobs.')
+  };
+  const evidence=tests.map(t=>{
+    const impact=[];
+    if(t.stopped.includes('browser')) impact.push('Chrome session ends');
+    if(t.stopped.includes('db')) impact.push('Library stops');
+    if(t.stopped.includes('model')) impact.push('Model stops');
+    if(t.moved.includes('model')) impact.push('Model shifts to '+hosts[plan.standby].name);
+    if(t.queued) impact.push(t.queued+(t.queued===1?' job':' jobs')+' queued');
+    else if(t.moved.includes('video')) impact.push('Jobs reassigned');
+    return `<button class="choice row" data-scenario="${t.id}"><span><strong class="row">${dot(t.id)}${hosts[t.id].name} offline</strong><small>${impact.join(' · ')||'No change to running work'}</small></span>${icon('next')}</button>`;
+  }).join('');
+  show('Agent plan','Sample plan · '+(changes.length?changes.length+' edits':'Original settings'),
+    `<p class="fine">The agent keeps interactive apps first and gives background jobs the remaining capacity. Select an outage to inspect the result.</p>
+    ${recommend}<h3>One host offline</h3><div class="box">${evidence||'<div class="line">Add a host to run a test.</div>'}</div>
+    <h3>Placement decisions</h3><div class="box">${['db','browser','model','video'].map(k=>`<button class="choice row" data-edit="${k}">${tile(k)}<span><strong>${apps[k].name}</strong><small>${plan.enabled[k]?rationale[k]:'Paused'}${plan.enabled[k]&&r.reason[k]?' · '+r.reason[k]:''}</small></span>${icon('next')}</button>`).join('')}</div>
+    ${changes.length?`<h3>Your edits</h3><div class="box">${changes.slice().reverse().map(s=>`<div class="line">${s}</div>`).join('')}</div>`:''}
+    <div class="fixedNote">All hosts, installed software and results are simulated. The export includes limits, placement and outage results.</div>`,
+    btn('export',icon('download')+'Download plan','')+btn('done','Done'),icon('spark'));
+  $('done').onclick=()=>$('sheet').close();
+  if(tip) $('compare').onclick=()=>{
+    const id=tip.id, improved=coverage(tip.changed);
+    show('Review capacity change',hosts[id].name,
+      `<div class="box">
+        <div class="line row between"><strong>Offered CPU cores</strong><b>${plan.limits[id][0]} → ${tip.changed.limits[id][0]}</b></div>
+        <div class="line row between"><strong>Cores kept for local use</strong><b>${hosts[id].hardware[0]-tip.changed.limits[id][0]}</b></div>
+      </div>
+      <h3>Proxy jobs running in parallel</h3>
+      <div class="box">${tests.map((t,i)=>`<div class="line row between">${who(t.id,' offline')}<b class="${t.queued?'ok':''}">${slots-t.queued} → ${slots-improved[i].queued}</b></div>`).join('')}</div>
+      <p class="fine">This change covers every single-host outage for proxy jobs. Browser sessions and the project library still depend on their own hosts.</p>`,btn('backPlan','Back','')+btn('apply','Apply to preview'),device(id));
+    $('backPlan').onclick=agent;
+    $('apply').onclick=()=>save(tip.changed,hosts[id].name+' · Accepted the agent’s CPU recommendation');
+  };
+  $('export').onclick=()=>{
+    const data={simulation:true, sampleHosts:hosts, workloads:apps, plan, changes, normal:r, tests, current:{offline:down,freshDesktop:fresh,result:place(plan,down,fresh)}};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    const link=document.createElement('a');link.href=url;link.download='fleet-compute-sample.json';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+}
+function menu(open){
+  $('outages').hidden=!open;$('test').setAttribute('aria-expanded',String(open));
+}
+function outage(ids){
+  down=ids;
+  if(!down.length||down.includes(fresh)||!down.includes(plan.browser)) fresh=null;
+  menu(false);render();
+}
+$('agent').onclick=$('summary').onclick=agent;
+$('reset').onclick=()=>{
+  show('Reset preview','Sample fleet','<p class="fine">Restore the original three hosts, workload settings and test results? Your preview edits will be cleared.</p>',controls('Reset preview'));
+  $('apply').onclick=()=>{plan=sample();down=[];fresh=null;changes=[];finish();msg('Original plan restored')};
+};
+$('test').onclick=()=>menu($('outages').hidden);
+$('add').onclick=addHost;
+$('close').onclick=()=>$('sheet').close();
+$('sheet').addEventListener('click',e=>{
+  if(e.target===$('sheet') && e.clientX<$('sheet').getBoundingClientRect().left) $('sheet').close();
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('outages').hidden){menu(false);$('test').focus()}});
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.menu')) menu(false);
+  const b=e.target.closest('button');
+  if(!b) return;
+  const d=b.dataset;
+  if(d.host||d.join) editHost(d.host||d.join);
+  if(d.app||d.edit) editApp(d.app||d.edit);
+  if(d.scenario){$('sheet').close();outage([d.scenario])}
+  if(d.down) outage(down.includes(d.down)?down.filter(id=>id!==d.down):[...down,d.down]);
+  if(b.id==='restore') outage([]);
+  if(b.id==='cancel') $('sheet').close();
+});
+render();
+</script>
+</body>
+</html>

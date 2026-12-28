@@ -775,6 +775,7 @@ class AppStore {
   readonly appWindow = appWindowTarget();
   taskHistory = $state.raw<{ location: TaskLocation; node: string | null }[]>([]);
   taskLocation = $state<TaskLocation>({ page: "home" });
+  pendingWebInstall = $state("");
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
   filesSettings = $state<FilesSettings>(loadFilesSettings());

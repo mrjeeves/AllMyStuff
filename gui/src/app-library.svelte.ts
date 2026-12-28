@@ -64,6 +64,7 @@ import { connectActivity, startActivity } from "./app-activity";
 // register so checking off one item cannot overwrite a different item.
 export type Entry = { id: string; text: string; done: boolean };
 import {connectBundles,saveBundle} from "./bundle-cache";
+import {readSource, webPage, type WebSource} from "./web-origin";
 const localKey = "ams.apps.preview.v1";
 export class AppLibrary {
   previousFleets = $state.raw<RecoveryGroup[]>([]);
@@ -73,6 +74,13 @@ export class AppLibrary {
     this.previousFleets = this.recovery?.previous ?? [];
   }
   installed = $state.raw<Installation[]>([]);
+  webSources = $state.raw(new Map<string, WebSource>());
+  webDevices = $state.raw(new Map<string, string>());
+  webPages = $state.raw(new Map<string, string>());
+  browserRows = $state.raw<CanvasRecord[]>([]);
+  async browserEdits(edits: [string,object|null][]) {
+    return this.commit(edits.map(([id,value])=>change(":browser/"+id,value)));
+  }
   lists = $state.raw(new Map<string, Entry[]>());
   private layout = $state.raw(new Map<string, unknown>());
   activeLayout = $state("");
@@ -308,6 +316,7 @@ export class AppLibrary {
       })
       .sort((a, b) => b.at - a.at);
     this.source = records;
+    this.browserRows = records.filter(row=>row.kind==="preference" && !row.deleted && row.id.startsWith(":browser/"));
     this.saves = records.filter(r => r.id.startsWith(savePrefix) && !r.deleted);
     this.layouts = savedLayouts(records);
     const selected = readSelection(this.choiceKey, this.scope);
@@ -324,6 +333,7 @@ export class AppLibrary {
     for (const record of records) {
       if (record.kind !== "preference" || record.deleted || record.id.startsWith(savePrefix)) continue;
       const key = record.id;
+      if (key.endsWith(":web") || key.endsWith(":web-page") || key.endsWith(":resume")) continue;
       if (key.startsWith(layoutPrefix)) {
         layout.set(key, record.value);
         continue;
@@ -364,6 +374,32 @@ export class AppLibrary {
       (a, b) => a.app.name.localeCompare(b.app.name, "en") || a.app.id.localeCompare(b.app.id, "en")
     );
     this.layout = layout;
+    const sources = new Map<string, WebSource>(), devices = new Map<string,string>(), pages = new Map<string,string>();
+    const index = new Map(apps.map(entry=>[entry.app.id,entry]));
+    for (const row of records) {
+      if (row.kind !== "preference" || row.deleted) continue;
+      const [id, kind] = row.id.split(":");
+      const entry = index.get(id);
+      if (!entry?.instance) continue;
+      if (kind === "web" && row.id === id+":web") {
+        const source=readSource(row.value,entry);
+        if (source) sources.set(id,source);
+      }
+      if (kind === "resume" && row.id === id+":resume") {
+        const value=row.value as {instance?:string;device?:string};
+        if (value?.instance===entry.instance && typeof value.device==="string" && value.device.length<=256)
+          devices.set(id,value.device);
+      }
+      if (row.id === id+":web-page") {
+        const value=row.value as {instance?:string;url?:string};
+        if(value?.instance===entry.instance && typeof value.url==="string") {
+          try {pages.set(id,webPage(entry,value.url));} catch { /* Never offer another origin. */ }
+        }
+      }
+    }
+    this.webSources=sources;
+    this.webDevices=devices;
+    this.webPages=pages;
     this.lists = lists;
     if (this.recovery) {
       this.recovery.observe(this.scope, this.installed);
@@ -402,6 +438,10 @@ export class AppLibrary {
     this.ready = false;
     this.installed = [];
     this.lists = new Map();
+    this.webSources = new Map();
+    this.webDevices = new Map();
+    this.webPages = new Map();
+    this.browserRows = [];
     this.layout = new Map();
     const epoch = ++this.generation;
     let stop: (() => void) | undefined;
@@ -462,6 +502,10 @@ export class AppLibrary {
       this.generation++;
       this.installed = [];
       this.lists = new Map();
+      this.webSources = new Map();
+      this.webDevices = new Map();
+      this.webPages = new Map();
+      this.browserRows = [];
       this.layout = new Map();
       this.ready = false;
       disconnectBundles();
@@ -640,7 +684,7 @@ export class AppLibrary {
     if (!saved) throw Error("The app changed. Check App Library before trying again.");
     return saved;
   }
-  async install(value: Installation, selected: string[] = [], previous?: Installation) {
+  async install(value: Installation, selected: string[] = [], previous?: Installation, web?: Omit<WebSource,"instance">) {
     const epoch = this.generation;
     const { instance, changes } = this.planInstall(value, selected, previous);
     const jobs = changes.map(({ value }) => {
@@ -650,6 +694,7 @@ export class AppLibrary {
         : startActivity(memberKey(record), "Installing", { title: record.app.name, icon: appIcon(record.app) });
     });
     try {
+      if(web) changes.push(change(value.app.id+":web",{...web,instance}));
       await this.apply(changes);
       // A notification can supersede the write's snapshot, and a peer
       // update can supersede that read. Follow only newly started reads.
@@ -698,8 +743,22 @@ export class AppLibrary {
       edits.push(...widgetEdits(this.widgets, keep).map(([name, value]) => change(name, value)));
     }
     if (group && group.members.length === 2) edits.push(...forgetPosition(this.layout, group.id));
+    if(this.webSources.has(id)) edits.push(change(id+":web", null));
+    if(this.webDevices.has(id)) edits.push(change(id+":resume", null));
+    if(this.webPages.has(id)) edits.push(change(id+":web-page", null));
     const job = key && startActivity(key, "Removing");
     return this.apply([...edits, change(id, null)]).finally(() => { if (job) job.end(); });
+  }
+  saveWebPage(record:Installation,url?:string) {
+    if(!this.installed.includes(record) || !this.webSources.has(record.app.id) || !record.app.client?.url)
+      throw Error("The installation changed. Choose the app again.");
+    return this.write(record.app.id+":web-page",url?{instance:record.instance,url:webPage(record,url)}:null);
+  }
+  rememberBrowser(record:Installation,device:string) {
+    if (record.instance && this.installed.includes(record) && record.app.client?.url &&
+        this.webSources.has(record.app.id) && this.webDevices.get(record.app.id)!==device)
+      return this.write(record.app.id+":resume",{instance:record.instance,device});
+    return Promise.resolve();
   }
   edit(app: string, id: string, value: { text: string; done: boolean } | null) {
     return this.write(app + ":" + id, value);

@@ -3,6 +3,12 @@
   "short_name": "AllMyStuff",
   "id": "./",
   "start_url": "./",
+  "share_target": {
+    "action": "./install-web",
+    "method": "POST",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": { "url": "url", "text": "text" }
+  },
   "scope": "./",
   "display": "standalone",
   "background_color": "#0a0914",

@@ -50,6 +50,48 @@ async function play(a,b) {
   await a.hand.getByText("Your point!").waitFor();
 }
 
+test("share a PWA into AMS, review its files and open a cold offline copy",async t=>{
+  const root=await serveBundle(t),pool=relay("myownmesh.com");
+  const {page,context}=await fresh(t,root,pool);
+  await page.setViewportSize({width:390,height:844});
+  const url="https://drawing.example.org/";
+  let count=0;
+  await context.route(url+"**",route=>{
+    count++;
+    const manifest=route.request().url().endsWith("app.webmanifest");
+    return route.fulfill({headers:{"access-control-allow-origin":"*"},
+      contentType:manifest?"application/manifest+json":"text/html",
+      body:manifest?JSON.stringify({name:"Pocket Sketch",start_url:"/"}):
+        '<link rel="manifest" href="app.webmanifest"><h1>Draw here</h1>'});
+  });
+  await page.evaluate(address=>{
+    const form=document.createElement("form"),field=document.createElement("input");
+    form.action=new URL("install-web",location.href);
+    form.method="post";field.name="url";field.value=address;
+    form.append(field);document.body.append(form);form.submit();
+  },url);
+  const dialog=page.getByRole("dialog",{name:"Install to Fleet"});
+  await dialog.waitFor();
+  assert.equal(await dialog.getByLabel("Website").inputValue(),url);
+  assert.equal(count,0);
+  await dialog.getByRole("button",{name:"Review website"}).click();
+  await dialog.getByText("Pocket Sketch").waitFor();
+  await dialog.getByText("Keep offline").click();
+  await dialog.getByText(/files · Website access off/).waitFor();
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  if(process.env.AMS_WEB_INSTALL_SHOT)await page.screenshot({path:process.env.AMS_WEB_INSTALL_SHOT});
+  await dialog.getByRole("button",{name:/Install app|Install to Fleet/}).click();
+  await dialog.waitFor({state:"hidden"});
+  await context.unroute(url+"**");
+  await (await context.newCDPSession(page)).send("Network.clearBrowserCache");
+  await page.close();
+  await context.setOffline(true);
+  const reopened=await context.newPage();
+  await reopened.goto(new URL("#library",root).href);
+  await reopened.getByRole("button",{name:"Open Pocket Sketch",exact:true}).click();
+  await reopened.frameLocator('iframe[title="Pocket Sketch"]').getByText("Draw here").waitFor();
+});
+
 test("drop-in play keeps the page and room through late joins, link repair, handoff and rejoin", async t => {
   const url=await serveBundle(t), pool=relay("myownmesh.com");
   async function player() {

@@ -8,6 +8,7 @@ type Section = (&'static str, &'static [Entry]);
 
 const SECTIONS: &[Section] = &[
     ("Find an app", &[
+        ("browser [ID] [--action status|open|desktop|tabs|new|resume|navigate|reload|back|forward|close|bookmarks|bookmark|history|forget|clear-history|sync|services|service|downloads|save|default|stop] [--device DEVICE] [--url URL] [--mode on|off] [--dry-run|--yes]", "Browse locally or on a fleet computer, resume live tabs and save downloads."),
         ("list", "Find installed app IDs, versions, origins and delivery options."),
         ("inspect ID", "Check the definition, bindings, selected program and launch issues."),
         ("library", "Find Home IDs including built-ins, hidden icons, widgets and Quick launch."),
@@ -20,6 +21,7 @@ const SECTIONS: &[Section] = &[
     ("Install or receive", &[
         ("validate FILE", "Check a complete package or portable invitation without installing."),
         ("create FILE [connections]", "Add your original to your fleet."),
+        ("web URL|ID [--action install|check|update|network|resume|save-page|open-page|clear-page]", "Install a website, update a cached PWA or continue on another computer."),
         ("install FILE [connections] [--yes]", "Install a received file. Confirm a replacement with --yes."),
         ("inbox [--before SEQ]", "Find original Chat cards and their keys."),
         ("receive CARD --yes", "Install or update from the original Chat card."),
@@ -64,6 +66,8 @@ Supply the full list for each changed group of slots. Binding grants no access."
 
 fn guidance(name: &str) -> &'static str {
     match name {
+        "browser" => "Run apps browser --json and choose a computer from hosts. Use --action new --device HOST_ID --url URL or --action tabs --device HOST_ID then TAB --action resume --device HOST_ID. Use --device host to host here, or local for this computer's own tabs. Your whole fleet can use hosted tabs and sign-ins while AMS is unlocked. Closing the last hosted tab or running stop on the host clears the session and unsaved downloads. Supply URLs without secrets, query or fragment. Use --action default --device system to restore the regular browser. Sync shares local addresses. Save copies a completed download into the host’s Fleetfiles. Preview changes with --dry-run and confirm with --yes. Local Private tabs are excluded.",
+        "web" => "Use apps web https://example.org/ --mode online|offline --dry-run. Online opens the live site in your browser. Offline captures compatible static apps. Add --sync only to an offline install to sync saves and files on this device. Confirm the reviewed content with --digest HASH --yes.\n  apps web ID --action check checks the origin for updates. Use --action update --digest HASH --yes to apply.\n  --action network --mode on|off lets this offline version read public files at its original site on this device. --action resume --dry-run finds the last desktop. --action resume --device DEVICE --yes opens full Remote Control. Use --action save-page --url URL for a same-site link. Review --action open-page or --action clear-page and pin the returned --url for confirmation. Review changes with --dry-run and apply with --yes.",
         "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
         "make-mine" => "Choose your own original or an installed public copy. Defaults to private. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
         "library" | "hide" | "show" | "widget" => "Use an ID from apps library. Verify the layout there after saving. Choose Make Widget on the Home icon for interactive placement.",
@@ -195,7 +199,7 @@ mod tests {
     fn focused_help_and_discovery_agree() {
         let index = render(None).unwrap();
         let entries = index["commands"].as_object().unwrap();
-        assert_eq!(entries.len(), 31);
+        assert_eq!(entries.len(), 33);
         for (name, detail) in entries {
             let one = render(Some(name)).unwrap();
             assert_eq!(one["commands"][name], *detail);

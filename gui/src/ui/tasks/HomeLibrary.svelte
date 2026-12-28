@@ -8,6 +8,9 @@
   import { memberKey } from "../../app-layout";
   import MakeMine from "./MakeMine.svelte";
   import FleetCollections from "./FleetCollections.svelte";
+  import WebInstall from "./WebInstall.svelte";
+  import {allowOrigin,resumeDevice,resumeWeb,openSavedPage} from "../../web-install";
+  let web = $state<WebInstall>();
   import type { AppLibrary } from "../../app-library.svelte";
   import type { AppGroup } from "../../app-layout";
   import type { AppTile } from "./catalog";
@@ -24,8 +27,15 @@
     open:(action:"Create app"|"Install app") => void;
   } = $props();
   import {bytesLabel} from "../../app-bundle";
-  import {storageReport,quotaMiB,setQuota} from "../../bundle-cache";
+  import {storageReport,quotaMiB,setQuota,getBundle} from "../../bundle-cache";
   let limit=$state(quotaMiB());
+  $effect(()=>{
+    if(page && library.ready && app.pendingWebInstall && web) {
+      const address=app.pendingWebInstall;
+      app.pendingWebInstall="";
+      void web.open(address);
+    }
+  });
   let usage=$state("");
   async function space(action="") {
     try {
@@ -135,11 +145,17 @@
 </script>
 
 {#if page}
+  <WebInstall bind:this={web} {library}/>
   <section class="library" aria-label="App Library">
+    <div class="web-search">
     <label class="search"><Icon name="search" size={19}/>
       <input type="search" aria-label="Search App Library" placeholder="Search apps, fleets and tags" bind:value={query}
         oninput={()=>{expanded=notice=error="";}}/>
     </label>
+    <button class="btn small" disabled={!library.ready} onclick={()=>web?.open()}>
+      <Icon name="download" size={16}/>Install from web
+    </button>
+    </div>
     {#if !selectedFleet}
     <div class="features" class:compact={!!term || filter!=="All"}>
       <button class="feature create" aria-label="Create app" disabled={!library.ready} onclick={()=>open("Create app")}>
@@ -213,7 +229,46 @@
           {#if expanded===tile.key}
             <div class="more">
               {#if record}
+                {@const webSource=library.webSources.get(record.app.id)}
+                {@const savedPage=library.webPages.get(record.app.id)}
+                {@const remote=resumeDevice(library,record)}
                 <small>{record.app.publisher ? record.app.publisher+" · " : ""}{visibilityLabel(record.app)} · {record.app.id}</small>
+                {#if webSource}
+                  <small>{record.app.page?"Offline copy":"Online"} · {webSource.start}</small>
+                  {#if savedPage}
+                    <small>Saved page · {savedPage}</small>
+                    <button class="btn small" onclick={()=>apply(()=>openSavedPage(library,record,savedPage),"Opened in browser.")}>Open saved page</button>
+                    <button class="btn small" onclick={()=>apply(()=>library.saveWebPage(record),"Saved page cleared.")}>Clear saved page</button>
+                  {/if}
+                  <button class="btn small" onclick={()=>web?.open(webSource.url,record,true)}>Check for updates</button>
+                  {#if record.app.page}
+                    <button class="btn small" disabled={busy} onclick={()=>apply(async()=>{
+                      await getBundle(record.app.page!.bundle!);
+                      const volume=library.data(record,app.fleetNetworkId,app.localId);
+                      if ((await volume.status()).enabled) {
+                        await volume.sync();
+                        await volume.cache();
+                      }
+                    },"Downloaded for offline use.")}>Keep on this device</button>
+                    <details class="website">
+                      <summary>Website access · {allowOrigin(library,record)?"On":"Off"}</summary>
+                      <p>This version can request public files from {new URL(webSource.start).hostname} and send data in the request path. No browser cookies are sent.</p>
+                      <button class="btn small" onclick={()=>{
+                        try {allowOrigin(library,record,!allowOrigin(library,record));}
+                        catch(e){app.toast("warn",String(e));}
+                      }}>{allowOrigin(library,record)?"Turn off":"Allow on this device"}</button>
+                    </details>
+                  {:else if remote}
+                    <details class="website">
+                      <summary>Remote Control · {remote.label}</summary>
+                      <p>You last opened this app there. Remote Control opens the whole desktop, including any open tabs.</p>
+                      <button class="btn small" onclick={()=>{
+                        try {resumeWeb(library,record,remote.id);}
+                        catch(e){app.toast("warn",String(e));}
+                      }}>Open Remote Control</button>
+                    </details>
+                  {/if}
+                {/if}
                 {#if record.app.basedOn}
                   {@const base=record.app.basedOn}
                   <small>Based on {base.name} v{base.version}{base.publisher?" by "+base.publisher:""} · {base.id}</small>
@@ -295,6 +350,11 @@
   .space input {width:6.4rem}
   .space p,.space button {margin:.4rem .3rem .2rem 0}
   .search {min-width:0;background:var(--fill);border-radius:.84rem;padding:0 .85rem;color:var(--ink-soft)}
+  .web-search{display:flex;gap:.6rem;flex-wrap:wrap}
+  .web-search .search{flex:1 1 14rem}
+  .website{flex-basis:100%;font-size:.9rem;overflow-wrap:anywhere}
+  .website summary{cursor:pointer;color:var(--link)}
+  .website p{margin:.5rem 0}
   .search:focus-within {outline:2px solid var(--link)}
   .search input {flex:1;min-width:0;color:var(--ink);padding:.66rem 0;min-height:44px;border:0;outline:none;background:none;font:inherit;font-size:max(1rem,16px);}
   .search input::placeholder {color:var(--ink-soft)}

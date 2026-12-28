@@ -50,6 +50,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         match flag {
             "clean" if op == "storage" => req[flag] = json!(true),
+            "sync" if op == "web" => req[flag] = json!(true),
             "dry-run" => req[flag] = json!(true),
             "yes"
                 if matches!(
@@ -65,6 +66,8 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         | "data"
                         | "room"
                         | "catalog"
+                        | "web"
+                        | "browser"
                         | "make-mine"
                 ) =>
             {
@@ -80,6 +83,8 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     .ok_or_else(|| format!("Missing value for --{flag}"))?;
                 match (op, flag) {
                     ("inbox", "before")
+                    | ("web", "action" | "mode" | "digest" | "device" | "url")
+                    | ("browser", "action" | "mode" | "device" | "url")
                     | ("template" | "pack" | "export", "out")
                     | ("pack", "html" | "dir" | "icon")
                     | ("storage", "limit-mib")
@@ -114,6 +119,114 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
+        "browser" => {
+            let action = req["action"].as_str().unwrap_or("status");
+            let device = req["device"].as_str();
+            let tab = matches!(
+                action,
+                "close" | "resume" | "reload" | "back" | "forward" | "navigate"
+            );
+            let read = matches!(
+                action,
+                "status" | "tabs" | "downloads" | "bookmarks" | "history" | "services"
+            );
+            let needs_url = matches!(action, "new" | "navigate" | "bookmark");
+            let set_default = action == "default";
+            let known = read
+                || tab
+                || needs_url
+                || set_default
+                || matches!(
+                    action,
+                    "open"
+                        | "desktop"
+                        | "save"
+                        | "forget"
+                        | "clear-history"
+                        | "sync"
+                        | "stop"
+                        | "service"
+                );
+            if !known
+                || positional.is_some() != (tab || matches!(action, "save" | "forget" | "service"))
+                || positional.is_some_and(|s| s.len() > 512 || s.is_empty())
+                || set_default && device.is_none()
+                || action == "desktop" && (device.is_none() || device == Some("local"))
+                || device.is_some_and(|s| {
+                    s.len() > 256
+                        || s == "private"
+                        || !(tab
+                            || set_default
+                            || matches!(action, "desktop" | "save" | "new" | "downloads" | "tabs"))
+                })
+                || needs_url != req["url"].is_string()
+                || req["url"].as_str().is_some_and(|s| {
+                    !(s.starts_with("https://") || s.starts_with("http://"))
+                        || s.contains(['@', '?', '#', '\\'])
+                        || s.len() > 1024
+                })
+                || (if action == "sync" {
+                    !matches!(req["mode"].as_str(), Some("on" | "off"))
+                } else {
+                    !req["mode"].is_null()
+                })
+                || (req["yes"] == true && (req["dry-run"] == true || read))
+            {
+                return Err("Check arguments with apps browser --help.".into());
+            }
+            if !read && req["yes"] != true && req["dry-run"] != true {
+                return Err("Review with --dry-run, then confirm with --yes.".into());
+            }
+            if let Some(id) = positional {
+                req["id"] = json!(id);
+            }
+        }
+        "web" => {
+            let target = positional.ok_or("Supply a public HTTPS address or installed app ID.")?;
+            let action = req["action"].as_str().unwrap_or("install");
+            let mode = req["mode"].as_str();
+            let digest = req["digest"].as_str();
+            let page = req["url"].as_str();
+            let handoff = matches!(action, "save-page" | "open-page" | "clear-page");
+            let valid = match action {
+                "install" => {
+                    target.starts_with("https://")
+                        && !target.contains(['?', '#', '@', '\\'])
+                        && matches!(mode, None | Some("online" | "offline"))
+                        && (req["sync"].is_null() || mode == Some("offline"))
+                }
+                "check" | "update" | "resume" => mode.is_none(),
+                _ if handoff => {
+                    mode.is_none()
+                        && (page.is_some() || (action != "save-page" && req["dry-run"] == true))
+                }
+                "network" => matches!(mode, Some("on" | "off")),
+                _ => false,
+            };
+            if !valid
+                || (action != "install" && (target.contains('/') || !req["sync"].is_null()))
+                || (!req["device"].is_null() && action != "resume")
+                || page.is_some_and(|url| {
+                    !handoff || !url.starts_with("https://") || url.contains(['?', '#', '@', '\\'])
+                })
+                || digest.is_some_and(|s| {
+                    !matches!(action, "install" | "update")
+                        || s.len() != 64
+                        || !s.bytes().all(|c| c.is_ascii_hexdigit())
+                })
+            {
+                return Err("Check arguments with apps web --help.".into());
+            }
+            if action != "check"
+                && req["dry-run"] != true
+                && (req["yes"] != true
+                    || (action == "resume" && req["device"].is_null())
+                    || (matches!(action, "install" | "update") && digest.is_none()))
+            {
+                return Err("Review with --dry-run. Confirm with --yes and the reviewed --digest for installation or updates, or --device for resume.".into());
+            }
+            req["id"] = json!(target);
+        }
         "catalog" => {
             let action = req["action"].as_str().unwrap_or("browse");
             let fleet = req["fleet"].is_string();
@@ -672,6 +785,62 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_actions_are_scoped_and_confirmed() {
+        for args in [
+            "browser",
+            "browser --action new --device computer --url https://example.org/ --dry-run",
+            "browser --action default --device computer --yes",
+            "browser --action new --device host --url https://example.org/ --yes",
+            "browser --action desktop --device host --yes",
+            "browser --action desktop --device computer --dry-run",
+            "browser TAB --action resume --device desktop --yes",
+            "browser --action sync --mode off --yes",
+            "browser JOB --action save --dry-run",
+        ] {
+            assert!(command(args).is_ok(), "{args}");
+        }
+        for args in [
+            "browser --action allow --device phone --yes",
+            "browser --action revoke --device phone --dry-run",
+            "browser --action default --yes",
+            "browser --action new --url file:///private --yes",
+            "browser --action new --url https://host/?key=x --yes",
+            "browser --action tabs --device private",
+            "browser --action stop --device other --yes",
+            "browser --action clear-history",
+            "browser --action desktop --device local --yes",
+            "browser --action desktop --device computer",
+            "browser --action desktop --yes",
+            "browser --action evaluate --yes",
+        ] {
+            assert!(command(args).is_err(), "{args}");
+        }
+    }
+    #[test]
+    fn web_install_requires_review_and_resume_pins_device() {
+        let run = |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert!(run("web https://example.org/ --mode offline --sync --dry-run").is_ok());
+        assert!(run("web https://example.org/ --sync --dry-run").is_err());
+        assert!(run("web https://example.org/?code=x --dry-run").is_err());
+        assert!(run("web https://example.org/ --yes").is_err());
+        assert!(run(&format!(
+            "web https://example.org/ --yes --digest {}",
+            "a".repeat(64)
+        ))
+        .is_ok());
+        assert!(run("web web.foo --action check").is_ok());
+        assert!(run("web web.foo --action update --yes").is_err());
+        assert!(run("web web.foo --action network --mode on --yes").is_ok());
+        assert!(run("web web.foo --action resume --yes").is_err());
+        assert!(run("web web.foo --action resume --yes --device desktop").is_ok());
+        assert!(run("web web.foo --action save-page --url https://example.org/doc --yes").is_ok());
+        assert!(run("web web.foo --action open-page --dry-run").is_ok());
+        assert!(run("web web.foo --action clear-page --yes").is_err());
+        assert!(
+            run("web web.foo --action save-page --url https://example.org/?key=x --yes").is_err()
+        );
+    }
     #[test]
     fn pack_preserves_page_text_and_fits_custom_artwork() {
         let dir = tempfile::tempdir().unwrap();

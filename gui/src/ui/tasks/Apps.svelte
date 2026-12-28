@@ -51,6 +51,8 @@
   import type { WidgetBoard } from "../../widget-grid";
   import AppGrid from "./AppGrid.svelte";
   import HomeLibrary from "./HomeLibrary.svelte";
+  import WebInstall from "./WebInstall.svelte";
+  let website: WebInstall;
   import AppConnections from "../settings/AppConnections.svelte";
   import type { RecoveryGroup } from "../../fleet-recovery";
   import { readInstallation } from "../../fleet-apps";
@@ -523,6 +525,7 @@
   </dialog>
 {/if}
 
+<WebInstall bind:this={website} {library} done={()=>dialog?.close()}/>
 <dialog
   onclose={dismiss}
   bind:this={dialog}
@@ -569,6 +572,7 @@
       {#if creating}
         <CreateApp
           bind:this={creator}
+          installWeb={url=>void website.open(url,undefined,true)}
           {editing}
           page={step}
           changeStep={showStep}

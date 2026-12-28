@@ -39,6 +39,7 @@ import { notifications } from "./notifications.svelte";
 import { newerOriginal } from "./app-catalog";
 
 type Request = RoomRequest & MineOptions & {
+  digest?:string; sync?:boolean; device?:string; url?:string;
   path?:string; bytes?:number; inputPath?:string;
   bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
@@ -226,6 +227,51 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const fleet = app.fleetNetworkId, device = app.localId;
   const active = () => accessible(library) && fleet === app.fleetNetworkId && device === app.localId;
   const find = (id?: string) => library.installed.find(entry => entry.app.id === id);
+  if (op==="browser") {
+    const {browserCommand}=await import("./browser-commands");
+    return browserCommand(library,req,active);
+  }
+  if(op==="web") {
+    const {reviewWeb,installWeb,allowOrigin,resumeDevice,resumeWeb,openSavedPage}=await import("./web-install");
+    const action=String(req.action??"install");
+    if(!active() || !req.id)throw Error("Select a website or installed app.");
+    const record=find(req.id);
+    if (["save-page","open-page","clear-page"].includes(action)) {
+      const {webPage}=await import("./web-origin");
+      if(!record?.app.client?.url || !library.webSources.has(record.app.id) || !active())
+        throw Error("Choose an online installation.");
+      const url=action==="save-page"?webPage(record,req.url??""):library.webPages.get(record.app.id);
+      if(!preview) {
+        if(!url || !req.yes || url!==req.url)throw Error("Preview the address and confirm it with --url and --yes.");
+        if(action==="open-page") await openSavedPage(library,record,url);
+        else await library.saveWebPage(record,action==="clear-page"?undefined:url);
+      }
+      return {url,action,applied:!preview};
+    }
+    if(action==="resume" || action==="network"){
+      const source=library.webSources.get(req.id);
+      if(!record || !source) throw Error("Select an app installed from the web.");
+      if(!preview && !req.yes) throw Error("Review with --dry-run and confirm with --yes.");
+      if(action==="network"){
+        if(!record.app.page || !["on","off"].includes(req.mode??""))throw Error("Choose an offline app and --mode on or off.");
+        const origin=allowOrigin(library,record,preview?undefined:req.mode==="on");
+        return {site:new URL(source.start).origin, enabled:!!origin, requested:req.mode,scope:"device"};
+      }
+      const target=resumeDevice(library,record);
+      if(!preview)resumeWeb(library,record,req.device??"");
+      return {device:target?.id,label:target?.label,available:!!target,access:"full desktop",opened:!preview};
+    }
+    if(!["install","update","check"].includes(action))throw Error("Unknown web action.");
+    const mode=action==="install" ? req.mode??"online" : record?.app.page?"offline":"online";
+    if(mode!=="offline" && mode!=="online")throw Error("Choose online or offline.");
+    if(req.sync && (mode!=="offline" || action!=="install" || !fleet))throw Error("Sync requires an offline app and a fleet.");
+    const review=await reviewWeb(library,req.id,mode,action==="install"?undefined:req.id);
+    if(!active())throw Error("Your fleet changed. Review again.");
+    if(preview || action==="check")return {...review.summary,sync:!!req.sync};
+    if(!req.yes || req.digest!==review.summary.digest)
+      throw Error("Review this version with --dry-run and confirm with --digest HASH --yes.");
+    return installWeb(library,review,req.sync);
+  }
   if (op === "storage") {
     if (req.clean && req["limit-mib"] !== undefined) throw Error("Choose either --clean or --limit-mib.");
     const limit = Number(req["limit-mib"]);
@@ -552,6 +598,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
     return { bundle: ref, inline: !ref, cached };
   }
   if (op === "inspect") return {...await inspectDevice(record, library),canMakeMine:canMakeMine(record),
+    website:library.webSources.get(record.app.id),
     newerOriginal:newerOriginal(record,library.installed,store.fleets)};
   if (op === "make-mine") {
     if (!preview && !req.yes) throw Error("Preview with --dry-run, then confirm with --yes.");

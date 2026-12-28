@@ -83,6 +83,8 @@ const mime: Record<string, string> = {
   css: "text/css",
   js: "text/javascript",
   mjs: "text/javascript",
+  txt: "text/plain",
+  wasm: "application/wasm",
   json: "application/json",
   svg: "image/svg+xml",
   png: "image/png",

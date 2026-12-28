@@ -103,6 +103,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResp
 # kill-on-close — daemon_spawn::tie_daemon_lifetime), same story: the
 # version the tree already resolves.
 [target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 webview2-com = "0.38"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tauri-winrt-notification = "0.8.1"

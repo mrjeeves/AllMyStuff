@@ -31,3 +31,5 @@ For boot, firmware or an offline computer, look for the separate KVM node and ve
 `allmystuff devices refresh ID` refreshes details. `allmystuff devices forget ID --yes` clears a local node. `allmystuff devices remove ID --yes` removes a fleet member. Use `allmystuff devices role ID manager --yes` for a confirmed role change. Other roles are `owner` and `member`. See `allmystuff devices --help` for MFA input.
 
 Read back the roster after a role change or removal. Forgetting a node does not revoke access. For mesh switches and external manager routes use the networking guide.
+
+[Remote commands](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#run-a-command-with-amst) · [Remote control](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#remote-control) · [Hardware KVMs](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#kvms)

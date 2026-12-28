@@ -2,6 +2,7 @@
   import PinGuard from "./PinGuard.svelte";
   import { PUBLIC_VENUE_ID } from "../venues";
   import { deviceLock } from "../device-lock.svelte";
+  import { listenForTabs } from "../fleet-browser";
   import { shouldShowChanges } from "../whats-changed";
   import WhatsChanged from "./WhatsChanged.svelte";
   import { frame } from "../window-frame.svelte";
@@ -153,6 +154,12 @@
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
+  $effect(() => {
+    if (!mainWindow || !isTauri() || isMobile() || !library.ready || deviceLock.locked ||
+        !app.backendConnected || !app.fleetNetworkId || !app.localId) return;
+    const scope=app.fleetNetworkId, device=app.localId;
+    return untrack(()=>listenForTabs(scope,device,library));
+  });
   onMount(() => {
     if (!mainWindow) return;
     let closed=false, stop:(()=>void)|undefined;

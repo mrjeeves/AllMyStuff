@@ -23,3 +23,5 @@ A call can share screen, camera, microphone or files temporarily. Offer only the
 Offer **Support** using the recipient's Connect Number. The recipient checks the helper's identity and verification code under **Support access** before approval. Use Chat and Toolbox first. Coordinate input before controlling the desktop. Review the Wizard and refresh status before repairs. **Fix All** needs authorization and continues after the window closes. Verify the result and end the session. Check saved approvals separately.
 
 A browser receiving help can chat and, where supported, show a screen. Keyboard and mouse control stay with the recipient. Hands-on control and local diagnostics on the receiving side need desktop AMS.
+
+[Message delivery](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#how-delivery-works) · [Closed-app alerts](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#chat-alerts-for-a-closed-browser) · [Support consent](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#approve-a-support-request)

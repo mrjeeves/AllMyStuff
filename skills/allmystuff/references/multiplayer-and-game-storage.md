@@ -98,3 +98,5 @@ Run `apps data ID --json` on each device. Inspect `files`, `used`, `cached`, `li
 | Delete a file, including across synced copies | `apps data ID --action remove --path PATH --dry-run` |
 
 Sync exposes the file index and data to the fleet. Keep a device holding the data online until the destination has fetched it. Confirm `cached` equals `used` before going offline. Resolve conflicts with a fresh version ID. Never choose by timestamp alone. `apps storage` manages app packages separately.
+
+[Live game API](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md#chat-and-voice-in-live-games) · [Join in progress](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md#drop-in-play) · [Relaying turns](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/CHAT.md#fleet-hosted-turns) · [App data](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md#private-app-files-and-databases)

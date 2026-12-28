@@ -875,7 +875,13 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     if (!id) return;
     // Use an incoming shortcut once so it cannot override later navigation on reload.
     const target = shortcuts.find(link => link.id === id);
-    if (id === "devices" || id === "normal" || id === "advanced") app.openDevices();
+    if(id.startsWith("install-web=")){
+      let url="";
+      try {url=decodeURIComponent(id.slice(12));} catch { /* Review an empty address. */ }
+      app.pendingWebInstall=/^https:\/\/[^?#@\\\s]{1,504}$/i.test(url)?url:" ";
+      app.openTask("library");
+    }
+    else if (id === "devices" || id === "normal" || id === "advanced") app.openDevices();
     else if (id === "chat") app.openTask("rooms");
     else if (id === "network") app.openTask("networking");
     else if (id === "fleet") app.openSettings("fleet");

@@ -265,9 +265,14 @@ Connect Number below **Scan PC QR code** on the phone and tap **Ask to join**.
 Compare the phone’s name and number on the PC, then choose **Send fleet invitation**.
 Check the PC and fleet on the phone before choosing **Join fleet** or **Decline**.
 
-To type on the PC instead, choose **Show my number** on the phone. Scan its
-QR code or enter its number in **Add device**, then choose **Send request**.
-The phone still needs to approve joining.
+To type on the PC instead, look for **Your Connect Number** on the phone.
+Enter it in **Add device** on the PC, or tap **Show QR** on the phone and
+scan it with the PC. Choose **Send request** and approve on the phone.
+
+In **Device claiming** and **Find a fleet**, **Your Connect Number** belongs
+to the device you’re using. Tap it to copy all nine digits. Enter the other
+device’s number in **Their Connect Number**. When connecting fleets, compare
+the separate verification code before approving.
 
 ### Use a browser as a device
 

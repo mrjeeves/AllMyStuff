@@ -239,6 +239,7 @@ test("Connect Number connects nearby fleets and the direct bridge can be disconn
   const url = await serveBundle(t), pool = relay("myownmesh.com", "nearby");
   const [a,b] = await Promise.all([fresh(t,url,pool), fresh(t,url,pool)]);
   async function setup({page,button}, name) {
+    const own = await page.locator(".number-block strong").first().innerText();
     await button("Add device").click();
     await page.getByRole("button",{name:/Other device/}).click();
     await button("Start with just this computer").click();
@@ -248,10 +249,13 @@ test("Connect Number connects nearby fleets and the direct bridge can be disconn
     await button("Done").click();
     await button("Sharing").click();
     await button("Find a fleet").click();
-    return (await page.locator(".my-number b").innerText()).trim();
+    const dialog = page.locator("dialog[open]").last();
+    assert.equal(await dialog.locator(".my-number strong").innerText(), own);
+    await dialog.getByText("Your Connect Number", {exact:true}).waitFor();
+    return own;
   }
   try {
-    const [,number] = await Promise.all([setup(a,"Casey"),setup(b,"Riley")]);
+    const [mine,number] = await Promise.all([setup(a,"Casey"),setup(b,"Riley")]);
     await b.page.locator("dialog[open]").last().getByRole("button",{name:"Close",exact:true}).click();
     await b.button("Back").click();
     // A number lookup can succeed even if the remote room's presence
@@ -269,6 +273,11 @@ test("Connect Number connects nearby fleets and the direct bridge can be disconn
     await a.button("Send request").click();
     await a.page.getByText("Waiting for approval",{exact:true}).waitFor({timeout:15000});
     await b.button("Review connection request").click();
+    for (const [client,own] of [[a,mine],[b,number]]) {
+      const review = client.page.locator("dialog[open]").last();
+      assert.equal(await review.locator(".my-number strong").innerText(),own);
+      assert.equal(await review.getByRole("button",{name:"Show QR"}).count(),0);
+    }
     assert.equal(await a.page.locator(".verification b").innerText(), await b.page.locator(".verification b").innerText());
     await b.button("Connect fleets").click();
     await a.page.getByText(/Connected to Riley/).waitFor();
@@ -465,10 +474,29 @@ test("Local shows fresh browsers in Devices before pairing, in all three views, 
   await drawer.getByRole("button",{name:"Connect a fleet"}).click();
   const dialog=a.page.getByRole("dialog",{name:"Connect by number"});
   assert.equal(await dialog.getByLabel("Their Connect Number",{exact:true}).inputValue(),numberB);
+  assert.equal(await dialog.locator(".my-number strong").innerText(),numberA);
   await dialog.getByRole("button",{name:"Close",exact:true}).click();
   await drawer.getByRole("button",{name:"Add to fleet"}).click();
   const input = a.page.getByLabel("Their Connect Number", {exact:true});
   assert.equal(await input.inputValue(),numberB);
+  const panel=a.page.locator(".device-claiming");
+  const mine=panel.getByRole("button",{name:/Copy your Connect Number/});
+  assert.equal(await mine.locator("strong").innerText(),numberA);
+  // Copy must use this browser’s raw digits and leave the prefilled target alone.
+  await a.page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{
+    writeText:async text=>{window.copied=text;}
+  }}));
+  await mine.click();
+  await mine.getByText("Copied",{exact:true}).waitFor();
+  assert.equal(await a.page.evaluate(()=>window.copied),numberA.replaceAll(" ",""));
+  await panel.getByRole("button",{name:"Show QR"}).click();
+  await panel.getByAltText("Invitation QR code").waitFor();
+  await panel.getByRole("button",{name:"Hide QR"}).click();
+  assert.equal(await input.inputValue(),numberB);
+  await input.fill(numberA);
+  await panel.getByText("That’s your Connect Number. Enter theirs instead.").waitFor();
+  assert.ok(await panel.getByRole("button",{name:"Send request"}).isDisabled());
+  await input.fill(numberB);
   await a.page.waitForFunction(() => {
     const panel = document.querySelector(".device-claiming");
     const form = panel?.querySelector('input[aria-label="Their Connect Number"]')?.form;
@@ -478,6 +506,7 @@ test("Local shows fresh browsers in Devices before pairing, in all three views, 
   assert.equal(await b.button("Join fleet").count(),0);
   await a.button("Send request").click();
   await b.button("Join fleet").waitFor();
+  assert.equal(await mine.locator("strong").innerText(),numberA);
   await b.page.getByText(numberA,{exact:true}).filter({visible:true}).last().waitFor();
   await b.button("Decline").click();
   await b.button("Join fleet").waitFor({state:"hidden"});

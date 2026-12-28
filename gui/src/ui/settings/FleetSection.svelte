@@ -338,7 +338,7 @@
           {#if app.nearbyClaimBlockReason}
             <p class="hint">{app.nearbyClaimBlockReason}</p>
           {:else}
-            <ClaimDiscovery review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }} />
+            <ClaimDiscovery showNumber={hasFleet} review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }} />
           {/if}
         {/if}
       </section>

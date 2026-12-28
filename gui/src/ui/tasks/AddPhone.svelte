@@ -7,6 +7,8 @@
   import DeviceRequestPrompt from "../DeviceRequestPrompt.svelte";
   import { reviewDesktopPhone, sharingConnection } from "../../tauri";
   import { claimFor, phoneId, phoneInvite, readInvite, suggestedPhone, type PhoneReview, type PhoneRequest } from "../../phone-setup";
+  import { useSupportNumber } from "../../support-number.svelte";
+  import YourConnectNumber from "../YourConnectNumber.svelte";
   import NumberClaim from "../NumberClaim.svelte";
   import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import DeviceArt from "../DeviceArt.svelte";
@@ -73,6 +75,7 @@
   let preparing = $state(false);
   const valid = $derived(manual ? !!phoneId(text) : !!request && !!review && remaining > 0);
   const landing = $derived(!!quick && step === "link" && !manual && !numberSession && !request && !busy);
+  const number = useSupportNumber(() => step === "link" && !manual && !review);
   const simpleHeader = $derived(landing || !!numberSession);
   const backToAdd = $derived(!otherComputer && !naming && !numberSession &&
     (step === "install" || (manual && step === "link")) ? (quick ? returnToCode : back) : undefined);
@@ -205,7 +208,8 @@
 
 {#snippet numberEntry()}
   <div class="manual">
-    <NumberClaim phone bind:digits useId={() => { void link(true); if (quick) void focusHeader(); }}/>
+    {#if !review && !preparing}<YourConnectNumber {number}/>{/if}
+    <NumberClaim phone yours={review?.number || number.raw} bind:digits useId={() => { void link(true); if (quick) void focusHeader(); }}/>
   </div>
 {/snippet}
 
@@ -267,7 +271,8 @@
     {:else if numberSession}
       {#if sending}
         <h2 id="phone-title">Invitation sent</h2>
-        <NumberClaim phone/>
+        <YourConnectNumber {number}/>
+        <NumberClaim phone yours={number.raw}/>
       {:else}
         <h2 id="phone-title">{formatConnectNumber(numberSession)}</h2>
         <p role="status">{app.direct.deviceNotice}</p>
@@ -372,7 +377,7 @@
         {:else}
           {#if manual}
             <h2 id="phone-title">Use a private ID</h2>
-            <p>In the Home Screen app, tap <strong>Show my number → Use an ID instead</strong>.</p>
+            <p>In the Home Screen app, tap <strong>Show QR → Use an ID instead</strong>.</p>
             <label for="phone-id">Full ID from your phone</label>
             <input id="phone-id" bind:value={text} autocomplete="off" spellcheck="false"
               placeholder="xxxx-xxxx-…" oninput={() => error = ""} />

@@ -1,20 +1,18 @@
 <script lang="ts">
   import { app } from "../store.svelte";
-  import { useSupportNumber } from "../support-number.svelte";
   import { connectNumberHint, formatConnectNumber } from "../connect-number";
   import { sharingConnection } from "../tauri";
   import ConnectEntry from "./ConnectEntry.svelte";
   import DeviceArt from "./DeviceArt.svelte";
   import Icon from "./tasks/Icon.svelte";
 
-  let { phone = false, fleet, disabled = false, useId, digits = $bindable("") }: {
-    useId?: () => void; phone?: boolean; fleet?: string; disabled?: boolean; digits?: string;
+  let { yours, phone = false, fleet, disabled = false, useId, digits = $bindable("") }: {
+    yours: string; useId?: () => void; phone?: boolean; fleet?: string; disabled?: boolean; digits?: string;
   } = $props();
-  const number = useSupportNumber();
   let error = $state("");
   let busy = $state(false);
   let help = $state(false);
-  const hint = $derived(connectNumberHint(digits, number.raw));
+  const hint = $derived(connectNumberHint(digits, yours));
   const waiting = $derived(app.direct.deviceRequests?.find(r => !r.inbound && r.preview.intent === "claim"));
   const blocked = $derived(disabled || busy || !app.canClaimDevice);
 
@@ -36,11 +34,11 @@
     <div class="wait">
       <span class="art"><DeviceArt art={{icon:phone ? "phone" : "laptop"}}/></span>
       <small role="status">Waiting for approval on {formatConnectNumber(waiting.number)}</small>
-      {#if number.raw}<div>Match this number <strong>{number.formatted}</strong></div>{/if}
+      {#if yours}<span>Ask them to check your Connect Number.</span>{/if}
       <button type="button" class="btn small" disabled={busy} onclick={() => send(waiting.ticket)}>Cancel request</button>
     </div>
   {:else}
-    <ConnectEntry bind:digits yours={number.raw} send={() => send()} disabled={disabled || !app.canClaimDevice}
+    <ConnectEntry bind:digits {yours} send={() => send()} disabled={disabled || !app.canClaimDevice}
       {busy} changed={() => { error = ""; help = false; }} />
     <div class="line">
       <button class="help" type="button" aria-expanded={help} onclick={() => help = !help}>
@@ -51,7 +49,7 @@
     {#if help}
       <div class="tip">
         <span class="art"><DeviceArt art={{icon:phone ? "phone" : "laptop"}}/></span>
-        <div>{phone ? "On the phone, tap Show my number or open" : "On the other device"}
+        <div>{phone ? "On the phone, look for Your Connect Number or open" : "On the other device"}
           <div class="path"><span class="ring"><Icon name="support" size={20}/></span> Support <Icon name="next" size={15}/><b aria-label="Nine digits">••• ••• •••</b></div>
         </div>
       </div>
@@ -77,7 +75,7 @@
   .ring {color:#ff8858;display:inline-flex}
   b {white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--accent-ink)}
   .wait {display:grid;justify-items:center;gap:.7rem;text-align:center;padding:.6rem 0}
-  .wait strong {display:block;font-size:1.6em;color:var(--accent-ink);font-variant-numeric:tabular-nums}
+  .wait span:not(.art) {font-size:.92em}
   small,p {margin:0;color:var(--ink-soft);font-size:.86em;line-height:1.4;overflow-wrap:anywhere}
   small :global(svg) {flex:none}
   .wait small {flex-wrap:wrap;justify-content:center}

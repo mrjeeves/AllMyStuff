@@ -4,6 +4,7 @@
   import { clipboardWrite, isMobile, sharingConnection } from "../../tauri";
   import type { BrowserWorkspace } from "../../browser/browser-workspace";
   import ConnectEntry from "../ConnectEntry.svelte";
+  import YourConnectNumber from "../YourConnectNumber.svelte";
   import { useSupportNumber } from "../../support-number.svelte";
   import { formatConnectNumber } from "../../connect-number";
   import JoinByNumber from "../JoinByNumber.svelte";
@@ -262,17 +263,16 @@
         </div>
       </div>
       {#if expires && Date.now() >= expires}<p role="alert">Time’s up. Get a new code on your PC.</p>{/if}
+      <div class="identity">
+        <YourConnectNumber {number} {busy} show={() => { error = ""; showNumber = true; }}/>
+      </div>
       <ConnectEntry bind:digits yours={number.raw} submit="Ask to join"
         scanPC={start} send={requestInvitation} {busy} disabled={!app.canClaimDevice}
         changed={() => {error = ""; requested = false;}} />
       {#if requested && app.direct.deviceNotice}<p role="status">{app.direct.deviceNotice}</p>{/if}
-      {#if !app.browserReceivingSupport.online && !app.browserReceivingSupport.starting}
-        <button class="link" onclick={() => app.browserSupportReceiver?.start()}>Listen for requests</button>
-      {/if}
       <div class="number-links">
-        <button class="link" disabled={busy} onclick={() => {error = ""; showNumber = true;}}>Show my number</button>
         <details><summary>Need help?</summary>
-          <p>On your PC, open Add device. Scan its QR code or enter the nine digits below it. To type on the PC instead, choose Show my number here.</p>
+          <p>On your PC, open Add device. Scan its QR code or enter the nine digits below it. To type on the PC instead, use Your Connect Number above.</p>
         </details>
       </div>
     {/if}
@@ -280,6 +280,7 @@
 </section>
 
 <style>
+  .identity {margin-block:.75rem}
   .number-links {margin-top:.75rem;display:flex;align-items:center;justify-content:space-between;gap:.7em;flex-wrap:wrap}
   .number-links details {margin:0}
   .number-links details[open] {flex-basis:100%}

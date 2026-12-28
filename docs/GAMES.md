@@ -2,7 +2,7 @@
 
 [All guides](README.md) · [Get started](USING-ALLMYSTUFF.md) · [Troubleshooting](USING-ALLMYSTUFF.md#when-something-looks-stale)
 
-[Play together](#play-together) · [Reconnect or join mid-game](#drop-in-play) · [Find players](#finding-other-players) · [Voice and Chat APIs](#chat-and-voice-in-live-games) · [Room commands](#drive-a-live-room-from-the-cli)
+[Play together](#play-together) · [Moving a game](#moving-a-game) · [Reconnect or join mid-game](#drop-in-play) · [Find players](#finding-other-players) · [Voice and Chat APIs](#chat-and-voice-in-live-games) · [Room commands](#drive-a-live-room-from-the-cli)
 
 ## Play together
 
@@ -58,6 +58,52 @@ find the card with `apps inbox`. Check `apps receive CARD --dry-run` and
 install or update if needed. Preview `apps room ID --action join --request
 CARD --dry-run`, then confirm with `--yes`. Use `decline` in place of
 `join` to dismiss an invitation without installing the game.
+
+## Moving a game
+
+Turn on **Settings → Apps → your game → Sync progress with my fleet** on
+the device you’re playing on. Keep AMS open and unlocked there. Open the
+same installation and version on a second fleet device. At **Take control
+from …?**, choose **Take control**. Cancel leaves the first game alone.
+
+AMS asks the original game to save, checks that the other device has the
+same progress and closes the old copy before starting the new one.
+[File sync](APP-REFERENCE.md#private-app-files-and-databases) is separate.
+Enable it on both devices for worlds stored in app files or databases.
+Allow time to download large worlds first. Progress includes settings the
+game saves with your character. Live inputs and unsaved memory stay on
+the original device.
+
+In a built-in drop-in room, hosts and guests keep their player ID, room
+and role. Other players briefly see a reconnect. Everyone must have
+updated AMS and a working room connection. Voice starts muted. If a
+player can’t confirm the move, stay on the first device and retry. Leave
+a legacy room, offline two-code game or custom signaling session before
+switching devices. For a turn-based game, reopen its card in Chat.
+
+If a device is asleep or unreachable, only previously synced progress
+is available. A save conflict needs your choice. If the connection
+fails during the final switch, check both devices before starting again.
+
+### Save before moving
+
+Save normally during play. To include the last few seconds of a flight,
+for example, register a checkpoint handler in the game.
+
+```js
+ams.on("checkpoint", async () => {
+  localStorage.setItem("flight", JSON.stringify(currentFlight()));
+  await savePendingWorldFiles();
+});
+```
+
+Replace the example functions with your game’s snapshot and file writes.
+Restore those saves on launch. AMS waits up to 6.5 seconds for handlers.
+Reject the promise if saving fails. If there’s no handler, AMS dispatches
+a `pagehide` event with `persisted` set to true for synchronous saves.
+It sends `pageshow` if that move is cancelled. Use the handler for
+asynchronous writes. Use the [session events](#drop-in-play) to resend
+the current world when a link returns.
 
 ## Drop-in play
 

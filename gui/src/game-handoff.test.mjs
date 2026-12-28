@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {setTimeout as wait} from "node:timers/promises";
+import {gameHandoff} from "./game-handoff.ts";
+
+function pair(t,overrides={}) {
+  const order=[], wire=[], peers={};
+  function host(name,other) {
+    return gameHandoff({
+      scope:"same-installation",
+      peers:()=>[other],
+      available:()=>name==="pc",
+      multiplayer:()=>false,
+      status:()=>{},
+      send:async(device,data)=>{
+        const p=JSON.parse(data);
+        wire.push({name,device,...p});
+        if(!overrides.drop?.(p))queueMicrotask(()=>peers[device].handle(name,data));
+        return true;
+      },
+      save:async()=>{order.push("save");return {save:"a".repeat(64)};},
+      stage:async()=>{order.push("stage");},
+      authorize:async()=>{order.push("authorize");},
+      release:()=>order.push("release"),
+      activate:()=>order.push("activate"),
+      finish:()=>order.push("finish"),
+      rollback:out=>order.push(out?"resume":"stop"),
+      ...overrides[name]
+    });
+  }
+  peers.pc=host("pc","phone");
+  peers.phone=host("phone","pc");
+  t.after(()=>{peers.pc.close();peers.phone.close();});
+  return {...peers,wire,order};
+}
+
+test("only a fresh probe from the same installation and own peer can request a move",async t=>{
+  const {pc,phone,order,wire}=pair(t);
+  const request={scope:"same-installation",op:"find",id:crypto.randomUUID()};
+  await pc.handle("outsider",JSON.stringify(request));
+  await pc.handle("phone",JSON.stringify({...request,scope:"other-installation"}));
+  await pc.handle("phone","{");
+  assert.equal(wire.length,0);
+  const [offer]=await phone.find();
+  assert.equal(offer.device,"pc");
+  assert.deepEqual(order,[]);
+  phone.take({...offer});
+  await pc.handle("phone",JSON.stringify({...request,op:"take",source:offer.source}));
+  await pc.handle("phone",JSON.stringify({...request,op:"take",id:offer.id,source:crypto.randomUUID()}));
+  assert.deepEqual(order,[]);
+});
+
+test("saved progress is verified before release and a dropped receipt never opens the game twice",async t=>{
+  let lost=false;
+  const {pc,phone,order,wire}=pair(t,{drop:p=>p.op==="done" && !lost && (lost=true)});
+  const [offer]=await phone.find();
+  phone.take(offer);
+  await wait(20);
+  assert.deepEqual(order,["save","stage","authorize","release","activate"]);
+  await wait(1100);
+  assert.deepEqual(order,["save","stage","authorize","release","activate","finish"]);
+  await pc.handle("phone",JSON.stringify(wire.find(p=>p.op==="take")));
+  assert.equal(order.length,6);
+});
+
+test("a failed checkpoint or unconfirmed room keeps the current game",async t=>{
+  for(const method of ["save","authorize"]){
+    const {phone,order}=pair(t,{pc:{[method]:async()=>{throw Error("Failed");}}});
+    phone.take((await phone.find())[0]);
+    await wait(10);
+    assert.deepEqual(order.slice(-2),["resume","stop"]);
+    assert.ok(!order.includes("release") && !order.includes("activate"));
+  }
+});
+
+test("a cancelled or mismatched save cannot release a running game",async t=>{
+  for(const cancelled of [true,false]){
+    let finish;
+    const {phone,order}=pair(t,{phone:{stage:async()=>{
+      if(!cancelled)throw Error("Divergent saves");
+      await new Promise(resolve=>finish=resolve);
+    }}});
+    phone.take((await phone.find())[0]);
+    await wait(10);
+    phone.cancel();
+    finish?.();
+    await wait(10);
+    assert.deepEqual(order,["save","stop","resume"]);
+  }
+});

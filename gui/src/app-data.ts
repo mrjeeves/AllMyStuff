@@ -253,12 +253,12 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
     await stage(key,id,blob);
     return blob;
   }
-  function cache(path?:string){
+  function cache(path?:string,signal?:AbortSignal){
     return guard(async()=>{
       const s=await load(key);
       if(path && (!s.files.has(path)||s.files.get(path)?.removed))throw Error("File not found.");
       for(const f of s.files.values())if(!path || f.path===path){
-        for(let i=0;i<f.blocks.length;i++){check();await get(f,i);}
+        for(let i=0;i<f.blocks.length;i++){signal?.throwIfAborted();check();await get(f,i);}
       }
     });
   }
@@ -351,5 +351,14 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       }
     });
   }
-  return {status,sync,cache,quota,request,pin,flush:()=>guard(async()=>publish(await load(key)))};
+  // Include deleted paths so a delayed deletion cannot revive a world.
+  const checkpoint=()=>guard(async()=>{
+    const s=await load(key);
+    if(!s.enabled)return;
+    if(Array.from(s.files.values()).some(f=>f.dirty) ||
+       Array.from(groups(s,peers()).values()).some(rows=>rows.length!==1 || revision(rows[0])!==revision(s.files.get(rows[0].path))))
+      throw Error("Check the synced files before moving this game.");
+    return hash(JSON.stringify(Array.from(s.files.values(),revision).sort()));
+  });
+  return {status,sync,cache,quota,request,pin,checkpoint,flush:()=>guard(async()=>publish(await load(key)))};
 }

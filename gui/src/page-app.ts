@@ -22,13 +22,13 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   try { void navigator.serviceWorker; }
   catch { Object.defineProperty(navigator,"serviceWorker",{value:undefined}); }
   const values = new Map(JSON.parse(${initial}));
-  let pending;
+  let pending, savingForMove, paused, hiddenForMove;
   function save(next) {
     const value = JSON.stringify([...next]);
     if (new TextEncoder().encode(value).length > ${saveLimit}) throw new DOMException("App save exceeds 256 KiB","QuotaExceededError");
     values.clear();
     for (const [k,v] of next) values.set(k,v);
-    if (port) port.postMessage({save:value});
+    if (port && !paused) port.postMessage({save:value});
     else pending = value;
   }
   Object.defineProperty(window,"localStorage",{value:Object.freeze({
@@ -42,6 +42,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   const pendingIO=new Map();
   let requestId=0;
   function file(action,path,options={}) {
+    if(paused)return Promise.reject(Error("Game transfer in progress."));
     return new Promise((resolve,reject)=>{
       const id=++requestId;
       const request={file:{...options,action,path},id};
@@ -80,7 +81,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
       }
     }),
     on(event, fn) {
-      if (!["state","message","error","turn","session","social","chat"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
+      if (!["state","message","error","turn","session","social","chat","checkpoint"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
       const list = handlers.get(event) || new Set();
       list.add(fn); handlers.set(event,list);
       if (event==="social" && social) {
@@ -124,6 +125,32 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
+      if(data.event==="resume-play"){
+        savingForMove=paused=undefined;
+        if(hiddenForMove){
+          hiddenForMove=false;
+          window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+        }
+        if(pending!==undefined){port.postMessage({save:pending});pending=undefined;}
+        return;
+      }
+      if(data.event==="checkpoint"){
+        const id=savingForMove=data.value;
+        // A game can finish async saves before the shell seals this frame.
+        const hooks=handlers.get("checkpoint");
+        // Older games write their last playable position on pagehide.
+        // Keep the frame alive for rollback, as on a page-cache transition.
+        if(!hooks?.size){
+          hiddenForMove=true;
+          window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}));
+        }
+        Promise.all(Array.from(hooks||[],async fn=>fn())).then(()=>{
+          if(savingForMove!==id)return;
+          paused=true;
+          port.postMessage({checkpoint:id,save:JSON.stringify([...values])});
+        },()=>{if(savingForMove===id)port.postMessage({checkpoint:id,failed:true});});
+        return;
+      }
       if(data.reply){
         const wait=pendingIO.get(data.reply);
         pendingIO.delete(data.reply);

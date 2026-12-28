@@ -50,6 +50,98 @@ async function play(a,b) {
   await a.hand.getByText("Your point!").waitFor();
 }
 
+for (const role of ["host","guest"]) test("fleet handoff checkpoints and moves a live "+role+" without rejoining as another player", async t=>{
+  const url=await serveBundle(t), pool=relay("myownmesh.com");
+  const [owner,phone,friend]=await Promise.all(Array.from({length:3},()=>fresh(t,url,pool)));
+  const flight=p=>p.page.locator('iframe[title="Flight"]');
+  const ready=async p=>{
+    const frame=await (await flight(p).elementHandle()).contentFrame();
+    await frame.waitForFunction(()=>current.players.length===2 && current.players.every(p=>p.connected));
+    return frame;
+  };
+  async function installFlight(p){
+    const game={format:"ams.app/v1",id:"example.handoff",name:"Flight",icon:"game:lagoon",version:"1.0.0",
+      visibility:"private",view:"page",desktop:"main-if-open",page:{multiplayer:true,players:6,dropIn:true,
+        html:`<body><script>
+          window.log=[];window.current=null;
+          ams.on("session",s=>window.current=s);ams.on("message",m=>log.push(m));
+          window.quest=Number(localStorage.getItem("quest"))||7;
+          localStorage.setItem("quest",quest);
+          if("${role}"==="host")ams.on("checkpoint",async()=>{await Promise.resolve();localStorage.setItem("quest",quest);});
+          else addEventListener("pagehide",()=>localStorage.setItem("quest",quest));
+        </script></body>`}};
+    for(const label of ["Launcher menu","Apps","Install app"])await p.button(label).click();
+    await p.page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
+    for(const label of ["Review invitation","Install & open"])await p.button(label).click();
+    await flight(p).waitFor();
+  }
+  const number=await phone.page.locator(".get-help .number-block strong").first().innerText();
+  await owner.button("Add device").click();
+  await owner.page.getByRole("button",{name:/Other device/}).click();
+  await owner.button("Start with just this computer").click();
+  await owner.page.getByLabel("This computer’s name").fill("Casey PC");
+  await owner.page.getByLabel("Your name",{exact:true}).fill("Casey");
+  await owner.button("Start my fleet").click();
+  await owner.button("Done").click();
+  await owner.button("Add device").click();
+  await owner.page.getByRole("button",{name:/Other device/}).click();
+  await owner.page.getByLabel("Their Connect Number",{exact:true}).fill(number);
+  await owner.button("Send request").click();
+  phone.page.once("dialog",d=>d.accept());
+  await phone.button("Join fleet").click();
+  await owner.page.getByText("Device added to your fleet.",{exact:true}).waitFor();
+  await owner.button("Close setup").click();
+  await Promise.all([installFlight(owner),installFlight(friend)]);
+  await owner.page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") && localStorage[k].includes("quest")));
+  await owner.page.evaluate(()=>{
+    const key=Object.keys(localStorage).find(k=>k.startsWith("ams.page/v1:") && localStorage[k].includes("quest"));
+    localStorage.setItem(key.replace("ams.page/","ams.page-sync/"),JSON.stringify({enabled:true}));
+    window.dispatchEvent(new Event("ams-page-sync"));
+  });
+  const open=async p=>{
+    await p.button("Play together").click();
+    await p.page.getByText("More ways to connect").click();
+  };
+  const [host,joiner]=role==="host"?[owner,friend]:[friend,owner];
+  await open(host);
+  await host.button("Host").click();
+  const code=(await host.page.locator("#game-room").getByText(/Copy link · \d{9}/).textContent()).match(/\d{9}/)[0];
+  await open(joiner);
+  await joiner.page.getByLabel("Room number").fill(code);
+  await joiner.button("Join").click();
+  await Promise.all([owner.button("Accept").click(),friend.button("Accept").click()]);
+  const [old,guest]=await Promise.all([ready(owner),ready(friend)]);
+  const before=await old.evaluate(()=>{window.quest=42;return current;});
+  await phone.button("Flight").click();
+  await phone.page.getByRole("heading",{name:"Take control from Casey PC?"}).waitFor();
+  if(process.env.AMS_HANDOFF_SHOT && role==="host"){
+    await phone.page.setViewportSize({width:390,height:844});
+    await phone.page.screenshot({path:process.env.AMS_HANDOFF_SHOT});
+  }
+  assert.equal(await flight(phone).count(),0);
+  await phone.page.locator(".resume").getByText("Cancel").click();
+  assert.equal(await old.evaluate(()=>quest),42);
+  await phone.button("Flight").click();
+  await phone.button("Take control").click();
+  const next=await ready(phone);
+  await flight(owner).waitFor({state:"detached"});
+  assert.equal(await next.evaluate(()=>quest),42);
+  assert.deepEqual(await next.evaluate(()=>current),before);
+  await next.evaluate(()=>ams.send("still here"));
+  await guest.waitForFunction(()=>log.some(m=>m.data==="still here"));
+  await guest.evaluate(()=>ams.send("welcome back"));
+  await next.waitForFunction(()=>log.some(m=>m.data==="welcome back"));
+  await next.evaluate(()=>window.quest=125);
+  await owner.button("Flight").click();
+  await owner.button("Take control").click();
+  const back=await ready(owner);
+  await flight(phone).waitFor({state:"detached"});
+  assert.equal(await back.evaluate(()=>quest),125);
+  assert.deepEqual(await back.evaluate(()=>current),before);
+  await back.evaluate(()=>ams.send("round trip"));
+  await guest.waitForFunction(()=>log.some(m=>m.data==="round trip"));
+});
+
 test("drop-in play keeps the page and room through late joins, link repair, handoff and rejoin", async t => {
   const url=await serveBundle(t), pool=relay("myownmesh.com");
   async function player() {

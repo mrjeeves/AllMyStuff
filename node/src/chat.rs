@@ -97,6 +97,13 @@ struct Line {
     relay: String,
 }
 
+fn valid_handoff(thread: &str, data: &str) -> bool {
+    thread == OWN
+        && !data.is_empty()
+        && data.len() <= 4096
+        && data.bytes().all(|b| (32..=126).contains(&b))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Wire {
@@ -110,6 +117,10 @@ enum Wire {
     Push(push::Pairing),
     // One transient game-room identity check. Never archived or relayed.
     Play {
+        data: String,
+    },
+    // Direct, pinned own-fleet session control. No Chat history or relay.
+    GameHandoff {
         data: String,
     },
     // Direct, transient App Library traffic. Never enter history or the outbox.
@@ -1057,15 +1068,18 @@ impl Mesh {
         let book = self.chat_book()?;
         let action = args["action"].as_str().unwrap_or_default();
         match action {
-            "play" | "app_catalog" => {
+            "play" | "app_catalog" | "game_handoff" => {
+                let handoff = action == "game_handoff";
                 let library = action == "app_catalog";
                 let peer = args["device"].as_str().unwrap_or_default();
                 let data = args["value"].as_str().unwrap_or_default();
                 let route = book.peers.get(peer).ok_or("Player unavailable")?;
-                if route.thread == OWN
+                if (route.thread == OWN) != handoff
                     || args["thread"] != route.thread
                     || data.is_empty()
-                    || if library {
+                    || if handoff {
+                        !valid_handoff(&route.thread, data)
+                    } else if library {
                         data.len() > 65_536
                     } else {
                         data.len() > 768 || !data.is_ascii()
@@ -1077,7 +1091,9 @@ impl Mesh {
                 {
                     return Err("Use an established Chat connection".into());
                 }
-                let wire = if library {
+                let wire = if handoff {
+                    Wire::GameHandoff { data: data.into() }
+                } else if library {
                     Wire::AppCatalog { data: data.into() }
                 } else {
                     Wire::Play { data: data.into() }
@@ -1594,6 +1610,14 @@ impl Mesh {
                     );
                 }
             }
+            Wire::GameHandoff { data } => {
+                if valid_handoff(&route.thread, &data) {
+                    self.sink.emit(
+                        "allmystuff://game-handoff",
+                        json!({"device":peer,"thread":OWN,"data":data}),
+                    );
+                }
+            }
             Wire::Play { data } => {
                 if route.thread != OWN && data.len() <= 768 && data.is_ascii() {
                     self.sink.emit(
@@ -1714,6 +1738,22 @@ mod tests {
     use super::*;
 
     const PAIR: &str = "fleet:ab";
+
+    #[test]
+    fn game_handoff_matches_browser_wire_and_stays_with_own_fleet() {
+        let wire = json!({"type":"game_handoff","data":r#"{"op":"find"}"#});
+        let packet: Wire = serde_json::from_value(wire.clone()).unwrap();
+        let Wire::GameHandoff { ref data } = packet else {
+            panic!("wrong wire type")
+        };
+        assert!(valid_handoff(OWN, data));
+        assert!(!valid_handoff(PAIR, data));
+        assert!(!valid_handoff(OWN, ""));
+        assert!(!valid_handoff(OWN, "a\nb"));
+        assert!(!valid_handoff(OWN, &"a".repeat(4097)));
+        assert_eq!(serde_json::to_value(packet).unwrap(), wire);
+    }
+
     pub(super) fn book(me: &str, roster: &[(&str, &str)]) -> Book {
         Book {
             me: me.into(),

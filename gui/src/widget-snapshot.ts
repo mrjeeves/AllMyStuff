@@ -109,7 +109,7 @@ function requestImage(target: Window): Promise<string | undefined> {
 function visible(frame: HTMLIFrameElement) {
   if (document.hidden || deviceLock.locked || app.settingsOpen || !frame.isConnected ||
       frame.closest("[hidden],[inert]") || document.querySelector("dialog[open]") ||
-      ("popover" in HTMLElement.prototype && document.querySelector(":popover-open"))) return;
+      ("popover" in HTMLElement.prototype && document.querySelector(":popover-open:not([data-window-close])"))) return;
   const {x,y,width,height} = frame.getBoundingClientRect();
   if (width < 64 || height < 64 || x < 0 || y < 0 || x+width > innerWidth + 1 || y+height > innerHeight + 1) return;
   if (document.elementFromPoint(x+width/2, y+height/2) !== frame) return;

@@ -2172,6 +2172,32 @@ test("Popout Refresh sits before Minimize and runs AMS checks and hooks only in 
   assert.ok(steps.indexOf("view") > steps.indexOf("refreshSession"));
   await popout.locator(controls + " [aria-label=Refresh]:enabled").waitFor();
   assert.equal(await page.evaluate(() => window.mainCalls), 0);
+  // The popout's native Close must stay accessible over both top-layer
+  // popovers and modal dialogs. Do not dismiss the dialog as a substitute.
+  await popout.evaluate(() => {
+    window.__TAURI_INTERNALS__.metadata = {currentWindow:{label:"devices"}};
+    const cover = document.body.appendChild(document.createElement("div"));
+    cover.popover = "manual";
+    cover.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;background:#111";
+    cover.showPopover();
+  });
+  const close = popout.getByRole("button", {name:"Close window", exact:true});
+  await close.click();
+  await popout.waitForFunction(()=>window.steps.includes("plugin:window|close"));
+  await popout.evaluate(() => {
+    const dialog = document.body.appendChild(document.createElement("dialog"));
+    dialog.id = "blocking-dialog";
+    dialog.showModal();
+  });
+  await close.click();
+  await popout.waitForFunction(()=>window.steps.filter(s=>s==="plugin:window|close").length===2);
+  assert.equal(await popout.locator("#blocking-dialog:modal").count(),1);
+  assert.ok(await refresh.evaluate(button=>{
+    const r=button.getBoundingClientRect();
+    button.focus();
+    return document.activeElement!==button &&
+      !button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  }));
   for (const mode of ["mac", "system"]) {
     await popout.goto(page.url() + "?frame=" + mode + "#" + mode);
     await refresh.waitFor();

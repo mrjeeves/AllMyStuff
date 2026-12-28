@@ -591,10 +591,14 @@ async function checkDesktopStartup() {
   await page.addInitScript(() => {
     let id = 0;
     window.snapshots = 0;
+    window.closeRequests = 0;
+    window.__AMS_FRAME__ = {height:32,custom:true,windows:true,macos:false};
     window.__TAURI_INTERNALS__ = {
       metadata: {currentWindow:{label:"main"}, currentWebview:{label:"main"}},
       transformCallback: () => ++id, unregisterCallback() {}, convertFileSrc: () => "",
       async invoke(cmd) {
+        if (cmd === "plugin:window|close") { window.closeRequests++; return; }
+        if (cmd === "plugin:window|is_resizable") return true;
         if (cmd === "plugin:event|listen") return ++id;
         if (cmd === "performance_settings")
           return {overallFontScale:100,featureFontScale:100,graphFontScale:100,consoleFontScale:100};
@@ -614,7 +618,20 @@ async function checkDesktopStartup() {
   const lock = page.locator(".lock[open]");
   const panel = lock.locator(".refresh-panel");
   await panel.getByText("Starting AllMyStuff").waitFor();
-  assert.equal(await page.locator(".toast.warn, .lock[open] button").count(),0);
+  const close = page.getByRole("button", {name:"Close window",exact:true});
+  async function checkClose() {
+    const before = await page.evaluate(() => window.closeRequests);
+    assert.equal(await close.count(),1);
+    const box = await close.boundingBox();
+    assert.ok(box && box.width >= 25 && box.height >= 28 && box.y < 3 &&
+      Math.abs(box.x + box.width - page.viewportSize().width) < 3, JSON.stringify(box));
+    await close.click();
+    await page.waitForFunction(n => window.closeRequests === n+1,before);
+  }
+  assert.equal(await page.locator(".toast.warn").count(),0);
+  assert.equal(await lock.getByRole("button").count(),1);
+  await checkClose();
+  assert.equal(await lock.evaluate(el => el.matches(":modal")),true);
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
     app.backendConnected = true;
@@ -626,6 +643,29 @@ async function checkDesktopStartup() {
   await page.evaluate(() => window.nodeAvailable = true);
   await lock.waitFor({state:"detached"});
   assert.ok(await page.evaluate(() => window.snapshots >= 2));
+  await checkClose();
+  await page.evaluate(async () => {
+    const {app}=await import("/src/store.svelte.ts");
+    app.updateRepair={title:"Updating",note:"Working",progress:35,phase:"running"};
+  });
+  await page.locator(".update-curtain").waitFor();
+  await checkClose();
+  for (const id of ["first","second"]) {
+    await page.evaluate(id => {
+      const dialog = document.createElement("dialog");
+      dialog.id = id;
+      dialog.textContent = "Testing " + id;
+      document.body.append(dialog);
+      dialog.showModal();
+    }, id);
+    await checkClose();
+    assert.equal(await page.locator("#"+id).evaluate(el => el.matches(":modal")),true);
+  }
+  await page.evaluate(() => document.querySelector("#second").remove());
+  await checkClose();
+  await page.evaluate(() => document.querySelector("#first").close());
+  await page.setViewportSize({width:380,height:660});
+  await checkClose();
   await page.close();
 }
 

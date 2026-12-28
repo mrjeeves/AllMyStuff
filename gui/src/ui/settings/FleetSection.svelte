@@ -16,6 +16,8 @@
   import JoinByNumber from "../JoinByNumber.svelte";
   import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetConnections from "./FleetConnections.svelte";
+  import FleetDiagram from "../FleetDiagram.svelte";
+  import { connectionType } from "../../fleet-hubs";
   import { canonicalNodeId } from "../../device-presence";
   import {
     fleetMfaEnroll,
@@ -76,6 +78,7 @@
   }
 
   const topology = $derived(fleet?.topology);
+  const connection = $derived(connectionType(topology));
   const governedHubs = $derived(topology?.kind === "hubs" ? topology.hubs : topology?.kind === "star" ? [topology.hub] : []);
   const isHubLive = (device: string) => governedHubs.some(id => canonicalNodeId(id) === canonicalNodeId(device));
   const config = $derived(fleetMesh && app.networkConfig(fleetMesh.configId));
@@ -374,9 +377,19 @@
       <details class="fleet-members" bind:open={rosterOpen}
         ontoggle={e => { if (!e.currentTarget.open) { search = ""; managing = ""; } }}>
         <summary>
-          <Icon name="devices" size={18} />
-          <span>{members.length} device{members.length === 1 ? "" : "s"} in your fleet</span>
-          <small><i class:offline={!connected}></i>{connected} online</small>
+          <span class="roster-label">{members.length} device{members.length === 1 ? "" : "s"} in your fleet</span>
+          {#if members.length > 1}
+            <span class="presence" class:continuous={members.length > 32} aria-hidden="true">
+              {#if members.length <= 32}
+                {#each members as _, i}<i class:live={i < connected}></i>{/each}
+              {:else}
+                <i class="live" style:width={100 * connected / members.length + "%"}></i>
+              {/if}
+            </span>
+            <small><b class:online={connected > 0}>{connected} online</b> · {members.length - connected} offline</small>
+          {:else if members.length === 1}
+            <small><b class:online={connected > 0}>{connected ? "Online" : "Offline"}</b></small>
+          {/if}
           <Icon name="next" size={17} />
         </summary>
         {#if rosterOpen}
@@ -473,59 +486,38 @@
           {/if}
         {/if}
       </details>
-    </section>
-
-    {#snippet fleetVenuesOption()}
-        <FleetOption ownerOnly icon="sites" title="Fleet Venues" description="Devices in your fleet can find each other across multiple venues."
-          status={venueStatus}
-          ontoggle={open => { if (open && fleetMesh && !config) void app.loadNetworkConfigs(); }}>
-          {#if fleetMesh}
-            {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
-          {:else}
-            <p class="hint">Connect to your fleet to view its venues.</p>
-          {/if}
-        </FleetOption>
-    {/snippet}
-    {#snippet connectionsOption()}
-      <FleetOption section="connections" ownerOnly icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
-        bind:open={connectionsOpen} ontoggle={open => { if (open) connectionsVisited = true; }}
-        status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>
-        {#if connectionsOpen || connectionsVisited}
-          {#key [app.localId, fleet?.network_id, app.isFleetOwner].join(":")}
-            <FleetConnections open={connectionsOpen} {memberName} {members} {onlineIds} {topology} {governedHubs} bind:dirty={connectionDirty} />
-          {/key}
-        {/if}
-      </FleetOption>
-    {/snippet}
-    {#if browser}
-      {@render claimingBlock()}
-      <div class="options">
-        {#if app.inFleet}
-          <FleetOption section="managers" icon="users" title="External managers" bind:open={reviewingManagers}
-            description="Review access between fleets.">
-            {#each browserManagers() as link}
-              <div class="manager-read">
-                <strong>{fleetLabel(link.contact.name)} · {managementLabel(link)}</strong>
-                <p class="hint">{managementDetail(link)}.</p>
-                {#if link.devices.length}<p class="hint">{link.devices.map(d=>d.label).join(", ")}</p>{/if}
-              </div>
-            {/each}
-            {#if browserManagers.checking()}<p class="hint">Checking external managers…</p>
-            {:else if browserManagers.incomplete()}<p class="hint">Some connections couldn’t be verified. Check that an owner or manager computer is online.</p>
-            {:else if !browserManagers().length}<p class="hint">No active management connections reported.</p>{/if}
-            <p class="hint">Use the desktop app to change management access.</p>
+      <div class="claim-card">
+        {#if browser}
+          {@render claimingBlock()}
+        {:else}
+          <FleetOption icon="claim" title="Device claiming" claiming
+            description={app.canRequestLocalClaim ? "Ask an owner or manager to add a device." : "Nearby or by Connect Number."}
+            ontoggle={open => { if (open) claimVisited = true; }}
+            status={app.claimStatus} active={!!app.claimStatus}>
+            {@render claimingBlock()}
           </FleetOption>
         {/if}
-        {@render fleetVenuesOption()}
-        {@render connectionsOption()}
       </div>
-    {:else}
-      <div class="options">
-        <FleetOption icon="claim" title="Device claiming" claiming description={app.canRequestLocalClaim ? "Ask an owner or manager to add a nearby device." : "Discover nearby devices or use a Connect Number."}
-          ontoggle={open => { if (open) claimVisited = true; }}
-          status={app.claimStatus} active={!!app.claimStatus}>
-          {@render claimingBlock()}
+    </section>
+
+    <h4 class="group-title">Access &amp; security</h4>
+    <div class="options">
+      {#if browser}
+        <FleetOption section="managers" icon="users" title="External managers" bind:open={reviewingManagers}
+          description="Review access between fleets.">
+          {#each browserManagers() as link}
+            <div class="manager-read">
+              <strong>{fleetLabel(link.contact.name)} · {managementLabel(link)}</strong>
+              <p class="hint">{managementDetail(link)}.</p>
+              {#if link.devices.length}<p class="hint">{link.devices.map(d=>d.label).join(", ")}</p>{/if}
+            </div>
+          {/each}
+          {#if browserManagers.checking()}<p class="hint">Checking external managers…</p>
+          {:else if browserManagers.incomplete()}<p class="hint">Some connections couldn’t be verified. Check that an owner or manager computer is online.</p>
+          {:else if !browserManagers().length}<p class="hint">No active management connections reported.</p>{/if}
+          <p class="hint">Use the desktop app to change management access.</p>
         </FleetOption>
+      {:else}
         {#if hasKey && app.canManageFleet}
           {#key app.localId + ":" + fleet?.key + ":" + app.myFleetRole}
             <FleetManagers bind:this={managers} bind:externalGrant bind:checkingGrants />
@@ -648,10 +640,44 @@
             </section>
           {/if}
         </FleetOption>
-        {@render fleetVenuesOption()}
-        {@render connectionsOption()}
-      </div>
-    {/if}
+      {/if}
+    </div>
+
+    <h4 class="group-title">Connections</h4>
+    <div class="options">
+      <FleetOption ownerOnly icon="sites" tint="#338ff8" title="Fleet Venues"
+        description="Where your devices find each other." status={venueStatus}
+        ontoggle={open => { if (open && fleetMesh && !config) void app.loadNetworkConfigs(); }}>
+        {#snippet preview()}
+          <svg viewBox="0 0 48 48" fill="none" stroke="#76baff" stroke-width="1.5" aria-hidden="true">
+            <circle cx="24" cy="24" r="19" fill="#338ff81c"/>
+            <ellipse cx="24" cy="24" rx="9" ry="19"/>
+            <path d="M5 24h38M9 12q15 8 30 0M9 36q15-8 30 0"/>
+            <g fill="#b2eaff" stroke="#175991">
+              <circle cx="16" cy="15" r="3"/><circle cx="33" cy="24" r="3"/><circle cx="17" cy="33" r="3"/>
+            </g>
+          </svg>
+        {/snippet}
+        {#if fleetMesh}
+          {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
+        {:else}
+          <p class="hint">Connect to your fleet to view its venues.</p>
+        {/if}
+      </FleetOption>
+      <FleetOption section="connections" ownerOnly icon="mesh" tint={connection.color} title="Connection type"
+        description={app.isFleetOwner ? connection.summary : "How traffic moves between devices."}
+        bind:open={connectionsOpen} ontoggle={open => { if (open) connectionsVisited = true; }}
+        status={connectionDirty ? "Unsaved" : connection.label} warn={connectionDirty}>
+        {#snippet preview()}
+          <span class="topology" style:--tone={connection.color}><FleetDiagram mode={connection.id} /></span>
+        {/snippet}
+        {#if connectionsOpen || connectionsVisited}
+          {#key [app.localId, fleet?.network_id, app.isFleetOwner].join(":")}
+            <FleetConnections open={connectionsOpen} {memberName} {members} {onlineIds} {topology} {governedHubs} bind:dirty={connectionDirty} />
+          {/key}
+        {/if}
+      </FleetOption>
+    </div>
     {#if !browser || !app.isFleetOwner || members.length === 1}
       {@const dissolve = browser && app.isFleetOwner}
       <!-- The exit lives at the very bottom, away from the everyday stuff. -->
@@ -701,10 +727,13 @@
   .m-actions, .role-actions, .search, .add, .leave, .manage {
     display:flex; align-items:center;
   }
-  header { gap:1rem; margin:0 2.1rem 1.05rem 0; flex-wrap:wrap; }
+  header { gap:1rem; margin:0 0 .8rem; flex-wrap:wrap; justify-content:space-between; }
   h3 { margin:0; font-size:1.5rem; letter-spacing:-.035em; }
   .role { gap:.42rem; color:var(--ink-soft); font-size:.8rem; }
-  .role b { font-weight:600; color:var(--violet); background:var(--violet-soft); padding:.17rem .55rem; border-radius:1rem; text-transform:capitalize; }
+  .role b { font-weight:600; color:var(--ink); background:var(--violet-soft); padding:.17rem .55rem; border-radius:1rem; text-transform:capitalize; }
+  .group-title { font-size:1.08rem; letter-spacing:-.02em; margin:1rem 0 .5rem .15rem; }
+  .topology { display:block; width:100%; height:100%; }
+  .claim-card { background:var(--bg); border-top:1px solid var(--line); }
   .identity, .options {
     border-radius:1rem; border:1px solid var(--line-strong); margin-bottom:1rem;
     background:var(--bg); overflow:clip;
@@ -713,8 +742,8 @@
     background:radial-gradient(ellipse at 0 0, var(--violet-soft), transparent 70%),
       linear-gradient(110deg,var(--surface-2),var(--surface));
   }
-  .banner, .welcome { gap:1rem; padding:1.15rem 1.2rem; }
-  .art { width:7.6rem; height:auto; flex:none; }
+  .banner, .welcome { gap:1rem; padding:.92rem 1.1rem; }
+  .art { width:6rem; height:auto; flex:none; }
   .person { flex:1; min-width:0; }
   .person label, .person span { color:var(--ink-soft); font-size:.84rem; display:flex; align-items:center; gap:.42rem; }
   .person label { cursor:text; }
@@ -727,15 +756,19 @@
   .person:hover #fleet-owner-name, #fleet-owner-name:focus { border-color:var(--accent); outline:none; }
   .btn.add { gap:.35rem; font-size:.89rem; padding:.58rem .95rem; }
   .fleet-members { border-top:1px solid var(--line-strong); background:var(--bg); }
-  .fleet-members summary { gap:.65rem; cursor:pointer; padding:.89rem 1.2rem; font-weight:600; font-size:.93rem; list-style:none; }
+  .fleet-members summary { gap:1rem; cursor:pointer; padding:1rem 1.1rem; font-weight:600; font-size:.96rem; list-style:none; }
   .fleet-members summary::-webkit-details-marker { display:none; }
   .fleet-members summary:hover { background:var(--surface-2); }
   .fleet-members summary:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-  .fleet-members summary :global(svg:first-child) { color:var(--accent-ink); }
+  .roster-label { margin-right:auto; }
+  .presence { display:flex; width:28%; height:.5rem; gap:3px; }
+  .presence i { flex:1; border-radius:.16rem; background:var(--line-strong); }
+  .presence i.live { background:var(--ok); }
+  .presence.continuous { border-radius:.16rem; overflow:hidden; background:var(--line-strong); }
+  .continuous i { flex:none; }
   .fleet-members[open] summary :global(svg:last-child), .manage[aria-expanded=true] :global(svg) { transform:rotate(90deg); }
-  .fleet-members small { display:flex; align-items:center; gap:.4rem; white-space:nowrap; margin-left:auto; color:var(--ink-soft); font-size:.8rem; font-weight:500; }
-  .fleet-members small i.offline { background:var(--ink-soft); }
-  .fleet-members small i { display:block; width:.46rem; height:.46rem; border-radius:50%; background:var(--ok); }
+  .fleet-members small { color:var(--ink-soft); font-size:.8rem; font-weight:500; }
+  .fleet-members small b { font-weight:600; }
   .fleet-members > .hint { margin:0; padding:.3rem 1rem 1rem; }
   .search { gap:.5rem; margin:0 .8rem .65rem; padding:0 .7rem; background:var(--surface-2); border:1px solid var(--line); border-radius:.6rem; color:var(--ink-soft); }
   .search:focus-within { border-color:var(--accent); }
@@ -763,7 +796,7 @@
   .manage { color:var(--accent-ink); }
   .leave-row { display:flex; align-items:center; flex-wrap:wrap; gap:.4rem .8rem; margin-top:1rem; }
   .leave-row .hint { flex:1 1 12rem; margin:0; }
-  .leave { color:var(--ink-soft); border:1px solid transparent; background:transparent; font-weight:600; gap:.42rem; padding:.48rem .35rem; font-size:.85rem; border-radius:.5rem; }
+  .leave { color:var(--danger); border:1px solid transparent; background:transparent; font-weight:600; gap:.42rem; padding:.48rem .35rem; font-size:.85rem; border-radius:.5rem; }
   .kick:hover, .kick.armed, .leave:hover, .leave.armed { color:var(--danger); background:var(--danger-soft); }
   .empty-block { padding:1.1rem; }
   .welcome { padding:0; }
@@ -943,15 +976,26 @@
     font-family: var(--mono);
   }
 
+  @container (max-width: 35rem) {
+    .fleet-members summary { display:grid; grid-template-columns:1fr auto; gap:.25rem .5rem; padding:.75rem .85rem; }
+    .fleet-members summary :global(svg) { grid-area:1 / 2 / 3; }
+    .presence { grid-area:3 / 1 / 4 / 3; width:100%; margin-top:.35rem; height:.35rem; }
+  }
   @container (max-width: 28rem) {
     header { gap:.6rem; margin-right:0; }
-    .banner { flex-wrap:wrap; padding:.9rem; gap:.75rem; }
-    .add { width:100%; justify-content:center; }
-    .art { width:4.6rem; height:3.4rem; }
-    .fleet-members summary { gap:.45rem; font-size:.86rem; padding:.85rem .75rem; }
-    .fleet-members small { font-size:.74rem; }
+    .banner { flex-wrap:wrap; padding:.85rem; gap:.65rem; }
+    .person { flex-basis:6rem; }
+    .person:has(strong) { flex-basis:max-content; max-width:calc(100% - 4.15rem); }
+    .person strong, #fleet-owner-name { font-size:1.13rem; }
+    .person label, .person span { font-size:.76rem; }
+    .btn.add { flex:auto; font-size:.82rem; padding:.55rem .7rem; min-height:44px; justify-content:center; }
+    .art { width:3.5rem; }
+    .group-title { margin-top:1rem; font-size:1rem; }
     .name-label { flex-basis:100%; }
     .mfa-kv { display:flex; flex-direction:column; align-items:stretch; }
     .mfa-recovery { grid-template-columns:minmax(0,1fr); }
+  }
+  @container (max-width: 20rem) {
+    .btn.add { width:100%; }
   }
 </style>

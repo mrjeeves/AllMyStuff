@@ -618,6 +618,22 @@ test("Fleet settings keep the overview light and expose only the current role's 
   const option = title => settings.locator("summary").filter({hasText:title});
   const roster = settings.locator(".fleet-members > summary").filter({hasText:"devices in your fleet"});
   await roster.waitFor();
+  await settings.getByRole("heading", {name:"Access & security", exact:true}).waitFor();
+  await settings.getByRole("heading", {name:"Connections", exact:true}).waitFor();
+  await roster.getByText(/5 online/).waitFor();
+  assert.match(await roster.innerText(), /1 offline/);
+  const claiming = option("Device claiming");
+  const initialSize = page.viewportSize();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({width, height:844});
+    await claiming.getByText(/Connect Number/).waitFor();
+    await claiming.getByText(/ready/).waitFor();
+    const bounds = await claiming.boundingBox();
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height < 844);
+    assert.ok(await settings.locator("summary.row").evaluateAll(rows =>
+      rows.every(row => row.scrollWidth <= row.clientWidth + 1)));
+  }
+  await page.setViewportSize(initialSize);
   assert.equal(await settings.locator("details[open]").count(), 0);
   assert.equal(await settings.locator(".claim-code-row").count(), 0);
   assert.equal(await settings.locator(".restricted").count(),0);
@@ -733,6 +749,7 @@ test("Fleet settings keep the overview light and expose only the current role's 
   await changeRole("member");
   await settings.locator(".manage").waitFor({state:"detached"});
   assert.equal(await settings.locator(".restricted").count(),5);
+  assert.equal(await settings.locator(".restricted .preview").count(),0);
   assert.equal(await settings.locator(".key-block,.mfa-block,.connections,.discovery").count(),0);
   for (const title of ["Device claiming","External managers","Fleet security"]) {
     const row = locked(title);

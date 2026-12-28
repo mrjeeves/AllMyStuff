@@ -470,6 +470,10 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await page.locator("#fleet-owner-name").waitFor();
   const count = page.getByText("1 device in your fleet", { exact:true });
   await count.waitFor();
+  const claim = page.locator("summary").filter({hasText:"Device claiming"});
+  await claim.getByText(/Connect Number/).waitFor();
+  assert.ok(await claim.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  await page.getByRole("button", {name:"Set up notifications", exact:true}).waitFor();
   const owner = page.locator(".members .owner-tag");
   assert.ok(await owner.isHidden());
   await count.click();
@@ -478,7 +482,7 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await owner.waitFor({ state:"hidden" });
   assert.equal(await page.locator(".key-block, .hub-toggle, .mfa-block").count(), 0);
   const settings = page.getByRole("region", {name:"Settings"});
-  await settings.locator("summary").filter({hasText:"Device claiming"}).click();
+  await claim.click();
   await settings.getByLabel("Their Connect Number").waitFor();
   assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.reload();
@@ -711,7 +715,7 @@ test("a browser owner can review Fleet switches without losing the last venue", 
   await button("Done").click();
   await button("Networking").click();
   await page.getByRole("region", {name:"Fleet",exact:true}).locator("button.identity").click();
-  const section = page.locator("details[open]").filter({hasText:"Compare how devices connect"});
+  const section = page.locator("details[open]").filter({hasText:"Connection type"});
   await section.getByText(/Use the desktop app on an owner device/).waitFor();
   assert.equal(await section.getByText("Checking…").count(), 0);
   await page.keyboard.press("Escape");

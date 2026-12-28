@@ -5,6 +5,7 @@
   import JoinByNumber from "../JoinByNumber.svelte";
   import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetOption from "./FleetOption.svelte";
+  import Icon from "../tasks/Icon.svelte";
   let changingOffer = $state(false);
 
   let discoveryVisited = $state(false);
@@ -19,7 +20,7 @@
 
 <!-- The shared Fleet section owns the roster and roles. Only the browser's
      time-limited offers need a separate view. -->
-<div class="browser-fleet">
+<div class="browser-fleet" class:joined={fleet?.in_fleet && !status.joining && !status.offering}>
   {#if status.joining}
     <p>Waiting for the fleet to verify this device…</p>
     <button class="btn small" onclick={() => void app.leaveFleet()}>Cancel enrollment</button>
@@ -70,7 +71,7 @@
     {/snippet}
     {#if fleet?.in_fleet}
       <div class="options">
-        <FleetOption icon="claim" title="Device claiming" description="Find devices on your meshes or use a Connect Number."
+        <FleetOption icon="claim" title="Device claiming" description="By mesh or Connect Number."
           status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}
           ontoggle={open => { if (open) discoveryVisited = true; }}>
           {#if discoveryVisited}{@render discovery()}{/if}
@@ -82,20 +83,35 @@
   {/if}
   {#if status.error}<p class="error" role="status">{status.error}</p>{/if}
   {#if app.browserWorkspace && !status.joining && !status.offering}
-    <button class="btn small" disabled={!!status.progress} onclick={() => {
+    {@const done = app.browserWorkspace.setup.step === "done"}
+    <button class={app.inFleet ? "setup" : "btn small"} disabled={!!status.progress} onclick={() => {
       const workspace = app.browserWorkspace!;
       if (workspace.setup.step === "done") workspace.restartSetup();
       app.settingsOpen = false;
       app.openTask("home");
-    }}>{app.browserWorkspace.setup.step === "done" ? app.inFleet ? "Set up notifications" : "Set up this browser" : "Continue browser setup"}</button>
+    }}>
+      {#if app.inFleet}<Icon name={done ? "bell" : "sites"} size={18}/>{/if}
+      {done ? app.inFleet ? "Set up notifications" : "Set up this browser" : "Continue browser setup"}
+      {#if app.inFleet}<Icon name="next" size={17}/>{/if}
+    </button>
   {/if}
 </div>
 
 <style>
   .discovery { display: grid; gap: .75rem; border-top: 1px solid var(--line); padding-top: .8rem; }
-  .options { background:var(--bg); border:1px solid var(--line-strong); border-radius:1rem; overflow:clip; }
   .options .discovery { border-top:none; padding-top:0; }
   .browser-fleet { margin-top: 0.75rem; font-size: .85rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+  .browser-fleet.joined { margin:0; gap:0; }
+  .joined > p { margin:.5rem .85rem .8rem; }
+  .setup {
+    display:flex; align-items:center; gap:.75rem; width:100%; min-height:44px;
+    background:transparent; border:0; border-top:1px solid var(--line); padding:.65rem 1rem;
+    color:var(--ink-soft); font:inherit; font-weight:600; text-align:start;
+  }
+  .setup:hover { background:var(--surface-2); }
+  .setup:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+  .setup :global(svg:first-child) { color:var(--accent-ink); width:2rem; }
+  .setup :global(svg:last-child) { margin-left:auto; }
   .public-offer { display: flex; align-items: center; gap: 0.5rem; }
   .row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
   .online { color: var(--ok); }

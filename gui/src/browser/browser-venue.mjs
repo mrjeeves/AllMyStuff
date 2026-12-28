@@ -9,7 +9,7 @@ const seconds = () => Math.floor(Date.now() / 1000);
 // subscription. Repair it in place, without recreating any RTC channels.
 export async function openBrowserVenue({
   mesh, relay, relays, deviceId, signal, onMessage, onClose, discoveryOnly = false,
-  onConfigure, onAdmitted, onRetry, hasPeers = () => false, publicFallback, denylist,
+  onConfigure, onAdmitted, onRetry, onRecheck, hasPeers = () => false, publicFallback, denylist,
 }) {
   const { BrowserVenue, BrowserRelayRetry, BrowserVenueRecovery } = await loadBrowserCore();
   signal.throwIfAborted();
@@ -182,6 +182,7 @@ export async function openBrowserVenue({
         const resume = () => {
           if (stopped || checking || document.hidden || !socket || admitted === undefined) return;
           checking = true;
+          onRecheck?.();
           clearTimeout(timer);
           timer = setTimeout(() => socket?.close(), 10_000);
           socket.subscribe();

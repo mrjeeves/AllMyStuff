@@ -512,6 +512,64 @@ test("Local shows fresh browsers in Devices before pairing, in all three views, 
   await b.button("Join fleet").waitFor({state:"hidden"});
 });
 
+test("saved meshes share reconnect progress on cold launch and foreground without a warning burst", async t => {
+  let accepting = true;
+  let pool = relay("myownmesh.com");
+  const {page} = await fresh(t, await serveBundle(t), {
+    connect: socket => accepting ? pool.connect(socket) : socket.close(),
+  });
+  await page.setViewportSize({width:390, height:844});
+  const panel = page.locator(".refresh-panel");
+  assert.equal(await panel.count(), 0);
+  await page.evaluate(async () => {
+    const sdk = await import("/app/runtime/ams-browser.js");
+    for (const name of ["studio", "library", "family"]) {
+      await sdk.saveBrowserMeshSelection(sdk.browserMeshConfig(name, "wss://myownmesh.com"), true);
+    }
+  });
+  await page.addInitScript(() => {
+    window.warnings = [];
+    new MutationObserver(() => {
+      for (const warning of document.querySelectorAll(".toast.warn")) {
+        window.warnings.push(warning.textContent);
+      }
+    }).observe(document, {childList:true, subtree:true});
+  });
+  accepting = false;
+  await page.reload();
+  await panel.getByText("0 of 3 networks connected").waitFor();
+  assert.equal(await panel.count(), 1);
+  assert.equal(await panel.locator(".count").textContent(), "0/3");
+  // Give the first failed subscriptions time to reach the retry callbacks.
+  await panel.getByText("Still connecting").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.warnings), []);
+  // Reopen with a responsive venue. A repeated outage on a single session
+  // may deliberately back off longer than the foreground progress deadline.
+  accepting = true;
+  await page.reload();
+  await panel.getByText("Connected", {exact:true}).waitFor();
+  await panel.waitFor({state:"hidden"});
+  // A phone can drop a socket while its timers and rendering are suspended.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {value:true, configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await pool.down();
+  pool = relay("myownmesh.com");
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await panel.getByText("Checking connections").waitFor();
+  await panel.getByText("Connected", {exact:true}).waitFor();
+  await panel.waitFor({state:"hidden"});
+  assert.deepEqual(await page.evaluate(() => window.warnings), []);
+  // The same failures during ordinary, visible use must still be reported.
+  await pool.down();
+  await page.locator(".toast.warn").filter({hasText:"Retrying"}).first().waitFor();
+  assert.equal(await page.locator(".toast.warn").count(), 1);
+});
+
 test("a real peer in Local and a custom mesh keeps one card and the same connection when Local is off", async t => {
   const url=await serveBundle(t), pool=relay("myownmesh.com","nearby");
   const [a,b]=await Promise.all([fresh(t,url,pool),fresh(t,url,pool)]);

@@ -21,6 +21,7 @@ import { createLedger } from "./browser/browser-ledger";
 import { createToolboxClient } from "./browser/browser-toolbox";
 import { registerBrowserBackend, type Commands } from "./browser/browser-backend";
 import { createBrowserNetworks, meshAddress } from "./browser/browser-networks";
+import { connectionProgress } from "./browser/connection-progress";
 import { notify } from "./notifications";
 import { mount, tick } from "svelte";
 import App from "./ui/App.svelte";
@@ -83,7 +84,12 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   function latency(peer: string, ms: number) {
     if (app.webPeers.includes(peer)) app.webLatency[peer] = ms;
   }
+  let fleetReady = false;
   const networks = createBrowserNetworks({
+    readinessChanged: () => recovery.update(),
+    retry(reason) {
+      if (!document.hidden && !recovery.quiet()) app.toast("warn", reason, { tag: "mesh-retry" });
+    },
     latency,
     identity() {
       if (!identity) throw new Error("Name this browser before joining a mesh.");
@@ -105,6 +111,14 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   const supportConsolePeer = $derived(app.browserSupportNode && app.usesSupportConsole(app.browserSupportNode)
     ? app.browserSupportNode : undefined);
   let fleetAddress: BrowserMeshAddress | undefined;
+  const recovery = connectionProgress(() => {
+    const links = networks.chatLinks();
+    return {
+      meshes: links.length,
+      ready: links.filter(link => link.ready).length,
+      fleet: fleetAddress ? fleetReady : null,
+    };
+  }, value => { app.browserConnectionProgress = value; });
   let direct: ReturnType<typeof connectChat> | undefined;
   let directPeers: BrowserDevice[] = [];
   let fleetPeers: BrowserDevice[] = [];
@@ -146,6 +160,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const active = app.networks.find(net => net.phase === "active");
     app.sessionNetwork = active?.config_id ?? null;
     app.meshStatus = active ? "joined" : enabled.length ? "connecting" : "idle";
+    recovery.update();
   }
 
   function sendPeer(peer: string, channel: string, payload: unknown) {
@@ -514,6 +529,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       latency,
       confirmTab,
       profile: networks.setFleetProfile,
+      ready(value) { fleetReady = value; recovery.update(); },
       status(value) {
         app.browserFleetStatus = value;
         networks.offerClaim(value.meshOffer?.key ?? (!!value.code && !!value.publicClaims));
@@ -725,7 +741,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       if (!config) return;
       await fleetMeshes!.change(config.mesh,null,()=>forgetSaved(config));
     },
-    async reconnect() {
+    async reconnect(automatic = false) {
+      if (!automatic) recovery.manual();
       app.browserFleet?.reconnect();
       await networks.stop();
       await resume(true);
@@ -899,9 +916,26 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   await tick();
   watchBrowserBuild(() => void app.checkUpdates(true));
 
+  // The venue layer already probes its sockets on foreground. Show the
+  // result without restarting sessions or replaying warnings from sleep.
+  let restoring = false;
+  function foreground() {
+    if (document.hidden || restoring) {
+      recovery.suspend();
+      return;
+    }
+    app.toasts = app.toasts.filter(toast => toast.tag !== "mesh-retry");
+    recovery.begin();
+  }
+  foreground();
+  document.addEventListener("visibilitychange", foreground, true);
+  window.addEventListener("online", foreground, true);
+
   let resumeSupport = false;
   window.addEventListener("hashchange", followLink);
   window.addEventListener("pagehide", () => {
+    restoring = true;
+    recovery.suspend();
     for (const id of [...app.joinedRoomIds]) app.leaveRoom(id);
     remote?.calls.close();
     fleetScreen?.close();
@@ -919,7 +953,10 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     if (!event.persisted) return;
     direct?.resume();
     if (resumeSupport) app.browserSupportReceiver?.ensureListening();
-    void runtime.reconnect().catch(report);
+    void runtime.reconnect(true).catch(report).finally(() => {
+      restoring = false;
+      foreground();
+    });
   });
 
   return component;

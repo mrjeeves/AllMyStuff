@@ -13,9 +13,10 @@ A shared gateway is only a hint. Test whether the intended peer appears and rece
 Use the running node and start with `allmystuff devices list`. Match the device ID and label before acting. `allmystuff meshes list` shows local switches. Add `--device ID` to list or change another device as an owner or manager. The commands return JSON.
 
 - `allmystuff meshes add NAME` joins here. Other fleet devices save the mesh switched off. A custom `--config FILE` supplies venue settings, including any relay credentials. Check that the whole fleet may receive them.
+- `allmystuff meshes add NAME --device ID` saves a public mesh on that device's fleet. It starts off. Use this when the user wants the mesh available without joining it.
 - `allmystuff meshes on NAME --device ID` connects just that device. Use `off` to disconnect it. Check the result with `allmystuff meshes list --device ID`. A pending KVM switch needs confirmation from its next device report. In Devices, use the mesh button on the card.
-- `allmystuff meshes delete NAME --yes` removes the mesh across the fleet, including devices that reconnect later. Confirm fleet-wide removal before using it. The fleet mesh is protected.
-- For external management, use `allmystuff devices managed GATEWAY`, then `allmystuff devices managed GATEWAY LINK` to verify the destination and device. Append `--via GATEWAY LINK FLEET` after `--device ID` on a list or switch. Roster-only grants cannot change switches.
+- `allmystuff meshes delete NAME --yes` (optionally followed by `--device ID`) removes the mesh across the fleet, including devices that reconnect later. Confirm fleet-wide removal before using it. The fleet mesh is protected.
+- For external management, use `allmystuff devices managed GATEWAY`, then `allmystuff devices managed GATEWAY LINK` to verify the destination and device. Append `--via GATEWAY LINK FLEET` after `--device ID` to list, add, delete or switch meshes. Verify the target fleet before editing its list. Roster-only grants cannot change meshes.
 
 To connect a laptop to a mesh that is already saved, list its switches first, enable that mesh with the laptop's ID and read back the same device. If the user only wants to leave on that device, switch it off. Deleting a saved mesh is fleet-wide.
 

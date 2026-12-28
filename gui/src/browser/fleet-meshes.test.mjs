@@ -6,7 +6,7 @@ const home={network_id:"private",members:[
   {device:"pc",role:"owner"},{device:"laptop",role:"controller"},{device:"phone",role:"member"}
 ]};
 const config={network_id:"cards",id:"local-id",label:"Cards",signaling:{servers:["wss://example.org/"]},private_key:"no"};
-function setup() {
+function setup(drop = () => false) {
   const devices={}, messages=[];
   for (const {device} of home.members) {
     const data=new Map(), rows=new Map();
@@ -17,11 +17,12 @@ function setup() {
       rows:()=>[...rows.values()],
       async apply(key,config){
         if (!config) rows.delete(key);
-        else rows.set(key,{key,label:config.label,on:false});
+        else rows.set(key,{key,label:config.label||key,on:false});
       },
       async toggle(key,on){rows.get(key).on=on;},
       send(to,name,payload){
         messages.push({device,to,payload});
+        if (drop(device,to,payload)) return true;
         return devices[to].api.receive(device,name,JSON.parse(JSON.stringify(payload)));
       }
     });
@@ -63,6 +64,47 @@ test("a member adds, a manager toggles only one device, offline deletion converg
   assert.equal(pc.rows.get("cards").on,false);
   await online("pc","phone","laptop");
   assert.equal(phone.rows.get("cards").on,false);
+});
+
+test("one-sided gossip repairs dropped additions and deletions through a surviving peer",async()=>{
+  const {phone,laptop,pc,online,settle,messages}=setup((_,to,msg)=>to==="pc" && msg.type==="change" && msg.entry.actor==="phone" && !recovered);
+  let recovered=false;
+  await online("pc","laptop","phone");
+  for (const mutate of [phone.add,phone.remove]) {
+    recovered=false;
+    await mutate(); await settle();
+    assert.notEqual(pc.rows.size,laptop.rows.size);
+    // Lose the author. Only the up-to-date device sees a fresh presence.
+    phone.api.reconcile(home,[],[]);
+    recovered=true;
+    const before=messages.length;
+    await laptop.api.probe(["pc"]); await settle();
+    assert.equal(pc.rows.size,laptop.rows.size);
+    assert.equal(messages.length-before,3);
+    if (pc.rows.size) assert.equal(pc.rows.get("cards").on,false);
+    await online("pc","laptop","phone");
+  }
+});
+
+test("remote edits synchronize the fleet list, never a device's participation", async()=>{
+  const {pc,phone,laptop,online,settle}=setup();
+  await online("pc","phone","laptop");
+  await laptop.api.request("phone","table",undefined,false,"add");
+  await settle();
+  for (const client of [pc,phone,laptop]) assert.equal(client.rows.get("table").on,false);
+  await laptop.api.request("pc","table",true);
+  await assert.rejects(laptop.api.request("pc","table",undefined,false,"add"), /already/);
+  await assert.rejects(laptop.api.request("pc","private",undefined,false,"delete"), /protected/);
+  assert.throws(()=>phone.api.request("pc","table",undefined,false,"delete"),/management/);
+  assert.equal(pc.rows.get("table").on,true);
+  assert.equal(phone.rows.get("table").on,false);
+  await online("laptop","phone");
+  await laptop.api.request("phone","table",undefined,false,"delete");
+  await settle();
+  assert.equal(laptop.rows.size,0);
+  assert.equal(pc.rows.size,1);
+  await online("pc","laptop");
+  assert.equal(pc.rows.size,0);
 });
 
 test("missing both a delete and re-add never restores a previous live switch",async()=>{

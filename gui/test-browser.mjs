@@ -109,6 +109,15 @@ test("external mesh switches use the pinned gateway, destination and device", as
   sharing.receive(member,channel,{kind:"reply",nonce:ask.nonce,result:{Ok:[]}});
   sharing.receive(host,channel,{kind:"reply",nonce:ask.nonce,result:{Ok:rows}});
   assert.deepEqual(await result,rows);
+  for (const edit of ["add","delete"]) {
+    const change={op:"meshes",device:other,destination:task.destination,key:"cards",edit};
+    const pending=sharing.manage({...input,task:change});
+    const request=sent.at(-1)[2];
+    assert.deepEqual(request.body.task,change);
+    sharing.receive(host,channel,{kind:"reply",nonce:request.nonce,result:{Ok:[]}});
+    assert.deepEqual(await pending,[]);
+    await assert.rejects(sharing.manage({...input,task:{...change,enabled:true}}));
+  }
   join("member");
   await assert.rejects(sharing.manage(input));
 });

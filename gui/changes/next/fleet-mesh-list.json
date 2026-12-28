@@ -1,0 +1,5 @@
+{
+  "icon": "mesh",
+  "title": "Manage meshes on a device or across your fleet",
+  "detail": "In Devices, save a mesh for the fleet, switch it on for one device or delete it everywhere. Reconnecting devices can catch up from any fleet member with the changes."
+}

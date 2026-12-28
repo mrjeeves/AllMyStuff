@@ -1,6 +1,6 @@
 //! A fleet owns the list of optional meshes. Only the device owns its on/off
 //! state. Discovery and anti-entropy stay on the authenticated fleet channel.
-//! A leased manager session can only read summaries and flip existing switches.
+//! Managers can save names and remove optional meshes without reading venue secrets.
 use super::{pubkey_part, same_node, Mesh, Request, LOCAL_CLAIM_NETWORK_ID};
 use crate::networks_store::DisabledNetworks;
 use crate::node_control::{daemon_request, network_set_enabled, DispatchOut};
@@ -355,7 +355,27 @@ impl Mesh {
                 else {
                     return;
                 };
-                for (key, entry) in store.catalog(network) {
+                let records = store.catalog(network);
+                // Presence can resume on only one side. Ask for any newer
+                // revisions in the same round, even if our own probe was lost.
+                if payload["reply"] != true
+                    && versions.iter().any(|(k, v)| {
+                        ordinary(k, network) && records.get(k).is_none_or(|r| r.stamp() < *v)
+                    })
+                    && self.catalog_member(network, peer)
+                {
+                    let ours = records
+                        .iter()
+                        .map(|(k, v)| (k, v.stamp()))
+                        .collect::<BTreeMap<_, _>>();
+                    self.mesh_send(
+                        network,
+                        Some(peer),
+                        json!({"type":"probe","reply":true,"versions":ours}),
+                    )
+                    .await;
+                }
+                for (key, entry) in records {
                     if versions.get(&key).is_none_or(|v| *v < entry.stamp())
                         && self.catalog_member(network, peer)
                     {
@@ -385,22 +405,30 @@ impl Mesh {
             {
                 let key = payload["key"].as_str();
                 let enabled = payload["enabled"].as_bool();
-                if key.is_some() != enabled.is_some() {
+                let edit = payload["edit"].as_str();
+                if key.is_some() != (enabled.is_some() || edit.is_some())
+                    || (edit.is_some() && enabled.is_some())
+                {
                     return;
                 }
                 let result = if let Some(kvm) = payload["appliance"].as_str() {
                     if !self.catalog_member(network, kvm) || self.kvm_advert(kvm).is_none() {
                         Err("KVM not available through this computer".into())
                     } else {
-                        self.device_meshes(Some(kvm.into()), key.map(String::from), enabled)
-                            .await
+                        self.device_meshes(
+                            Some(kvm.into()),
+                            key.map(String::from),
+                            enabled,
+                            edit.map(String::from),
+                        )
+                        .await
                     }
                 } else {
                     let _edit = self.mesh_catalog.edit.lock().await;
                     if !self.may_manage_meshes(network, peer, true).await {
                         return;
                     }
-                    self.local_meshes(key, enabled, false).await
+                    self.local_meshes(key, enabled, false, edit).await
                 };
                 let reply = match result {
                     Ok(rows) => json!({"type":"result","request":request,"rows":rows}),
@@ -424,18 +452,75 @@ impl Mesh {
         }
     }
 
+    // Called under catalog.edit, after the same authorization as a remote
+    // switch. A manager may supply a name, never a daemon config or venue.
+    async fn edit_saved_mesh(
+        self: &Arc<Self>,
+        key: &str,
+        edit: &str,
+        appliance_only: bool,
+    ) -> Result<(), String> {
+        let home = self.fleet_network_id().unwrap_or_default();
+        if !ordinary(key, &home) {
+            return Err("Protected mesh".into());
+        }
+        let configs = self.configs().await?;
+        let here = configs.iter().find(|(c, _)| id(c) == key);
+        match edit {
+            "add" => {
+                if !(3..=64).contains(&key.len())
+                    || !key
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                {
+                    return Err("Use 3–64 lowercase letters, digits or hyphens".into());
+                }
+                if here.is_some() || configs.iter().any(|(c, _)| matches(c, key)) {
+                    return Err("Mesh already saved".into());
+                }
+                let config = json!({"network_id":key,"id":format!("mesh-{:032x}",rand::random::<u128>()),
+                    "auto_approve":true,"signaling":{"servers":["wss://myownmesh.com"],"public_fallback":true},
+                    "stun_servers":[{"urls":["stun:stun.myownmesh.com:3478"]}]});
+                let entry = portable(&config)?;
+                if !self.network_store()?.park(config) {
+                    return Err("Could not save mesh".into());
+                }
+                self.record_change(&home, key, Some(entry)).await?;
+            }
+            "delete" => {
+                if let Some((config, enabled)) = here {
+                    self.remove_saved(config, *enabled).await?;
+                } else if !appliance_only {
+                    return Err("Mesh not found".into());
+                }
+                self.record_change(&home, key, None).await?;
+                self.mesh_catalog.probes.lock().clear();
+            }
+            _ => return Err("Invalid mesh operation".into()),
+        }
+        Ok(())
+    }
+
     async fn local_meshes(
         self: &Arc<Self>,
         key: Option<&str>,
         enabled: Option<bool>,
         allow_local: bool,
+        edit: Option<&str>,
     ) -> Result<Value, String> {
+        if let Some(op) = edit {
+            if enabled.is_some() {
+                return Err("Set participation separately".into());
+            }
+            self.edit_saved_mesh(key.ok_or("Missing mesh")?, op, false)
+                .await?;
+        }
         let network = self.fleet_network_id().unwrap_or_default();
         let mut configs = self.configs().await?;
         let visible = |c: &Value| {
             ordinary(id(c), &network) || (allow_local && id(c) == LOCAL_CLAIM_NETWORK_ID)
         };
-        match (key, enabled) {
+        match (key.filter(|_| edit.is_none()), enabled) {
             (Some(key), Some(enabled)) => {
                 let (c, on) = configs
                     .iter_mut()
@@ -476,12 +561,20 @@ impl Mesh {
         node: Option<String>,
         key: Option<String>,
         enabled: Option<bool>,
+        edit: Option<String>,
     ) -> Result<Value, String> {
+        if edit.is_some()
+            && (key.is_none()
+                || enabled.is_some()
+                || !matches!(edit.as_deref(), Some("add" | "delete")))
+        {
+            return Err("Invalid mesh operation".into());
+        }
         let peer = node.as_deref().map(pubkey_part).unwrap_or_default();
         if node.is_none() || self.local_node_id().is_some_and(|me| same_node(&me, peer)) {
             let _edit = self.mesh_catalog.edit.lock().await;
             return self
-                .local_meshes(key.as_deref(), enabled, node.is_none())
+                .local_meshes(key.as_deref(), enabled, node.is_none(), edit.as_deref())
                 .await;
         }
         let network = self
@@ -498,6 +591,17 @@ impl Mesh {
                 return Err("Manage this KVM through its fleet gateway".into());
             }
             let home = self.fleet_network_id().unwrap_or_default();
+            if let (Some(k), Some(op)) = (key.as_deref(), edit.as_deref()) {
+                if k == kvm.joining_mesh {
+                    return Err("Protected joining mesh".into());
+                }
+                let _edit = self.mesh_catalog.edit.lock().await;
+                let on = kvm.meshes.iter().any(|m| m == k);
+                self.edit_saved_mesh(k, op, on).await?;
+                if op == "delete" && on {
+                    self.kvm_mesh_remove(peer.into(), k.into()).await?;
+                }
+            }
             let mut rows = BTreeMap::new();
             for (c, _) in self.configs().await? {
                 if ordinary(id(&c), &home) && id(&c) != kvm.joining_mesh {
@@ -505,7 +609,10 @@ impl Mesh {
                 }
             }
             for k in kvm.meshes {
-                if ordinary(&k, &home) && k != kvm.joining_mesh {
+                if ordinary(&k, &home)
+                    && k != kvm.joining_mesh
+                    && !(edit.as_deref() == Some("delete") && key.as_ref() == Some(&k))
+                {
                     rows.insert(k.clone(), row(&k, None, true));
                 }
             }
@@ -530,7 +637,7 @@ impl Mesh {
             .mesh_send(
                 &network,
                 Some(peer),
-                json!({"type":"request","request":request,"key":key,"enabled":enabled}),
+                json!({"type":"request","request":request,"key":key,"enabled":enabled,"edit":edit}),
             )
             .await;
         let reply = if sent {

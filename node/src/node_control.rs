@@ -1810,7 +1810,8 @@ pub async fn dispatch(
             let node: Option<String> = try_arg!(opt(a, "node"));
             let key: Option<String> = try_arg!(opt(a, "key"));
             let enabled: Option<bool> = try_arg!(opt(a, "enabled"));
-            json_result(mesh.device_meshes(node, key, enabled).await)
+            let edit: Option<String> = try_arg!(opt(a, "edit"));
+            json_result(mesh.device_meshes(node, key, enabled, edit).await)
         }
         "mesh_network_update" => {
             let config: Value = try_arg!(arg(a, "config"));
@@ -2165,7 +2166,7 @@ pub async fn dispatch(
             let network: String = try_arg!(arg(a, "network"));
             let enabled: bool = try_arg!(arg(a, "enabled"));
             json_result(
-                mesh.device_meshes(None, Some(network), Some(enabled))
+                mesh.device_meshes(None, Some(network), Some(enabled), None)
                     .await
                     .map(|_| ()),
             )

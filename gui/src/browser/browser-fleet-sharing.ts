@@ -7,7 +7,7 @@ import type { RouteModule } from "./browser-route-transport";
 type MeshSources = NonNullable<ConnectionState["meshSources"]>;
 type Report = { type:"inventory"; id:string; grants:Grant[] }
   | { type:"mesh_inventory"; entries:MeshSources[string] };
-type Read = { kind:string; gateway:string; route:string[]; task:{op:string;device?:string;destination?:string;key?:string;enabled?:boolean} };
+type Read = { kind:string; gateway:string; route:string[]; task:{op:string;device?:string;destination?:string;key?:string;enabled?:boolean;edit?:import("../tauri").MeshEdit} };
 type Pending = {
   gateway:string;
   home:boolean;
@@ -85,8 +85,9 @@ export function browserFleetSharing(me:string, core:RouteModule,
   async function manage(input:unknown) {
     const req = input as Read;
     const meshes = req?.task?.op==="meshes" && typeof req.task.device==="string" &&
-      typeof req.task.destination==="string" && (req.task.key===undefined && req.task.enabled===undefined ||
-        typeof req.task.key==="string" && typeof req.task.enabled==="boolean");
+      typeof req.task.destination==="string" && (req.task.edit===undefined
+        ? (req.task.key===undefined && req.task.enabled===undefined || typeof req.task.key==="string" && typeof req.task.enabled==="boolean")
+        : (req.task.edit==="add" || req.task.edit==="delete") && typeof req.task.key==="string" && req.task.enabled===undefined);
     if (req?.kind!=="manage" || !gateways.has(req.gateway) || !Array.isArray(req.route) ||
         !(req.route.length===0 && req.task?.op==="browse" ||
           req.route.length===1 && (req.task?.op==="probe" || meshes) && typeof req.route[0]==="string")) {
@@ -107,8 +108,8 @@ export function browserFleetSharing(me:string, core:RouteModule,
       try {
         const message=JSON.parse(wire);
         if (meshes) {
-          const {device,destination,key,enabled}=req.task;
-          message.body.task={op:"meshes",device,destination,key,enabled};
+          const {device,destination,key,enabled,edit}=req.task;
+          message.body.task={op:"meshes",device,destination,key,...(edit ? {edit} : {enabled})};
         }
         if (!send(req.gateway,channel,message)) finish(undefined,"Fleet device is offline.");
       } catch { finish(undefined,"Fleet device is offline."); }

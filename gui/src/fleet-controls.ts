@@ -9,7 +9,7 @@ export type FleetControl = {
   kvmHosts?: ReadonlyMap<string, string>;
   attach?: (device:string, target:string) => Promise<void>;
   connect?: (device:string) => Promise<void>;
-  meshes?: (device:string,key?:string,enabled?:boolean) => Promise<import("./tauri").DeviceMesh[]>;
+  meshes?: (device:string,key?:string,enabled?:boolean,edit?:import("./tauri").MeshEdit) => Promise<import("./tauri").DeviceMesh[]>;
 };
 export type VisibleFleet = { key: string; ids: string[] };
 

@@ -53,8 +53,8 @@ test("Idle device discovery lets its animations finish while it keeps looking", 
   assert.deepEqual(errors,[]);
 });
 
-test("Networking previews mesh switches on hover and navigates on click", async t => {
-  const {page, errors} = await desktopDemo(t);
+test("Networking previews mesh switches on hover and opens the Settings tab on click", async t => {
+  const {page, errors} = await desktopDemo(t, { viewport: {width:1500,height:825} });
   page.setDefaultTimeout(5000);
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
@@ -76,7 +76,7 @@ test("Networking previews mesh switches on hover and navigates on click", async 
     });
     app.networks = [{network_id:"studio",config_id:"studio",label:"Studio"}];
   });
-  const button = page.getByRole("button", {name:"Networking", exact:true});
+  const button = page.locator(".topbar").getByRole("button", {name:"Networking", exact:true});
   const menu = page.getByRole("menu", {name:"Your meshes"});
   await button.hover();
   await menu.waitFor();
@@ -98,7 +98,12 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   await button.hover();
   await menu.waitFor();
   await button.click();
-  await page.getByRole("heading", {name:"Networking",exact:true}).waitFor();
+  const settings = page.getByRole("region", {name:"Settings",exact:true});
+  const networking = settings.locator(".content.networking");
+  await networking.getByRole("region",{name:"Join a mesh"}).waitFor();
+  const tab = settings.getByRole("navigation").getByRole("button",{name:"Networking",exact:true});
+  assert.equal(await tab.getAttribute("aria-current"),"page");
+  assert.equal(await page.locator('.tasks [aria-label="Join a mesh"]').count(),0);
   assert.equal(await button.getAttribute("aria-current"), "page");
   const fleet = page.getByRole("region", {name:"Fleet",exact:true});
   await fleet.getByText("Full Mesh", {exact:true}).waitFor();
@@ -135,7 +140,6 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   for (const state of ["Online","Paused","Offline"]) await bridges.getByText(state,{exact:true}).waitFor();
   await bridges.getByRole("switch", {name:"Manager bridge for Studio"}).click();
   await summary.getByText("0 / 3 online").waitFor();
-  const settings = page.getByRole("region", {name:"Settings"});
   async function expectSection(name) {
     const title = settings.locator("details[open] > summary").filter({hasText:name});
     await title.waitFor();
@@ -146,9 +150,11 @@ test("Networking previews mesh switches on hover and navigates on click", async 
     }, name);
     assert.ok(await settings.locator(".content").evaluate(el => el.scrollTop > 0));
     await page.keyboard.press("Escape");
-    await settings.waitFor({state:"hidden"});
+    await networking.waitFor();
   }
   await page.setViewportSize({width: 1080, height: 560});
+  assert.ok((await region("Device claiming").boundingBox()).y > (await region("Join a mesh").boundingBox()).y);
+  assert.ok(await networking.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   await bridges.getByRole("button", {name:"Fleet settings",exact:true}).first().click();
   await expectSection("External managers");
   await fleet.getByRole("button", {name:/Ring/}).click();
@@ -157,7 +163,10 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   await settings.waitFor();
   assert.equal(await settings.locator("details[open]").count(),0);
   await page.keyboard.press("Escape");
-  await summary.click();
+  await networking.waitFor();
+  await settings.getByRole("button",{name:"Back",exact:true}).click();
+  await settings.waitFor({state:"hidden"});
+  assert.equal(await button.getAttribute("aria-current"),null);
   assert.equal(await menu.count(),0);
   await page.mouse.move(750,300);
   await button.click();

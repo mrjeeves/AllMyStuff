@@ -365,19 +365,23 @@ test("mobile Networking opens the picker first, then the page from either button
   page.setDefaultTimeout(6000);
   const menu = page.getByRole("menu", {name:"Your meshes"});
   const networking = button("Networking");
-  const heading = page.getByRole("heading", {name:"Networking",exact:true});
+  const settings = page.getByRole("region",{name:"Settings",exact:true});
+  const panel = settings.locator(".content.networking");
   await networking.tap();
   const manage = menu.getByRole("button",{name:"Manage Networking"});
   await manage.waitFor();
-  assert.equal(await heading.count(),0);
+  assert.equal(await panel.count(),0);
   await networking.tap();
-  await heading.waitFor();
+  await panel.getByRole("region",{name:"Join a mesh"}).waitFor();
   assert.equal(await menu.count(),0);
   await button("Back").tap();
   await networking.tap();
   await manage.tap();
-  await heading.waitFor();
+  await panel.getByRole("region",{name:"Join a mesh"}).waitFor();
   assert.equal(await menu.count(),0);
+  await page.goBack();
+  await settings.waitFor({state:"hidden"});
+  await networking.waitFor();
 });
 
 test("phone naming fits above the keyboard and resumes at Link after leaving Home", async t => {
@@ -568,7 +572,7 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   assert.ok(await connectionLock.evaluate(el => el.matches(":focus") && el.getBoundingClientRect().top >= 0));
   await page.keyboard.press("Escape"); // dismiss the role hint
   await page.keyboard.press("Escape");
-  await settings.waitFor({state:"hidden"});
+  await settings.locator(".content.networking").waitFor();
   assert.equal(await page.getByRole("region", {name:"Device claiming"}).count(), 0);
   await button("Back").tap();
   await openFleet();
@@ -1807,7 +1811,7 @@ test("Chat mesh cards opt into custom venues and activate only the chosen mesh",
   page.setDefaultTimeout(6000);
   await seedTestFleet(page,true);
   const chat = async()=>{
-    await page.locator(".app-title").getByRole("button",{name:"Back"}).tap();
+    await page.getByRole("region",{name:"Settings",exact:true}).getByRole("button",{name:"Back"}).tap();
     await button("Chat").tap();
     await page.locator(".chat .person").first().tap();
   };

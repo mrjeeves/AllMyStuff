@@ -792,6 +792,7 @@ class AppStore {
   settingsIndex = $state(false);
   whatsChangedOpen = $state(false);
   settingsTab = $state<SettingsTab>("device");
+  settingsReturnTab?: "networking" | "fleet";
   deviceSettingsTarget = $state("");
   appSettingsTarget=$state("");
   openAppSettings(id:string) {
@@ -2970,12 +2971,12 @@ class AppStore {
       const saved = readWorkspace(localStorage);
       const location = taskLocation(saved.mode === "devices" ? "devices" : saved.task, saved.filter);
       // An upgrade must not launch a window or replay a sensitive action.
-      const settings = location.page === "device" || location.page === "settings";
+      const settings = location.page === "device" || location.page === "settings" || location.page === "networking";
       this.taskLocation = settings || location.page === "userApp" || (!this.browserWorkspace && windowApp(location.page))
         ? { page: "home" } : location;
       if (settings) {
         this.settingsIndex = location.page === "settings";
-        this.settingsTab = "device";
+        this.settingsTab = location.page === "networking" ? "networking" : "device";
         this.settingsOpen = true;
       }
       this.rememberWorkspace();
@@ -3019,6 +3020,9 @@ class AppStore {
     if (this.appWindow && this.appWindow !== next.page) return;
     if (this.appWindow && current.page === next.page && !next.selected &&
         (!next.filter || next.filter === "All")) return;
+    // Keep the old destination for shortcuts and native window messages.
+    // Settings owns the only Networking view and returns to this task on Back.
+    if (next.page === "networking") return this.openSettings("networking");
     if (next.page === "settings" || next.page === "device") return this.openSettings(next.page === "device" || next.selected ? "device" : undefined, undefined, next.selected);
     this.settingsOpen = false;
     if (!this.appWindow && !isHome(next.page) && current.page !== next.page) {
@@ -9985,6 +9989,10 @@ class AppStore {
 
   openSettings(tab?: SettingsTab, section?: "connections" | "managers", target = "") {
     this.netMenuOpen = false;
+    // Follow a link between the two sections without losing the way back.
+    this.settingsReturnTab = this.settingsOpen && !this.settingsIndex &&
+      ((this.settingsTab === "networking" && tab === "fleet") || (this.settingsTab === "fleet" && tab === "networking"))
+      ? this.settingsTab : undefined;
     this.settingsIndex = tab === undefined;
     tab ??= "device";
     this.deviceSettingsTarget = tab === "device" ? target : "";
@@ -9996,6 +10004,8 @@ class AppStore {
     this.appSettingsTarget="";
     this.settingsTab = tab;
     this.settingsOpen = true;
+    // Networking already loads active and disabled networks and the fleet on mount.
+    if (tab === "networking") return;
     void this.refreshNetworks();
     // FleetSection reads the roster on mount.
     if (tab !== "fleet") void this.loadOwnedFleet();

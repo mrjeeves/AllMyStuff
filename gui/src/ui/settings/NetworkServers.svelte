@@ -120,7 +120,7 @@
       </div>
     {:else if fleet && !draft}
       <p>Add more venues in <button class="link" disabled={busy}
-        onclick={() => { app.settingsOpen = false; app.openTask("networking"); }}>Networking</button>.</p>
+        onclick={() => app.openSettings("networking")}>Networking</button>.</p>
     {/if}
     <button class="disclose" disabled={busy || changed || confirming} aria-expanded={!!draft} onclick={() => draft ? draft = null : edit()}>
       <span aria-hidden="true">{draft ? "▾" : "▸"}</span> Edit servers directly

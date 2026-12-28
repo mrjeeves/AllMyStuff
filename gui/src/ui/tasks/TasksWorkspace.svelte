@@ -28,7 +28,6 @@
   import type { FleetServiceProfile } from "../../tauri";
   import AgentsWorkspace from "../AgentsWorkspace.svelte";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
-  import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
   import BrowserSetup from "./BrowserSetup.svelte";
   import BrowserPairing from "../settings/BrowserPairing.svelte";
@@ -686,8 +685,6 @@
         <Security {library} />
       {:else if page === "agents"}
         <AgentsWorkspace />
-      {:else if page === "networking"}
-        <NetworkingTask />
       {:else if page === "performance"}
         <PerformanceWorkspace monitor={performanceMonitor} activeMetric={app.browserWorkspace ? "network" : "cpu"} onNetworking={() => navigate("networking")} />
       {:else if page === "terminal"}

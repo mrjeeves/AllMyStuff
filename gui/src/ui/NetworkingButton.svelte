@@ -78,7 +78,7 @@
     class="btn net"
     aria-label="Networking"
     title={"Networking · " + app.activeMeshRows.length + " on · " + app.offMeshCount + " off"}
-    aria-current={!app.settingsOpen && app.taskLocation.page === "networking" ? "page" : undefined}
+    aria-current={app.settingsOpen && !app.settingsIndex && app.settingsTab === "networking" ? "page" : undefined}
     aria-expanded={app.netMenuOpen}
     aria-haspopup="menu"
     aria-keyshortcuts="ArrowUp ArrowDown"

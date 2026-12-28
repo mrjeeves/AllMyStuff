@@ -16,6 +16,26 @@ const click = (scope,name)=>scope.getByRole("button",{name,exact:true}).first().
 const errors = [];
 const sample = "https://wallpapers.example.org/seasons.json";
 const origin = new URL(sample).origin;
+// The browser can skip frame callbacks under load. In that case we
+// require ongoing native playback through the wrap, never a partial cache.
+async function throughLoop(player,wraps=1) {
+  const mode=await player.evaluate(async (element,count)=>{
+    const video=element.querySelector("video");
+    if(!video)return element.dataset.playback;
+    let previous=video.currentTime;
+    const end=performance.now()+count*11000+3500;
+    while(performance.now()<end) {
+      await new Promise(resolve=>setTimeout(resolve,40));
+      if(element.dataset.playback==="cache")return "cache";
+      if(!video.loop || video.paused || video.error)throw Error("Wallpaper stopped.");
+      if(video.currentTime<previous && --count===0)return "video";
+      previous=video.currentTime;
+    }
+    throw Error("Wallpaper did not repeat.");
+  },wraps);
+  assert.ok(["video","cache"].includes(mode));
+  return mode;
+}
 // Record a silent, synthetic one-second color sweep.
 async function makeClip(page) {
   const bytes = Buffer.from(await page.evaluate(async()=>{
@@ -93,7 +113,7 @@ try {
       assert.ok(await movie.evaluate(v=>v.muted && v.videoWidth===1280 && v.duration===8));
       assert.equal(await background.locator(".sample video").count(),0);
       if (name==="Beacon") {
-        // Only the water should switch to cached playback. The high-res
+        // Only the water can switch to cached playback. The high-res
         // poster must still cover the sky, even in a wide preview.
         const preview=background.locator(".preview");
         const sky=preview.locator("img[data-preset='Beacon Live']");
@@ -107,7 +127,7 @@ try {
           return top;
         });
         const strip=preview.locator('[data-playback="cache"] canvas');
-        await strip.waitFor({timeout:15000});
+        if(await throughLoop(preview.locator(".movie"))==="video")continue;
         assert.equal(await movie.count(),0);
         assert.ok(await strip.evaluate((c,top)=>{
           const box=c.getBoundingClientRect(), scene=c.parentElement.getBoundingClientRect();
@@ -124,17 +144,17 @@ try {
     await page.locator('.workspace-wallpaper [data-preset="Caustic Live"]').waitFor();
     await page.locator('.workspace-wallpaper video').waitFor();
     await shot("motion-home");
-    const cached=page.locator('.workspace-wallpaper [data-playback="cache"] canvas');
-    await cached.waitFor({timeout:15000});
-    assert.equal(await cached.evaluate(c=>c.width<c.height),mobile);
-    await shot("motion-cache");
+    const full=page.locator(".workspace-wallpaper .movie").first();
+    assert.equal(await throughLoop(full,2),"video");
+    assert.equal(await full.locator("canvas").count(),0);
+    await shot("motion-loop");
     await click(page,"Launcher menu");
     await click(page,"Background");
     await click(background,"Classic");
     await click(background,"Aurora");
     clip=await makeClip(page);
     await background.locator('input[accept*="video/mp4"]').setInputFiles({name:"sky.webm",mimeType:"video/webm",buffer:clip});
-    await background.locator('[data-playback="cache"] canvas').waitFor();
+    await throughLoop(background.locator(".preview .movie"));
     await shot("movie");
     await click(background,"Apply to layout");
     // Saving the local clip is asynchronous. Wait for its poster before
@@ -142,8 +162,7 @@ try {
     await background.waitFor({state:"hidden"});
     await page.locator('.workspace-wallpaper img[src^="data:image/jpeg"]').first().waitFor();
     const player=page.locator(".workspace-wallpaper .movie").first();
-    await player.locator("canvas").waitFor();
-    assert.equal(await player.locator("video").count(),0);
+    const mode=await throughLoop(player);
     await page.evaluate(()=>{
       Object.defineProperty(document,"hidden",{configurable:true,value:true});
       document.dispatchEvent(new Event("visibilitychange"));
@@ -153,15 +172,15 @@ try {
       delete document.hidden;
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    assert.equal(await player.getAttribute("data-playback"),"cache");
+    assert.equal(await player.getAttribute("data-playback"),mode);
     await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
     assert.equal(await player.getAttribute("data-playback"),"paused");
     await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-    assert.equal(await player.getAttribute("data-playback"),"cache");
+    assert.equal(await player.getAttribute("data-playback"),mode);
     await page.emulateMedia({reducedMotion:"reduce"});
     await page.locator('.workspace-wallpaper [data-playback="still"]').first().waitFor({state:"attached"});
     await page.emulateMedia({reducedMotion:"no-preference"});
-    await player.locator("canvas").waitFor();
+    await throughLoop(player);
     await click(page,"Launcher menu");
     await click(page,"Background");
     await click(background,"Wallpaper feed");
@@ -247,12 +266,12 @@ try {
     await dialog.getByLabel("Movie URL 1").fill(origin+"/sky.webm");
     const before=downloads;
     await click(dialog,"Load preview");
-    await dialog.locator('[data-playback="cache"]').waitFor();
+    await throughLoop(dialog.locator(".movie").first());
     await click(dialog,"Apply to layout");
-    await player.locator("canvas").waitFor();
+    await throughLoop(player);
     assert.equal(downloads,before+1);
     await page.close();
-    console.log(mobile?"Phone":"Desktop","calendar, export, Admin, Chat, external consent, local and feed movies, memory playback and reduced motion passed");
+    console.log(mobile?"Phone":"Desktop","calendar, export, Admin, Chat, external consent, local and feed movies, loop playback and reduced motion passed");
   }
   assert.deepEqual(errors,[]);
 } finally {

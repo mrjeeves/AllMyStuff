@@ -15,7 +15,7 @@ const {parseSchedule,readSource,frameAt,cardText,readWallpaperCard,defaultFeed,p
 test("short loops stay within decoded memory budgets and long clips use native playback",async()=>{
   const playback=buildSync({entryPoints:[fileURLToPath(new URL("movie-wallpaper.ts",import.meta.url))],
     bundle:true,format:"esm",write:false,platform:"browser"});
-  const {loopPlan,prepareMovie,cacheWidth}=await import("data:text/javascript;base64,"+Buffer.from(playback.outputFiles[0].contents).toString("base64"));
+  const {loopPlan,prepareMovie,cacheWidth,completeLoop,fitsSurface}=await import("data:text/javascript;base64,"+Buffer.from(playback.outputFiles[0].contents).toString("base64"));
   assert.equal(cacheWidth(1280,800,false),1280);
   assert.equal(cacheWidth(1280,800,true),640);
   assert.equal(cacheWidth(540,1080,true),540);
@@ -30,14 +30,21 @@ test("short loops stay within decoded memory budgets and long clips use native p
     const water=loopPlan(width,800,8,small,sceneArtwork("Beacon Live").motionStart);
     assert.equal(full.top,0);
     assert.equal(water.top,520);
-    assert.equal(water.frames,96);
+    assert.equal(water.frames,192);
+    const frames=Array.from({length:192},(_,i)=>({time:i*1000/24}));
+    assert.ok(completeLoop(frames,8000));
+    assert.ok(!completeLoop(frames.slice(2),8000));
+    assert.ok(!completeLoop(frames.slice(0,-1),8000));
+    assert.ok(!completeLoop(frames.filter((_,i)=>i!==17),8000));
+    assert.ok(!fitsSurface(small?390:1440,small?844:900,1280,800,full,small,2));
+    assert.ok(fitsSurface(small?96:232,145,1280,800,full,small,1));
     assert.ok(water.width>full.width);
     assert.ok(water.height>full.height*.35);
     assert.ok(water.width*water.height*water.frames*4 <= (small?36:96)*1024*1024);
     for (const seconds of [0,Infinity,16,NaN]) assert.equal(loopPlan(640,360,seconds,small),undefined);
   }
   const phonePreview=loopPlan(1280,800,8,true,sceneArtwork("Beacon Live").motionStart);
-  assert.ok(phonePreview && phonePreview.top===520 && phonePreview.height>=140);
+  assert.ok(phonePreview && phonePreview.top===520 && phonePreview.height>=100);
   assert.ok(phonePreview.width*phonePreview.height*phonePreview.frames*4 <= 36*1024*1024);
   assert.equal(loopPlan(1280,800,8,true,1),undefined);
   await assert.rejects(prepareMovie(new Blob(["bad"],{type:"video/mp4"})),/WebM or MP4/);

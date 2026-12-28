@@ -57,8 +57,12 @@
   {#if !miniature && "movie" in value}<MovieWallpaper movie={value.movie}/>
   {:else if !miniature && movieId && clip}<MovieWallpaper movie={clip}/>{/if}
 {:else if scene}
-  <img alt="" data-preset={value.preset} src={collection+(miniature && !preview ? "/thumbs/" : "/")+scene.file+".webp"} draggable="false"/>
-  {#if movie && builtIn}<MovieWallpaper movie={builtIn} motionStart={scene.motionStart}/>{/if}
+  <div class="landscape" data-art={miniature ? undefined : scene.file}>
+    <div class="picture">
+      <img alt="" data-preset={value.preset} src={collection+(miniature && !preview ? "/thumbs/" : "/")+scene.file+".webp"} draggable="false"/>
+      {#if movie && builtIn}<MovieWallpaper movie={builtIn} motionStart={scene.motionStart}/>{/if}
+    </div>
+  </div>
 {:else}
   <div class="scene" data-preset={value.preset} aria-hidden="true">
     {#if value.preset === "Sunset" || value.preset === "Iris"}
@@ -89,6 +93,40 @@
   }
   img {
     object-fit: cover;
+  }
+  /* Frame both layers as one, including Beacon's thin water overlay.
+     Tall Home screens need sky behind the controls, rather than a tight
+     center crop that cuts the subject in half under the app labels. */
+  .landscape {
+    container-type:size;
+    overflow:hidden;
+    background:var(--sky,transparent);
+  }
+  [data-art="first-snow"] { --sky:linear-gradient(#101e43,#454678 64%,#8c819a); --rise:14%; }
+  [data-art="night-ferry"] { --sky:linear-gradient(#050e29,#142f5c 63%,#345d8c); }
+  [data-art="beacon"] { --sky:linear-gradient(#091426,#21354a 61%,#c87864); --rise:14%; }
+  [data-art="sky-port"] { --sky:linear-gradient(#0d122a,#503d72 62%,#cc7772); --rise:12%; }
+  [data-art="blue-hour"] { --sky:linear-gradient(#0e193b,#384d83 62%,#a37d8f); }
+  [data-art="badlands"] { --sky:linear-gradient(#231836,#824050 62%,#ec9863); }
+  [data-art="tideline"] { --sky:linear-gradient(#0a2634,#235b63 67%,#537b75); }
+  [data-art="mosslight"] { --sky:linear-gradient(#09191f,#1a443a 68%,#747342); }
+  [data-art="stillwater"] { --sky:linear-gradient(#101530,#444877 65%,#cc8c83); }
+  @container (aspect-ratio < 4/5) {
+    :is([data-art="night-ferry"],[data-art="beacon"],[data-art="first-snow"],
+      [data-art="sky-port"],[data-art="stillwater"],[data-art="mosslight"],[data-art="tideline"],
+      [data-art="blue-hour"],[data-art="badlands"]) .picture {
+      top:44%;
+      height:56%;
+      mask-image:linear-gradient(transparent,#000 32%);
+    }
+    [data-art="night-ferry"] .picture { top:34%; height:66%; }
+    [data-art="sky-port"] .picture { top:55%; height:45%; }
+  }
+  @container (4/5 <= aspect-ratio <= 19/10) and (height >= 620px) {
+    :is([data-art="first-snow"],[data-art="beacon"],[data-art="sky-port"]) .picture {
+      top:var(--rise);
+      mask-image:linear-gradient(transparent,#000 25%);
+    }
   }
   .scene {
     background: radial-gradient(ellipse at 40% 0%, #382137, transparent 80%), #100f1b;

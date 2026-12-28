@@ -49,4 +49,4 @@ Use a name up to 64 characters. A published file can contain up to 1,000 entries
 
 ## Keep playback light
 
-Use a short, seamless loop. AMS samples eligible clips up to 15 seconds on the first pass, then releases the decoder and replays cached frames. It bounds decoded frame storage and uses a smaller budget on phones. Longer movies and clips that cannot be cached use the built-in video player. Playback pauses in hidden or unfocused windows. Reduced motion shows the still frame.
+Use a short, seamless loop. AMS can cache short loops up to 15 seconds. It checks timing across the repeat and keeps the original video playing if cached frames would skip motion or lose visible detail. The cache uses a smaller memory budget on phones. Playback pauses in hidden or unfocused windows. Reduced motion shows the still frame.

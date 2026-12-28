@@ -52,6 +52,19 @@ Only an explicit request for the **entire recipient fleet** to use the listed re
 
 ## Browser sessions
 
+**Resume a signed-in Chrome window with sound.** Run `apps browser --action status --json`.
+Match a device in `desktops` to its name in `devices`. The value `host` means this computer.
+Preview `apps browser --action desktop --device HOST --dry-run` and use `--yes` to open the viewer.
+The user signs in directly. Never request credentials or copy a browser profile. Any member
+of this fleet can take over that same signed-in window. Leave Chrome running when you disconnect.
+Closing the last Chrome tab or stopping the session clears this temporary profile.
+
+If no desktop appears, check the host's fleet membership and unlock AMS. Chrome desktop requires
+a provisioned Windows x64 computer with WSL 2. The [setup guide](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md#sign-in-once-and-resume-chrome-on-your-phone) covers installation and updates.
+Check the installation drive with the user before provisioning several GB. On a phone use
+**Browser → Chrome desktop**, pick that computer and tap **Sound**. Regular hosted tabs below
+use a different profile and cannot resume Chrome desktop.
+
 Use a fleet computer to keep a live page open across devices. For a Home icon see [Install to Fleet](creating-apps.md#install-to-fleet).
 
 1. Run `apps browser --json` on the device where the user wants to browse. Match the computer's name in `devices` to an ID in `hosts`. Use that ID for `HOST` below. To host on this computer use `--device host`. To keep work on this computer alone use `--device local` or choose Private in Browser.

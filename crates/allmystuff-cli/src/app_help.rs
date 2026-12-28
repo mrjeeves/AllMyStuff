@@ -8,7 +8,7 @@ type Section = (&'static str, &'static [Entry]);
 
 const SECTIONS: &[Section] = &[
     ("Find an app", &[
-        ("browser [ID] [--action status|open|tabs|new|resume|navigate|reload|back|forward|close|bookmarks|bookmark|history|forget|clear-history|sync|services|service|downloads|save|default|stop] [--device DEVICE] [--url URL] [--mode on|off] [--dry-run|--yes]", "Browse locally or on a fleet computer, resume live tabs and save downloads."),
+        ("browser [ID] [--action status|open|desktop|tabs|new|resume|navigate|reload|back|forward|close|bookmarks|bookmark|history|forget|clear-history|sync|services|service|downloads|save|default|stop] [--device DEVICE] [--url URL] [--mode on|off] [--dry-run|--yes]", "Browse locally or on a fleet computer, resume live tabs and save downloads."),
         ("list", "Find installed app IDs, versions, origins and delivery options."),
         ("inspect ID", "Check the definition, bindings, selected program and launch issues."),
         ("library", "Find Home IDs including built-ins, hidden icons, widgets and Quick launch."),

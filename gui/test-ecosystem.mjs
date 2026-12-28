@@ -648,7 +648,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         let tabs=[];
         window.stopHost=listenForTabs("progress","desk",window.testLibrary,async(peer,req)=>{
           if(peer!=="phone")throw Error("Unexpected viewer");
-          if(req.action==="probe")return {available:true};
+          if(req.action==="probe")return {available:true,desktop:true};
           if(req.action==="list")return {tabs,downloads:[]};
           if(req.action==="new" && req.url===url)tabs=[{id,title:"Unfinished report",url}];
           if(req.action==="frame" && tabs.length)return {url,title:"Unfinished report",data};
@@ -664,7 +664,12 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const panel=phone.getByRole("region",{name:"Browser",exact:true});
       await panel.waitFor();
       await panel.getByText("Browse on a fleet computer").waitFor();
-      assert.deepEqual((await api("status")).hosts,["desk"]);
+      const status=await api("status");
+      assert.deepEqual(status.hosts,["desk"]);
+      assert.deepEqual(status.desktops,["desk"]);
+      await panel.getByText("Chrome desktop",{exact:true}).waitFor();
+      assert.equal((await api("desktop",{device:"desk",...dry})).opened,false);
+      await assert.rejects(api("desktop",{device:"desk"}));
       assert.equal(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
       const preview=await api("bookmark",{url,...dry});
       assert.equal(preview.applied,false);

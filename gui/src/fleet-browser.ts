@@ -202,7 +202,7 @@ export function browserClient() {
   }
   return {
     call,
-    async discover(devices: ReturnType<typeof browserDevices>, found?: (id: string) => void) {
+    async discover(devices: ReturnType<typeof browserDevices>, found?: (id: string, desktop: boolean) => void) {
       const candidates = devices.filter((d) => d.online && d.computer);
       const hosts: string[] = [];
       // Keep room in the transport for navigation while a large fleet responds.
@@ -211,7 +211,7 @@ export function browserClient() {
           const reply = await call(id, { action: "probe" }).catch(() => undefined);
           if (reply?.available && !disposed) {
             hosts.push(id);
-            found?.(id);
+            found?.(id, reply.desktop === true);
           }
         }));
       }

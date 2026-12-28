@@ -138,18 +138,26 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 || set_default
                 || matches!(
                     action,
-                    "open" | "save" | "forget" | "clear-history" | "sync" | "stop" | "service"
+                    "open"
+                        | "desktop"
+                        | "save"
+                        | "forget"
+                        | "clear-history"
+                        | "sync"
+                        | "stop"
+                        | "service"
                 );
             if !known
                 || positional.is_some() != (tab || matches!(action, "save" | "forget" | "service"))
                 || positional.is_some_and(|s| s.len() > 512 || s.is_empty())
                 || set_default && device.is_none()
+                || action == "desktop" && (device.is_none() || device == Some("local"))
                 || device.is_some_and(|s| {
                     s.len() > 256
                         || s == "private"
                         || !(tab
                             || set_default
-                            || matches!(action, "save" | "new" | "downloads" | "tabs"))
+                            || matches!(action, "desktop" | "save" | "new" | "downloads" | "tabs"))
                 })
                 || needs_url != req["url"].is_string()
                 || req["url"].as_str().is_some_and(|s| {
@@ -784,6 +792,8 @@ mod tests {
             "browser --action new --device computer --url https://example.org/ --dry-run",
             "browser --action default --device computer --yes",
             "browser --action new --device host --url https://example.org/ --yes",
+            "browser --action desktop --device host --yes",
+            "browser --action desktop --device computer --dry-run",
             "browser TAB --action resume --device desktop --yes",
             "browser --action sync --mode off --yes",
             "browser JOB --action save --dry-run",
@@ -799,6 +809,9 @@ mod tests {
             "browser --action tabs --device private",
             "browser --action stop --device other --yes",
             "browser --action clear-history",
+            "browser --action desktop --device local --yes",
+            "browser --action desktop --device computer",
+            "browser --action desktop --yes",
             "browser --action evaluate --yes",
         ] {
             assert!(command(args).is_err(), "{args}");

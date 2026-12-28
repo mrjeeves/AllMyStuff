@@ -5,6 +5,8 @@ export type Tab = { id: string; title: string; url: string };
 export type Download = { id: string; name: string; ready: boolean };
 export type TabReply = {
   available?: boolean;
+  desktop?: boolean;
+  session?: string;
   id?: string;
   tabs?: Tab[];
   url?: string;
@@ -32,6 +34,10 @@ export const tabProtocol = "ams-tab/2";
 const block = 41000;
 const remote = new Set([
   "probe",
+  "desktop-open",
+  "desktop-read",
+  "desktop-input",
+  "desktop-leave",
   "list",
   "new",
   "navigate",
@@ -66,7 +72,7 @@ export function tabStream(link: Link) {
       let total = 0;
       const timer = setTimeout(
         () => fail("No response. Keep AMS running and unlocked on the fleet computer."),
-        request.action === "probe" ? 2500 : request.action === "list" ? 4500 : 15000
+        request.action === "probe" ? 2500 : request.action === "desktop-open" ? 30000 : request.action === "list" ? 4500 : 15000
       );
       function finish() {
         clearTimeout(timer);

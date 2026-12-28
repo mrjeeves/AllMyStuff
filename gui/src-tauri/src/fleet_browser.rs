@@ -2,6 +2,7 @@
 //! context until the last tab closes. Remote input is
 //! a small allowlist of tab actions. Never accept raw protocol calls, paths,
 //! JavaScript, shell commands, file upload or requests to join another profile.
+mod personal;
 mod pipe;
 use pipe::Pipe;
 use serde_json::{json, Value};
@@ -467,6 +468,7 @@ impl Engine {
 }
 
 pub fn shutdown() {
+    personal::shutdown();
     ENGINES.lock().clear();
 }
 pub fn end_private() {
@@ -492,7 +494,18 @@ pub async fn browser_tab(
         return Err("Invalid browser session.".into());
     }
     if request["action"] == "probe" {
-        return Ok(json!({"available":pipe::executable().is_ok()}));
+        let desktop = mode == "host" && personal::installed();
+        return Ok(json!({"available":pipe::executable().is_ok() || desktop, "desktop":desktop}));
+    }
+    if mode == "host" && text(&request, "action")?.starts_with("desktop-") {
+        return tauri::async_runtime::spawn_blocking(move || {
+            personal::dispatch(&scope, &viewer, &request)
+        })
+        .await
+        .map_err(|_| "The virtual desktop closed.")?;
+    }
+    if mode == "host" && request["action"] == "stop" {
+        personal::shutdown();
     }
     let desk = if request["action"] == "save" {
         if mode == "private" || scope.is_empty() {

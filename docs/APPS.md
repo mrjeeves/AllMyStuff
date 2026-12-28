@@ -772,6 +772,43 @@ State held only in the page’s memory can be lost. **Refresh** from Home
 applies to all open AMS windows, including other AMS tabs in the same
 browser profile. Refresh inside an app affects only its own window.
 
+### Sign in once and resume Chrome on your phone
+
+**Chrome desktop** runs a normal, visible Chrome window on a virtual screen
+inside a dedicated Ubuntu guest. This preview supports Windows x64 hosts
+with WSL 2. Other fleet devices can view it in AMS, including the PWA on
+phones that support live fragmented MP4 with H.264 and AAC. Both ends need
+this version. Existing fleet membership is enough. Every fleet device can
+take over the signed-in window. Other fleets, ordinary shares and Support
+sessions have no access through this feature.
+
+1. On the host, use the current WSL 2 release and run
+   `./scripts/setup-browser-guest.ps1 -Location 'L:\WSL\AMS-Browser'`
+   from a Windows checkout in your desktop account. Choose a new directory
+   on a local drive with several GB free. The script installs Ubuntu 24.04,
+   Chrome and a private display and audio server in **AMS-Browser**. It
+   disables Windows drive mounts and interop for that distribution. It does
+   not change your other WSL installations. To update Chrome and the guest
+   packages later, end the session and repeat the command with `-Update`.
+2. Open **Browser → Chrome desktop → This computer**. Sign in directly in
+   Chrome. Your regular Windows profile stays separate. Leave the tab open.
+3. On your phone, open **Browser → Chrome desktop** and choose the same
+   computer. Choose **Sound** to hear the guest and **Keyboard** to type.
+   The previous viewer loses control. Returning to Browser disconnects the
+   viewer while the page keeps running. The host must stay awake with AMS
+   unlocked. The guest shares the host's network and computing resources.
+4. Close the last Chrome tab to end this desktop. Its profile and downloads
+   are temporary. Quitting AMS on the host or using **End fleet session
+   here** also ends the session. Browser bookmarks, address syncing and
+   saving downloads to Fleetfiles below apply to the regular AMS tabs.
+
+Video and guest audio travel over the authenticated fleet app transport.
+No remote desktop port is published. The viewer sends pointer and keyboard
+events to the virtual display. It cannot move the Windows pointer or capture
+the Windows speakers. Disconnecting the viewer retains the signed-in session.
+Some services may require a second factor or refuse a sign-in. Protected
+playback and every audio/video codec are not guaranteed.
+
 ### Pick up a live browser tab on another device
 
 Open **Browser** on Home. Under **Browse on a fleet computer**, choose a

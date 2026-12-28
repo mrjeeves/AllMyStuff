@@ -41,13 +41,17 @@ export async function browserCommand(library: AppLibrary, req: Options, active: 
   if (action === "status") {
     const client = browserClient();
     try {
-      const hosts = await client.discover(devices);
+      const desktops: string[] = [];
+      const hosts = await client.discover(devices, (id, desktop) => { if (desktop) desktops.push(id); });
+      if (nativeBrowser() && app.fleetNetworkId &&
+          (await client.call("host", { action:"probe" }).catch(() => null))?.desktop) desktops.unshift("host");
       if (!active()) throw Error("Fleet changed.");
       return {
         device: deviceId(),
         native: nativeBrowser(),
         devices,
         hosts,
+        desktops,
         hosted: "Fleet devices share tabs and sign-ins until the last hosted tab closes.",
         sync: syncEnabled(),
         preferred: preferred(),
@@ -110,6 +114,13 @@ export async function browserCommand(library: AppLibrary, req: Options, active: 
   if (!nativeBrowser() && !remote) throw Error("Choose a computer for a live browser session.");
   const client = browserClient();
   try {
+    if (action === "desktop") {
+      if (!req.device || target === "local") throw Error("Select a Chrome desktop from apps browser --action status.");
+      const available = await client.call(target, { action:"probe" });
+      if (!active() || !available.desktop) throw Error("Chrome desktop is unavailable on that computer.");
+      if (!preview) app.openTask("browser", undefined, target + ":desktop");
+      return { device: target, opened: !preview, scope: "Your fleet can resume this Chrome window until you close the last tab." };
+    }
     if (action === "stop") {
       if (req.device) throw Error("Stop hosting on this computer only.");
       if (!preview) await client.call("host", { action: "stop" });

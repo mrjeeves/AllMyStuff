@@ -26,6 +26,7 @@
   import type { Item } from "./catalog";
   import Icon from "./Icon.svelte";
   import WebInstall from "./WebInstall.svelte";
+  import PersonalBrowser from "./PersonalBrowser.svelte";
   import AppIcon from "./AppIcon.svelte";
   let { library, resources, destination }: { library: AppLibrary; resources: Item[]; destination?: string } =
     $props();
@@ -33,13 +34,25 @@
   const client = browserClient();
   const devices = $derived(browserDevices());
   let hosts = $state<string[]>([]);
+  let desktops = $state<string[]>([]);
+  let personal = $state("");
+  let desktopView = $state<PersonalBrowser>();
   const available = $derived(devices.filter((d) => d.online && hosts.includes(d.id)));
   let scan = 0;
   function discover() {
     const generation = ++scan;
     hosts = [];
-    void client.discover(devices, (id) => {
-      if (live && generation === scan) hosts = [...hosts, id];
+    desktops = [];
+    if (native && app.fleetNetworkId) {
+      void client.call("host", { action:"probe" }).then(reply=>{
+        if (live && generation === scan && reply.desktop) desktops=[...desktops,"host"];
+      }).catch(()=>{});
+    }
+    void client.discover(devices, (id, desktop) => {
+      if (live && generation === scan) {
+        hosts = [...hosts, id];
+        if (desktop) desktops=[...desktops,id];
+      }
     });
   }
   const services = $derived(
@@ -84,6 +97,7 @@
   const privateMode = $derived(target === "private");
   const hosted = $derived(!privateMode && target !== "local");
   const fleetHosts = $derived(locations.filter((d) => d.id === "host" || available.some((h) => h.id === d.id)));
+  const desktopHosts = $derived(locations.filter(d => d.online && desktops.includes(d.id)));
   const choices = $derived(locations.filter((d) => d.id === "local" || d.id === target || fleetHosts.some((h) => h.id === d.id)));
   let field = $state<HTMLInputElement>();
   const book = $derived(records.find((e) => e.kind === "bookmark" && e.url === last));
@@ -388,6 +402,7 @@
     else app.openTask("sites", "Available", item.key);
   }
   onAmsRefresh(async () => {
+    if (personal) { desktopView?.reload(); return; }
     if (current) {
       problem = "";
       send("reload");
@@ -412,7 +427,8 @@
     };
     document.addEventListener("visibilitychange", resumeScan);
     const [place, id] = untrack(() => destination?.split(":") ?? []);
-    void choose(place && locations.some((t) => t.id === place) ? place : "local", id);
+    if (id === "desktop" && place && locations.some(t=>t.id===place)) personal=place;
+    else void choose(place && locations.some((t) => t.id === place) ? place : "local", id);
     window.addEventListener("storage", settings);
     window.addEventListener("ams-browser-settings", settings);
     return () => {
@@ -430,6 +446,14 @@
 
 <WebInstall bind:this={install} {library} />
 <section class="web" aria-label="Browser">
+  {#if personal}
+    {#each [personal] as computer (computer)}
+      <PersonalBrowser bind:this={desktopView}
+        name={computer==="host" ? "Chrome" : locations.find(d=>d.id===computer)?.name ?? "Chrome"}
+        call={request=>client.call(computer,request)}
+        leave={()=>{personal="";discover();goHome();}} />
+    {/each}
+  {:else}
   <div class="toolbar">
     {#if current}
       <button title="All tabs" aria-label="All tabs" onclick={goHome}><Icon name="apps" /></button>
@@ -595,6 +619,17 @@
           >
         </div>
       </div>
+      {#if !privateMode && desktopHosts.length}
+        <div class="desktops">
+          <strong>Chrome desktop</strong>
+          <small>Your fleet can resume the same signed-in window. Closing the last Chrome tab clears this session.</small>
+          {#each desktopHosts as computer}
+            <button class="row" onclick={()=>{reset();personal=computer.id;}}>
+              <Icon name="browser"/><span>{computer.id==="host" ? "This computer" : computer.name}</span><Icon name="next"/>
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#if !privateMode}<nav aria-label="Browser collections">
           {#each channels as name}
             <button
@@ -757,9 +792,13 @@
       {/if}
     </div>
   {/if}
+  {/if}
 </section>
 
 <style>
+  .desktops { display:grid;gap:.45rem;padding:.8rem 1rem;border:1px solid #9e83ff52;background:#8566f512;border-radius:1rem }
+  .desktops small {color:var(--muted);line-height:1.4}
+  .desktops .row span {flex:1;text-align:left}
   .web {
     display: flex;
     flex: 1;

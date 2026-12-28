@@ -33,7 +33,7 @@ def check(cli, archive, work):
                 f"Missing desktop app workflow for {verb}")
         focused = apps(verb, "--help", "--json")
         require(focused["commands"][verb] == commands[verb], f"Inconsistent help for {verb}")
-    for action in ("tabs", "new", "resume", "default", "bookmarks", "sync", "history", "downloads", "save", "stop"):
+    for action in ("tabs", "new", "resume", "desktop", "default", "bookmarks", "sync", "history", "downloads", "save", "stop"):
         require(action in commands["browser"]["usage"] and f"--action {action}" in sharing,
                 f"Missing browser workflow for {action}")
     require("apps web URL --mode online" in creation and "apps web URL --mode offline" in creation,

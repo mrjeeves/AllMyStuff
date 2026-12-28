@@ -138,7 +138,7 @@
     // A live rename or grant refresh must not strand changes behind a search.
     if (dirty && c.id === selected) return true;
     if (!inDirectory(c)) return false;
-    const terms = [c.name, directory.hints.get(c.id), c.link?.number,
+    const terms = [c.name, directory.hints.get(c.id), c.link?.number, directOnly(c) ? "Visibility" : "",
       ...(Object.values(c.management ?? {}).map(managementLabel)),
       ...c.devices.map(d => d.node ? displayName(d.node) : d.label), ...c.partners.map(p => p.name),
       ...[...(dismissed ? [] : c.outgoing),...received(c)].flatMap(g => [labelFor(g.source),...g.items.map(i => i.label)])];
@@ -146,7 +146,8 @@
   }));
   const views = $derived.by(() => {
     const colors = new Map(connections.map((c,i) => [c.id,fleetColor(c.id,i)]));
-    return filtered.map(c => fleetOverview(c,directory.hints.get(c.id),colors.get(c.id)!,dismissed));
+    return filtered.map(c => ({ ...fleetOverview(c,directory.hints.get(c.id),colors.get(c.id)!,dismissed),
+      visibility: !dismissed && directOnly(c) ? () => manage(c, "routes") : undefined }));
   });
   const managementRisks = $derived(views.flatMap(v=>v.management?.out ? [{fleet:v.fleet,link:v.management.out}] : []));
   const alerts = $derived([...managementRisks,...views.flatMap(v => v.alerts)]);
@@ -275,10 +276,18 @@
   }
 
   const online = (c: Fleet) => c.devices.filter(d => d.node?.online).length;
-  const routes = $derived.by(() => {
-    const active = new Set(app.normalNetworks.map(n => app.meshLabel(n)));
-    return [...new Set(current?.devices.flatMap(d => d.node?.networks ?? []) ?? [])].filter(name => active.has(name));
-  });
+  function sharedMeshes(c: Fleet) {
+    const live = c.devices.flatMap(d => d.node?.online ? [d.node] : []);
+    // Wire IDs distinguish e.g. two different meshes both named "Home".
+    // Older presence snapshots may only have labels.
+    return app.normalNetworks.filter(net => !app.isFleetMesh(net) && live.some(n =>
+      n.networkIds?.length ? n.networkIds.includes(net.network_id) :
+        n.networks?.includes(app.meshLabel(net)))).map(net => app.meshLabel(net));
+  }
+  function directOnly(c:Fleet) {
+    return !!c.link && !c.managementOnly && sharedMeshes(c).length === 0;
+  }
+  const routes = $derived(current ? sharedMeshes(current) : []);
   const routeName = $derived([current?.link && "Direct", routes.length && routes.length + (routes.length===1 ? " mesh" : " meshes")].filter(Boolean).join(" + ") || "No route");
   const sources = $derived(app.catalog.nodes.filter(n => isAppNode(n) && app.isMyDevice(n.id) && !app.isKvm(n))
     .sort((a,b) => Number(app.isMe(b.id)) - Number(app.isMe(a.id)) || a.label.localeCompare(b.label)));
@@ -577,6 +586,10 @@
               {#if shown && !dismissed && !app.browserWorkspace && !v.management?.out && !c.managementOnly}
                 <button class="pill add-share" disabled={dirty} onclick={()=>manage(c,"access")}><Icon name="add"/>Share</button>
               {/if}
+              {#if v.visibility && !shown}
+                <button class="pill direct-visibility" disabled={dirty} onclick={v.visibility}
+                  aria-label={"Manage Visibility with "+c.name}><Icon name="sharing"/>Visibility</button>
+              {/if}
               {#if c.managementOnly && c.management}
                 {@const link = c.management.out ?? c.management.inc!}
                 <button class="fleet-options" aria-label={"Review external management for "+c.name}
@@ -635,7 +648,7 @@
         {:else if more==="routes"}
           <section class="detail" aria-label="Connection options">
             <div class="spread">
-              <span class="hrow"><Icon name="sharing"/>Direct connection</span>
+              <span class="hrow"><Icon name="sharing"/>{directOnly(c) ? "Visibility · Direct connection" : "Direct connection"}</span>
               {#if c.link}
                 {@const link = c.link}
                 {#if app.isMe(link.local.anchor)}
@@ -652,6 +665,9 @@
                 <button class="txt" disabled={dirty} aria-haspopup="dialog" onclick={()=>connecting="find"}>Connect a fleet</button>
               {/if}
             </div>
+            {#if directOnly(c)}
+              <p class="sub">This connection lets you find each other. Access to files and controls is managed separately.</p>
+            {/if}
             {#each routes as network}
               <div class="spread"><span class="hrow"><Icon name="devices"/>{network}</span><small class="online">Joined</small></div>
             {/each}

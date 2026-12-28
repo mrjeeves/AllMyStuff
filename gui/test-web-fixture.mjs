@@ -20,6 +20,27 @@ export async function serveBundle(t) {
   return "http://127.0.0.1:"+server.address().port+"/app/";
 }
 
+export async function syntheticGameAudio(page) {
+  await page.evaluate(()=>{
+    // A local oscillator exercises the real capture worklet and WebRTC
+    // channels without prompting for, or recording, a physical device.
+    window.captures=[];
+    navigator.mediaDevices.getUserMedia=async()=>{
+      const context=new AudioContext();
+      const sink=context.createMediaStreamDestination();
+      const wave=context.createOscillator();
+      wave.connect(sink);
+      wave.start();
+      window.captures.push(sink.stream.getAudioTracks()[0]);
+      await context.resume();
+      return sink.stream;
+    };
+    window.packets=0;
+    const start=AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start=function(...args){window.packets++;return start.apply(this,args);};
+  });
+}
+
 // Minimal in-memory NIP-01 relay for isolated WebRTC tests.
 export function relay(host = "nos.lol", scope) {
   const sockets = new Set(), presence = new Map();

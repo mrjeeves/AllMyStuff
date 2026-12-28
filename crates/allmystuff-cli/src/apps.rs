@@ -88,9 +88,10 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("widget", "size" | "snapshot")
                     | ("catalog", "action" | "fleet" | "request" | "mode")
                     | ("make-mine", "name" | "publisher" | "tags" | "icon" | "visibility")
-                    | ("room", "action" | "request" | "code" | "data" | "fleet" | "group") => {
-                        req[flag] = json!(value)
-                    }
+                    | (
+                        "room",
+                        "action" | "request" | "code" | "data" | "fleet" | "group" | "mode",
+                    ) => req[flag] = json!(value),
                     ("update" | "edit", "file") if file.is_none() => file = Some(value),
                     ("program", "file") => req["file"] = json!(value),
                     ("launch", "link")
@@ -295,10 +296,25 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                 })
             });
-        if (!matches!(action, "turns" | "invite") && !req["fleet"].is_null())
-            || (!matches!(action, "move" | "invite") && !card && req["yes"] == true)
-            || (!matches!(action, "send" | "scan") && !req["data"].is_null())
-            || (!matches!(action, "move" | "turns" | "choose" | "accept" | "decline")
+        let chat = matches!(action, "chat" | "game-chat");
+        let talk = action == "voice" && req["mode"] == "talk";
+        let social = chat || matches!(action, "voice" | "player" | "scene");
+        if (social && req["dry-run"] != true && req["yes"] != true)
+            || (social && req["dry-run"] == true && req["yes"] == true)
+        {
+            return Err("Use --dry-run to preview or --yes to confirm the room change.".into());
+        }
+        if (!matches!(action, "voice" | "player") && !req["mode"].is_null())
+            || (!matches!(action, "turns" | "invite") && !req["fleet"].is_null())
+            || (!matches!(action, "move" | "invite") && !card && !social && req["yes"] == true)
+            || (!matches!(action, "send" | "scan" | "scene")
+                && !chat
+                && !talk
+                && !req["data"].is_null())
+            || (!matches!(
+                action,
+                "move" | "turns" | "choose" | "accept" | "decline" | "player"
+            ) && !chat
                 && !card
                 && !req["request"].is_null())
             || ((action != "join" || card) && !req["code"].is_null())
@@ -311,7 +327,41 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     .as_str()
                     .is_some_and(|s| s != "own" && !s.trim().is_empty()) => {}
             Some("join") if card => {}
-            Some("chats") => {}
+            Some("chats" | "messages") => {}
+            Some("chat" | "game-chat")
+                if req["data"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty() && s.encode_utf16().count() <= 500) => {}
+            Some("voice") if talk => {
+                let seconds = req["data"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .filter(|n| (1..=30).contains(n))
+                    .ok_or("Use --data with 1 to 30 seconds for timed talk.")?;
+                req["data"] = json!(seconds);
+            }
+            Some("voice")
+                if matches!(
+                    req["mode"].as_str(),
+                    Some("join" | "leave" | "unmute" | "mute" | "nearby" | "team" | "room")
+                ) => {}
+            Some("player")
+                if req["request"].is_string()
+                    && matches!(
+                        req["mode"].as_str(),
+                        Some("mute" | "unmute" | "block" | "unblock")
+                    ) => {}
+            Some("scene") => {
+                let raw = req["data"]
+                    .as_str()
+                    .filter(|s| s.len() <= 8192)
+                    .ok_or("Use --data with a scene JSON object or null.")?;
+                let scene: Value = serde_json::from_str(raw).map_err(|_| "Invalid scene JSON.")?;
+                if !scene.is_object() && !scene.is_null() {
+                    return Err("Use a scene JSON object or null.".into());
+                }
+                req["data"] = scene;
+            }
             Some("choose") if req["request"].is_string() => {}
             Some("scan") if req["data"].as_str().is_some_and(|s| s.len() <= 8192) => {}
             Some("turns")
@@ -764,6 +814,26 @@ mod tests {
         let request = "1234567890abcdef1234567890abcdef";
         assert!(command("room a --action turns --fleet fleet:table").is_ok());
         assert!(command("room a --action chats").is_ok());
+        assert!(command("room a --action messages").is_ok());
+        assert!(command("room a --action chat --data Hello --request team --dry-run").is_ok());
+        assert!(command("room a --action game-chat --data Hello --yes").is_ok());
+        assert!(command("room a --action chat --data Hello").is_err());
+        assert!(command("room a --action chat --yes").is_err());
+        assert!(command("room a --action voice --mode join --yes").is_ok());
+        assert_eq!(
+            command("room a --action voice --mode talk --data 5 --dry-run").unwrap()["data"],
+            5
+        );
+        assert!(command("room a --action voice --mode talk --data 31 --yes").is_err());
+        assert!(command("room a --action voice --mode talk --data 1").is_err());
+        assert!(command("room a --action voice --mode unmute").is_err());
+        assert!(command("room a --action voice --mode unmute --yes --dry-run").is_err());
+        assert!(command("room a --action voice --mode team --dry-run").is_ok());
+        assert!(command("room a --action player --mode block --yes").is_err());
+        assert!(command("room a --action player --mode unblock --request p --yes").is_ok());
+        assert!(command("room a --action scene --data null --yes").is_ok());
+        assert!(command("room a --action scene --data bad --yes").is_err());
+        assert!(command("room a --action status --mode room").is_err());
         assert!(command("room a --action turns --group group:abc:123").is_ok());
         assert!(command("room a --action turns --group group:abc:123 --fleet fleet:a").is_err());
         assert!(command("room a --action invite --group group:abc:123 --yes").is_err());

@@ -1,5 +1,6 @@
 import { playerTag, type RoomPlayer } from "./room-players";
 import { publicRoom } from "./app-rendezvous";
+import { GameSocial, audioChannel, chatChannel } from "./game-social";
 import { GameMesh, meshFrame } from "./game-mesh.svelte";
 import { MYOWNMESH_STUN, MYOWNMESH_TURN_URL, MYOWNMESH_TURN_USER, MYOWNMESH_TURN_PASS } from "./tauri";
 import { neighbors, type Installation } from "./fleet-apps";
@@ -78,6 +79,7 @@ export function connectRoom(
 ) {
   const page = !!record.app.page?.multiplayer;
   const limit = action === "match" ? 2 : record.app.page?.players ?? 8;
+  const social = page ? new GameSocial() : undefined;
   const label = page ? "ams-page-v1" : "text";
   if (nearby && action !== "match") throw Error("Nearby requires matching.");
   const browsing = nearby === "nearby" || (nearby === "browse" && !record.app.signal);
@@ -120,6 +122,7 @@ export function connectRoom(
       return {id,connected:online(link),mesh:link?.mesh};
     });
     if (!state.review) state.binding=undefined;
+    social?.sync(me,state.peers.map(p=>p.id),state.peers.filter(p=>p.connected).map(p=>p.id));
     changed({ ...state });
   }
   function close(reason: string) {
@@ -128,6 +131,7 @@ export function connectRoom(
     state.ended = true;
     state.lobby = false;
     state.search = undefined;
+    social?.close();
     ws?.close();
     state.qr = undefined;
     for (const [id,link] of links) retire(id,link);
@@ -162,6 +166,7 @@ export function connectRoom(
     update();
   }
   function retire(peer:string,link:Link) {
+    social?.detach(peer);
     links.delete(peer);
     clearTimeout(link.timer);
     link.mesh?.close();
@@ -197,6 +202,14 @@ export function connectRoom(
       state.qr = undefined;
       state.status = "Room open";
       if (page) link.mesh = new GameMesh(channel);
+      // Optional channels on the existing peer connection. An older AMS
+      // closes unknown labels and continues playing on the original one.
+      if (social && me<peer) {
+        try {
+          social.attach(peer,link.pc.createDataChannel(chatChannel));
+          social.attach(peer,link.pc.createDataChannel(audioChannel,{ordered:false,maxRetransmits:0}));
+        } catch { /* Gameplay survives missing media support. */ }
+      }
       if (action === "join" || (dropIn && action==="host")) recentRoom(record,state.code || code);
       update();
     };
@@ -299,7 +312,11 @@ export function connectRoom(
         void describe(peer, link, "offer").catch(() => {
           if (links.get(peer) === link) dropIn ? schedule(peer,link,3000) : failed();
         });
-      } else pc.ondatachannel = (event) => attach(peer, link, event.channel);
+      } else pc.ondatachannel = ({channel}) => {
+        if (social && links.get(peer)===link && (channel.label===chatChannel || channel.label===audioChannel))
+          social.attach(peer,channel);
+        else attach(peer,link,channel);
+      };
     }
     state.status = members.length > 1 ? "Room open" : "Waiting for a peer…";
     update();
@@ -422,6 +439,7 @@ export function connectRoom(
   }
   update();
   return {
+    social,
     start() {
       if (!state.lobby || action!=="host" || state.ended || state.review ||
           !state.connected || state.connected!==state.members-1) throw Error("Wait for the players to connect.");

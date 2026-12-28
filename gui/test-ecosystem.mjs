@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { serve } from "./examples/app-rooms/server.mjs";
-import { relay } from "./test-web-fixture.mjs";
+import { relay, syntheticGameAudio } from "./test-web-fixture.mjs";
 
 const example = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
 // Playwright can treat the promise returned by an async predicate as truthy.
@@ -66,6 +66,133 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("Game chat, private messages, team and proximity voice across three live devices",async t=>{
+    const pages=await Promise.all([device(),device(true),device()]);
+    t.after(()=>Promise.all(pages.map(p=>p.close())));
+    const [host,phone,other]=pages;
+    const id="test.social";
+    const game={format:"ams.app/v1",id,name:"Game comms",visibility:"public",version:"1.0.0",view:"page",
+      desktop:"main-if-open",signal:"ws://127.0.0.1:"+signal.address().port,
+      page:{multiplayer:true,players:3,html:`<h1>Game room</h1><script>
+        window.chats=[];
+        ams.on("social",value=>window.room=value);
+        ams.on("chat",msg=>chats.push(msg));
+        ams.on("message",msg=>window.move=msg.data);
+      </script>`}};
+    const room=(p,action="status",args={})=>run(p,"room",{id,action,...args});
+    const frame=p=>p.frameLocator('iframe[title="Game comms"]').locator("body");
+    const wait=(p,ok)=>pollUntil(()=>room(p),ok,"social room status "+ok);
+    const messages=async p=>(await room(p,"messages")).messages.map(m=>m.text);
+    const voice=(p,mode)=>room(p,"voice",{mode,yes:true});
+    const button=(p,name)=>p.getByRole("button",{name,exact:true});
+    for(const p of pages){
+      await run(p,"create",{package:JSON.stringify(game)});
+      await run(p,"launch",{id});
+      await frame(p).waitFor();
+      await syntheticGameAudio(p);
+    }
+    await room(host,"host");
+    const {code}=await wait(host,s=>s.code);
+    for(const p of [phone,other]){
+      await room(p,"join",{code});
+      for(const peer of [host,p]) {
+        const {request}=await wait(peer,s=>s.request);
+        await room(peer,"accept",{request});
+      }
+      await wait(p,s=>s.connected);
+    }
+    const states=await Promise.all(pages.map(p=>wait(p,s=>s.connected===2 && s.social?.players.every(q=>q.ready))));
+    const [me,friend,far]=states.map(s=>s.social.me);
+    await assert.rejects(room(host,"chat",{data:"Unconfirmed"}));
+    await room(host,"chat",{data:"Preview",...dry});
+    await room(host,"chat",{data:"Secret",request:friend,yes:true});
+    await button(phone,"Game chat").click();
+    const panel=phone.locator("#game-social");
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+    await phone.getByText("Secret",{exact:true}).waitFor();
+    assert.deepEqual(await messages(other),[]);
+    assert.deepEqual(await frame(phone).evaluate(()=>window.chats),[]);
+    await phone.getByLabel("Game message",{exact:true}).fill("Hello everyone");
+    await button(phone,"Send game message").click();
+    await pollUntil(()=>messages(other),v=>v.includes("Hello everyone"),"broadcast");
+    await frame(host).evaluate((_,id)=>ams.social.send("Bubble",id),friend);
+    await pollUntil(()=>frame(phone).evaluate(()=>window.chats),v=>v[0]?.from===me && v[0]?.text==="Bubble","custom chat");
+    assert.deepEqual(await frame(other).evaluate(()=>window.chats),[]);
+    await frame(phone).evaluate(()=>ams.send({type:"chat",text:"ordinary game data"}));
+    await pollUntil(()=>frame(host).evaluate(()=>window.move),v=>v?.type==="chat","game data");
+    assert.deepEqual(await messages(host),["Secret","Hello everyone","Bubble"]);
+    await room(host,"player",{request:friend,mode:"block",yes:true});
+    await assert.rejects(room(host,"chat",{data:"Oops",request:friend,yes:true}));
+    await room(phone,"chat",{data:"Blocked",request:me,yes:true});
+    await pollUntil(()=>messages(phone),v=>v.includes("Blocked"),"sender echo");
+    await delay(150);
+    assert.ok(!(await messages(host)).includes("Blocked"));
+    await room(host,"player",{request:friend,mode:"unblock",yes:true});
+
+    for(const p of pages) {
+      if(p!==phone)await button(p,"Game chat").click();
+      await button(p,"Join voice").click();
+      await wait(p,s=>s.social.joined && !s.social.live);
+      assert.equal(await p.evaluate(()=>window.captures.length),0);
+    }
+    await wait(host,s=>s.social.players.every(p=>p.voice));
+    const scene={position:[0,0,0],radius:10,team:"red",players:[
+      {id:friend,position:[1,1,0],team:"red"},{id:far,position:[14,0,0],team:"blue"}]};
+    await frame(host).evaluate((_,s)=>ams.social.setScene(s),scene);
+    await wait(host,s=>s.social.nearby);
+    await room(host,"chat",{request:"team",data:"Go red",yes:true});
+    await pollUntil(()=>messages(phone),v=>v.includes("Go red"),"team text");
+    assert.ok(!(await messages(other)).includes("Go red"));
+    await voice(host,"nearby");
+    await room(host,"voice",{mode:"unmute",...dry});
+    await assert.rejects(room(host,"voice",{mode:"unmute"}));
+    assert.equal(await host.evaluate(()=>window.captures.length),0);
+    await voice(host,"unmute");
+    await wait(phone,s=>s.social.players.some(p=>p.id===me && p.speaking));
+    assert.ok(await phone.evaluate(()=>window.packets>0));
+    assert.equal(await other.evaluate(()=>window.packets),0);
+    await voice(host,"team");
+    assert.equal((await room(host)).social.live,false);
+    await voice(host,"unmute");
+    const count=await phone.evaluate(()=>window.packets);
+    await pollUntil(()=>phone.evaluate(()=>window.packets),n=>n>count+3,"team voice");
+    assert.equal(await other.evaluate(()=>window.packets),0);
+    await room(phone,"player",{request:me,mode:"mute",yes:true});
+    const paused=await phone.evaluate(()=>window.packets);
+    await delay(220);
+    assert.equal(await phone.evaluate(()=>window.packets),paused);
+    await wait(host,s=>!s.social.team && !s.social.nearby);
+    await assert.rejects(room(host,"chat",{request:"team",data:"No fallback",yes:true}));
+    await room(host,"scene",{data:null,yes:true});
+    assert.ok(!(await room(host)).social.players.some(p=>p.audible));
+    await voice(host,"room");
+    await button(host,"Hold to talk").focus();
+    await host.keyboard.down("Space");
+    await pollUntil(()=>other.evaluate(()=>window.packets),n=>n>1,"push to talk");
+    await host.keyboard.up("Space");
+    await wait(host,s=>!s.social.live && !s.social.opening);
+    await room(host,"voice",{mode:"talk",data:1,yes:true});
+    await wait(host,s=>!s.social.live && !s.social.opening);
+    assert.ok(await host.evaluate(()=>window.captures.every(t=>t.readyState==="ended")));
+    // A permission dialog can outlive push-to-talk. A late track must
+    // stop immediately and must not reopen the mic.
+    await host.evaluate(()=>{
+      const capture=navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia=()=>new Promise(resolve=>{
+        window.finishPicker=()=>{navigator.mediaDevices.getUserMedia=capture;resolve(capture());};
+      });
+    });
+    const pending=voice(host,"unmute");
+    await wait(host,s=>s.social.opening);
+    await voice(host,"mute");
+    await host.evaluate(()=>window.finishPicker());
+    await pending;
+    assert.ok(await host.evaluate(()=>window.captures.every(t=>t.readyState==="ended")));
+    await voice(host,"unmute");
+    await room(host,"leave");
+    assert.ok(await host.evaluate(()=>window.captures.every(t=>t.readyState==="ended")));
+    assert.equal((await room(host)).social,undefined);
+  });
   await t.test("Fleet App Library browses verified peers, transfers public copies and gates requestable packages",async()=>{
     const pages=await Promise.all([device(),device(true),device()]);
     const ids=["a".repeat(52),"b".repeat(51)+"a","c".repeat(51)+"a"];

@@ -643,8 +643,9 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
   await button("Add device").click();
   await other.click();
   const guide = page.getByRole("dialog", { name: "Link another computer" });
-  await guide.getByRole("button",{name:"Where is it?"}).click();
-  await guide.getByLabel("Nine digits").waitFor();
+  await guide.getByRole("textbox",{name:"Their Connect Number"}).waitFor();
+  await guide.getByRole("button",{name:"Scan QR code"}).waitFor();
+  assert.equal(await guide.getByRole("button",{name:"Where is it?"}).count(),0);
   await guide.getByRole("button",{name:"More options"}).click();
   await guide.getByText("Use a remote claim ID", {exact:true}).waitFor();
   await guide.getByText("Set up the other device", { exact: true }).click();

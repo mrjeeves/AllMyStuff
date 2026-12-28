@@ -11,7 +11,6 @@
   } = $props();
   let error = $state("");
   let busy = $state(false);
-  let help = $state(false);
   const hint = $derived(connectNumberHint(digits, yours));
   const waiting = $derived(app.direct.deviceRequests?.find(r => !r.inbound && r.preview.intent === "claim"));
   const blocked = $derived(disabled || busy || !app.canClaimDevice);
@@ -23,7 +22,6 @@
     try {
       await sharingConnection(cancel ? {action:"decline",ticket:cancel} : {action:"request_claim",number:digits});
       digits = "";
-      help = false;
     } catch(e) { error = e instanceof Error ? e.message : String(e); }
     finally { busy = false; }
   }
@@ -39,20 +37,9 @@
     </div>
   {:else}
     <ConnectEntry bind:digits {yours} send={() => send()} disabled={disabled || !app.canClaimDevice}
-      {busy} changed={() => { error = ""; help = false; }} />
-    <div class="line">
-      <button class="help" type="button" aria-expanded={help} onclick={() => help = !help}>
-        <Icon name="support" size={16}/> Where is it?
-      </button>
-      {#if useId}<button type="button" class="help" disabled={busy} onclick={useId}>Use an ID instead</button>{/if}
-    </div>
-    {#if help}
-      <div class="tip">
-        <span class="art"><DeviceArt art={{icon:phone ? "phone" : "laptop"}}/></span>
-        <div>{phone ? "On the phone, look for Your Connect Number or open" : "On the other device"}
-          <div class="path"><span class="ring"><Icon name="support" size={20}/></span> Support <Icon name="next" size={15}/><b aria-label="Nine digits">••• ••• •••</b></div>
-        </div>
-      </div>
+      {busy} changed={() => error = ""} />
+    {#if useId}
+      <button type="button" class="use-id" disabled={busy} onclick={useId}>Use an ID instead</button>
     {/if}
     {#if !useId && app.direct.deviceNotice && !digits}<p role="status">{app.direct.deviceNotice}</p>
     {:else if !hint && digits.length === 9}
@@ -66,14 +53,9 @@
 </section>
 <style>
   section {display:grid;gap:.6em;min-width:0;text-align:left;container-type:inline-size}
-  .line,.help,.path,.tip,small {display:flex;align-items:center;gap:.5em}
-  .line {justify-content:space-between;flex-wrap:wrap;gap:0 .5em}
-  .help {color:var(--accent-ink);border:0;background:none;font:inherit;font-size:.86em;cursor:pointer;padding:.5em 0}
-  .tip {background:var(--surface-2);border-radius:.9em;padding:.8em;font-size:.9em;color:var(--ink-soft)}
+  small {display:flex;align-items:center;gap:.5em}
+  .use-id {justify-self:end;color:var(--accent-ink);border:0;background:none;font:inherit;font-size:.86em;cursor:pointer;padding:.5em 0}
   .art {width:3.6em;flex:none;display:block}
-  .path {margin-top:.4em;flex-wrap:wrap;font-weight:600;color:var(--ink)}
-  .ring {color:#ff8858;display:inline-flex}
-  b {white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--accent-ink)}
   .wait {display:grid;justify-items:center;gap:.7rem;text-align:center;padding:.6rem 0}
   .wait span:not(.art) {font-size:.92em}
   small,p {margin:0;color:var(--ink-soft);font-size:.86em;line-height:1.4;overflow-wrap:anywhere}

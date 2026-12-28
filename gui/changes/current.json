@@ -1,42 +1,21 @@
 {
-  "version": "0.6.17",
+  "version": "0.6.18",
   "date": "2026-12-28",
   "items": [
     {
+      "icon": "apps",
+      "title": "Pick up a game on another device",
+      "detail": "With progress sync on, open the same game on another fleet device and choose Take control. AMS checks the save before closing the old game. Keep both devices online and unlocked."
+    },
+    {
+      "icon": "rooms",
+      "title": "Keep your seat when you switch",
+      "detail": "In a live drop-in game, you can move as host or guest without another invitation. AMS checks the new connection with each player first. Everyone in the room needs the update."
+    },
+    {
       "icon": "home",
-      "title": "Give each Home layout its own scenery",
-      "detail": "Choose artwork or a silent movie under Home → Background. Rotate a list, schedule scenes on a calendar or follow a wallpaper feed. The same background appears in AMS app windows."
-    },
-    {
-      "icon": "sharing",
-      "title": "Share a wallpaper in Chat",
-      "detail": "Choose Wallpaper to send a collection or a feed that friends can follow. Find remote control, drives, sites and terminal under Admin. Preview a card before sending it."
-    },
-    {
-      "icon": "bell",
-      "title": "Keep up with fleet alerts from one device",
-      "detail": "Read or clear matching notifications, mark ongoing issues seen and review device statuses across your fleet. Select an AllMyStuff update to review it. Device update icons show versions and highlight available updates."
-    },
-    {
-      "icon": "mesh",
-      "title": "Manage meshes on a device or across your fleet",
-      "detail": "In Devices, save a mesh for the fleet, switch it on for one device or delete it everywhere. Reconnecting devices can catch up from any fleet member with the changes."
-    },
-    {
-      "icon": "sharing",
-      "title": "Manage direct visibility in Sharing",
-      "detail": "Look for Visibility in List and Map when the direct connection is your only route to a fleet. Review or disconnect it without changing access to shared items."
-    },
-    {
-      "icon": "mesh",
-      "title": "See one connection check when you return",
-      "detail": "When the web app opens or wakes up, one progress panel shows your fleet and saved networks reconnecting. Automatic retries stay quiet while the check runs.",
-      "platform": "web"
-    },
-    {
-      "icon": "claim",
-      "title": "Find your Connect Number while pairing",
-      "detail": "Device claiming and fleet connections show your number above the other device’s entry field. Copy your number or show its QR code without leaving the screen."
+      "title": "Smoother wallpaper loops",
+      "detail": "Home keeps the original video playing if a cached copy would blur or skip frames. Landscapes fit tall screens better, with new details in First Snow and Night Ferry."
     }
   ]
 }

@@ -64,6 +64,7 @@ function addressFor(network: string, rawVenue?: string) {
 
 export async function createBrowserFleet(identity: Identity, protocol: FleetBindings, events: {
   confirmTab?(): boolean;
+  ready?(ready: boolean): void;
   latency?(peer: string, ms: number): void;
   status(value: BrowserFleetStatus): void;
   devices(roster: OwnedRoster | null, address: BrowserMeshAddress | undefined, peers: BrowserDevice[], meshId: string, pending: Pick<BrowserDevice, "id" | "name">[], fleetId?:string): void;
@@ -379,6 +380,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     lastRosterRequest.clear();
     peers = [];
     currentAddress = undefined;
+    events.ready?.(false);
   }
 
   async function clear(reason: "leave" | "revoked" | "expired") {
@@ -473,6 +475,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     // Only initialization failures should fall through to the outer retry.
     let retrying = false;
     fleetLink = joinBrowserMesh(address, local, {
+      onReady(value) { if (generation === round) events.ready?.(value); },
       onRetry(detail) {
         if (generation !== round || retrying) return;
         retrying = true;

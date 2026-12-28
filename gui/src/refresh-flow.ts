@@ -30,7 +30,7 @@ export function summarizeRefresh(flow: RefreshFlow) {
   const detail = running[0]?.detail ?? (busy ? "Preparing the next check" : failed.length
     ? "Couldn’t refresh " + failed.map(c => c.label).join(", ")
     : connecting ? "Device list updated. Some connections are still opening." : "Your device list is up to date.");
-  return { checks, running: running.length, finished, busy, failed: !!failed.length, connecting, title, detail };
+  return { checks, total: checks.length, running: running.length, finished, busy, failed: !!failed.length, connecting, title, detail };
 }
 
 export interface DeviceProgress {

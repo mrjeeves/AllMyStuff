@@ -33,6 +33,7 @@ type Link = {
   session?: BrowserMeshSession;
   peers: BrowserDevice[];
   connected: boolean;
+  ready?: boolean;
   retry?: ReturnType<typeof setTimeout>;
   release?: () => void;
   done?: Promise<void>;
@@ -47,6 +48,8 @@ export function createBrowserNetworks(options: {
   latency(peer: string, ms: number): void;
   receive(peer: string, channel: string, payload: unknown, reply: (message: unknown) => boolean, source: ClaimSource, link: BrowserMeshSession): void;
   error(reason: unknown): void;
+  retry(reason: string): void;
+  readinessChanged(): void;
 }) {
   const links = new Map<string, Link>();
   // An ordinary public offer covers all joined meshes. Setup targets just one.
@@ -83,21 +86,26 @@ export function createBrowserNetworks(options: {
       if (!current()) return;
       const address = { ...link.config, iceServers: link.config.iceServers ?? [] };
       link.session = joinBrowserMesh(address, { ...options.identity(), ...publicProfile(config.mesh), claimable: advertised(config) }, {
+        onReady(ready) {
+          if (!current() || link.ready === ready) return;
+          link.ready = ready;
+          options.readinessChanged();
+        },
         onRetry(detail) {
           if (!current()) return;
           link.connected = false;
-          if (!warned) options.error(config.mesh + ": " + detail + " Retrying…");
+          if (!warned) options.retry(config.mesh + ": " + detail + " Retrying…");
           warned = true;
           options.changed();
         },
         onStatus(phase, detail) {
           if (!current()) return;
           link.connected = phase === "joined";
-          if (link.connected) delay = 2000;
+          if (link.connected) { delay = 2000; warned = false; }
           if (phase === "idle") {
             link.peers = [];
             link.session = undefined;
-            if (delay === 2000) options.error(config.mesh + ": " + detail + " Retrying…");
+            if (delay === 2000) options.retry(config.mesh + ": " + detail + " Retrying…");
             link.retry = setTimeout(dial, delay);
             delay = Math.min(30000, delay * 2);
           }

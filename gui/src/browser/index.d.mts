@@ -84,6 +84,8 @@ export function joinBrowserMesh(
     onStatus(state: "connecting" | "joined" | "idle", detail: string): void;
     /** Keep a saved mesh alive through signaling loss, even with no peers. */
     onRetry?(detail: string): void;
+    /** Foreground admission checks leave the current RTC links intact. */
+    onReady?(ready: boolean): void;
     onDevices(devices: BrowserDevice[]): void;
     onLatency?(peer: string, ms: number): void;
     onChannel(peer: string, channel: string, message: unknown): void;

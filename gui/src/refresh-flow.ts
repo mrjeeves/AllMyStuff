@@ -19,7 +19,24 @@ export function newRefreshFlow(desktop: boolean, browser = false) {
 export type RefreshFlow = ReturnType<typeof newRefreshFlow> & { view?: Check };
 
 export function summarizeRefresh(flow: RefreshFlow) {
-  const checks = Object.values(flow);
+  return summarizeChecks(Object.values(flow));
+}
+
+// Per-window startup only. The normal background reconnect loop keeps
+// running after this point, but the user gets a recovery action as well.
+export const desktopStartupMs = 12_000;
+export function desktopProgress(connected: boolean, identified: boolean) {
+  const checks = [
+    check("Connection", "Connecting to AllMyStuff on this computer"),
+    check("Device", "Identifying this computer"),
+    check("Settings", "Loading your apps and security settings"),
+  ];
+  const step = !connected ? 0 : !identified ? 1 : 2;
+  checks.forEach((item, index) => item.state = index < step ? "done" : index === step ? "running" : "queued");
+  return { ...summarizeChecks(checks), title: "Starting AllMyStuff" };
+}
+
+function summarizeChecks(checks: Check[]) {
   const running = checks.filter(c => c.state === "running");
   const finished = checks.filter(c => c.state === "done").length;
   const busy = running.length > 0 || checks.some(c => c.state === "queued");

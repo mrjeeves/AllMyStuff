@@ -3,7 +3,8 @@
   import Icon from "./tasks/Icon.svelte";
 
   const states = { queued: "Waiting", running: "In progress", done: "Complete", failed: "Failed", connecting: "Connecting" };
-  const progress = $derived(app.refreshProgress);
+  let { startup }: { startup?: typeof app.refreshProgress } = $props();
+  const progress = $derived(startup ?? app.refreshProgress);
 </script>
 
 {#if progress}

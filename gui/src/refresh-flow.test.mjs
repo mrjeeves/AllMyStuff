@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
-import { newRefreshFlow, runRefresh, summarizeRefresh } from "./refresh-flow.ts";
+import { desktopProgress, newRefreshFlow, runRefresh, summarizeRefresh } from "./refresh-flow.ts";
 import { WindowRefresh } from "./window-refresh.ts";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 
 const ok = async () => true;
 const jobs = { scan: ok, inventory: ok, meshes: ok, devices: ok, updates: ok, alwaysOn: ok };
+
+test("desktop startup waits for the local connection, device identity and settings in order",()=>{
+  for(const [connected,identified,step] of [[false,false,0],[false,true,0],[true,false,1],[true,true,2]]){
+    const progress=desktopProgress(connected,identified);
+    assert.equal(progress.finished,step);
+    assert.equal(progress.running,1);
+    assert.equal(progress.failed,false);
+    assert.equal(progress.checks[step].state,"running");
+    assert.equal(progress.detail,progress.checks[step].detail);
+  }
+});
 
 test("window hooks follow the device read even on partial failure and stay busy until settled", async () => {
   const view = new WindowRefresh();

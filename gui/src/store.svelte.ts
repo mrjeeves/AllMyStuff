@@ -9,7 +9,7 @@ import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // components call. The connection rules live in `catalog.ts`; this layer
 // is about *intent* and *feedback*.
 
-import { newRefreshFlow, runRefresh, summarizeRefresh, type DeviceProgress, type RefreshFlow } from "./refresh-flow";
+import { desktopStartupMs, newRefreshFlow, runRefresh, summarizeRefresh, type DeviceProgress, type RefreshFlow } from "./refresh-flow";
 import { windowRefresh } from "./window-refresh";
 import { incomingSupport, notify } from "./notifications";
 import { durableGrantCapability, screenShareKey } from "./screen-shares";
@@ -9051,6 +9051,10 @@ class AppStore {
     me.label = this.identity?.label?.trim() || host;
   }
 
+  private get waitingForDesktopNode() {
+    return isTauri() && !isMobile() && !this.backendConnected && performance.now() < desktopStartupMs;
+  }
+
   async refreshNetworks() {
     if (!isTauri()) return;
     try {
@@ -9059,7 +9063,7 @@ class AppStore {
     } catch (e) {
       // One daemon outage would otherwise toast this from every poll — the
       // header's "mesh reconnecting…" state already names the one cause.
-      if (this.meshStatus !== "disconnected") {
+      if (this.meshStatus !== "disconnected" && !this.waitingForDesktopNode) {
         this.toast("warn", `Couldn't load networks: ${errMsg(e)}`);
       }
     }
@@ -9417,7 +9421,7 @@ class AppStore {
       this.networks = nets.value;
       this.disabledNets = disabled.value;
     } catch (e) {
-      if (this.meshStatus !== "disconnected") {
+      if (this.meshStatus !== "disconnected" && !this.waitingForDesktopNode) {
         this.toast("warn", `Couldn't load networks: ${errMsg(e)}`);
       }
       return false;
@@ -9587,7 +9591,7 @@ class AppStore {
     try {
       this.networkConfigs = (await meshConfigShow()) ?? [];
     } catch (e) {
-      if (this.meshStatus !== "disconnected") {
+      if (this.meshStatus !== "disconnected" && !this.waitingForDesktopNode) {
         this.toast("warn", `Couldn't load network settings: ${errMsg(e)}`);
       }
     }

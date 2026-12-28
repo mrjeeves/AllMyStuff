@@ -30,7 +30,8 @@ import {
 } from "./page-frames";
 import { artworkReader, artworkEdits } from "./app-artwork";
 import { FleetRecovery, type HomeDevice, type RecoveryGroup } from "./fleet-recovery";
-import { appRecords, isTauri, onApps, purgeAppTombstones } from "./tauri";
+import { appRecords, isMobile, isTauri, onApps, purgeAppTombstones } from "./tauri";
+import { desktopStartupMs } from "./refresh-flow";
 import {
   layoutPrefix,
   change,
@@ -408,10 +409,22 @@ export class AppLibrary {
     this.layout = new Map();
     const epoch = ++this.generation;
     let stop: (() => void) | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const fetchLatest = async () => {
+      clearTimeout(retry);
       const token = ++this.revision;
       try {
-        let records = this.local ? this.preview() : await appRecords(scope);
+        // Only retry the initial read. Never replay a mutation or an import
+        // when the local node changes owner during desktop startup.
+        let records: Awaited<ReturnType<typeof appRecords>>;
+        try {
+          records = this.local ? this.preview() : await appRecords(scope);
+        } catch (err) {
+          if (epoch !== this.generation || token !== this.revision) return;
+          if (this.ready || !isTauri() || isMobile() || performance.now() >= desktopStartupMs) throw err;
+          retry = setTimeout(refresh, 800);
+          return;
+        }
         if (epoch !== this.generation || token !== this.revision) return;
         if (!scope && this.recovery?.resetStandalone) {
           // Never issue a reset against a fleet. Keep standalone installs,
@@ -462,6 +475,7 @@ export class AppLibrary {
       return this.refreshing;
     });
     return () => {
+      clearTimeout(retry);
       this.generation++;
       this.installed = [];
       this.lists = new Map();

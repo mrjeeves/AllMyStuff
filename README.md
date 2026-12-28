@@ -7,7 +7,7 @@
 Connect your devices, build an app with your agent, or invite a friend to play.<br>
 No AllMyStuff account or separate VPN required.
 
-**[Open the web app](https://allmystuff.works/app/)** · **[Download for desktop](https://allmystuff.works/download/)** · [App Library](#app-library) · [Agent skill](#use-allmystuff-from-your-agent) · [User guide](docs/USING-ALLMYSTUFF.md)
+**[Open the web app](https://allmystuff.works/app/)** · **[Download for desktop](https://allmystuff.works/download/)** · [App Library](#app-library) · [Agent skill](#use-allmystuff-from-your-agent) · [All guides](docs/README.md)
 
 <a href="https://allmystuff.works/app/">
   <picture>
@@ -35,9 +35,9 @@ files or terminal, [install AllMyStuff](#install) on that computer.
 | Connect my own computers | [Start a fleet](#your-first-fleet) and invite the second computer to join. |
 | Make an app | [Give your agent an idea](#use-allmystuff-from-your-agent) or open **App Library → Create app**. |
 | Get a friend’s app | [Connect your fleets](#connect-with-a-friend), then browse their [App Library](#app-library). |
-| Help someone once | Enter their Connect Number in [Support](docs/USING-ALLMYSTUFF.md#support). They review the request before the session starts. |
+| Help someone once | Enter their Connect Number in [Support](docs/SHARING.md#support). They review the request before the session starts. |
 
-Enable [Always On](docs/USING-ALLMYSTUFF.md#always-on) on a computer that
+Enable [Always On](docs/REMOTE-ACCESS.md#always-on) on a computer that
 should stay reachable after you quit the desktop app. The computer still
 needs power, a network connection, and any required OS permissions.
 
@@ -184,10 +184,10 @@ keeps your own fleet. With both sides up to date, the two approving devices
 appear first. Another device introduces itself when it reaches out.
 
 - **Play together.** Choose **Play a game** from the Chat share menu. In
-  [games that support drop-in play](docs/APPS.md#drop-in-play), a friend
+  [games that support drop-in play](docs/GAMES.md#drop-in-play), a friend
   can join mid-game. For [turn-based games](gui/examples/ecosystem/README.md#last-light),
   the same Chat card shows whose turn it is.
-- **Share a resource.** Choose a [folder, service, terminal or screen](docs/USING-ALLMYSTUFF.md#share-with-another-person)
+- **Share a resource.** Choose a [folder, service, terminal or screen](docs/SHARING.md#share-with-another-person)
   in **Sharing**. Connecting fleets alone grants no resource access.
 - **Disconnect.** On the device that made the connection, open
   **Networking → Fleet bridges** and find the **Direct** link.
@@ -196,13 +196,13 @@ appear first. Another device introduces itself when it reaches out.
 
 | Task | Example |
 | --- | --- |
-| [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Put two remote monitors on separate local displays. Use an attached [hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) to reach firmware or power on a computer. |
-| [Files & drives](docs/USING-ALLMYSTUFF.md#files-and-drives) | Fetch a Fleetfiles project on demand, recover a previous version, or [mount a shared folder](docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) as a native drive. |
-| [Services and Sites](docs/USING-ALLMYSTUFF.md#sites) | Use a private dashboard or database through a local address without opening a public port. |
+| [Remote control](docs/REMOTE-ACCESS.md#remote-control) | Put two remote monitors on separate local displays. Use an attached [hardware KVM](docs/REMOTE-ACCESS.md#kvms) to reach firmware or power on a computer. |
+| [Files & drives](docs/FILES.md#files-and-drives) | Fetch a Fleetfiles project on demand, recover a previous version, or [mount a shared folder](docs/FILES.md#map-a-drive-or-folder) as a native drive. |
+| [Services and Sites](docs/REMOTE-ACCESS.md#sites) | Use a private dashboard or database through a local address without opening a public port. |
 | [Terminal](#amsterm) | Run a command on a server or rejoin an existing shell from another device. |
-| [Chat and calls](docs/USING-ALLMYSTUFF.md#chat) | Send files to a fleet or group, browse [shared media](docs/USING-ALLMYSTUFF.md#chat-attachments), or [start a call](docs/USING-ALLMYSTUFF.md#start-or-join-a-call) to share a screen. |
-| [Support and Toolbox](docs/USING-ALLMYSTUFF.md#use-toolbox) | Check a computer’s health, run a repair, or open an authorized remote diagnostic tool in its own window. |
-| [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage and inspect traffic by mesh. |
+| [Chat and calls](docs/MESSAGES.md#chat) | Send files to a fleet or group, browse [shared media](docs/MESSAGES.md#chat-attachments), or [start a call](docs/MESSAGES.md#start-or-join-a-call) to share a screen. |
+| [Support and Toolbox](docs/SHARING.md#use-toolbox) | Check a computer’s health, run a repair, or open an authorized remote diagnostic tool in its own window. |
+| [Performance](docs/REMOTE-ACCESS.md#performance) | Compare system load with app usage and inspect traffic by mesh. |
 | [Agents](#use-allmystuff-from-your-agent) | Ask your agent to check whether a dashboard is running on Studio-PC and reachable from your laptop. |
 | [Wallpaper feeds](docs/WALLPAPERS.md) | Rotate scenes, schedule a movie for a special day or send a wallpaper feed in Chat. |
 
@@ -229,11 +229,11 @@ amst Studio-PC --attach term-3
 
 Run `amst Studio-PC` for a new interactive shell. With no target, `amst`
 opens a shell on this computer. On Windows, the installer adds **AMSTerm
-here** to the folder menu. See the [terminal guide](docs/USING-ALLMYSTUFF.md#terminal).
+here** to the folder menu. See the [terminal guide](docs/REMOTE-ACCESS.md#terminal).
 
 ## Headless machines
 
-[Install the command-line tools and node](docs/USING-ALLMYSTUFF.md#headless-machines)
+[Install the command-line tools and node](docs/REMOTE-ACCESS.md#headless-machines)
 on a server. Run `allmystuff serve` in the foreground or install the
 background service with `allmystuff service install`. Check it with
 `allmystuff service status`.

@@ -1,6 +1,7 @@
 # AllMyStuff 0.6.5
 
-Working list for the next desktop and web release. Checked items are implemented locally. The published version is still 0.6.4.
+Archived checklist from development of 0.6.5. For current instructions, see
+[the guides](README.md) or [release notes](https://allmystuff.works/changelog/).
 
 ## Home
 

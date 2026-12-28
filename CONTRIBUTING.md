@@ -66,6 +66,22 @@ The root, node, desktop Tauri, and mobile directories are separate Cargo
 workspaces. This keeps the ordinary library build fast and prevents native
 media and webview dependencies from leaking into every command.
 
+## Documentation
+
+[The guide directory](docs/README.md) connects each desktop or web task to
+its illustrated website guide. Edit the instructions in the linked chapter.
+Keep existing heading links working when reorganizing a guide. For a moved
+section, leave a named anchor and a link to its new home.
+
+Run `python scripts/check-docs.py` to check relative Markdown links, images
+and headings. Add `--website ../allmystuff.works` to check both directions
+against a website checkout. The documentation workflow checks the published
+website branch, so keep any headings it still uses.
+If you change the task table between the website guide markers,
+run `python scripts/sync_navigation.py --ams ../AllMyStuff` in the website
+checkout and submit the regenerated pages there. Merge the AMS changes first
+so the published site can link to them.
+
 ## Focused checks
 
 ```sh

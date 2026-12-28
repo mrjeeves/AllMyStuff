@@ -1,6 +1,6 @@
 # Chat security and compatibility
 
-For messages, attachments, notifications, and calls, see the [Chat user guide](USING-ALLMYSTUFF.md#chat).
+For messages, attachments, notifications, and calls, see the [Chat user guide](MESSAGES.md#chat).
 
 ## Before testing
 
@@ -48,6 +48,10 @@ A resource card identifies something on the sending device. It cannot grant
 access. **Review sharing** opens the usual permission flow. A recipient
 uses the current catalog and existing authorization checks to open a resource.
 A Support card includes a Connect Number and still needs normal session approval.
+
+Open **Admin** for Remote Control, Drive, Site and Terminal. Choose **Wallpaper**
+to [share a collection or a live wallpaper feed](WALLPAPERS.md#share-in-chat).
+You can preview these choices before selecting **Send card**.
 
 ## Checking a device
 

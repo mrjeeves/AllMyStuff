@@ -1,12 +1,16 @@
-# AllMyStuff Apps as interfaces
+# AllMyStuff apps as interfaces
 
-[Create, install and share an app](APPS.md) covers the user flow, the
-definition format and the runnable Studio clock example.
+[All guides](README.md) · [App definitions and CLI](APP-REFERENCE.md) · [Game rooms](GAMES.md)
+
+[Create, install and share an app](APPS.md) covers the user flow and the
+runnable [Studio clock example](APPS.md#try-a-real-service).
 
 An app gives something you made a name and an icon that you and a friend
 can open. Start with a web address, a service you run, an installed program
 or a tool AMS can render. You can make the app while talking to a friend
-and send it directly in that conversation. Nothing gets listed publicly.
+and send it directly in that conversation. **Private** keeps it off library
+shelves. **Requestable** and **Public** list it for fleets that can reach
+yours. See [who can get a copy](APPS.md#fleet-libraries).
 
 There are two ways to build an app. A **glue app** puts the steps to start a
 service, connect storage or open an installed client behind one icon. A
@@ -48,11 +52,13 @@ a connected public app can pass on the original connection details while the
 host keeps control of access and capacity. The sharing rule is independent
 of how the app connects. See [Fleet libraries](APPS.md#fleet-libraries).
 
-## Four choices in Create
+<a name="four-choices-in-create"></a>
 
-In **Basics**, choose a browser app or desktop program. **Source** asks
-where the web app runs or whether the program needs a server. Those two
-answers determine the client and service requirements.
+## Client and service combinations
+
+For a connected app, identify what opens on the recipient’s device and
+which resources it needs. [Create app](APPS.md#create-your-own-app)
+walks through the choices for each kind of app.
 
 | App kind | What opens on this device | What AMS connects it to |
 | --- | --- | --- |

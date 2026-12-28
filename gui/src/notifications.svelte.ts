@@ -1,6 +1,6 @@
 import { callPreview } from "./chat-call";
-import { pushPlanKey, waitForPush } from "./browser/fleet-push";
-import { browserPush } from "./browser/browser-push.svelte";
+import { securityPlanKey, pushPlanKey, waitForPush } from "./browser/fleet-push";
+import { browserPush, securityPush } from "./browser/browser-push.svelte";
 import { closeChatPush, closeWebAlerts, listenWeb, loadWebOptions, notificationWorker, requestWebPermission, saveWebOptions, showWeb, supportsPush, webOptionsKey, webHint, webPermission } from "./browser/browser-notifications";
 import { untrack } from 'svelte';
 import { chatAlerts, openHistory, readHistory, changeHistory, type HistoryChange, type HistoryPage } from "./notification-storage";
@@ -89,6 +89,7 @@ class Notifications {
     if (this.prefs.enabled && this.permission === "granted") void notificationWorker();
     if (this.db) void this.page(this.log.page);
     if (!browserPush.state.busy) void browserPush.checkSubscription();
+    if (!securityPush.state.busy) void securityPush.checkSubscription();
   }
 
   updateWeb(key:keyof typeof this.web,value:boolean) {
@@ -361,7 +362,7 @@ class Notifications {
       if (option === "enabled" && app.browserWorkspace) {
         this.permission = webPermission();
         if (value) void notificationWorker();
-        else void closeWebAlerts();
+        else { void closeWebAlerts(); await securityPush.remove(); }
       }
       if (app.browserWorkspace && !value && (option==="enabled" || option==="chat")) await browserPush.remove();
       this.prefs[option] = value;
@@ -432,7 +433,9 @@ class Notifications {
       await permission(false);
       if (!this.prefs.enabled || generation !== this.generation) return;
       if (item.appRef && (!this.prefs.apps || !this.appItems.has(item.appRef))) return;
-      await show(this.prefs.previews ? item : redact(item));
+      await show(item.kind==="security"
+        ? {...item,title:"AllMyStuff",body:"Review security activity in AMS."}
+        : this.prefs.previews ? item : redact(item));
       this.error = "";
     } catch (e) { this.error = String(e); }
   }
@@ -494,6 +497,7 @@ export function startNotifications() {
       const sync = (event: StorageEvent) => {
         if (event.key === key) notifications.prefs = load();
         if (event.key === webOptionsKey) notifications.web = loadWebOptions();
+        if (event.key === securityPlanKey) void securityPush.checkSubscription();
         if (event.key === pushPlanKey) void browserPush.checkSubscription();
       };
       window.addEventListener("storage",sync);
@@ -586,7 +590,7 @@ export function startNotifications() {
       return listenWeb(id => void notifications.openById(id), () => notifications.refreshBrowser(), () => {
         app.settingsOpen=false;
         app.openTask("rooms");
-      });
+      }, () => { app.settingsOpen=false; app.openTask("security"); });
     }
     return undefined;
   }

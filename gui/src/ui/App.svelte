@@ -128,6 +128,24 @@
       unreadIndicators(notifications.log.unread,notifications.web);
     }
   });
+  // A result may arrive between the initial snapshot and event subscription,
+  // or while a WebView was suspended. Only poll while an invitation is live.
+  $effect(() => {
+    if (!isTauri() || !(mainWindow || appTarget === "devices") ||
+      !(app.direct.deviceRequests?.some(r => !r.inbound && r.preview.intent === "claim") ||
+        app.direct.deviceNotice === "Adding device…")) return;
+    let pending = false;
+    const check = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try { await app.refreshSession(); } catch { /* next tick retries */ }
+      finally { pending = false; }
+    };
+    const timer = setInterval(check, 2500);
+    document.addEventListener("visibilitychange", check);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", check); };
+  });
+
   onMount(() => mainWindow ? startNotifications() : undefined);
   onMount(() => windowRefresh.connect(isTauri(), async () => {
     if (app.refreshing) return;

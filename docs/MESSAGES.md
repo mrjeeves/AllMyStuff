@@ -69,6 +69,11 @@ messages when the desktop app is closed.
 
 <a id="rooms"></a>
 
+In a conversation with friends, choose **Play** beside the call button to
+[invite them to a game](GAMES.md#play-together). On a narrow screen, open
+the share menu and choose **Play a game**. If you have no compatible games,
+the picker offers **Browse App Library**.
+
 ### Start or join a call
 
 1. Open a fleet or group conversation and choose **Start Call**. AllMyStuff
@@ -104,6 +109,12 @@ on a touchscreen. React, quote a reply, copy text or pin a message to
 **Saved**. Choose the same reaction again to remove it. Select a quote
 to jump to the original. You can forward text to another conversation.
 Sending the attachment itself requires sharing it there separately.
+
+Choose **Reply with update** when an earlier message needs a correction.
+Anyone in the chat can post an update. **See update** on the original
+jumps to the latest one. Select the quote to jump back. On the device
+that wrote the original, **Mark as outdated** and **Mark as current** post
+a visible status reply. The original stays searchable.
 
 On the device that wrote a text message, choose **Edit** or **Delete…**.
 Updated participants receive the change when they sync. Deleting text
@@ -164,6 +175,10 @@ In a fleet or group conversation, choose the paperclip, select the files,
 review the attachments and press **Send**. You can also drop files onto the
 conversation or paste a screenshot. Find earlier attachments in **Details
 → Files** and photos and videos in **Details → Media**.
+
+Files sent together appear under one caption. Select a thumbnail to see
+its controls or download a document from its own row. Separate sends stay
+separate. Older versions may display individual files and ordinary replies.
 
 #### View photos and videos
 
@@ -269,6 +284,23 @@ this local history with **Show system notifications** turned off.
 
 Opening a notification never
 grants access. Review the request and verify the code inside AllMyStuff.
+
+The red dot on the bell means unread notifications. The yellow dot means
+unseen items in **Needs attention**. The two can appear together. Use
+**Show all** on a group of failed PIN checks to review individual attempts.
+
+### Security alerts for a closed browser
+
+In **Settings → Notifications**, allow system notifications, choose one
+online computer in your own fleet under **Security alerts while closed**
+and select **Enable security alerts**. Keep the desktop app running on that
+computer. Both devices need an updated version of AMS.
+
+This separate option starts off. A new PIN incident can trigger a generic
+**Review security activity in AMS** alert. Open Security to review details
+after unlocking AMS. The push request carries no incident details. External
+managers cannot send these alerts. Repeated attempts may produce a single
+alert. Check Security for the full record if the phone or computer was offline.
 
 ### Chat alerts for a closed browser
 

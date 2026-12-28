@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {markOld,markCurrent} from "../../chat-followups";
   import {privateCard} from "../../fleet-apps";
   import {readMove} from "../../game-turns";
   import { watchChatViewport } from "../../chat-viewport";
@@ -7,10 +8,10 @@
   import type { ChatLine, Conversation } from "../../chat";
   let {conversation, message, anchor, close, compose, find}:{
     conversation:Conversation;message?:ChatLine;anchor:DOMRect;
-    close:()=>void;compose:(mode:"reply"|"edit",m:ChatLine)=>void;find:()=>void;
+    close:()=>void;compose:(mode:"reply"|"edit"|"update",m:ChatLine)=>void;find:()=>void;
   }=$props();
   let panel:HTMLDialogElement;
-  let mode=$state<"root"|"delete"|"alias"|"mute"|"block"|"forward">("root");
+  let mode=$state<"root"|"status"|"delete"|"alias"|"mute"|"block"|"forward">("root");
   let busy=$state(false);
   let error=$state("");
   const key=$derived(conversation.key);
@@ -47,7 +48,11 @@
 <dialog aria-label={message?"Message options":"Conversation options"} bind:this={panel}
   onclose={close} onclick={e=>{if(e.target===panel)close();}}>
   <div class="sheet" aria-busy={busy}>
-    {#if mode==="delete" && message}
+    {#if mode==="status" && message}
+      <strong>{message.outdated ? "Mark as current?" : "Mark as outdated?"}</strong>
+      <p>This posts a status reply for everyone. The original stays in Chat.</p>
+      <button onclick={()=>run(()=>inbox.send({thread:key,reply:message!.id},message!.outdated?markCurrent:markOld))}>Post status</button>
+    {:else if mode==="delete" && message}
       <strong>Delete this message?</strong>
       <p>Updated devices will remove the text when they sync. Copies already saved elsewhere may remain.</p>
       <button class="danger" onclick={()=>set("delete","1",message?.id)}>Delete for everyone</button>
@@ -79,6 +84,12 @@
         {/each}
       </div>
       <button onclick={()=>{if(message)compose("reply",message);close();}}>Reply</button>
+      {#if !readMove(message.text) && !message.removed}
+        <button onclick={()=>{if(message)compose("update",message);close();}}>Reply with update</button>
+        {#if message.author===inbox.me}
+          <button onclick={()=>mode="status"}>{message.outdated ? "Mark as current" : "Mark as outdated"}</button>
+        {/if}
+      {/if}
       {#if readMove(message.text)}<small>Game moves stay in this chat.</small>
       {:else if privateCard(message.text)}<small>Private app · Only the creator can share it.</small>
       {:else}<button onclick={()=>run(()=>clipboardWrite(message!.text))}>Copy text</button>

@@ -275,10 +275,10 @@
         <NumberClaim phone yours={number.raw}/>
       {:else}
         <h2 id="phone-title">{formatConnectNumber(numberSession)}</h2>
-        <p role="status">{app.direct.deviceNotice}</p>
+        <p role="status">{app.direct.deviceNotice === "Adding device…" ? "Approved. Adding device…" : app.direct.deviceNotice}</p>
         <div class="buttons">
           <button type="button" class="link" disabled={!app.canClaimDevice} onclick={() => link()}>Back</button>
-          <button type="button" class="btn primary" onclick={close}>Done</button>
+          <button type="button" class="btn primary" onclick={close}>{app.direct.deviceNotice === "Adding device…" ? "Close" : "Done"}</button>
         </div>
       {/if}
     {:else if !busy && app.addDeviceBlockReason}

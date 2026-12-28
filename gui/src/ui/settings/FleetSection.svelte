@@ -9,6 +9,7 @@
   import { displayName } from "../../types";
   import NetworkServers from "./NetworkServers.svelte";
   import BrowserFleetSection from "./BrowserFleetSection.svelte";
+  import FleetBridges from "./FleetBridges.svelte";
   import FleetManagers from "./FleetManagers.svelte";
   import { sharingManagement } from "../../sharing-management.svelte";
   import { managementDetail, managementLabel } from "../../sharing-overview";
@@ -302,6 +303,11 @@
       <span class="role">This device <b>{app.myFleetRole}</b></span>
     {/if}
   </header>
+
+  {#if app.direct.links.length}
+    <FleetBridges showManagers={false} />
+    <p class="hint">Disconnect here to end a direct fleet connection. Manage devices in your own fleet under Members.</p>
+  {/if}
 
   {#snippet claimingBlock()}
     {#if browser}

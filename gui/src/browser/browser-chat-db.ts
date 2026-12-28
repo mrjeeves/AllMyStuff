@@ -28,6 +28,9 @@ function searchable<T extends ChatLine & {space:string}>(row:T) {
   const keys:string[][]=[];
   if(!row.deleted && !row.withdrawn && !row.removed){
     for(const word of new Set(tokens(row.text+" "+(row.attachment?.name??""))))keys.push([row.space,word.slice(0,64)]);
+    // A reserved key cannot collide with user search tokens. Only new
+    // follow-ups need this index, so existing client databases stay compatible.
+    if(row.reply)keys.push([row.space,":reply:"+row.reply]);
     if(row.bookmarked)keys.push([row.space,""]);
   }
   return {...row,terms:keys};
@@ -364,6 +367,10 @@ function records(tx: IDBTransaction, space: string) {
         pos=await read(cursor);
       }
       return {ids,through};
+    },
+    async replies(original:ChatLine): Promise<ChatLine[]> {
+      const rows:Row[]=await read(lines.index("terms").getAll([space,":reply:"+original.id]));
+      return rows.filter(r=>r.thread===original.thread).sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id));
     },
     async history(thread: string, before?: number, around?:string): Promise<Row[]> {
       if(around){

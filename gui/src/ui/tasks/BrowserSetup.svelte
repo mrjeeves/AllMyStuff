@@ -156,8 +156,9 @@
       <SetupNotifications {finish} />
     {:else if status.joining}
       <h2>Linking to your PC…</h2>
-      <p role="status">Keep both apps open.</p>
-      <button class="link" onclick={() => app.openSettings("fleet")}>Check connection</button>
+      <p role="status">Approved. Waiting for the fleet to confirm this device.</p>
+      <button class="link" onclick={() => app.browserFleet?.checkPresence()}>Check connection</button>
+      <button class="link" onclick={() => app.openSettings("fleet")}>Fleet settings</button>
     {:else if status.approvedNumber}
       <h2>Joining the fleet…</h2>
       <p role="status">You approved {formatConnectNumber(status.approvedNumber)}. Keep both devices open.</p>

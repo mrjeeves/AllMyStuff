@@ -2,6 +2,7 @@
   import { appOptions, builtInKey } from "../../app-options.svelte";
   import { chatColorStyle } from "../../chat-colors";
   import EmojiPicker from "../EmojiPicker.svelte";
+  import { continuation, fileCaption, fileGroups, updatePrefix } from "../../chat-followups";
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
   import AppIcon from "./AppIcon.svelte";
@@ -114,6 +115,7 @@
   let searchSeq=0;
   let popup=$state<{message?:ChatLine;anchor:DOMRect;thread:string}>();
   let replying=$state<ChatLine>();
+  let updating=$state(false);
   let editing=$state<ChatLine>();
   let editText=$state("");
   const draft = $derived(editing?editText:inbox.drafts[key] ?? "");
@@ -165,12 +167,12 @@
     popup={anchor:el.getBoundingClientRect(),message,thread:key};
   }
   function resetComposer(){
-    editing=replying=undefined;editText="";
+    editing=replying=undefined;editText="";updating=false;
   }
-  function compose(mode:"reply"|"edit",m:ChatLine){
+  function compose(mode:"reply"|"edit"|"update",m:ChatLine){
     resetComposer();
     if(mode==="edit"){editing=m;editText=m.text;}
-    else replying=m;
+    else { replying=m; updating=mode==="update"; }
     detailsOpen=false;
     void tick().then(()=>input?.focus({preventScroll:true}));
   }
@@ -288,6 +290,7 @@
   let dragging = $state(false);
   let detailsOpen = $state(false);
   let offering = $state(false);
+  let startPlaying = $state(false);
   let copying = $state("");
   let preparing = $state("");
   let photoPicker = $state<ChatPhotoPicker>();
@@ -299,7 +302,8 @@
   const canAttach = $derived((group || !current?.inactive) && !editing && (app.browserWorkspace || isTauri()) && !!key && (group || !current?.unavailable || current.viaFleet));
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
   const games = $derived(gamesInChat(lines,inbox.ownDevices));
-  const shown = $derived(lines.filter(m=>!m.withdrawn && !games.hidden.has(m.id)));
+  const fileSets = $derived(fileGroups(lines.filter(m=>!m.card && !readParcel(m.text))));
+  const shown = $derived(lines.filter(m=>!m.withdrawn && !games.hidden.has(m.id) && !fileSets.hidden.has(m.id)));
   function previewCard(text:string,thread=false,mine=false,roster?:ChatLine['group']) {
     return wallpaperPreview(text) ?? turnPreview(text,mine,roster,inbox.ownDevices) ?? appCardPreview(text,thread);
   }
@@ -430,18 +434,23 @@
       if(!creating && !current)return;
       const destination=creating ? {title:name.trim(),fleets:[...chosen]} : address(current!);
       let created:string|undefined;
+      let root:string|undefined;
+      const target=replying?.id, isUpdate=updating && !!target;
       for(let i=0; i<Math.max(files.length,1); i++){
         const file=files[i];
         if(file){copying=file.name;await preview(file);}
         if(session!==app.fleetNetworkId)throw Error("Your fleet changed. Select a conversation again.");
-        const caption=(i===0 && text) || (file ? "📎 "+file.name : "");
-        const id:string=await inbox.send(created ? {thread:created}:{...destination,reply:i===0?replying?.id:undefined},caption,file);
+        const plain=(i===0 && text) || (file ? "📎 "+file.name : "");
+        const caption=i && root && file ? fileCaption(i+1,files.length,file.name)
+          : !i && isUpdate ? updatePrefix+plain : plain;
+        const id=await inbox.send({...(created ? {thread:created}:destination),reply:i ? root : target},
+          caption,file,!i && files.length>1 ? value=>root=value : undefined);
         if(session!==app.fleetNetworkId)return;
         if(creating)created=id;
         if(file) drafts[created??sending]=files.slice(i+1);
         if(i===0){
           if(inbox.drafts[sending]?.trim()===text)inbox.draft(sending,"",true);
-          if(key===sending)replying=undefined;
+          if(key===sending){replying=undefined;updating=false;}
           if(created){
             drafts[sending]=[];
             const thread=inbox.threads.find(t=>t.key===created);
@@ -549,6 +558,7 @@
     <nav aria-label="Conversations">
       {#each rows as t,j (t.key)}
         {@const line=last(t)}
+        {@const album=line && continuation(line)}
         {#if !query && (!j||mark(rows[j-1])!==mark(t))}<h3 class="visible">{mark(t)}</h3>{/if}
         {@const unread=inbox.unread[t.key]}
         <div class="row" class:active={key===t.key}>
@@ -557,7 +567,7 @@
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
               <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.viaFleet}Via your fleet{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
-              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{previewCard(line.text,true,inbox.ownDevices.has(line.author),line.group) ?? shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
+              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{album ? album.total+" files" : previewCard(line.text,true,inbox.ownDevices.has(line.author),line.group) ?? shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
             </span>
             {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
           </button>
@@ -602,13 +612,17 @@
         {:else if current}
           {@render avatar(current)}
           <div class="name"><h2>{current.title}{#if current.hint && key!=="own"} · {current.hint}{/if}</h2>
-            <small><span>{key==="own" ? current.hint : label(current)}</span> · {#if current.viaFleet}Via your fleet{:else}{current.peers.filter(p=>p.online).length + Number(key==="own" && app.backendConnected)}{#if key==="own"} of {current.peers.length+1}{/if} online{/if}</small>
+            <small><span>{key==="own" ? current.hint : label(current)}</span> · {#if current.viaFleet}Via your fleet{:else}{[current.peers.filter(p=>p.online).length + Number(key==="own" && app.backendConnected), ...(key==="own" ? ["of", current.peers.length+1] : []), "online"].join(" ")}{/if}</small>
           </div>
           {#if current.unavailable!=="upgrade" && (isTauri() || app.browserWorkspace) && inbox.encryptedChat}
             <button class="btn small" aria-expanded={detailsOpen} title="People, shared media, files and saved messages" onclick={()=>detailsOpen=!detailsOpen}>Details</button>
           {/if}
           {#if full}<button class="icon more" title="Conversation options" aria-label="Conversation options" onclick={e=>options(e.currentTarget)}>•••</button>{/if}
           {#if !current.inactive && !current.unavailable && prefs.block!=="1"}
+          {#if key!=="own" && !editing && !detailsOpen && layoutWidth > 660}
+            <button class="btn small" title="Invite to a game" aria-label="Play a game" disabled={busy}
+              onclick={()=>{ startPlaying=true; offering=true; }}><Icon name="game" size={17}/>Play</button>
+          {/if}
           <button class="btn small" title="Start or return to a call. Your microphone and camera start off." disabled={inviting} onclick={startCall}>
             <Icon name="call" size={16}/>{callLabel}
           </button>
@@ -633,6 +647,7 @@
           {#each shown as m,i (m.id)}
             {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
+            {@const files=fileSets.groups.get(m.id)}
             {@const game=games.cards.get(m.id)}
             {@const invite = invitedRoom(m)}
             {@const parcel = !m.deleted && m.attachment ? readParcel(m.text) : undefined}
@@ -657,6 +672,12 @@
               {#if first}<div class="by">{mine?"You":m.name}{m.device?" · "+m.device:""}</div>{/if}
               <div class="cluster">
                 <div class="bubble" class:deleted={m.deleted}>
+                  {#if !m.deleted && !m.removed && (m.outdated || m.updateId)}
+                    <div class="follow-up">
+                      {#if m.outdated}<strong>Outdated</strong>{/if}
+                      {#if m.updateId}<button onclick={()=>jump(m.updateId)}>See update ↓</button>{/if}
+                    </div>
+                  {/if}
                   {#if m.reply && !m.deleted}
                     <button class="quote" disabled={!m.quote} onclick={()=>jump(m.reply)}>
                       <strong>{m.quote ? app.isMe(m.quote.author)?"You":m.quote.name:"Original unavailable"}</strong>
@@ -776,7 +797,17 @@
                       }}>{matches ? (entry.link?"Open destination":"Open app"):newer ? "Review update" : "Review app"}</button>{/if}
                     </AppInvitation>
                   {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} {openChatApp} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
-                  {#if m.attachment && !parcel}<ChatAttachment line={m} conversation={current}
+                  {#if files}
+                    <div class="file-set" role="group" aria-label="Attachments">
+                      {#each files as part (part.id)}
+                        <div data-id={part.id} class:highlighted={part.id===highlighted}>
+                          <ChatAttachment line={part} conversation={current} tile
+                            messageOptions={full && !current.inactive ? el=>options(el,m) : undefined}/>
+                        </div>
+                      {/each}
+                    </div>
+                    <small>{files.length===fileSets.counts.get(m.id) ? files.length : files.length+" of "+fileSets.counts.get(m.id)} files</small>
+                  {:else if m.attachment && !parcel}<ChatAttachment line={m} conversation={current}
                     messageOptions={full && !current.inactive ? el => options(el, m) : undefined}/>{/if}
                 </div>
                 {#if full && !current.inactive && !m.deleted && !m.removed}
@@ -790,7 +821,7 @@
                   {/each}
                 </div>
               {/if}
-              <time>{m.bookmarked?"★ · ":""}{clock.format(m.at)}{m.edited?" · Edited":""}{#if app.isMe(m.author) && (isTauri() || app.browserWorkspace)}{" · "}{m.saved ? (m.group ? "Reached a member" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : m.replicated?"Queued on fleet":"Queued"}
+              <time>{m.bookmarked?"★ · ":""}{clock.format(m.at)}{m.edited?" · Edited":""}{#if app.isMe(m.author) && (isTauri() || app.browserWorkspace)}{" · "}{(files ? files.length===fileSets.counts.get(m.id) && files.every(f=>f.saved) : m.saved) ? (m.group ? "Reached a member" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : m.replicated?"Queued on fleet":"Queued"}
               {/if}</time>
             </div>
           {:else}
@@ -812,7 +843,7 @@
       {/if}
       <footer bind:this={composer}>
         {#if replying || editing}
-          <div class="context"><strong>{editing?"Editing message":"Replying to "+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
+          <div class="context"><strong>{editing?"Editing message":(updating?"Updating a message from ":"Replying to ")+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
             <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{previewCard((editing??replying)?.text??"",false,inbox.ownDevices.has((editing??replying)?.author??"")) ?? shortcutPreview((editing??replying)?.text??"") ?? (editing??replying)?.text}</span></div>
         {/if}
         {#if space}
@@ -865,11 +896,11 @@
         {/if}
         <div class="compose">
           {#if full && current && !current.viaFleet && inbox.encryptedChat && !editing}
-            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Play a game or share something" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
+            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Play a game or share something" disabled={busy} onclick={()=>{startPlaying=false;offering=true;}}><Icon name="sharing" size={19}/></button>
           {/if}
           {#if current && !editing && !(full && !current.viaFleet && inbox.encryptedChat)}
             <button class="icon attach resource" aria-label="Share app in Chat" title="Share an app" disabled={busy} onclick={()=>chatApp("share",key)}><Icon name="apps" size={19}/></button>
-            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Play a game or share something" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
+            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Play a game or share something" disabled={busy} onclick={()=>{startPlaying=false;offering=true;}}><Icon name="sharing" size={19}/></button>
           {/if}
           {#if canAttach}
             <button class="icon attach" aria-label="Attach files" title="Attach files from this device" disabled={busy||!!preparing} onclick={pick}>
@@ -893,7 +924,7 @@
             <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
               {jump} {startCall} {callLabel} {inviting}/>
           {:else if offering}
-            <ChatOffer {library} {shareWallpaper} simple={!(full && !current.viaFleet && inbox.encryptedChat)} shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
+            <ChatOffer {startPlaying} {library} {shareWallpaper} simple={!(full && !current.viaFleet && inbox.encryptedChat)} shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
           {/if}
         {/key}
       {/if}
@@ -906,6 +937,14 @@
   </section>
 </div>
 <style>
+  .follow-up { display:flex; gap:.65em; align-items:center; margin-bottom:.25em; font-size:.84em; }
+  .follow-up button { color:inherit; background:none; border:none; text-decoration:underline; font:inherit; cursor:pointer; padding:.2em; }
+  .file-set { display:grid; width:min(30em,100%); grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45em; margin:.35em 0; }
+  .file-set > div { border-radius:.6em; min-width:0; background:#0002; padding:.3em; }
+  .file-set > div.highlighted { outline:2px solid #70e8dc; }
+  .file-set > div:has(:global(.card:not(.tile))) { grid-column:1/-1; }
+  .bubble:has(.file-set) { width:min(32em,100%); }
+  .cluster:has(.file-set) { width:100%; }
   .invitation { display:flex; align-items:center; flex-wrap:wrap; gap:.75em; padding:.3em; white-space:normal; max-width:22em; }
   .invitation div { flex:1 1 8em; }
   .wallpaper div { min-width:0; overflow-wrap:anywhere; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import MeshCardSummary from "./MeshCardSummary.svelte";
   import { meshCardText } from "../../mesh-card";
   import { app } from "../../store.svelte";
@@ -10,8 +11,9 @@
   import { appIcon } from "../../fleet-apps";
   import { openPlay } from "../../play-together";
   import AppIcon from "./AppIcon.svelte";
-  let { library, conversation, close, shareApp, shareWallpaper, simple=false }:{library:AppLibrary;conversation:Conversation;shareApp:()=>void;shareWallpaper:(to:Conversation)=>void;close:()=>void;simple?:boolean}=$props();
+  let { library, conversation, close, shareApp, shareWallpaper, startPlaying=false, simple=false }:{library:AppLibrary;conversation:Conversation;shareApp:()=>void;shareWallpaper:(to:Conversation)=>void;close:()=>void;startPlaying?:boolean;simple?:boolean}=$props();
   let playing=$state(false);
+  onMount(() => { playing = startPlaying; });
   const games=$derived(library.installed.filter(r=>r.app.page?.multiplayer));
   let mesh = $state(false), includeVenues = $state(false), includeLogin = $state(false);
   const adminKinds = ["control","drive","site","terminal"] as const;
@@ -86,6 +88,7 @@
         }}><AppIcon id={appIcon(game.app)} size={36}/>{game.app.name}</button>
       {:else}
         <p>Install a multiplayer game to play together.</p>
+        <button onclick={()=>{close(); app.openTask("library");}}><Icon name="apps"/>Browse App Library</button>
       {/each}
     </div>
     {#if error}<p role="alert">{error}</p>{/if}

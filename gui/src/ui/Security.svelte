@@ -6,6 +6,7 @@
   import { deviceLock as guard } from "../device-lock.svelte";
   import { evidence } from "../incident-capture.svelte";
   import {
+    pinActions,
     createPin,
     verify,
     initialOptions,
@@ -122,7 +123,7 @@
     try {
       if ((!previous || changing) && !removing && (!validPin(pin) || pin !== repeat))
         throw Error("Enter matching PINs of 4 to 12 digits.");
-      if (previous) await guard.authenticate(recovery || current, !!recovery);
+      if (previous) await guard.authenticate(recovery || current, !!recovery, removing ? "remove" : changing ? "change" : "save");
       if (guard.locked || library.policy !== previous) return;
       if (removing || (previous && !changing)) {
         await library.savePolicy(previous && !removing ? { ...previous, ...options } : null, previous);
@@ -361,6 +362,7 @@
       {#if incident}
         <article bind:this={detail}>
           <h3>{incident.device}</h3>
+          {#if incident.action}<p>Credential rejected in Settings · {pinActions[incident.action]}</p>{/if}
           <p>{date(incident.at)} · Attempt {incident.attempts}</p>
           {#if incident.until}<p>Lockout until {date(incident.until)}</p>{/if}
           <ul>
@@ -382,7 +384,7 @@
       {#each library.incidents as event (event.id)}
         <button class="report" aria-pressed={selected === event.id} onclick={() => (selected = event.id)}>
           <Icon name="lock" /><strong>{event.device}</strong>
-          <span>{event.until ? "Locked out" : "Failed unlock"} · {date(event.at)}</span>
+          <span>{event.until ? "Locked out" : event.action ? pinActions[event.action] + " failed" : "Failed unlock"} · {date(event.at)}</span>
           <Icon name="next" />
         </button>
       {:else}<p>No failed unlocks recorded.</p>{/each}

@@ -33,6 +33,28 @@ fn preview_ok(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
 }
 
+// Only the first file in one Send gets a notification. All parts
+// remain independent signed messages for delivery and old clients.
+pub(super) fn continuation(line: &Line) -> bool {
+    let (Some(file), Some(_)) = (&line.attachment, &line.reply) else {
+        return false;
+    };
+    let Some((part, name)) = line
+        .text
+        .strip_prefix("📎 ")
+        .and_then(|s| s.split_once(" · "))
+    else {
+        return false;
+    };
+    let Some((i, n)) = part.split_once('/') else {
+        return false;
+    };
+    let (Ok(i), Ok(n)) = (i.parse::<u32>(), n.parse::<u32>()) else {
+        return false;
+    };
+    i > 1 && i <= n && n < 1_000_000 && name == file.name && part == format!("{i}/{n}")
+}
+
 pub(super) fn valid(line: &Line) -> bool {
     match (&line.attachment, &line.withdrawn) {
         (Some(file), None) => {

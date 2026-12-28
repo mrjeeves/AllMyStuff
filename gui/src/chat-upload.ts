@@ -28,7 +28,7 @@ export async function sendPhoneFile(
       await request({ action: "mobile_chunk", stage, offset, chunk: btoa(data) });
     }
     if (!current()) throw Error("Chat changed. Select the conversation again.");
-    return await request<string>({
+    return await request<string | {thread:string;id:string}>({
       ...message,
       action: "send",
       file: { name: file.name, preview: file.preview, stage },

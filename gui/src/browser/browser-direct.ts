@@ -707,7 +707,9 @@ export function connectChat(
       const p = pending.get(args.ticket);
       if (!p || p.expires <= seconds()) throw Error("That request is no longer available.");
       if (args.action === "decline") {
-        p.reply({ type: "decline", ticket: p.ticket });
+        if (!p.reply({ type: "decline", ticket: p.ticket })) {
+          finish(p); throw Error("The other device is offline. Its request will expire.");
+        }
         finish(p);
       } else {
         if (p.intent || !p.inbound || p.accepting || peerKnown(p.peer)) throw Error("This request cannot be accepted.");
@@ -852,6 +854,12 @@ export function connectChat(
       for (const c of connections.values())
         if (has(c.link.remote, peer) && c.session.hasPeer(peer)) return c.session;
       return undefined;
+    },
+    checkPending() {
+      const now = seconds();
+      for (const request of pending.values()) {
+        if (request.expires <= now) finish(request, "Connection request expired.");
+      }
     },
     suspend() {
       suspended = true;

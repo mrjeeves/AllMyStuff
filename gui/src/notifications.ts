@@ -8,7 +8,7 @@ export type AppNotice = {
 };
 export type Notice =
   | AppNotice
-  | { kind: "security"; id: string; sender: string; until: number }
+  | { kind: "security"; id: string; sender: string; until: number; source?:string; policy?:string; action?:import("./security").PinAction; occurred?:number }
   | { kind: "chat"; id: string; thread: string; sender: string; text: string; context?: string; at?:number }
   | { kind: "supportChat"; id: string; peer: string; sender: string; text: string }
   | { kind: "request"; id: string; sender: string; control: boolean }
@@ -110,7 +110,7 @@ export function content(event: Notice, preview: boolean) {
       };
       return {title:titles[event.event],body:preview ? body[event.event] : "Open App Library for details."};
     }
-    case "security": return { title:event.until ? "PIN lockout" : "Failed unlock", body: (preview ? name + " · " : "") + "Review in Security." };
+    case "security": return { title:event.until ? "PIN lockout" : event.action ? "PIN check failed in Settings" : "Failed unlock", body: (preview ? name + " · " : "") + "Review in Security." };
     case "fleetRequest":
       return { title: "Fleet connection request", body: "Review the request in AllMyStuff → Sharing." };
     case "request":
@@ -133,17 +133,35 @@ export const historyLimit = 1000;
 export const pageSize = 50;
 export type HistoryItem = {
   syncScope?:string; syncKey?:string;
+  securityBurst?:string;
   id: number; at: number; read: 0 | 1; kind: Notice["kind"] | "test";
   title: string; body: string; thread?: string; peer?: string; messageId?: string; bannerId?: number;
   appEvent?:AppNotice["event"]; appRef?:string; appHidden?:boolean;
 };
+
+// A presentation group only. Each attempt keeps its own read receipt, link and audit entry.
+export function notificationGroups(rows: readonly HistoryItem[]) {
+  const groups: HistoryItem[][] = [];
+  const bursts = new Map<string,HistoryItem[]>();
+  for (const item of rows) {
+    const key = item.kind === "security" && item.securityBurst;
+    const group = key && bursts.get(key);
+    if (group) group.push(item);
+    else {
+      const next = [item];
+      groups.push(next);
+      if (key) bursts.set(key,next);
+    }
+  }
+  return groups;
+}
 
 export function historyItem(event: Notice, id: number, at: number, preview: boolean): HistoryItem {
   return {
     id, at, read: 0, kind: event.kind, ...content(event, preview),
     ...(event.kind==="app" ? {appRef:event.id,appEvent:event.event,appHidden:!preview} : {}),
     ...(event.kind === "chat" ? { thread: event.thread, messageId: event.id } : {}),
-    ...(event.kind === "security" ? { messageId:event.id } : {}),
+    ...(event.kind === "security" ? { messageId:event.id, securityBurst:!event.until && event.source && event.policy ? JSON.stringify([event.source,event.policy,event.action,Math.floor((event.occurred??at)/60000)]) : undefined } : {}),
     ...(event.kind === "supportChat" ? { peer: event.peer } : {}),
   };
 }

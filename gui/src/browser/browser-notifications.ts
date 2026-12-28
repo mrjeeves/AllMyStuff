@@ -159,13 +159,18 @@ export async function closeChatPush(through:number) {
   } catch { /* Some platforms only support displaying a notification. */ }
 }
 
-export function listenWeb(open:(id:number)=>void, refresh:()=>void, chat:()=>void) {
+export function listenWeb(open:(id:number)=>void, refresh:()=>void, chat:()=>void, security:()=>void=()=>{}) {
   function message(e:MessageEvent) {
+    if (e.origin === location.origin && e.data?.type === "ams-security") return security();
     if (e.origin === location.origin && e.data?.type === "ams-chat") return chat();
     if (e.origin === location.origin && e.data?.type === "ams-notification" &&
         Number.isSafeInteger(e.data.id)) open(e.data.id);
   }
   function route() {
+    if (location.hash==="#push-security") {
+      history.replaceState(history.state,"",location.pathname+location.search);
+      return security();
+    }
     if (location.hash==="#push-chat") {
       history.replaceState(history.state,"",location.pathname+location.search);
       return chat();

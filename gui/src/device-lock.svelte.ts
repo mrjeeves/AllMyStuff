@@ -1,6 +1,6 @@
 import type { AppLibrary } from "./app-library.svelte";
 import { app, canonicalNodeId } from "./store.svelte";
-import { expired, failed, verify, type Policy, type Failure, type Attempt } from "./security";
+import { expired, failed, verify, type Policy, type Failure, type Attempt, type PinAction } from "./security";
 import { IncidentCameras } from "./incident-capture.svelte";
 import { notify } from "./notifications";
 import { isTauri, meshIdentity } from "./tauri";
@@ -193,7 +193,7 @@ class DeviceLock {
       this.cameras.stop();
     };
   }
-  async authenticate(input: string, recovery = false) {
+  async authenticate(input: string, recovery = false, action?: PinAction) {
     const p = this.policy,
       lib = this.library;
     if (!p || !lib || !lib.ready) throw Error("Waiting for fleet policy.");
@@ -213,7 +213,7 @@ class DeviceLock {
       if (!ok) {
         const next = failed(p, s, this.now);
         this.save(p, next);
-        void this.report(lib, p, next, s.failures + 1).catch(
+        void this.report(lib, p, next, s.failures + 1, action).catch(
           () => (this.warning = "Couldn’t save the incident. Check fleet sync.")
         );
         throw Error(recovery ? "That recovery file doesn’t match." : "Incorrect PIN.");
@@ -228,7 +228,7 @@ class DeviceLock {
     this.now = Date.now();
     this.unlock(p);
   }
-  private async report(lib: AppLibrary, p: Policy, s: Attempt, count: number) {
+  private async report(lib: AppLibrary, p: Policy, s: Attempt, count: number, action?: PinAction) {
     const scope = lib.securityScope;
     // Lightweight native popouts do not create a second graph session.
     const local = isTauri() && app.localId === "this" ? await meshIdentity() : null;
@@ -243,6 +243,7 @@ class DeviceLock {
       device: clean(local?.label || app.localNode?.label || "This device"),
       at: Date.now(),
       attempts: count,
+      action, policy: p.id,
       until: s.until,
       details: reportDetails(),
       evidence: "No images requested",
@@ -300,8 +301,14 @@ class DeviceLock {
       const fresh = library.incidents.filter((e) => !seen.has(e.id));
       if (!fresh.length) return;
       localStorage.setItem(key, JSON.stringify(library.incidents.map((e) => e.id)));
+      // Never wake a phone for a historical import or an old fleet.
+      if (isTauri() && scope && scope === app.fleetNetworkId &&
+        fresh.some(item => Math.abs(Date.now() - item.at) < 120_000)) {
+        void import("@tauri-apps/api/core").then(({invoke}) =>
+          invoke("chat_action",{payload:{action:"security_wake",scope}})).catch(()=>{});
+      }
       for (const item of fresh.reverse()) {
-        notify({ kind: "security", id: item.id, sender: item.device, until: item.until });
+        notify({ kind: "security", id: item.id, sender: item.device, until: item.until, action:item.action, source:item.source, policy:item.policy, occurred:item.at });
       }
     };
     // All main tabs share a single notification history. Only one tab

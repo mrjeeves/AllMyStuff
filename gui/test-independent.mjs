@@ -421,6 +421,42 @@ test("Connect Number connects nearby fleets and the direct bridge can be disconn
       await from.button("Send message").click();
       await to.page.getByText(text,{exact:true}).first().waitFor();
     }
+    // Use the two independent, connected fleets before removing the bridge.
+    await a.button("Play a game").click();
+    await a.page.getByText("Install a multiplayer game to play together.").waitFor();
+    await a.button("Cancel").click();
+    const original=p=>p.page.locator(".msg").filter({hasText:"Hello Riley"}).first();
+    await original(b).click({button:"right"});
+    assert.equal(await b.button("Mark as outdated").count(),0);
+    await b.button("Reply with update").click();
+    await b.page.getByRole("textbox",{name:"Message",exact:true}).fill("Ready to play");
+    await b.button("Send message").click();
+    await original(a).getByText("See update ↓").click();
+    const correction=a.page.locator(".msg.highlighted").filter({hasText:"Ready to play"});
+    await correction.locator("button.quote").click();
+    await original(a).locator(".follow-up").waitFor();
+    assert.match(await original(a).getAttribute("class"),/highlighted/);
+    await original(a).click({button:"right"});
+    await a.button("Mark as outdated").click();
+    await a.button("Post status").click();
+    await original(b).getByText("Outdated",{exact:true}).waitFor();
+    await original(a).click({button:"right"});
+    await a.button("Mark as current").click();
+    await a.button("Post status").click();
+    await original(b).getByText("Outdated",{exact:true}).waitFor({state:"hidden"});
+    for(const caption of ["One selection","Second selection"]) {
+      const picked=a.page.waitForEvent("filechooser");
+      await a.button("Attach files").click();
+      await (await picked).setFiles(["one","two","three"].map(name=>({
+        name:name+".txt",mimeType:"text/plain",buffer:Buffer.from(name)
+      })));
+      await a.page.getByRole("textbox",{name:"Message",exact:true}).fill(caption);
+      await a.button("Send message").click();
+      const album=b.page.locator(".msg").filter({hasText:caption});
+      await album.getByText("3 files",{exact:true}).waitFor();
+      assert.equal(await album.locator(".card").count(),3);
+    }
+    assert.equal(await b.page.locator(".file-set").count(),2);
     await a.button("Back").click(); // close the conversation, then Chat
     await a.button("Back").click();
     await a.button("Devices").click();

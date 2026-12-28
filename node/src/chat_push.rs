@@ -75,6 +75,16 @@ fn pair(
     key: &str,
 ) -> anyhow::Result<(&'static str, Option<String>)> {
     anyhow::ensure!(sibling(book, peer));
+    if let Some(action) = action.strip_prefix("security_") {
+        return pair_slot(
+            db,
+            &format!("security:{}", book.space),
+            peer,
+            action,
+            value,
+            key,
+        );
+    }
     pair_slot(db, &book.space, peer, action, value, key)
 }
 
@@ -128,6 +138,7 @@ pub(super) fn pair_slot(
 
 pub(super) fn incoming(book: &Book, line: &Line) -> bool {
     line.withdrawn.is_none()
+        && !attachments::continuation(line)
         && line.at.abs_diff(now_ms()) <= 120_000
         && (line.thread == OWN || (line.author != book.me && !sibling(book, &line.author)))
 }
@@ -204,6 +215,9 @@ impl Mesh {
         if msg.request.is_empty() || msg.request.len() > 64 {
             return;
         }
+        if msg.action.starts_with("security_") && (msg.manager.is_some() || msg.bridge.is_some()) {
+            return;
+        }
         if msg.action == "pull"
             || msg.action == "drop"
             || msg.action == "offer"
@@ -224,7 +238,10 @@ impl Mesh {
         if !self.is_fleet_network(network)
             || !sibling(book, peer)
             || request.len() > 64
-            || !matches!(action.as_str(), "prepare" | "subscribe" | "unsubscribe")
+            || !matches!(
+                action.strip_prefix("security_").unwrap_or(&action),
+                "prepare" | "subscribe" | "unsubscribe"
+            )
         {
             return;
         }
@@ -253,6 +270,51 @@ impl Mesh {
                 bridge: None,
             }),
         );
+    }
+
+    // This separate subscription never enters the Chat outbox or a manager
+    // handoff. The app has already synced the incident using fleet policy.
+    pub(super) fn notify_security(self: &Arc<Self>, book: &Book) -> Result<(), String> {
+        let space = format!("security:{}", book.space);
+        let peers = self.chat.with(|db| {
+            let mut q =
+                db.prepare("SELECT peer FROM web_push WHERE space=? AND endpoint IS NOT NULL")?;
+            let rows = q.query_map([&space], |row| row.get::<_, String>(0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })?;
+        if peers.is_empty() {
+            return Ok(());
+        }
+        {
+            let mut last = self.chat.security_wake.lock();
+            if last
+                .as_ref()
+                .is_some_and(|(s, t)| s == &space && t.elapsed() < Duration::from_secs(15))
+            {
+                return Ok(());
+            }
+            *last = Some((space.clone(), std::time::Instant::now()));
+        }
+        for peer in peers.into_iter().filter(|p| sibling(book, p)) {
+            let mesh = self.clone();
+            let slot = space.clone();
+            crate::spawn(async move {
+                let Ok(current) = mesh.chat_book() else {
+                    return;
+                };
+                if slot != format!("security:{}", current.space) || !sibling(&current, &peer) {
+                    return;
+                }
+                let Ok(Some((url,key))) = mesh.chat.with(|db| {
+                    Ok(db.query_row("SELECT endpoint, secret FROM web_push WHERE space=? AND peer=? AND endpoint IS NOT NULL",
+                        params![slot,peer], |r| Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?)
+                }) else {return};
+                // Identical empty provider request. Only the browser's own
+                // service worker scope identifies this as a security wake.
+                let _ = mesh.post_wake(&slot, &peer, url, key).await;
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn notify_browsers(self: &Arc<Self>, book: &Book, ids: &[String]) {
@@ -542,6 +604,39 @@ mod tests {
         assert!(receipt.wakes.is_empty());
         assert!(targets(&db, &b.space, &file.id).unwrap().is_empty());
         assert!(targets(&db, &b.space, &removal.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn security_subscription_is_sibling_only_and_independent_of_chat() {
+        let db = database();
+        let b = book("desktop", &[("phone", OWN), ("guest", "fleet:abc")]);
+        assert!(pair(&db, &b, "guest", "security_prepare", "", "").is_err());
+        let key = pair(&db, &b, "phone", "security_prepare", "", "")
+            .unwrap()
+            .1
+            .unwrap();
+        let chat = pair(&db, &b, "phone", "prepare", "", "")
+            .unwrap()
+            .1
+            .unwrap();
+        assert_ne!(key, chat);
+        assert!(pair(&db, &b, "phone", "security_subscribe", URL, &chat).is_err());
+        pair(&db, &b, "phone", "security_subscribe", URL, &key).unwrap();
+        pair(&db, &b, "phone", "security_unsubscribe", "", "").unwrap();
+        assert_ne!(
+            pair(&db, &b, "phone", "security_prepare", "", "")
+                .unwrap()
+                .1
+                .unwrap(),
+            key
+        );
+        assert_eq!(
+            pair(&db, &b, "phone", "prepare", "", "")
+                .unwrap()
+                .1
+                .unwrap(),
+            chat
+        );
     }
 
     #[test]

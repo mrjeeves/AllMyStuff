@@ -1281,6 +1281,7 @@ async function checkLayout(mobile) {
   }
   await checkOrder(p, mobile);
   await launcherAction(p, "Background");
+  await click(bg, "Classic");
   await click(p, "Sunset");
   await screenshot(p, "background-" + label);
   await click(p, "Apply to layout");
@@ -1323,14 +1324,14 @@ async function checkLayout(mobile) {
   const file = await p.screenshot();
   await launcherAction(p, "Background");
   await bg
-    .locator("input[type=file]")
+    .locator('input[type=file][accept^="image/"]')
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
   await bg.locator(".preview img").waitFor();
   await click(p, "Cancel");
   await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
   await launcherAction(p, "Background");
   await bg
-    .locator("input[type=file]")
+    .locator('input[type=file][accept^="image/"]')
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
   await bg.locator(".preview img").waitFor();
   await click(p, "Apply to layout");
@@ -1344,6 +1345,7 @@ async function checkLayout(mobile) {
   );
   assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("private-name"))));
   await launcherAction(p, "Background");
+  await click(bg, "Classic");
   await click(p, "Default");
   await click(p, "Apply to layout");
   await bg.waitFor({ state: "hidden" });

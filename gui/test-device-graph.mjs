@@ -1268,9 +1268,16 @@ test("Seen statuses remain actionable and do not change notification history", a
     const {notifications} = await import("/src/notifications.svelte.ts");
     notifications.log = {...notifications.log, unread: 1};
   });
+  const unread = bell.locator(".unread");
+  await unread.waitFor();
+  const a = await yellow.boundingBox(), b = await unread.boundingBox();
+  assert.ok(a.x < b.x && a.y < b.y, "The dots follow the upper-right curve");
+  assert.ok(Math.hypot(b.x-a.x, b.y-a.y) > a.width, "The dots stay separate");
   await allSeen.click();
   await yellow.waitFor({state:"detached"});
-  await bell.locator(".unread").waitFor();
+  await unread.waitFor();
+  const single = await unread.boundingBox();
+  assert.ok(single.x > a.x && single.x < b.x && single.y > a.y && single.y < b.y);
   assert.equal(await rows.count(), total);
   assert.equal(await statuses.getByText("✓ Seen").count(),total);
   if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/seen.png"});

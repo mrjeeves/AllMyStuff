@@ -53,11 +53,12 @@
   .host { display:flex; }
   .bell { position:relative; justify-content:center; font-size:1rem; padding:.5rem .62rem; min-height:2.35rem; }
   .bell[aria-expanded=true] { border-color:var(--accent); color:var(--accent-ink); background:var(--accent-soft); }
-  .dots { position:absolute; top:.14em; right:.18em; display:flex; gap:.12em; pointer-events:none;
-    filter:drop-shadow(0 1px 1px #0009); }
-  .dots span { width:.5em; height:.5em; border-radius:50%; }
-  .attention { background:#ffd044; }
-  .unread { background:#ff3949; }
+  .dots { position:absolute; inset:0; pointer-events:none; filter:drop-shadow(0 1px 1px #0009); }
+  /* Mirror the two centers across the 45° radius. A single dot sits midway along the arc. */
+  .dots span { position:absolute; width:min(.5em,21%); aspect-ratio:1; border-radius:50%; transform:translate(50%,-50%); }
+  .attention { top:8%; right:28%; background:#ffd044; }
+  .unread { top:28%; right:8%; background:#ff3949; }
+  .dots span:only-child { top:16.5%; right:16.5%; }
   .flyout { position:absolute; inset-inline-end:.7rem; top:calc(100% + .45rem); z-index:2;
     width:min(25rem, calc(100% - 1.4rem)); font-size:var(--ui-font-unit,1rem);
     max-height:calc(100dvh - 8rem); overflow:auto; border-radius:var(--r-lg); box-shadow:0 1em 3em #0008; }

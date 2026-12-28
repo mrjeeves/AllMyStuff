@@ -127,34 +127,42 @@ RGB sky(float x,float h,float pixel) {
     return c;
 }
 RGB water(float x,float d,float t) {
-    // A finite perspective scale avoids subpixel waves at the horizon.
-    // Each octave travels by a whole number of periods in eight seconds.
+    // A few long swells, with one period per loop. The water near the
+    // horizon is nearly still so distant crests never sparkle on screen.
     float u=x-sunX;
-    float z=1.f+3.8f*d;
-    float a=23*x/z,b=11*log(z)+d*6;
-    float slope=0,side=0,amp=.63f;
-    for(int i=0;i<5;i++) {
-        float bend=fbm(a*.7f,b*.34f,3);
-        float phase=6.2831853f*(b+1.03f*bend)+t*(1+i/2);
-        float crest=sin(phase+.64f*sin(a*1.8f+t))*(.37f+noise(a,b*.53f));
-        // Fade high frequencies in the distance before downsampling.
-        float detail=smooth((1.22f*z-i*.35f)*1.25f);
-        slope+=amp*crest*detail;
-        side+=amp*(bend+.045f*crest)*detail;
-        amp*=.67f;
-        b*=1.52f;
-        a=a*1.93f+14;
+    float p=log(1.f+2.7f*d);
+    float w=5.f*x/(1.f+1.25f*d);
+    float swell=sin(26*p-t+.85f*sin(w+.3f*sin(t))+.46f*sin(3.4f*w+3*p));
+    float cross=sin(39*p-1.6f*w+.76f*sin(w+5*p+t));
+    float arc=sin(15*p-t+1.25f*w+.65f*sin(2.2f*w-3*p));
+    float wave=.56f*swell+.25f*cross+.19f*arc;
+    float near=smooth(d*11.f);
+    float tilt=near*wave;
+    float shift=u+(.006f+.028f*d)*near*(.64f*cross+.36f*arc);
+    float light=.5f+.5f*tilt;
+    float crest=near*glow(swell-.48f,.19f)*(.72f+.28f*cross);
+    // The sun casts a continuous ribbon. Its edges expand and recede
+    // with the surface, without switching individual highlights on or off.
+    float width=(.021f+.018f*d)*(1.f+.28f*tilt+.23f*crest);
+    float path=glow(shift,width);
+    float halo=glow(shift,.124f+.085f*d);
+    float distance=smooth(sqrt(d));
+    RGB c=mix({.54f,.225f,.324f},{.042f,.035f,.13f},distance);
+    // The headlands reflect in the smoothest part of the bay.
+    if(d<.5f) {
+        float height=.5f*d+.022f*tilt;
+        float shore=x+.016f*tilt;
+        float reflection=1-smooth(d*2.f);
+        for(int i=1;i<5;i++) {
+            float depth=ridge(shore,i)-height;
+            float mask=smooth(.5f+depth/(.003f+.135f*d));
+            c=mix(c,{.065f,.053f,.16f},mask*reflection*.38f);
+        }
     }
-    float shift=u+side*(.085f+.57f*d);
-    float gleam=glow(shift,.085f+.11f*d);
-    float light=sat(.48f+.6f*slope);
-    RGB c=mix({.55f,.218f,.31f},{.038f,.031f,.124f},smooth(sqrt(d)));
-    c=mix(c,{.06f,.052f,.165f},(.67f-.25f*d)*(1-light));
-    c=c+RGB{.49f,.24f,.32f}*(light*(.53f-.38f*d));
-    c=c+RGB{1,.43f,.13f}*(gleam*(.54f+.67f*light)*(1-.7f*d));
-    float glint=glow(shift,.028f+.048f*d);
-    float spark=smooth((light+glint*.67f-.83f)*3.8f);
-    c=c+RGB{1,.76f,.41f}*((spark*1.04f+.1f)*glint);
+    c=c+RGB{.073f,.049f,.076f}*(tilt*(.71f-.48f*d));
+    c=c+RGB{.84f,.49f,.40f}*(crest*(.075f+.046f*halo)*(1.f-.51f*d));
+    c=c+RGB{1,.36f,.085f}*(halo*(.36f+.10f*light)*(1.f-.82f*d));
+    c=c+RGB{1,.79f,.465f}*(path*(.68f+.10f*light+.036f*crest)*(1.f-.64f*d));
     return c;
 }
 int main(int argc,char**argv) {

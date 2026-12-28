@@ -8,7 +8,8 @@ async function run(name,scene,video) {
   const renderer=spawn(process.argv[2],[w,video?192:1,scene],{windowsHide:true})
   const ff=spawn(process.env.FFMPEG||'ffmpeg',['-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24',
     '-s',size,'-r','24','-i','pipe:0','-an',
-    ...(video?['-vcodec','libx264','-pix_fmt','yuv420p','-threads','4','-crf','21','-movflags','+faststart']:['-quality','95']),
+    // Ebb's slow gradients need finer quantization to avoid bands in the water.
+    ...(video?['-vcodec','libx264','-pix_fmt','yuv420p','-threads','4','-crf',scene===1?'16':'21','-movflags','+faststart']:['-quality','95']),
     join(__dirname,'../public/wallpapers',name+(video?'.mp4':'.webp'))],
     {windowsHide:true,stdio:['pipe','ignore','inherit']})
   renderer.stdout.pipe(ff.stdin)

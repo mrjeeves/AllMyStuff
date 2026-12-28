@@ -954,6 +954,122 @@ test("Home menus apply to the clicked app, shortcut, group or widget", async t =
   assert.deepEqual(errors, []);
 });
 
+test("Visibility follows a direct-only fleet across Sharing list, inline and map views", async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(7000);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.networks=[{network_id:"other",config_id:"other",label:"Studio"}];
+    Object.assign(app.catalog.nodes.find(n=>n.id==="nuc"),{app:true,claimable:false,online:true,
+      networks:["Studio"],networkIds:["ams-direct-demo"]});
+    app.direct={...app.direct,links:[{
+      id:"friend",number:"123456789",
+      local:{anchor:app.localId,fleet:true,name:"Us",devices:[{key:app.localId,label:"Home"}]},
+      remote:{anchor:"nuc",fleet:true,name:"Riley",devices:[{key:"nuc",label:"Studio PC"}]},
+    }]};
+    app.openTask("sharing");
+  });
+  const visibility=page.getByRole("button",{name:"Manage Visibility with Riley"});
+  await visibility.click();
+  await page.getByText("Visibility · Direct connection",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Disconnect",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm disconnect",exact:true}).waitFor();
+  await page.locator("#ams-inline-sharing .panel").getByRole("button",{name:"Done",exact:true}).click();
+  await page.locator(".share-map .direct-visibility").waitFor();
+  await page.getByRole("group",{name:"Sharing view"}).getByText("Map").click();
+  await visibility.waitFor();
+  const setNetworks=async ids=>page.evaluate(async ids=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const node=app.catalog.nodes.find(n=>n.id==="nuc");
+    node.networkIds=ids;
+  },ids);
+  await setNetworks(["other","ams-direct-demo"]);
+  await visibility.waitFor({state:"detached"});
+  await setNetworks(["ams-direct-demo"]);
+  await visibility.waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test("Fleet bell mirrors read and clear across local IDs and opens Updates from attention", async t => {
+  const {page, errors}=await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  const result=await page.evaluate(async()=>{
+    const {notifications:n}=await import("/src/notifications.svelte.ts");
+    const {app}=await import("/src/store.svelte.ts");
+    const {noticeKey}=await import("/src/fleet-alerts.ts");
+    const {historyItem}=await import("/src/notifications.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    const sent=[];
+    registerBrowserBackend({app_bundle_send:m=>sent.push(m)});
+    await n.useDevice("alert-test");
+    n.fleet.bind("a","family",["a","b"],["a","b"]);
+    const row=(id,message)=>{
+      const event={kind:"chat",id:message,thread:"room",sender:"Casey",text:"Local only"};
+      return {...historyItem(event,id,Date.now(),true),syncScope:"family",syncKey:noticeKey("family",event)};
+    };
+    const a=row(41,"a"), b=row(42,"b");
+    const receive=(item,action)=>window.dispatchEvent(new CustomEvent("ams-app-bundle",{
+      detail:{scope:"family",peer:"b",packet:{alerts:1,receipts:[[item.syncKey,action,Date.now()]]}}
+    }));
+    await n.change({action:"add",item:a});
+    await n.change({action:"add",item:b});
+    receive(b,"read");
+    await n.page(0);
+    const read=n.log.rows.map(r=>[r.id,r.read]);
+    await n.change({action:"clearRead"});
+    await n.page(0);
+    const survivors=n.log.rows.map(r=>r.id);
+    receive(a,"clear");
+    await n.page(0);
+    const remaining=n.log.total;
+    app.updateInfo={current_version:"0.6.16"};
+    app.latestRelease="0.6.17";
+    return {read,survivors,remaining,cleared:sent.some(m=>m.packet.receipts?.some(r=>r[0]===b.syncKey && r[1]==="clear"))};
+  });
+  assert.deepEqual(result,{read:[[42,1],[41,0]],survivors:[41],remaining:0,cleared:true});
+  await page.locator(".bell").click();
+  await page.getByRole("group",{name:"Needs attention"}).getByText("AllMyStuff update available").first().click();
+  await page.waitForFunction(async()=> (await import("/src/store.svelte.ts")).app.settingsTab==="updates");
+  assert.deepEqual(errors,[]);
+});
+
+test("Devices shows versioned updates and separates mesh edits from switches", async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    app.updateInfo={current_version:"0.6.16"};
+    app.latestRelease="0.6.16";
+    window.operations=[];
+    let rows=[];
+    registerBrowserBackend({device_meshes:({key,enabled,edit})=>{
+      if (key) window.operations.push([edit??"toggle",key,enabled??null]);
+      if (edit==="add") rows=[{key,label:key,on:false}];
+      if (edit==="delete") rows=[];
+      if (enabled!==undefined) rows[0].on=enabled;
+      return rows;
+    }});
+    app.openTask("devices");
+  });
+  const card=page.locator(".node").filter({has:page.locator('[data-tip="Check for updates · 0.6.16"]')}).first();
+  await card.waitFor();
+  await page.evaluate(async()=>{(await import("/src/store.svelte.ts")).app.latestRelease="0.6.17"});
+  await page.locator('.available[data-tip="Update available · 0.6.16 → 0.6.17"]').first().waitFor();
+  await page.locator(".node").filter({has:page.locator(".available")}).first().locator('[data-tip="Meshes"]').click();
+  const menu=page.locator(".mesh-popup");
+  await menu.getByText(/Add mesh/).click();
+  await menu.getByLabel("Public mesh name").fill("table");
+  await menu.getByRole("button",{name:"Add mesh",exact:true}).click();
+  await menu.getByRole("switch",{name:"Enable table"}).click();
+  await menu.getByRole("switch",{name:"Disable table"}).waitFor();
+  await menu.getByRole("button",{name:"Delete table from fleet"}).click();
+  await menu.getByRole("button",{name:"Delete from fleet",exact:true}).click();
+  await menu.getByText("No optional meshes saved on this device.").waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.operations),[["add","table",null],["toggle","table",true],["delete","table",null]]);
+  assert.deepEqual(errors,[]);
+});
+
 test("Seen statuses remain actionable and do not change notification history", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);

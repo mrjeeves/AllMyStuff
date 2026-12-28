@@ -25,7 +25,7 @@ export function deviceActions(n: MeshNode, preview = true, width = 0, menuOnly =
     palette: canStyle(n), chat: contact, share: contact,
     meshes: expanded && (st.self || delegatedMeshes || (n.online && ((st.inFleet && app.canManageFleet) ||
       (!kvm && !!app.managedAccess(n.id))))),
-    update: expanded && (allowed || app.canUpdateAllMyStuff(n)),
+    update: expanded && (allowed || (!kvm && isAppNode(n) && (st.self || st.mine))),
     remote, wifi: allowed,
     sites: !!cons.sites || (canConnect && (app.sitesSupported(n) || kvm) && !!n.sites?.length),
     link: allowed || !!attachmentRoute(n),

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
-  import { isMobile } from "../../tauri";
   import Icon from "./Icon.svelte";
   let { big, warning }: { big: boolean; warning: string | null } = $props();
   type Status = { label: string; icon: string; detail: string; open: () => void };
@@ -16,7 +15,7 @@
         open: () => app.openClaim(),
       });
     const staged = app.updateApplied || app.updateInfo?.staged_version;
-    const update = app.browserUpdate || (!isMobile() && (staged || app.canUpdateAllMyStuff(app.localNode)));
+    const update = app.localUpdate;
     if (update)
       result.push({
         label: app.updateApplied ? "Restart to update" : staged ? "Update ready" : "Update available",

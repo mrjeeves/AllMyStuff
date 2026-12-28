@@ -4,7 +4,7 @@ import type { ChatLine } from "./chat";
 // authority to send a copy or to install anything.
 export type AppNotice = {
   kind:"app"; event:"request"|"ready"|"declined"|"failed"|"updates";
-  id:string; sender:string; name:string; version?:string; count?:number; approved?:boolean;
+  id:string; syncId?:string; sender:string; name:string; version?:string; count?:number; approved?:boolean;
 };
 export type Notice =
   | AppNotice
@@ -132,6 +132,7 @@ export function content(event: Notice, preview: boolean) {
 export const historyLimit = 1000;
 export const pageSize = 50;
 export type HistoryItem = {
+  syncScope?:string; syncKey?:string;
   id: number; at: number; read: 0 | 1; kind: Notice["kind"] | "test";
   title: string; body: string; thread?: string; peer?: string; messageId?: string; bannerId?: number;
   appEvent?:AppNotice["event"]; appRef?:string; appHidden?:boolean;

@@ -1,3 +1,4 @@
+import { version as installedVersion } from "../package.json";
 import { retireSavedRooms } from "./chat-call";
 import { startActivity } from "./app-activity";
 import { reserveViewer, type WebVideo } from "./browser/browser-windows";
@@ -11318,6 +11319,26 @@ class AppStore {
     return isOlderVersion(node.version, this.latestRelease ?? undefined);
   }
 
+  deviceVersion(node: MeshNode) {
+    return this.isMe(node.id) ? this.updateInfo?.current_version || node.version || installedVersion : node.version;
+  }
+  get localUpdate() {
+    if (this.browserUpdate || this.browserWorkspace) return this.browserUpdate?.version;
+    if (isMobile()) return;
+    const staged = this.updateApplied || this.updateInfo?.staged_version;
+    if (staged) return staged;
+    const latest = this.updateOutcome?.latest || this.updateOutcome?.version || this.latestRelease;
+    const current = this.updateInfo?.current_version || this.localNode?.version || installedVersion;
+    return isOlderVersion(current, latest ?? undefined) ? latest : undefined;
+  }
+  updateTip(node: MeshNode) {
+    const current = this.deviceVersion(node);
+    const next = this.isMe(node.id) ? this.localUpdate : this.latestRelease || this.updateOutcome?.latest || this.updateOutcome?.version;
+    const available = this.canUpdateAllMyStuff(node);
+    const label = available ? "Update available" : this.isKvm(node) ? "Update KVM" : "Check for updates";
+    return label + (current ? " · " + current : "") + (available && next && next !== current ? " → " + next : "");
+  }
+
   /** Whether a card can offer an actionable AllMyStuff update. Only this
    *  machine and our own fleet members may be updated; the receiver enforces
    *  the same ownership rule, but hiding unauthorized buttons keeps the graph
@@ -11325,13 +11346,20 @@ class AppStore {
   canUpdateAllMyStuff(node: MeshNode | null | undefined): boolean {
     if (!node || !isAppNode(node) || this.isKvm(node)) return false;
     const standing = this.standingOf(node);
-    if (this.browserWorkspace && standing.self) return !!this.browserUpdate;
-    if (!standing.self && !standing.mine) return false;
-    const current = standing.self
-      ? this.updateInfo?.current_version ?? node.version
-      : node.version;
+    if (standing.self) return !!this.localUpdate;
+    if (!standing.mine) return false;
+    const current = node.version;
     const latest = this.latestRelease ?? this.updateOutcome?.latest ?? this.updateOutcome?.version;
     return isOlderVersion(current, latest);
+  }
+
+  async checkDeviceRelease(node: MeshNode) {
+    await this.loadLatestRelease(true);
+    const latest = this.latestRelease;
+    if (!latest || !node.version) this.toast("info", "Version check unavailable. Open Updates for details.");
+    else this.toast("info", isOlderVersion(node.version,latest)
+      ? "Update available · " + node.version + " → " + latest
+      : "AllMyStuff " + node.version + " is up to date.");
   }
 
   /** The card's single Update action. Remote fleet machines take the existing

@@ -808,7 +808,7 @@
     const id = canonicalNodeId(node.id);
     const route = deviceRoute(node);
     return route?.devices?.has(id) && route.meshes
-      ? (key?: string, enabled?: boolean) => route.meshes!(id, key, enabled) : undefined;
+      ? (key?: string, enabled?: boolean, edit?:import("../tauri").MeshEdit) => route.meshes!(id, key, enabled, edit) : undefined;
   }
   function actionsFor(n: MeshNode, preview = true) {
     return deviceActions(n, preview, 0, false, managerFor, attachmentRoute, true, !!meshManager(n));
@@ -1107,10 +1107,11 @@
             {/snippet}
           </KvmPowerTooltip>
         {:else}
-          <button class="cbtn" class:drive-trigger={key === "media" || key === "drives"}
+          {@const tip = key === "update" ? app.updateTip(n) : actionLabels[key]}
+          <button class="cbtn" class:available={key === "update" && app.canUpdateAllMyStuff(n)} class:drive-trigger={key === "media" || key === "drives"}
             class:active={key === "link" && app.kvmRevealed === n.id}
             disabled={key === "update" && app.isKvmUpdating(n.id)}
-            data-tip={actionLabels[key]} aria-label="{actionLabels[key]} · {displayName(n)}"
+            data-tip={tip} aria-label="{tip} · {displayName(n)}"
             onclick={e => menus?.runAction(e, n, key)}>{@render cicon(key)}</button>
         {/if}
       {/each}
@@ -1930,6 +1931,7 @@
   }
   .cbtn :global(svg) { width:16px; height:16px; }
   .node-consoles[aria-busy=true] .cbtn {cursor:progress;opacity:.65}
+  .cbtn.available { color:var(--accent); background:var(--accent-soft); }
   .cbtn.power-on { color:#55e9b4; }
   .node-gear {
     margin-left:auto; align-self:flex-end; flex:none; width:26px; height:26px;

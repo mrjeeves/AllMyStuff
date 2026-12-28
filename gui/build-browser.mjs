@@ -60,7 +60,7 @@ const digest = createHash("sha256");
 // Only files shipped with this build are eligible for offline use. Include
 // icons, illustrations, release data and lazy imports as well as both WASMs.
 const shipped = readdirSync(dist, { recursive: true }).sort().filter(file =>
-  /\.(html|js|css|wasm|webmanifest|png|svg|webp|json|woff2?|txt)$/.test(file));
+  /\.(html|js|css|wasm|webmanifest|png|svg|webp|mp4|json|woff2?|txt)$/.test(file));
 for (const file of shipped) {
   digest.update(file.replaceAll("\\", "/")).update("\0").update(readFileSync(join(dist, file)));
 }

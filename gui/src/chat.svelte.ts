@@ -1,3 +1,4 @@
+import { wallpaperPreview } from "./wallpaper-feed";
 import { untrack } from "svelte";
 import { appCardPreview,readAppCard,privateCard } from "./fleet-apps";
 import { turnPreview } from "./game-turns";
@@ -195,7 +196,7 @@ class Inbox {
       for (const line of incoming) {
         if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
         const latest=line.group && this.latest.find(row=>row.id===line.id && row.thread===line.thread);
-        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:turnPreview(latest?.text ?? line.text,this.ownDevices.has(line.author),latest?.group ?? line.group,this.ownDevices) ?? appCardPreview(line.text) ?? shortcutPreview(line.text) ?? line.text, at:line.at,
+        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:turnPreview(latest?.text ?? line.text,this.ownDevices.has(line.author),latest?.group ?? line.group,this.ownDevices) ?? wallpaperPreview(line.text) ?? appCardPreview(line.text) ?? shortcutPreview(line.text) ?? line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
       if(this.selected) await this.load();

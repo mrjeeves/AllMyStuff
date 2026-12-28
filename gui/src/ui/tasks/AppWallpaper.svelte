@@ -1,10 +1,64 @@
 <script lang="ts">
-  import type { Background } from "../../app-layout";
-  let { value, miniature = false }: { value: Background; miniature?: boolean } = $props();
+  import { sceneArtwork, type Background } from "../../app-layout";
+  import MovieWallpaper from "./MovieWallpaper.svelte";
+  import { localMovie } from "../../movie-wallpaper";
+  import { type Display, readSource, localPreview, watchWallpaper } from "../../wallpaper-feed";
+  let { value: background, miniature = false, preview = false }:
+    { value: Background; miniature?: boolean; preview?: boolean } = $props();
+  let frame = $state.raw<Display>({preset:"Sunset"});
+  const source = $derived("feed" in background ? background.feed : "");
+  const value = $derived("feed" in background ? frame : background);
+  const collection = import.meta.env.AMS_WALLPAPERS ?? "/wallpapers";
+  const scene = $derived("preset" in value ? sceneArtwork(value.preset) : undefined);
+  const movie = $derived(scene?.live && (!miniature || preview) ? scene.file : undefined);
+  let builtIn = $state.raw<Blob>();
+  $effect(()=>{
+    builtIn=undefined;
+    if (!movie) return;
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const request = new AbortController();
+    const url = collection+"/"+movie+".mp4";
+    let started=false;
+    async function load() {
+      if (motion.matches || started) return;
+      started=true;
+      try {
+        const response = await fetch(url,{signal:request.signal});
+        if (!response.ok) return;
+        const bytes = await response.blob();
+        if (!request.signal.aborted) builtIn=bytes.slice(0,bytes.size,"video/mp4");
+      } catch { /* The poster stays visible if a movie is unavailable. */ }
+    }
+    void load();
+    motion.addEventListener("change",load);
+    return ()=>{request.abort();motion.removeEventListener("change",load)};
+  });
+  let clip = $state.raw<Blob>();
+  const movieId = $derived("photo" in background ? background.localMovie : undefined);
+  $effect(() => {
+    clip = undefined;
+    if (miniature || !movieId) return;
+    let active = true;
+    localMovie(movieId).then(blob=>{if (active) clip=blob}).catch(()=>{ /* keep the fleet poster */ });
+    return ()=>{active=false};
+  });
+  $effect(() => {
+    if (!source) return;
+    if (miniature) {
+      try { frame = localPreview(readSource(source)); } catch { frame = {preset:"Sunset"}; }
+      return;
+    }
+    return watchWallpaper(source, still => { frame = still; });
+  });
 </script>
 
 {#if "photo" in value}
   <img alt="" src={"data:image/jpeg;base64," + value.photo} draggable="false" />
+  {#if !miniature && "movie" in value}<MovieWallpaper movie={value.movie}/>
+  {:else if !miniature && movieId && clip}<MovieWallpaper movie={clip}/>{/if}
+{:else if scene}
+  <img alt="" data-preset={value.preset} src={collection+(miniature && !preview ? "/thumbs/" : "/")+scene.file+".webp"} draggable="false"/>
+  {#if movie && builtIn}<MovieWallpaper movie={builtIn} motionStart={scene.motionStart}/>{/if}
 {:else}
   <div class="scene" data-preset={value.preset} aria-hidden="true">
     {#if value.preset === "Sunset" || value.preset === "Iris"}
@@ -21,7 +75,7 @@
     {/if}
   </div>
 {/if}
-{#if !miniature}<div class="shade" class:photo={"photo" in value}></div>{/if}
+{#if !miniature}<div class="shade" class:photo={"photo" in value} class:art={!!scene}></div>{/if}
 
 <style>
   div,
@@ -74,6 +128,9 @@
   }
   .shade {
     background: linear-gradient(180deg, #05051952, #0708218c 65%, #08081c30);
+  }
+  .shade.art {
+    background:linear-gradient(#05051b54,#08091f54 54%,#06071e78);
   }
   .shade.photo {
     background: #05051a9e;

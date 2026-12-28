@@ -238,7 +238,7 @@ It has no fleet secrets, durable roster or arbitrary forwarding endpoint.
 Nearby app rooms use a separate, short-lived signed signaling stream.
 They never register a device. Participants approve matches at the edges.
 Healthy data channels can outlive the bridge connection. See
-[the browser guide](gui/BROWSER.md#local-network) for limits and checks.
+[the browser guide](gui/BROWSER.md#find-a-device-and-pair-a-phone) for limits and checks.
 
 ### allmystuff-bridge
 

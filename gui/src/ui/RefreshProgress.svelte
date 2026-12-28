@@ -7,7 +7,7 @@
 </script>
 
 {#if progress}
-  {@const total = progress.checks.length}
+  {@const total = progress.total}
   {@const tone = progress.busy ? "busy" : progress.failed ? "failed" : progress.connecting ? "connecting" : "done"}
   <section class="refresh-panel {tone}" role="status" aria-atomic="true">
     <div class="dial" aria-hidden="true">

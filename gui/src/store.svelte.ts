@@ -560,7 +560,7 @@ export interface Toast {
   kind: "ok" | "info" | "warn";
   text: string;
   persistent?: boolean;
-  tag?: "update";
+  tag?: "update" | "mesh-retry";
   actions?: Array<{
     label: string;
     action: "apply_update" | "relaunch_update" | "open_updates";
@@ -1232,8 +1232,11 @@ class AppStore {
   /** Local venue switches do not change membership or fleet policy. */
   inactiveVenues = $state<string[]>(loadInactiveVenues());
   private restartFlow = $state<RefreshFlow | null>(null);
-  refreshProgress = $derived(this.restartFlow && summarizeRefresh(this.restartFlow));
-  refreshing = $derived(this.refreshProgress?.busy ?? false);
+  browserConnectionProgress = $state.raw<ReturnType<typeof summarizeRefresh> | null>(null);
+  refreshProgress = $derived(this.restartFlow ? summarizeRefresh(this.restartFlow)
+    : this.browserConnectionProgress);
+  // Passive foreground checks never disable the user's Refresh button.
+  refreshing = $derived(!!this.restartFlow && !!this.refreshProgress?.busy);
   private refreshDismiss?: ReturnType<typeof setTimeout>;
   /** The mesh whose members are expanded in Networking. */
   rosterNetwork = $state<string | null>(null);

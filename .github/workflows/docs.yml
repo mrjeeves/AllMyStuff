@@ -1,0 +1,32 @@
+name: Documentation
+
+on:
+  pull_request:
+    paths:
+      - "**/*.md"
+      - "scripts/check-docs.py"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the public website pages
+        uses: actions/checkout@v4
+        with:
+          repository: mrjeeves/allmystuff.works
+          ref: main
+          path: .website
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            *.html
+            /SKILL.md
+          persist-credentials: false
+      - run: python3 scripts/check-docs.py --website .website

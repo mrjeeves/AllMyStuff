@@ -1,8 +1,8 @@
 # Native drive mapping over the mesh
 
 This is the implementation specification. For ordinary mapping steps, start
-with [Files and drives](USING-ALLMYSTUFF.md#files-and-drives) or go directly to
-[Map a drive or folder](USING-ALLMYSTUFF.md#map-a-drive-or-folder).
+with [Files and drives](FILES.md#files-and-drives) or go directly to
+[Map a drive or folder](FILES.md#map-a-drive-or-folder).
 
 ## Decision
 

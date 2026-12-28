@@ -38,7 +38,7 @@ export function browserMeshConfig(name, venue) {
   return { mesh, relay: relay.href, iceServers };
 }
 
-export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLatency, onChannel, onMeshFrame, onRetry }, { targetPeer, mode, allowPeer, denial, local, directPeers } = {}) {
+export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLatency, onChannel, onMeshFrame, onRetry, onReady }, { targetPeer, mode, allowPeer, denial, local, directPeers } = {}) {
   const controller = new AbortController();
   const peers = new Map();
   const devices = new Map();
@@ -60,6 +60,7 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     clearInterval(announces);
     clearTimeout(reannounce);
     for (const peer of peers.values()) peer.close(true);
+    onReady?.(false);
     onStatus("idle", message);
     onDevices([]);
   }
@@ -122,6 +123,7 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
   }
 
   function admitted(announce) {
+    onReady?.(true);
     if (!joined) {
       joined = true;
       onStatus("joined", "Joined " + config.mesh);
@@ -161,7 +163,9 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
       },
       hasPeers: () => devices.size > 0,
       onAdmitted: admitted,
+      onRecheck: () => onReady?.(false),
       onRetry: onRetry && (detail => {
+        onReady?.(false);
         joined = false;
         clearInterval(announces);
         announces = undefined;

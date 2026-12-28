@@ -19,6 +19,7 @@ async function run(name,scene,video) {
 async function main() {
   for (const [scene,name] of ['caustic','ebb'].entries()) {
     if (process.argv.includes("--glass-only") && scene!==0) continue
+    if (process.argv.includes("--ebb-only") && scene!==1) continue
     await run(name,scene,false)
     if(process.argv.includes('--motion')) await run(name,scene,true)
   }

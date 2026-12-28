@@ -92,6 +92,23 @@ try {
       await page.waitForFunction(()=>document.querySelector("dialog[open] .preview video")?.currentTime>.08);
       assert.ok(await movie.evaluate(v=>v.muted && v.videoWidth===1280 && v.duration===8));
       assert.equal(await background.locator(".sample video").count(),0);
+      if (name==="Ebb") {
+        // Only the water should switch to cached playback. The high-res
+        // poster must still cover the sky, even in a wide preview.
+        const preview=background.locator(".preview");
+        const sky=preview.locator("img[data-preset='Ebb Live']");
+        await sky.evaluate(img=>img.decode());
+        assert.equal(await sky.evaluate(img=>img.naturalWidth),2400);
+        assert.ok(await movie.evaluate(video=>getComputedStyle(video).clipPath.startsWith("inset(50%")));
+        const strip=preview.locator('[data-playback="cache"] canvas');
+        await strip.waitFor({timeout:15000});
+        assert.equal(await movie.count(),0);
+        assert.ok(await strip.evaluate(c=>{
+          const box=c.getBoundingClientRect(), scene=c.parentElement.getBoundingClientRect();
+          return Math.abs(box.top-scene.top-scene.height/2)<1 &&
+            Math.abs(box.bottom-scene.bottom)<1 && getComputedStyle(c).objectPosition==="50% 0%";
+        }));
+      }
     }
     await shot("collection-live");
     await click(background,"Motion on");

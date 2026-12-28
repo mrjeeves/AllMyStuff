@@ -81,14 +81,18 @@ export async function localMovie(id:string, value?:Blob|null):Promise<Blob|undef
 
 // Budget decoded pixels, not compressed file size. Leave longer or high-cost
 // clips on the platform video path instead of filling memory with frames.
-export function loopPlan(width:number,height:number,seconds:number,small:boolean) {
+export function loopPlan(width:number,height:number,seconds:number,small:boolean,lowerHalf=false) {
   if (!(seconds > 0 && seconds <= 15 && width > 0 && height > 0)) return;
-  const frames = Math.ceil(seconds * (small ? 12 : 18));
+  // Store only moving pixels. Slow water can take every second frame
+  // of its 24 fps source, leaving room for a sharper reflection.
+  const top = lowerHalf ? Math.floor(height/2) : 0;
+  height -= top;
+  const frames = Math.ceil(seconds * (small || lowerHalf ? 12 : 18));
   const bytes = (small ? 36 : 96) * 1024 * 1024;
   const scale = Math.min(1,Math.sqrt(bytes/(width*height*4*frames)));
   const w = Math.floor(width*scale), h = Math.floor(height*scale);
   if (Math.min(w,h) < Math.min(width,height,small ? 160 : 216)) return;
-  return {width:w,height:h,frames};
+  return {width:w,height:h,frames,top};
 }
 
 // Keep detail on narrow screens. With cover fitting, the phone can see
@@ -97,7 +101,7 @@ export function cacheWidth(width:number, height:number, portrait:boolean) {
   return portrait ? Math.min(width,Math.ceil(.8*height)) : width;
 }
 
-export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false) {
+export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false, lowerHalf=false) {
   const video = silentVideo();
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const small = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
@@ -166,9 +170,9 @@ export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false) {
   video.onloadedmetadata = ()=>{
     const sourceWidth = cacheWidth(video.videoWidth,video.videoHeight,portrait);
     const left = (video.videoWidth-sourceWidth)/2;
-    plan = loopPlan(sourceWidth, video.videoHeight, video.duration,small);
+    plan = loopPlan(sourceWidth, video.videoHeight, video.duration,small,lowerHalf);
     if (!plan || !video.requestVideoFrameCallback || typeof OffscreenCanvas==="undefined") return nativeLoop();
-    const {width,height,frames:limit} = plan;
+    const {width,height,frames:limit,top} = plan;
     duration = video.duration*1000;
     try {
       buffer = new OffscreenCanvas(width,height);
@@ -179,9 +183,10 @@ export function playWallpaper(root: HTMLElement, movie: Blob, portrait=false) {
       const capture: VideoFrameRequestCallback = (_,metadata) => {
         if (released || !buffer) return;
         const time = metadata.mediaTime*1000;
-        if (time >= frames.length*duration/limit) {
+        // Tolerate timestamps rounded slightly below a sample boundary.
+        if (time + 1 >= frames.length*duration/limit) {
           try {
-            context.drawImage(video,left,0,sourceWidth,video.videoHeight,0,0,width,height);
+            context.drawImage(video,left,top,sourceWidth,video.videoHeight-top,0,0,width,height);
             frames.push({time,image:buffer.transferToImageBitmap()});
           } catch { return nativeLoop(); }
         }

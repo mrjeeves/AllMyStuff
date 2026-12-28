@@ -25,6 +25,15 @@ test("short loops stay within decoded memory budgets and long clips use native p
       assert.ok(plan);
       assert.ok(plan.width*plan.height*plan.frames*4 <= (small?36:96)*1024*1024);
     }
+    const width=cacheWidth(1280,800,small);
+    const full=loopPlan(width,800,8,small);
+    const water=loopPlan(width,800,8,small,true);
+    assert.equal(full.top,0);
+    assert.equal(water.top,400);
+    assert.equal(water.frames,96);
+    assert.ok(water.width>full.width);
+    assert.ok(water.height>full.height/2);
+    assert.ok(water.width*water.height*water.frames*4 <= (small?36:96)*1024*1024);
     for (const seconds of [0,Infinity,16,NaN]) assert.equal(loopPlan(640,360,seconds,small),undefined);
   }
   await assert.rejects(prepareMovie(new Blob(["bad"],{type:"video/mp4"})),/WebM or MP4/);

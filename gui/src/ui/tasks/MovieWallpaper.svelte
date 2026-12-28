@@ -1,6 +1,6 @@
 <script lang="ts">
   import { playWallpaper } from "../../movie-wallpaper";
-  let {movie}:{movie:Blob} = $props();
+  let {movie, lowerHalf = false}:{movie:Blob; lowerHalf?:boolean} = $props();
   let element:HTMLDivElement;
   let portrait = $state(false);
   $effect(()=>{
@@ -12,10 +12,10 @@
     resize();
     return ()=>observer.disconnect();
   });
-  $effect(()=>playWallpaper(element,movie,portrait));
+  $effect(()=>playWallpaper(element,movie,portrait,lowerHalf));
 </script>
 
-<div class="movie" bind:this={element} aria-hidden="true"></div>
+<div class="movie" class:lowerHalf bind:this={element} aria-hidden="true"></div>
 
 <style>
   .movie, .movie :global(video), .movie :global(canvas) {
@@ -25,5 +25,16 @@
     height:100%;
     object-fit:cover;
     pointer-events:none;
+  }
+  /* For scenes split at the horizon the poster supplies the upper half.
+     Centered cover keeps the horizon halfway down even in a wide window.
+     The cached strip starts there and crops only at the bottom. */
+  .lowerHalf :global(video) {
+    clip-path: inset(50% 0 0);
+  }
+  .lowerHalf :global(canvas) {
+    top: 50%;
+    height: 50%;
+    object-position: center top;
   }
 </style>

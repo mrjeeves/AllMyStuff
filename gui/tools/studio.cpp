@@ -72,55 +72,90 @@ float noise(float x,float y) {
     float u=smooth(x-a),v=smooth(y-b);
     return (1-u)*((1-v)*lattice(a,b)+v*lattice(a,b+1))+u*((1-v)*lattice(a+1,b)+v*lattice(a+1,b+1));
 }
-RGB sea(float x,float y,float t){
-    x=x*1.6f-.8f;
-    float dy=y-.483f;
-    float sx=x-.083f,sy=dy+.086f;
-    float sun=sqrt(sx*sx+sy*sy);
-    RGB horizon{1,.52f,.33f};
-    RGB c=mix(horizon,{.098f,.067f,.236f},smooth(-dy*1.93f));
-    c=c+gold*(.48f*glow(sun,.16f));
-    float cloud=0,s=1.8f;
-    for(int i=0;i<7;i++) {
-        cloud+=(noise((x+.014f*cos(t))*s,(dy+.005f*sin(t))*s*6.f)-.48f)*(1.4f/s);
-        s*=2;
+// Ebb. The sky is a single exposure. Keep the waterline at the exact
+// midpoint so the player can composite the moving half over the still.
+constexpr float sunX=.042f;
+float fbm(float u,float v,int octaves) {
+    float sum=0,amp=.54f;
+    for(int i=0;i<octaves;i++) {
+        sum+=amp*(noise(u,v)-.5f);
+        float x=1.91f*u+.72f*v;
+        v=1.91f*v-.72f*u+7.6f;
+        u=x+4.5f;
+        amp*=.53f;
     }
-    c=mix(c,{.39f,.21f,.37f},sat((cloud-.06f)*2.9f)*smooth(-dy*11));
-    c=c+RGB{1,.82f,.53f}*(smooth((.049f-sun)*1200)+.27f*glow(sun,.083f));
-    for(int k=0;k<4;k++) {
-        float u=x+.54f*k;
-        float h=0,sc=5;
-        for(int i=0;i<8;i++) {
-            h+=noise(u*sc,k*7.f)*.54f/sc;
-            sc*=2;
-        }
-        h*=smooth(abs(sx+.1f*k)*2.4f+.13f)*(1.f-.21f*k);
-        if (dy> -h+.003f*k) c=mix({.72f,.34f,.38f},{.118f,.095f,.211f},.3f*k);
+    return sum;
+}
+float ridge(float x,int layer) {
+    float u=x+layer*3.17f;
+    float valley=smooth(abs(x-sunX+.075f*sin(layer*4.f))*2.25f);
+    float h=.041f+.185f*valley+(.055f+.25f*valley)*fbm(u*4.5f,layer+2.f,8);
+    return h*(1-layer*.184f)-layer*.006f;
+}
+RGB sky(float x,float h,float pixel) {
+    float u=x-sunX;
+    float sun=hypot(u,h-.104f);
+    RGB c=mix({1.f,.50f,.27f},{.65f,.27f,.43f},smooth((h-.04f)*4.2f));
+    c=mix(c,{.061f,.052f,.202f},smooth((h-.15f)*2.75f));
+    c=c+RGB{.80f,.37f,.125f}*(.78f*glow(sun,.163f)+.4f*glow(sun,.34f));
+    // Wind-sheared cloud layers catch the last light along their lower edges.
+    float v=h-.092f*u*u+.035f*fbm(3*x,4*h,4);
+    float haze=fbm(2.2f*x,13*v,7);
+    float streaks=fbm(5*x+6,48*v+4*haze,6);
+    float clouds=smooth((haze+.53f*streaks+.035f)*3.5f)*smooth((h-.09f)*7);
+    RGB shade=mix({.93f,.33f,.27f},{.09f,.065f,.24f},smooth((h-.125f)*4));
+    c=mix(c,shade,clouds*.74f);
+    c=c+RGB{1,.44f,.18f}*(smooth((streaks-.035f)*3)*(.12f+.29f*glow(h-.21f,.065f)));
+    c=c+RGB{.28f,.225f,.18f}*(glow(sun,.054f)+.48f*glow(sun,.095f));
+    c=mix(c,{1,1,.93f},smooth(.5f+(.044f-sun)/pixel));
+    // Overlapping headlands, with atmospheric scattering in the valleys.
+    for(int layer=0;layer<5;layer++) {
+        float summit=ridge(x,layer);
+        if(h>summit+pixel) continue;
+        float depth=summit-h;
+        float backlight=glow(u,.16f+.07f*layer);
+        float mist=glow(h,.066f);
+        RGB rock=mix({.73f,.315f,.405f},{.046f,.039f,.135f},smooth(layer*.225f+.05f));
+        float angle=sin(9*x+layer*5.f);
+        float gullies=x+.45f*h*angle+.038f*fbm(11*x,12*h+layer,4);
+        float fluting=fbm(34*gullies,10*h+layer,5);
+        rock=rock+RGB{.19f,.095f,.14f}*(fluting*sat(depth*100)*(.8f-layer*.11f));
+        rock=rock+RGB{1,.42f,.22f}*(backlight*(.39f-layer*.081f)+mist*(.18f-layer*.042f));
+        rock=rock+RGB{.92f,.42f,.25f}*(glow(depth,.002f)*(.08f-.017f*layer));
+        c=mix(c,rock,smooth(.5f+depth/pixel));
     }
-    if(dy<0)return c;
-    // Sum wave slopes in perspective. Each period closes on an integer
-    // harmonic, including the reflected sun and the short capillary waves.
-    float z=.76f/(dy+.022f),u=x*z,v=z;
-    float nx=0,nz=0,scale=2.6f,amp=.124f;
-    for(int i=0;i<10;i++) {
-        float a=i*2.4f+.51f;
-        float ca=cos(a),sa=sin(a);
-        float phase=(ca*u+sa*v)*scale+(i%4+1)*t;
-        float q=sin(phase+.86f*sin(scale*.63f*(u*sa-v*ca)-t));
-        nx+=ca*amp*q;
-        nz+=sa*amp*q;
-        scale*=1.47f;
-        amp*=.885f;
+    return c;
+}
+RGB water(float x,float d,float t) {
+    // A finite perspective scale avoids subpixel waves at the horizon.
+    // Each octave travels by a whole number of periods in eight seconds.
+    float u=x-sunX;
+    float z=1.f+3.8f*d;
+    float a=23*x/z,b=11*log(z)+d*6;
+    float slope=0,side=0,amp=.63f;
+    for(int i=0;i<5;i++) {
+        float bend=fbm(a*.7f,b*.34f,3);
+        float phase=6.2831853f*(b+1.03f*bend)+t*(1+i/2);
+        float crest=sin(phase+.64f*sin(a*1.8f+t))*(.37f+noise(a,b*.53f));
+        // Fade high frequencies in the distance before downsampling.
+        float detail=smooth((1.22f*z-i*.35f)*1.25f);
+        slope+=amp*crest*detail;
+        side+=amp*(bend+.045f*crest)*detail;
+        amp*=.67f;
+        b*=1.52f;
+        a=a*1.93f+14;
     }
-    float hx=nx*dy*1.65f;
-    float sky=sat(.49f-dy*1.08f+nz*(.67f+dy*.8f));
-    RGB water=mix({.018f,.023f,.094f},{.477f,.249f,.344f},sky);
-    water=mix(water,{.84f,.413f,.34f},smooth((sky-.58f)*4.f));
-    float nl=glow(sx+hx,.128f+dy*.13f);
-    water=water+gold*(nl*sky*.42f);
-    float spark=smooth((.57f-nz*1.6f-abs(sx+hx)*4.f)*3.1f)*glow(sx+hx,.026f+dy*.093f);
-    water=water+RGB{1,.675f,.34f}*(spark*.86f);
-    return mix(water,horizon,.4f*glow(dy,.028f));
+    float shift=u+side*(.085f+.57f*d);
+    float gleam=glow(shift,.085f+.11f*d);
+    float light=sat(.48f+.6f*slope);
+    RGB c=mix({.55f,.218f,.31f},{.038f,.031f,.124f},smooth(sqrt(d)));
+    c=mix(c,{.06f,.052f,.165f},(.67f-.25f*d)*(1-light));
+    c=c+RGB{.49f,.24f,.32f}*(light*(.53f-.38f*d));
+    c=c+RGB{1,.43f,.13f}*(gleam*(.54f+.67f*light)*(1-.7f*d));
+    float glint=glow(shift,.028f+.048f*d);
+    float spark=smooth((light+glint*.67f-.83f)*3.8f);
+    c=c+RGB{1,.76f,.41f}*((spark*1.04f+.1f)*glint);
+    return c;
 }
 int main(int argc,char**argv) {
     if(argc!=4)return 2;
@@ -139,7 +174,13 @@ int main(int argc,char**argv) {
                 // Sample the high-contrast refracting edges at four subpixels.
                 const float e=.25f/h;
                 c=(glass(x-e,y-e,t)+glass(x+e,y-e,t)+glass(x-e,y+e,t)+glass(x+e,y+e,t))*.25f;
-            } else c=sea(x,y,t);
+            } else if(y<.5f) {
+                if(f) continue; // Keep the full-resolution sky from frame zero.
+                const float e=.25f/h, u=x*1.6f-.8f, v=.5f-y;
+                c=(sky(u-e,v-e,2*e)+sky(u+e,v-e,2*e)+sky(u-e,v+e,2*e)+sky(u+e,v+e,2*e))*.25f;
+            } else {
+                c=water(x*1.6f-.8f,2*y-1,t);
+            }
             int off=(i*w+j)*3;
             int k=0;
             for(float val:{c.r,c.g,c.b}) data[off+k++]=(unsigned char)(sat(val)*255+.5f);

@@ -58,7 +58,7 @@
   {:else if !miniature && movieId && clip}<MovieWallpaper movie={clip}/>{/if}
 {:else if scene}
   <img alt="" data-preset={value.preset} src={collection+(miniature && !preview ? "/thumbs/" : "/")+scene.file+".webp"} draggable="false"/>
-  {#if movie && builtIn}<MovieWallpaper movie={builtIn}/>{/if}
+  {#if movie && builtIn}<MovieWallpaper movie={builtIn} lowerHalf={movie === "ebb"}/>{/if}
 {:else}
   <div class="scene" data-preset={value.preset} aria-hidden="true">
     {#if value.preset === "Sunset" || value.preset === "Iris"}

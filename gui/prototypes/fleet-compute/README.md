@@ -11,6 +11,8 @@ Open [index.html](index.html) in a browser. Everything runs in the page with sam
 
 ## How this fits AMS
 
+See [Fleet Compute and the apps around it](../../../docs/FLEET-COMPUTE.md) for the proposed user journeys, helpers, agent workflows and recovery tests beyond this dashboard.
+
 A proposed built-in app would expose the [distributed processing plan](../../../docs/OPERATION-PROMISE.md#distributed-processing). Browser and other apps would remain the usual entry points for using those resources.
 
 | Existing part | What Fleet Compute could use |

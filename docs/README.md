@@ -31,7 +31,7 @@ Start with [Contributing](../CONTRIBUTING.md) to build and test a change.
 These documents describe goals and acceptance criteria. Check the implementation
 guide for current behavior.
 
-- [Fleetfiles requirements](OPERATION-PROMISE.md) and [filesystem design](fleet-filesystem-design.md)
+- [Fleet Compute, hosting and using services](FLEET-COMPUTE.md) · [Fleetfiles requirements](OPERATION-PROMISE.md) and [filesystem design](fleet-filesystem-design.md)
 - [Video performance roadmap](../PERFORMANCE-ROADMAP.md)
 
 ## Historical engineering records

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
@@ -48,6 +49,39 @@ class SkillTests(unittest.TestCase):
                         self.assertIs(ext["requires_local_executor"], True)
                         for field in ("logo", "composerIcon"):
                             self.assertIn(ext["interface"][field].removeprefix("./"), paths)
+
+    def test_skill_routes_reach_packaged_guides_and_documented_sections(self):
+        # Follow the actual bundle. A link from one guide to another must
+        # still work when the plugin is installed without a repo checkout.
+        _, bundles = packages(ROOT)
+        files = bundles["skill"]
+        prefix = "https://github.com/mrjeeves/AllMyStuff/blob/"
+        for origin, payload in files.items():
+            if not origin.endswith(".md"):
+                continue
+            links = re.findall(r"\]\(([^)]+)\)", payload.decode())
+            if origin.startswith("allmystuff/references/"):
+                self.assertTrue(any(link.startswith(prefix) for link in links),
+                                f"{origin} needs a link to the AMS documentation")
+            for link in links:
+                with self.subTest(origin=origin, link=link):
+                    path, _, anchor = link.partition("#")
+                    if path.startswith(prefix):
+                        # Validate the repo-relative path and heading in this
+                        # checkout. No network or moving default branch needed.
+                        _, _, target = path.removeprefix(prefix).partition("/")
+                        document = (ROOT / target).read_text(encoding="utf-8")
+                    elif path.startswith("https://"):
+                        continue
+                    else:
+                        target = (Path(origin).parent / path).as_posix() if path else origin
+                        self.assertIn(target, files)
+                        document = files[target].decode()
+                    if anchor:
+                        headings = re.findall(r"^#{1,6} +(.+)$", document, re.MULTILINE)
+                        slugs = {re.sub(r"[^\w -]", "", h.lower().strip()).replace(" ", "-")
+                                 for h in headings}
+                        self.assertIn(anchor, slugs, f"Missing heading for {link} in {origin}")
 
     def test_reference_boundaries(self):
         with TemporaryDirectory() as temp:

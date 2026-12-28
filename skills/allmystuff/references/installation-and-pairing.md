@@ -4,7 +4,9 @@ Decide who should control the new device. Joining gives the destination fleet la
 
 ## Install on the right account
 
-Check for an existing installation first. Confirm the target, account and authorization for software installation, persistent access and permission changes. If the installer would change PATH or a shell startup file, explain that change and obtain explicit approval first. Use the [official download](https://allmystuff.works/download/) or inspect the appropriate installer and preview it in a fresh directory. Keep OS security checks enabled. MyOwnMesh is included.
+Look on PATH, in `%LOCALAPPDATA%\AllMyStuff` on Windows, or in `~/.local/bin` and `/usr/local/bin` on Unix. Check `allmystuff --version` under the intended account before installing a second copy.
+
+For a new install, confirm the target, account and authorization for software installation, persistent access and permission changes. If the installer would change PATH or a shell startup file, explain that change and obtain explicit approval first. Use the [official download](https://allmystuff.works/download/) or inspect the appropriate installer and preview it in a fresh directory. Keep OS security checks enabled. MyOwnMesh is included.
 
 | Platform | Preview | Install | Headless option |
 | --- | --- | --- | --- |
@@ -26,3 +28,5 @@ On an unclaimed device, **Devices → This device → Make claimable** lets anot
 **Headless.** Check `allmystuff connect --help`. Have the coordinator create a contact file in **Add device → Other device → More options → Device without a screen?**. On the target use `allmystuff connect request FILE` or start it with `allmystuff serve --contact-file FILE`. The file requests one introduction in ten minutes. It grants no trust or access. If the coordinator sends a separate invitation, use `allmystuff connect requests` locally. Verify the requesting device, number and fleet. Only with explicit authorization, use `allmystuff connect approve TICKET` or `allmystuff connect decline TICKET`. Check membership afterward. Keep files, tokens and tickets private.
 
 Verify the device appears once under the intended fleet and has the expected role. Test the requested capability from the other device. A nearby card by itself only confirms discovery.
+
+[Phone setup](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#connect-a-phone) · [Headless devices](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#contact-a-headless-device) · [Always On](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#always-on)

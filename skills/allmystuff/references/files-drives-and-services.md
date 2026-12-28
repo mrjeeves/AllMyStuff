@@ -5,7 +5,7 @@
 | Transfer one file to or from a specific PC | **Devices → device card → Files** | Match name, size and contents at the destination |
 | Keep a project across the fleet | **Files & drives → Browse → Fleetfiles** | Open the right version, check availability and storage copies separately |
 | Give a desktop program a live OS path | **Files & drives → Drives** | Read a file under the account that runs the program |
-| Reach a running server | **Services** | Make a real request to the mapped endpoint |
+| Reach a running server | [Services and clients](services-and-clients.md) | Make a real request to the mapped endpoint |
 
 The CLI can inspect and bind existing app resources with `apps resources --json` and `apps bind`. Use the relevant AMS interface for direct transfers, storage policy and provisioning shares or mappings. A file transfer, a persistent grant and an app binding are three different changes.
 
@@ -24,10 +24,12 @@ In the web app, **This browser → Browser files** lives in site data. **Upload 
 
 ## Connect an editing workstation
 
-Identify the database or other service and the media folder separately. Check existing mappings first. If the laptop needs the media as a native path, choose **Available to map**, use a free drive letter or mount point and verify it in the editing user's session. If a server reads its own media and only serves a dashboard, the laptop may need just the service.
+Map the media only where the program reads it. A dashboard may need a folder on the host alone. A laptop running Resolve needs its own readable path. Check existing mappings first, then choose **Available to map** and a free drive letter or mount point.
 
 On Windows, reading an online-only file through a mapped drive can trigger its host Cloud Files provider. A directory listing cannot verify this. Check sign-in, sync status and disk space. Test a small read of a disposable file with known bytes. The provider may download the full file.
 
-For a TCP service, check **Services → Hosted** and test the listener on its host. Confirm the audience before exposing a new port. Keep application authentication enabled. On the client check existing mappings first, then **Available → Map service**. Use **Copy address** and make a real request. Use `127.0.0.1:5432` for Resolve only if that is the actual mapped endpoint. Check reachability, grants and port conflicts for waiting routes. **Unmap** removes the client endpoint. **Stop hosting** withdraws the service.
+For the database, follow [Services and clients](services-and-clients.md). Use `127.0.0.1:5432` only when it matches the actual mapped address.
 
 For a stale drive try **Refresh mapping** on the affected client. Keep a working route live during edits. Verify service and storage together by opening the intended project and checking linked media.
+
+[File history and storage](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#file-history-and-storage) · [Map a drive](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) · [Fleetfiles recovery](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/FLEETFILES-IMPLEMENTATION.md#failure-and-integrity-behavior)

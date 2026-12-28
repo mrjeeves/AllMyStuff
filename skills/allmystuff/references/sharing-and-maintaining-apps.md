@@ -1,6 +1,8 @@
 # Share, receive and maintain apps
 
-Run `allmystuff apps` on the unlocked desktop. Check `apps list --json` and `apps inspect ID --json` for origin, instance, version, delivery and issues. An original (`own`) and independent copy (`copy`) are editable. A sender-connected installation (`hosted` or `client`) keeps the sender's connections and receives their updates. On another device in the same fleet find the synced icon and complete local setup instead of installing again.
+Run `allmystuff apps` on the unlocked desktop. Inspect the exact installation with `apps list --json` and `apps inspect ID --json`. Originals (`own`) and independent copies (`copy`) are editable. Sender-connected installations (`hosted` or `client`) keep the sender's connections and updates.
+
+On another device in the same fleet, find the synced icon and [check the client setup](services-and-clients.md) before installing again. For someone else's fleet, [choose what to send](#send-the-right-invitation).
 
 ## Browse connected fleets
 
@@ -52,35 +54,7 @@ Only an explicit request for the **entire recipient fleet** to use the listed re
 
 ## Browser sessions
 
-**Resume a signed-in Chrome window with sound.** Run `apps browser --action status --json`.
-Match a device in `desktops` to its name in `devices`. The value `host` means this computer.
-Preview `apps browser --action desktop --device HOST --dry-run` and use `--yes` to open the viewer.
-The user signs in directly. Never request credentials or copy a browser profile. Any member
-of this fleet can take over that same signed-in window. Leave Chrome running when you disconnect.
-Closing the last Chrome tab or stopping the session clears this temporary profile.
-
-If no desktop appears, check the host's fleet membership and unlock AMS. Chrome desktop requires
-a provisioned Windows x64 computer with WSL 2. The [setup guide](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md#sign-in-once-and-resume-chrome-on-your-phone) covers installation and updates.
-Check the installation drive with the user before provisioning several GB. On a phone use
-**Browser → Chrome desktop**, pick that computer and tap **Sound**. Regular hosted tabs below
-use a different profile and cannot resume Chrome desktop.
-
-Use a fleet computer to keep a live page open across devices. For a Home icon see [Install to Fleet](creating-apps.md#install-to-fleet).
-
-1. Run `apps browser --json` on the device where the user wants to browse. Match the computer's name in `devices` to an ID in `hosts`. Use that ID for `HOST` below. To host on this computer use `--device host`. To keep work on this computer alone use `--device local` or choose Private in Browser.
-2. Check `apps browser --action tabs --device HOST --json`. To continue, preview `apps browser TAB --action resume --device HOST --dry-run`. To start, preview `apps browser --action new --device HOST --url URL --dry-run`. Use HTTP or HTTPS without credentials, queries or fragments. For changes, replace `--dry-run` with `--yes` after confirming the user's intended action. No setup on the host is required beyond running an unlocked AMS desktop with Edge, Chrome or Chromium.
-3. Verify the tab ID on that host. Any device in the same fleet can use the hosted tabs, signed-in accounts and downloads. On a phone open Browser and select the same computer. Let the user sign in directly. Never collect credentials, session cookies or profiles.
-4. Use TAB with `--action navigate --url URL`, `--action reload`, `--action back`, `--action forward` or `--action close` and the same host. Navigation may discard work. Leave the tab open to continue elsewhere. **Closing the last hosted tab, quitting AMS on the host or running `apps browser --action stop --yes` there clears the session and unsaved downloads for everyone.** Preview with `apps browser --action stop --dry-run` first.
-5. Use `apps browser --action default --device HOST --dry-run` to send future installed website launches to that session. Choose `--device system` to restore the regular browser.
-
-Use `apps browser --action open --dry-run` to open Browser. Local Private tabs are excluded from the CLI. The CLI manages navigation and sessions. It has no page scripting, typing or screen-reading commands.
-
-| Goal | Commands |
-| --- | --- |
-| Save or find a page | `apps browser --action bookmark --url URL --dry-run`, `apps browser --action bookmarks`, `apps browser ID --action forget --dry-run` |
-| Sync addresses | `apps browser --action sync --mode on --dry-run` shares visited addresses across the fleet. Paths can still contain private information. Use `--mode off` to stop new entries, `apps browser --action history` to review and `apps browser --action clear-history --dry-run` to clear fleet history. |
-| Open a service | `apps browser --action services`, then `apps browser ID --action service --dry-run` on the computer with the mapping |
-| Keep a download | `apps browser --action downloads --device HOST`, then `apps browser ID --action save --device HOST --dry-run` for the host's Fleetfiles Desktop. Check the filename and receiving fleet. |
+For a live Chrome desktop, hosted tab, bookmark or download, use [Browser sessions](browser-sessions.md).
 
 ## Web apps
 
@@ -113,3 +87,5 @@ Verify one installed row, the same instance, the intended version, compatible bi
 ## When the user wants the interface
 
 Home's **App Library** manages existing icons, edits and local storage. Use **Create app** or start from a hosted service. Choose **Self-contained app**, **Browser app** or **Desktop program** and review compatibility. Use **Share app** on an icon or **Share app in Chat**. A built-in shortcut opens the recipient's own screen. Use **Open at** for an item. Use **Review app** on the original invitation or **Install app** for a file.
+
+[Fleet libraries](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md#fleet-libraries) · [Version updates](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md#update-a-copy-from-a-fleet-library) · [App requests](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md#app-library-notifications)

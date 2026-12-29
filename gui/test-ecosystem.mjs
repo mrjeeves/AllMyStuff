@@ -205,11 +205,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         return route.fulfill({path:fileURLToPath(new URL("./dist-browser/app/runtime/"+file,import.meta.url)),
           contentType:file.endsWith(".js")?"text/javascript":"application/wasm"});
       });
-      await p.exposeFunction("deliver",async (peer,packet)=>{
+      await p.exposeFunction("deliver",async (peer,packet,route)=>{
         assert.ok(!JSON.stringify(packet).includes("app_catalog"));
         const to=ids.indexOf(peer);
         if(!pages[to].isClosed()) await pages[to].evaluate(({from,packet,thread})=>window.pair.receive(from,thread,packet,"test"),
-          {from:ids[i],thread:thread(i,to),packet});
+          {from:ids[i],thread:route,packet});
       });
       await p.evaluate(async({ids,i,names})=>{
         const {inbox}=await import("/src/chat.svelte.ts");
@@ -224,13 +224,13 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
         const others=ids.map((key,j)=>({key,j,id:"pair-"+[i,j].sort().join("-")})).filter(p=>p.j!==i);
         const lookup=window.demo.machineByAnyId.bind(window.demo);
-        window.demo.machineByAnyId=id=>ids.includes(id)?{id,online:true,label:names[ids.indexOf(id)]}:lookup(id);
+        window.demo.machineByAnyId=id=>ids.includes(id)?{id,app:true,online:true,label:names[ids.indexOf(id)]}:lookup(id);
         window.demo.direct={...window.demo.direct,links:others.map(({key,j,id})=>({
           id,local:side(window.demo.localId,names[i]),remote:side(key,names[j])
         }))};
         await inbox.refresh();
-        window.pair=createChat(await loadBrowserCore(),(peer,_route,_channel,data)=>{
-          void window.deliver(peer,typeof data==="function"?data("test"):data);return true;
+        window.pair=createChat(await loadBrowserCore(),(peer,route,_channel,data)=>{
+          void window.deliver(peer,typeof data==="function"?data("test"):data,route);return true;
         },e=>window.fail=String(e),()=>undefined);
         window.introduce=()=>window.pair.reconcile({me:ids[i],space:"test",name:"Test",device:"Test",inFleet:true,
           peers:Object.fromEntries(others.map(({key,id,j})=>[key,{thread:"fleet:"+id,online:true,name:names[j]}]))});
@@ -535,6 +535,43 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal((await run(host,"inspect",{id:"example.flight"})).record.app.version,"1.11.0");
     await guest.evaluate(()=>{window.demo.direct={...window.demo.direct,links:[]};});
     assert.equal(await guest.evaluate(()=>window.store.fleets.length),0);
+    // Only the host remembers the old solo connection. Both devices now
+    // advertise their own signed fleet identities on the same mesh.
+    const routes=await Promise.all([host,guest].map((p,i)=>p.evaluate(async({ids,names,i})=>{
+      const {loadBrowserCore}=await import("/src/browser/browser-presence.ts");
+      const {meshChat}=await import("/src/browser/browser-visible.ts");
+      const core=await loadBrowserCore();
+      const me=ids[i],peer=ids[1-i];
+      const proof=id=>JSON.parse(core.browser_chat_proof(id,"fleet-"+id));
+      const book={me,space:"test",name:"Test",device:"Test",inFleet:true,mesh_id:proof(me).key,
+        peers:i===0?{[peer]:{thread:"fleet:pair-0-1",online:false,name:"Old solo link"}}:{}};
+      meshChat(core).update(book,[{config:{mesh:"test"},session:{},peers:[
+        {id:peer,name:names[1-i],presence:{node:peer,chat_fleet:proof(peer)}}
+      ]}]);
+      window.pair.reconcile(book);
+      return book.peers[peer].thread;
+    },{ids,names,i})));
+    assert.match(routes[0],/^fleet:mesh:/);
+    assert.equal(routes[0],routes[1]);
+    for(const p of [host,guest]){
+      const snapshot=await pollUntil(()=>p.evaluate(()=>window.pair.action({action:"list"})),
+        s=>s.visible.length===1,"verified mesh route");
+      await p.evaluate(visible=>{window.peerInbox.visible=visible;},snapshot.visible);
+    }
+    const recovered=(await catalog(guest,"browse")).find(f=>f.fleet===routes[0]);
+    assert.deepEqual(recovered.apps.map(a=>a.id),["example.crew","example.flight"]);
+    assert.deepEqual((await catalog(host,"browse")).find(f=>f.fleet===routes[0]).apps.map(a=>a.id),[mineId]);
+    assert.deepEqual(await host.evaluate(async key=>{
+      const {privateAudience}=await import("/src/app-sharing.ts");
+      return privateAudience(window.peerInbox.threads.find(t=>t.key===key));
+    },routes[0]),{from:await host.evaluate(()=>window.peerInbox.me),to:ids[1]});
+    // Blocking the saved contact must also suppress the alternate route.
+    for(const value of ["1","0"]) {
+      await host.evaluate(({thread,value})=>window.pair.action({action:"change",kind:"block",thread,value}),
+        {thread:thread(0,1),value});
+      await pollUntil(()=>host.evaluate(()=>window.pair.action({action:"list"})),
+        s=>s.visible.length===(value==="1"?0:1),"honor saved contact block");
+    }
     await Promise.all(pages.map(p=>p.close()));
   });
   const a=await device();

@@ -208,20 +208,11 @@ export function createBrowserNetworks(options: {
       }
       return restarted;
     },
-    probe(peer: string) {
-      for (const link of links.values()) {
-        if (link.session && link.peers.some(item => item.id === peer)) return link.session.probe(peer);
-      }
-      return Promise.reject(new Error("Device offline"));
-    },
     rename(name: string) { for (const link of links.values()) link.session?.rename(name); },
-    mediaSession(peer: string) {
-      for (const link of links.values()) if (link.session?.hasPeer(peer)) return link.session;
-      return undefined;
-    },
-    send(peer: string, channel: string, payload: unknown) {
-      for (const link of links.values()) if (link.session?.sendChannel(peer, channel, payload)) return true;
-      return false;
+    *sessions() {
+      for (const link of links.values()) {
+        if (link.session && ordinaryMesh(link.config.mesh, home)) yield link.session;
+      }
     },
     async open(config: BrowserMeshAddress) {
       await load(config);

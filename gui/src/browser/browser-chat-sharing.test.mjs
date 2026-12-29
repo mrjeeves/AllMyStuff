@@ -13,7 +13,7 @@ test("only live verified mesh sessions can carry chat, and leaving drops the rou
     peers: [{ id:source, name:"Studio", presence:{ node:source, chat_fleet:{} } }],
   });
   const regular = link("studio");
-  const ignored = ["home", "ams-direct-id", "amsclaim-test", "cecsupport-clients", "cec-123456789"].map(link);
+  const ignored = ["home", "ams-direct-id", "amsclaim-test", "ams-mgr-id", "ams-use-id", "cecsupport-clients", "cec-123456789"].map(link);
   const snapshot = (...links) => {
     const book = makeBook();
     routes.update(book, links, "home");
@@ -28,6 +28,31 @@ test("only live verified mesh sessions can carry chat, and leaving drops the rou
   assert.equal(routes.send(source, thread, "chat", {}), false);
   assert.equal(routes.receive(source, regular.session), undefined);
   assert.equal(snapshot(...ignored), undefined);
+});
+
+test("a verified mesh replaces a stale direct route until recovery, never a home route", () => {
+  const routes=meshChat({browser_chat_thread:(_mine,_peer,proof)=>JSON.parse(proof).ok?"fleet:mesh:new":undefined});
+  const sent=[];
+  const session={sendChannel:(id,channel,data)=>{sent.push([id,channel,data]);return true;}};
+  const link={config:{mesh:"studio"},session,peers:[
+    {id:source,name:"Friend",presence:{node:source,chat_fleet:{ok:true}}}
+  ]};
+  const choose=(thread="fleet:saved",online=false,links=[link])=>{
+    const book={me,mesh_id:"mine",peers:{[source]:{thread,name:"Old",online}}};
+    routes.update(book,links);
+    return book.peers[source];
+  };
+  assert.deepEqual(choose(),{thread:"fleet:mesh:new",name:"Friend",online:true,insteadOf:"fleet:saved"});
+  assert.equal(routes.send(source,"fleet:saved","chat",{}),false);
+  assert.equal(routes.send(source,"fleet:mesh:new","chat",net=>net),true);
+  assert.deepEqual(sent,[[source,"chat","studio"]]);
+  assert.equal(choose("own").thread,"own");
+  assert.equal(choose("fleet:saved",true).thread,"fleet:saved");
+  assert.equal(choose().thread,"fleet:mesh:new");
+  assert.equal(choose(undefined,false,[{...link,peers:[]}]).thread,"fleet:saved");
+  assert.equal(routes.receive(source,session),undefined);
+  link.peers[0].presence={node:source,chat_fleet:{ok:false}};
+  assert.equal(choose().thread,"fleet:saved");
 });
 
 test("a restore beats stale dismissals and never recreates a revoked grant", t => {

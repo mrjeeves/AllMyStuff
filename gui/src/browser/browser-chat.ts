@@ -10,7 +10,7 @@ import type { ChatLine, PendingAttachment } from "../chat";
 import { archive, isPublic, type Records, type Change } from "./browser-chat-db";
 import type { RouteModule } from "./browser-route-transport";
 
-export type Contact = { thread:string; name:string; owner?:boolean; online:boolean };
+export type Contact = { thread:string; name:string; owner?:boolean; online:boolean; insteadOf?:string };
 export type ChatBook = { mesh_id?:string; space:string; inFleet:boolean; me:string; name:string; device:string; owner:boolean;
   peers:Record<string,Contact> };
 type Evaluation = { helpers:string[]; line:ChatLine; recipients:string[]; allowed:boolean; saved:boolean };
@@ -222,6 +222,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         await local(db,scope,thread,kind,value??"1",id,wake);
       }
     });
+    if(kind==="block") recheckRoutes();
     changed();wakePeers(scope,wake);
     return true;
   }
@@ -362,6 +363,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
   }
   function resume() {
     if(!book)return;
+    recheckRoutes();
     // A hidden tab may have missed another tab's IndexedDB commit, too.
     changed();
     for(const [peer,r] of Object.entries(book.peers)){
@@ -370,10 +372,36 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       else {collect(book,peer);resumeTurns(book,peer);flush(peer);}
     }
   }
+  let candidate:ChatBook|undefined;
+  function recheckRoutes() {
+    if(candidate && Object.values(candidate.peers).some(r=>r.insteadOf)) {
+      previous="";
+      reconcile({...candidate});
+    }
+  }
   function reconcile(next:ChatBook) {
     const key=JSON.stringify(next);
     if (key===previous && opened) return;
     previous=key;
+    candidate=next;
+    const replacements=Object.entries(next.peers).filter(([,r])=>r.insteadOf);
+    if(!replacements.length) { applyBook(next); return; }
+    // Don't let a delayed preference lookup resurrect a departed mesh or
+    // let a blocked direct contact reappear on a second transport.
+    if(book?.space!==next.space) applyBook({...next,peers:{}});
+    void archive(next.space,"readonly",db=>db.preferences()).then(prefs=>{
+      if(candidate!==next)return;
+      const peers={...next.peers};
+      for(const [id,r] of replacements) {
+        if(prefs[r.insteadOf!]?.block==="1")
+          peers[id]={thread:r.insteadOf!,name:r.name,online:false};
+      }
+      applyBook({...next,peers});
+    }).catch(error=>{
+      if(candidate===next){previous="";report(error);}
+    });
+  }
+  function applyBook(next:ChatBook) {
     const prior=book;
     book=next;
     if(!opened || prior?.space!==next.space){
@@ -522,7 +550,10 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         }
       });
       if(ids.length)send(scope,peer,{type:"applied",ids});
-      if(refresh)changed();
+      if(refresh) {
+        if(wire.changes.some(c=>c.kind==="block"))recheckRoutes();
+        changed();
+      }
       wakePeers(scope,wake);
     } else if(wire.type==="saved") {
       const wake=new Set<string>();
@@ -716,8 +747,10 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       const {reveal}=await db.setting();
       if(input.action==="list") {
         const threads=new Set(["own",...Object.values(scope.peers).map(p=>p.thread)]);
-        const visible=Object.entries(scope.peers).flatMap(([key,{thread,name}])=>
-          thread.startsWith("fleet:mesh:") ? [{key,thread,name}] : []);
+        const visible=Object.entries(scope.peers).flatMap(([key,{thread,name,insteadOf}])=>{
+          if(insteadOf) threads.add(insteadOf);
+          return thread.startsWith("fleet:mesh:") ? [{key,thread,name,insteadOf}] : [];
+        });
         const list=await db.list(input.reads ?? {},scope.me,Object.keys(scope.peers).filter(id=>scope.peers[id].thread==="own" && id!==scope.me));
         for(const l of list)if(l.group?.policy){
           l.group=await db.group(l.thread);

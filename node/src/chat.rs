@@ -157,6 +157,9 @@ struct Book {
     space: String,
     name: String,
     peers: HashMap<String, Route>,
+    // Saved direct conversations displaced by a live, independently verified
+    // mesh. Keep their history and blocks without changing their audience.
+    displaced: HashMap<String, Route>,
     mesh_id: Option<String>,
 }
 
@@ -1099,9 +1102,20 @@ impl Mesh {
             space,
             name,
             peers,
+            displaced: HashMap::new(),
             mesh_id: None,
         };
         self.mesh_routes(&mut book);
+        if !book.displaced.is_empty() {
+            self.chat.with(|db| {
+                for (peer, direct) in &book.displaced {
+                    if sync::setting(db, &book.space, &direct.thread, "block")? == "1" {
+                        book.peers.insert(peer.clone(), direct.clone());
+                    }
+                }
+                Ok(())
+            })?;
+        }
         Ok(book)
     }
 
@@ -1432,14 +1446,18 @@ impl Mesh {
         let Some(route) = book.peers.get(peer).filter(|r| r.network == network) else {
             return;
         };
+        self.chat_route_ready(&book, peer, route);
+    }
+
+    fn chat_route_ready(self: &Arc<Self>, book: &Book, peer: &str, route: &Route) {
         if self
             .chat
-            .with(|db| Ok(secure::signing(db, &book, peer)?.is_none()))
+            .with(|db| Ok(secure::signing(db, book, peer)?.is_none()))
             .unwrap_or(false)
         {
             let mesh = self.clone();
             let id = peer.to_string();
-            let net = network.to_string();
+            let net = route.network.clone();
             crate::spawn(async move {
                 if let Ok(b) = mesh.chat_book() {
                     if b.peers.get(&id).is_some_and(|r| r.network == net) {
@@ -1450,7 +1468,7 @@ impl Mesh {
                 }
             });
         }
-        self.chat_resume(&book, peer, route);
+        self.chat_resume(book, peer, route);
     }
 
     fn chat_resume(self: &Arc<Self>, book: &Book, peer: &str, route: &Route) {
@@ -1819,6 +1837,7 @@ mod tests {
             me: me.into(),
             name: me.into(),
             space: format!("{me}:1"),
+            displaced: HashMap::new(),
             mesh_id: None,
             peers: roster
                 .iter()

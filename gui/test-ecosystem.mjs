@@ -1466,7 +1466,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await run(b,"remove",{id:entry.record.app.id,yes:true});
   });
   await t.test("Play together from Chat binds verified friends, waits for Start and accepts a CLI invite",async()=>{
-    const pool=relay();
+    // Give both players a working primary venue. test-independent.mjs
+    // exercises fallback separately with the primary deliberately offline.
+    const pool=relay("myownmesh.com");
     const pages=[await device(),await device(true)];
     const ids=["a".repeat(52),"b".repeat(51)+"a"];
     const thread="fleet:table";

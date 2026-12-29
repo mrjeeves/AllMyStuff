@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.6.18",
+    "date": "2026-12-28",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Pick up a game on another device",
+        "detail": "With progress sync on, open the same game on another fleet device and choose Take control. AMS checks the save before closing the old game. Keep both devices online and unlocked."
+      },
+      {
+        "icon": "rooms",
+        "title": "Keep your seat when you switch",
+        "detail": "In a live drop-in game, you can move as host or guest without another invitation. AMS checks the new connection with each player first. Everyone in the room needs the update."
+      },
+      {
+        "icon": "home",
+        "title": "Smoother wallpaper loops",
+        "detail": "Home keeps the original video playing if a cached copy would blur or skip frames. Landscapes fit tall screens better, with new details in First Snow and Night Ferry."
+      }
+    ]
+  },
+  {
     "version": "0.6.17",
     "date": "2026-12-28",
     "items": [

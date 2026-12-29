@@ -1,21 +1,42 @@
 {
-  "version": "0.6.18",
-  "date": "2026-12-28",
+  "version": "0.6.19",
+  "date": "2026-12-29",
   "items": [
     {
-      "icon": "apps",
-      "title": "Pick up a game on another device",
-      "detail": "With progress sync on, open the same game on another fleet device and choose Take control. AMS checks the save before closing the old game. Keep both devices online and unlocked."
+      "icon": "claim",
+      "title": "See when a device joins",
+      "detail": "Both screens confirm when a device joins. Start with a QR code or Connect Number. If you manage other fleets, choose the destination when you review a nearby device or private ID."
+    },
+    {
+      "icon": "settings",
+      "title": "Find your fleet and network in Settings",
+      "detail": "Networking opens the same page from Home and Settings. Fleet and Devices put pairing, connections and device preferences in separate groups. Fleetfiles explains when a transfer can start."
     },
     {
       "icon": "rooms",
-      "title": "Keep your seat when you switch",
-      "detail": "In a live drop-in game, you can move as host or guest without another invitation. AMS checks the new connection with each player first. Everyone in the room needs the update."
+      "title": "Play and share from Chat",
+      "detail": "Choose Play beside the call button or open the share menu to invite a friend. Files you send together now share one caption. Use Reply with update to link a correction to the original message."
+    },
+    {
+      "icon": "bell",
+      "title": "Tell new alerts from things that need attention",
+      "detail": "A red dot means unread notifications. Yellow means unseen items in Needs attention. Failed PIN checks are grouped and distinguish unlock attempts from settings checks."
+    },
+    {
+      "icon": "shield",
+      "title": "Get a private alert when the browser is closed",
+      "detail": "In Settings → Notifications, choose a computer in your fleet and enable security alerts. Keep its desktop app running. The alert leaves out incident details. Open Security to review them.",
+      "platform": "web"
+    },
+    {
+      "icon": "apps",
+      "title": "Find a running game when you open it",
+      "detail": "With progress sync on, AMS checks your fleet for a running game before starting another copy. Games that support handoff can skip their title screen after you take control."
     },
     {
       "icon": "home",
-      "title": "Smoother wallpaper loops",
-      "detail": "Home keeps the original video playing if a cached copy would blur or skip frames. Landscapes fit tall screens better, with new details in First Snow and Night Ferry."
+      "title": "Keep Home in edit mode",
+      "detail": "Editing Home no longer launches the app behind a click. On desktop, startup shows progress while the local service connects, and closed app windows reopen more reliably."
     }
   ]
 }

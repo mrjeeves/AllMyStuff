@@ -575,21 +575,29 @@
       const status=storage.status();
       const save=status.enabled ? hash(storage.read()) : undefined;
       const files=await volume.checkpoint();
-      if((!save && !files) || (status.enabled && (status.pending || status.conflict || storage.read()!==checkpoint)))
+      if(status.enabled && (status.pending || status.conflict || storage.read()!==checkpoint))
         throw Error("Resolve saved progress on the other device first.");
-      if(!files && storage.read()==="[]")throw Error("No progress to move yet. Save the game on the other device first.");
+      if(!files && (!save || storage.read()==="[]"))throw Error("No progress to move yet. Save the game on the other device first.");
       const seat=active ? session?.seat() : undefined;
       if(JSON.stringify(original)!==JSON.stringify(seat))throw Error("The room changed. Try again.");
       return {save,files,seat};
     },
     async stage(snapshot,signal){
-      const {save,files,seat}=snapshot;
+      const {save,seat}=snapshot;
+      // Older clients sent a digest even for an empty file index. Empty files
+      // and deletions have real entries and must still be checked and moved.
+      const files=snapshot.files===hash("[]") ? undefined : snapshot.files;
       // Fetch and verify the package before asking the other game to close.
       await contents;
       signal.throwIfAborted();
-      if(files && !(await volume.status()).enabled)
-        throw Error("Turn on file sync for this app here, then reopen it.");
-      if(save && storage.optedOut())throw Error("Turn on progress sync here, then reopen the game.");
+      if(files && !(await volume.status()).enabled){
+        needsSync="file";
+        throw Error("This game uses files. File sync is off on the receiving device.");
+      }
+      if(save && storage.optedOut()){
+        needsSync="progress";
+        throw Error("Progress sync is off on the receiving device.");
+      }
       if(seat){
         if(!page.multiplayer || !page.dropIn || record.app.signal || !validSeat(seat,limit))
           throw Error("This game can’t resume the live room.");
@@ -660,6 +668,7 @@
   const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
   let barrier:{id:string;finish:(ok:boolean)=>void}|undefined;
   let offers=$state.raw<Offer[]>([]),moving=$state(""),retryMove=$state(false),checking=$state(false);
+  let needsSync=$state<"file"|"progress">();
   let canSkipCheck=$state(false);
   let offHandoff:ReturnType<typeof listenForPlayer>|undefined;
   let undoStage:(()=>void)|undefined;
@@ -674,12 +683,26 @@
     return app.machineByAnyId(id)?.label ||
       app.ownedFleet?.members.find(m=>canonicalNodeId(m.device)===id)?.label || "another device";
   }
+  async function enableAndCheck(){
+    if(!needsSync || saving || closed || blocked)return;
+    saving=true;
+    try{
+      if(needsSync==="file"){
+        await volume.sync(true);
+        conflicts=await volume.pin();
+        filesReady=true;
+      }else await storage.configure(true);
+      await discover();
+    }catch(e){error=e instanceof Error ? e.message : String(e);}
+    finally{saving=false;}
+  }
   async function discover(){
     if(checking || closed)return;
-    checking=true;retryMove=false;error="";
+    checking=true;retryMove=false;needsSync=undefined;error="";
     let slow:ReturnType<typeof setTimeout>|undefined;
     try{
-      fileSync=filesReady && (await volume.status()).enabled;
+      const data=filesReady ? await volume.status() : undefined;
+      fileSync=!!data?.enabled;
       const progress=storage.status();
       if(!closed && home && record.instance && progress.available){
         offHandoff??=listenForPlayer(msg=>{
@@ -692,7 +715,8 @@
         if(closed)return;
         if(!storage.optedOut() || fileSync){
           // Keep the short check for ordinary pages without a synced save.
-          const extended=!!page.multiplayer || fileSync || progress.enabled || progress.offer;
+          const extended=!!page.multiplayer || !!(data?.enabled && data.files.length) ||
+            (progress.enabled && progress.choices.length>0);
           if(extended)slow=setTimeout(()=>canSkipCheck=true,1300);
           offers=await transfer.find(extended);
           if(blocked){retryMove=true;return;}
@@ -880,7 +904,7 @@
       </div>
     </div>
   {/if}
-  {#if error}<p role="alert">{error}</p>{/if}
+  {#if error && !retryMove}<p role="alert">{error}</p>{/if}
   {#if moving}
     <section class="moving resume" role="status">
       <AppIcon id={appIcon(record.app)} size={50} />
@@ -895,15 +919,22 @@
       {#if canSkipCheck}<button class="btn" onclick={transfer.stopFinding}>Open here without waiting</button>{/if}
     </section>
   {:else if retryMove}
-    <section class="resume">
-      <button class="btn primary" onclick={discover}>Check again</button>
-      <button class="btn" onclick={exitGame}>Back</button>
+    <section class="resume takeover" aria-label="Resume game">
+      <AppIcon id={appIcon(record.app)} size={50} />
+      <h3>{needsSync ? "Sync to continue" : "Couldn’t resume " + record.app.name}</h3>
+      {#if error}<p role="alert">{error}</p>{/if}
+      {#if needsSync}
+        <p>{needsSync==="file" ? "This app’s files and databases" : "This app’s saved progress"} will sync with your fleet.</p>
+        <button class="btn primary" disabled={saving} onclick={enableAndCheck}>Turn on {needsSync} sync</button>
+      {/if}
+      <button class="btn" class:primary={!needsSync} disabled={saving} onclick={discover}>Check again</button>
+      <button class="btn" disabled={saving} onclick={exitGame}>Back</button>
     </section>
   {:else if offers.length}
     <section class="resume takeover" aria-label="Move game" inert={!!moving}>
       <AppIcon id={appIcon(record.app)} size={50} />
       <h3>{offers.length===1 ? "Take control from "+sourceLabel(offers[0].device)+"?" : "Where are you playing?"}</h3>
-      <p>Save and close {record.app.name} there, then resume here.{offers.length===1 && offers[0].multiplayer ? " AMS will reconnect you to the same room." : ""}{!storage.status().enabled && !storage.optedOut() ? " Progress sync will turn on here." : ""}</p>
+      <p>Save and close {record.app.name} there, then resume here.{offers.length===1 && offers[0].multiplayer ? " AMS will reconnect you to the same room." : ""}</p>
       {#each offers as offer}
         <button class="btn primary" disabled={!!moving} onclick={()=>transfer.take(offer)}>
           <Icon name="monitorPhone" size={18}/>{offers.length===1 ? "Take control" : sourceLabel(offer.device)}

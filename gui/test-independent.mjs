@@ -50,9 +50,10 @@ async function play(a,b) {
   await a.hand.getByText("Your point!").waitFor();
 }
 
-for (const role of ["solo","host","guest"]) test("fleet handoff resumes "+role+" play on the first launch", async t=>{
+for (const role of ["solo","files","host","guest"]) test("fleet handoff resumes "+role+" play on the first launch", async t=>{
   const url=await serveBundle(t), pool=relay("myownmesh.com");
-  const [owner,phone,friend]=await Promise.all(Array.from({length:role==="solo"?2:3},()=>fresh(t,url,pool)));
+  const single=role==="solo" || role==="files";
+  const [owner,phone,friend]=await Promise.all(Array.from({length:single?2:3},()=>fresh(t,url,pool)));
   const flight=p=>p.page.locator('iframe[title="Flight"]');
   const ready=async p=>{
     const frame=await (await flight(p).elementHandle()).contentFrame();
@@ -96,16 +97,24 @@ for (const role of ["solo","host","guest"]) test("fleet handoff resumes "+role+"
   await owner.button("Close setup").click();
   await Promise.all([installFlight(owner),friend && installFlight(friend)]);
   await owner.page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") && localStorage[k].includes("quest")));
-  await owner.page.evaluate(()=>{
-    const key=Object.keys(localStorage).find(k=>k.startsWith("ams.page/v1:") && localStorage[k].includes("quest"));
-    localStorage.setItem(key.replace("ams.page/","ams.page-sync/"),JSON.stringify({enabled:true}));
-    window.dispatchEvent(new Event("ams-page-sync"));
-  });
-  if(role==="solo"){
+  if(single){
     const original=await (await flight(owner).elementHandle()).contentFrame();
     assert.equal(await original.evaluate(()=>ams.launchReason),"open");
     await original.getByText("Continue").click();
     await original.evaluate(()=>window.quest=42);
+    // Opt out on the receiver through Settings. Only a game with actual file
+    // data should need to ask to turn it back on.
+    await phone.button("Flight").waitFor();
+    await phone.button("Settings").click();
+    const panel=phone.page.getByRole("region",{name:"Settings"});
+    await panel.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Apps",exact:true}).click();
+    await panel.getByRole("button",{name:/Flight/}).first().click();
+    const toggle=panel.getByRole("switch",{name:"Sync files and databases"});
+    assert.ok(await toggle.isChecked());
+    await toggle.uncheck();
+    await panel.getByText(/Off on this device/).waitFor();
+    await phone.page.reload();
+    if(role==="files")await original.evaluate(()=>ams.storage.write("maps/quest","island"));
     await phone.page.setViewportSize({width:390,height:844});
     // Model Chat coming up later than the old 1.3-second launch window.
     await phone.page.evaluate(()=>{
@@ -122,9 +131,18 @@ for (const role of ["solo","host","guest"]) test("fleet handoff resumes "+role+"
     assert.ok(await phone.page.evaluate(()=>window.missed>0));
     assert.equal(await flight(phone).count(),0);
     await phone.button("Take control").click();
+    if(role==="files"){
+      const enable=phone.button("Turn on file sync");
+      await enable.waitFor();
+      assert.ok(await flight(owner).isVisible(),"the owner keeps playing until sync is ready");
+      assert.equal(await flight(phone).count(),0);
+      await enable.click();
+      await phone.button("Take control").click();
+    }
     await flight(owner).waitFor({state:"detached"});
     const game=phone.page.frameLocator('iframe[title="Flight"]');
     await game.getByText("Playing quest 42").waitFor();
+    if(role==="files")assert.equal(await game.locator("body").evaluate(()=>ams.storage.readText("maps/quest")),"island");
     await phone.page.locator(".page-app .reload").click();
     await game.getByText("Continue").waitFor();
     const refreshed=await (await flight(phone).elementHandle()).contentFrame();

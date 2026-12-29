@@ -1180,7 +1180,8 @@ test(
       const dialog = page.locator("dialog[open]").last();
       await dialog.locator("textarea").fill(JSON.stringify(definition));
       await button("Review invitation").click();
-      await button("Install & open").click();
+      await button("Install").click();
+      await button("Open").click();
       if (definition.page) await button("Play together").click();
       await button(definition.page ? "Find a match" : "Go Online").waitFor();
       return { page, button };

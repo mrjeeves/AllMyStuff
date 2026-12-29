@@ -420,7 +420,7 @@ test("HTTPS games offer offline QR instead of calling the insecure LAN room endp
   await page.goto(origin+"/app/");
   for(const label of ["Skip","Launcher menu","Apps","Install app"])await button(label).click();
   await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
-  for(const label of ["Review invitation","Install & open","Play together"])await button(label).click();
+  for(const label of ["Review invitation","Install","Open","Play together"])await button(label).click();
   await page.getByText("More ways to connect").click();
   await button("Create offline QR").waitFor();
   await button("Join offline").waitFor();

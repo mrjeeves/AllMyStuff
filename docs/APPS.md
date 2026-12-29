@@ -32,8 +32,9 @@ publisher or app ID. Filter by **Yours**, **Received**, **Built-in** or
 
 To send an update, keep the same ID, raise the version and share it again
 from the same device. The recipient selects **Review update**, checks
-the version, source, access and connections, then chooses **Update & open**
-or **Update app**. The existing icon, position and installation stay in
+the version, source, access and connections, then chooses **Update**.
+When the button changes to **Open**, they can launch the app or choose
+**Done** to stay where they are. The existing icon, position and installation stay in
 place. A new version may read existing saves and can replace edits made
 to a received copy. Review older installations without a recorded sender
 carefully. A different known sender, a downgrade or a collision with your
@@ -176,9 +177,9 @@ access on the host.
 ## Install an existing app
 
 Choose **Install app → Open app file** and select [Sound check](../gui/examples/Sound-check.amsapp).
-You can also paste a definition or invitation and choose **Review invitation**.
-to see what the app can do. Choose **Install & open** to use it here or
-turn off **Open after installing** to save it for later. Checklists sync
+You can also paste a definition or invitation and choose **Review invitation**
+to see what the app can do. Choose **Install** and watch the button for
+progress. Choose **Open** to use it here or **Done** to save it for later. Checklists sync
 automatically. To play together, host a room or join one from the app.
 
 ## Create your own app
@@ -355,12 +356,12 @@ uses the current shares. Deleting the message or uninstalling the app
 does not revoke them.
 
 On receipt, **Review app** opens one install window with the destination,
-readiness and local setup options. **Open after installing** starts on for
-runnable clients. Automatic mappings start off. Every launch rechecks the
+readiness and local setup options. Installing leaves the app closed.
+Automatic mappings start off. Every launch rechecks the
 resource. Turn off automatic mapping under **Settings → Apps** to stop future
 remapping. Disconnect existing mappings separately.
 
-**Install & open** carries the destination into the first session. Normal
+Choosing **Open** on the completed install carries the destination into that session. Normal
 launcher opens still go home. A matching installation offers **Open
 destination** immediately. If the definition or bindings differ, AMS
 keeps the current installation and offers **Open app settings**.
@@ -499,7 +500,7 @@ device IDs, project data, credentials, executable or paths.
    Select automatic service and drive mapping to connect on launch, or use
    **Connect services and drives** from the app. Mapped resources are available
    to other programs on this computer.
-5. Choose **Install & open**. After **Ready to launch** appears, expand
+5. Install the app, then choose **Open**. After **Ready to launch** appears, expand
    **Connections and apps** to check drive letters or install an optional app. Choose the trusted local program on first use, then
    press **Launch DaVinci Resolve**. AMS rechecks the selected file before
    starting it. In Resolve, select the shared project library and check the
@@ -534,7 +535,7 @@ further use by AMS and leaves other users of the mapping undisturbed.
    **Share app at this link**. Select the recipient’s fleet chat and
    review the service. You can also start in Chat and use **Open at**.
 5. On the receiving device choose **Review app**. Check the access choices
-   and select **Install & open**. Studio clock opens at the five-minute
+   and install the app. Choose **Open** to start Studio clock at the five-minute
    Break timer. **Back** goes to the conversation. **Open destination**
    on the same card opens Break again.
 

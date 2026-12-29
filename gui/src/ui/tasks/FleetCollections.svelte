@@ -5,10 +5,14 @@
   import { categories, shelves, type Listing, type Offer } from "../../app-catalog";
   import type { Installation } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
+  import { memberKey } from "../../app-layout";
+  import type { AppTile } from "./catalog";
+  import IconProgress from "./IconProgress.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
 
-  let {library,install,term,show,showUpdates,selected=$bindable("")}:{
+  let {library,tiles,install,term,show,showUpdates,selected=$bindable("")}:{
+    tiles:AppTile[];
     library:AppLibrary;install:(entry:Installation)=>void;term:string;show:boolean;showUpdates:boolean;selected:string;
   }=$props();
   let tag=$state(""),error=$state("");
@@ -29,6 +33,10 @@
   const groups=$derived(filtered ? [{label:tag,items:filtered}] : shelves(available,a=>a.item.tags));
   const installed=(offer:Offer)=>library.installed.some(r=>r.app.id===offer.item.id && r.receivedFrom===offer.device &&
     (r.customizedFrom??r.app.version)===offer.item.version);
+  function installedTile(offer:Offer) {
+    const copy=library.installed.find(r=>r.app.id===offer.item.id && r.source==="copy" && r.receivedFrom===offer.device);
+    return copy && tiles.find(tile=>tile.key===memberKey(copy));
+  }
   function choose(thread:string) {selected=thread;tag=error="";}
   export function back() {
     if (!selected) return false;
@@ -71,16 +79,31 @@
       {:else if a.item.description}<small>{a.item.description}</small>{/if}
       {#if info.state==="update"}
         <small>{info.replacesEdits?"Edited copy":"v"+info.from} → v{a.item.version}</small>
-        {#if publisher && job}
-          <small role="status">{job.error || (job.state==="Requested" ? "Waiting for approval" : job.state)}
-            {job.state==="Downloading" && job.size ? Math.floor(job.done*100/job.size)+"%" : ""}</small>
+        {#if publisher && job && (job.error || job.state==="Declined")}
+          <small role="status">{job.error || job.state}</small>
         {/if}
       {:else}
         <small>{ask?"Approval required":"Public"} · v{a.item.version}</small>
       {/if}
     </div>
     {#if info.state==="conflict"}<small class="explain">ID already in use</small>
-    {:else if info.state==="installed" || info.state==="newer"}<small>Installed</small>
+    {:else if info.state==="installed" || info.state==="newer"}
+      {@const tile=installedTile(a)}
+      {#if tile}
+        <button class="pill yes" disabled={!library.ready} onclick={tile.run}>Open</button>
+      {:else}<small>Installed</small>{/if}
+    {:else if job && !job.entry && job.state!=="Failed" && job.state!=="Declined"}
+      {@const percent=job.state==="Downloading" && job.size ? Math.floor(job.done*100/job.size) : undefined}
+      <button class="pill pending" disabled aria-busy="true" aria-live="polite">
+        {#if job.state==="Requested"}Requested
+        {:else}
+          <IconProgress inline job={{phase:job.state==="Verifying" ? "Verifying" : "Downloading",percent}}/>
+          {percent===undefined ? job.state : percent+"%"}
+        {/if}
+      </button>
+      {#if publisher}
+        <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>store.dismiss(job.nonce)}><Icon name="close" size={16}/></button>
+      {/if}
     {:else if publisher && job}
       {#if job.entry}<button class="pill yes" onclick={()=>review(job.nonce)}>Review</button>{/if}
       {#if job.state==="Failed"}<button class="pill" onclick={()=>run(()=>store.request(store.retryOffer(job.nonce)))}>Retry</button>{/if}
@@ -88,10 +111,8 @@
       <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>store.dismiss(job.nonce)}><Icon name="close" size={16}/></button>
     {:else if job?.entry}<button class="pill" onclick={()=>review(job.nonce)}>Review</button>
     {:else}
-      {@const busy=job && !job.error && job.state!=="Declined"}
       {@const label=info.state==="update" ? (ask?"Request update":"Update") : (ask?"Request":"Get")}
-      <button class="pill" class:yes={!ask} disabled={!!busy}
-        onclick={()=>run(()=>store.request(a))}>{busy?job.state:label}</button>
+      <button class="pill" class:yes={!ask} onclick={()=>run(()=>store.request(a))}>{job?.error ? "Retry" : label}</button>
     {/if}
   </article>
 {/snippet}
@@ -227,6 +248,7 @@
   .pill,.icon {background:var(--fill);color:var(--link);padding:.54rem .93rem;border-radius:3rem;font-weight:680;font-size:.87rem;white-space:nowrap}
   .pill.yes,.pill[aria-pressed=true] {background:var(--link);color:#0a1731}
   .pill span {opacity:.76;margin-left:.28rem}
+  .pill.pending {display:inline-flex;align-items:center;gap:.3em;opacity:1;cursor:progress;font-variant-numeric:tabular-nums}
   .icon {padding:.6rem;justify-content:center}
   .back {background:none;color:var(--link);padding:.5rem 0;font-weight:650}
   @container (max-width:27rem) {

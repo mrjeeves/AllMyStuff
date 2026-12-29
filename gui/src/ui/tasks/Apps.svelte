@@ -265,8 +265,18 @@
   const connected = $derived(options.find(type => type !== "copy"));
   let companions = $state<string[]>([]);
   let installedInstance = $state("");
+  // A persisted instance can still need a retry saving this device's choices.
+  // Offer Open only after both steps have succeeded.
+  let completedReviewHeight = $state<number>();
+  const complete = $derived(completedReviewHeight !== undefined);
+  const reviewedItem = $derived.by(() => {
+    if (!installedInstance || stale || !incoming || !library.ready) return;
+    const entry = incoming;
+    return userApps.find(item => item.userApp?.app.id === entry.app.id &&
+      matchesReview(entry, item.userApp, installedInstance));
+  });
   const duplicate = $derived(
-    !installedInstance && !replacing && incoming
+    !busy && !installedInstance && !replacing && incoming
       ? userApps.find((item) => item.userApp?.app.id === incoming?.app.id)
       : undefined
   );
@@ -281,7 +291,9 @@
   const currentContext = $derived(JSON.stringify([app.localId, app.fleetNetworkId]));
   const stale = $derived(context !== currentContext);
   const blockedClient = $derived(incoming && clientRestriction(incoming));
-  const launchAfterInstall = $derived(!blockedClient && openAfter);
+  const launchAfterSave = $derived(creating && !blockedClient && openAfter);
+  const canOpenHere = $derived(incoming && !blockedClient &&
+    (!!incoming.app.setup || canChooseProgram || !offersBinary(incoming) || offersBrowser(incoming)));
   let connect = $state(false),
     mount = $state(false);
   const canMap = $derived(
@@ -315,6 +327,7 @@
     thread = recipient;
     folderKey = "";
     installedInstance = "";
+    completedReviewHeight = undefined;
     openAfter = false;
     screen = next;
     shortcut = undefined;
@@ -358,15 +371,21 @@
     const compatible = !!replacing && mapKey(replacing) === scope;
     connect = compatible && appOptions.get(scope, "map", false);
     mount = compatible && appOptions.get(scope, "mount", false);
-    openAfter =
-      !creating && (!!entry.app.setup || canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
+    openAfter = false;
     context = currentContext;
     problem = "";
     void showStep();
   }
+  function launchReviewed(item: Item) {
+    if (!item.userApp || stale || busy || !library.ready) return;
+    dialog?.close();
+    if (gameRoom && chatDialog?.author && chatDialog.thread &&
+        openInvitation(item.userApp, {thread:chatDialog.thread,author:chatDialog.author}, link)) return;
+    go(item, true, undefined, link || undefined);
+  }
   async function confirmApp(entry: Installation, shareNext = false) {
-    if (stale || busy) return;
-    const open = launchAfterInstall;
+    if (stale || busy || complete || !library.ready) return;
+    const open = launchAfterSave;
     const mapOnOpen = !!canMap && connect,
       mountOnOpen = !!canMount && mount;
     busy = true;
@@ -375,24 +394,24 @@
       if (!installedInstance) installedInstance = await library.install(entry, companions, replacing);
       await tick();
       if (!dialog?.open || incoming !== entry) return;
-      const item = userApps.find(
-        (item) => item.userApp?.instance === installedInstance && item.userApp.app.id === entry.app.id
-      );
+      const item = reviewedItem;
       const record = item?.userApp;
-      if (stale || !item || !record || !matchesReview(entry, record, installedInstance)) {
+      if (!item || !record) {
         problem = "The installation changed. No access was granted. Check the app in Settings → Apps.";
         return;
       }
       if (canMap) appOptions.set(mapKey(record), "map", mapOnOpen);
       if (canMount) appOptions.set(mapKey(record), "mount", mountOnOpen);
       if (appOptions.error) throw Error(appOptions.error);
-      if (!replacing) {
-        library.reveal = memberKey(record);
-        if (record.source==="copy") app.toast("ok",record.app.name+" installed");
-      }
-      else app.toast("ok", record.app.name + " updated to v" + record.app.version);
+      if (!replacing) library.reveal = memberKey(record);
       if(reconnecting && reconnecting.id===record.app.id)library.forgetPrevious(reconnecting.scope,reconnecting.id);
-      if (shareNext && creating && !open && mayShare(record)) {
+      if (!creating) {
+        // Keep Open under the pointer when the review collapses to a receipt.
+        completedReviewHeight = dialog.offsetHeight;
+        return;
+      }
+      if (replacing) app.toast("ok", record.app.name + " updated to v" + record.app.version);
+      if (shareNext && !open && mayShare(record)) {
         incoming = undefined;
         screen = "Share app";
         choose(record);
@@ -400,8 +419,6 @@
       }
       dialog.close();
       if (!open) return;
-      if (gameRoom && chatDialog?.author && chatDialog.thread &&
-          openInvitation(record,{thread:chatDialog.thread,author:chatDialog.author},link))return;
       go(item, true, undefined, link || undefined);
     } catch (error) {
       problem = String(error);
@@ -420,16 +437,14 @@
   }
   function confirmLabel(entry: Installation) {
     if (installedInstance) return "Retry saving choices";
-    if (gameRoom && launchAfterInstall) return replacing ? "Update & continue" : "Install & continue";
-    if (editing) return launchAfterInstall ? "Save & open" : "Save changes";
-    if (replacing) return launchAfterInstall ? "Update & open" : "Update app";
-    if (creating) return launchAfterInstall ? "Create & open" : "Create app";
-    if (launchAfterInstall) return "Install & open";
+    if (editing) return launchAfterSave ? "Save & open" : "Save changes";
+    if (replacing) return "Update";
+    if (creating) return launchAfterSave ? "Create & open" : "Create app";
     if (!canChooseProgram && offersBinary(entry) && !offersBrowser(entry) && app.fleetNetworkId)
       return "Install for fleet";
     if (entry.source === "client") return "Install client";
     if (entry.source === "hosted") return "Add hosted app";
-    return "Install app";
+    return "Install";
   }
   function choose(entry: Installation) {
     selected = entry.app.id;
@@ -535,6 +550,7 @@
   class:creating={creating && !incoming}
   class:building={creating}
   class:review={!!incoming}
+  style:margin-bottom={complete ? `max(0px, (100dvh - ${completedReviewHeight}px) / 2)` : undefined}
   oncancel={(e) => {
     if (busy) e.preventDefault();
   }}
@@ -544,7 +560,9 @@
       <AppIcon id={appIcon(record.app)} size={42}/>
     {/if}
     <h2 bind:this={heading} tabindex="-1">
-      {delivery && screen === "Share app" && record ? "Share " + record.app.name : reviewTitle}{#if creating}<span
+      {#if complete}{replacing ? "App updated" : "App installed"}
+      {:else if delivery && screen === "Share app" && record}Share {record.app.name}
+      {:else}{reviewTitle}{/if}{#if creating}<span
           class="sr-only"
         >
           · Step {activeStep} of {buildPages.length} · {activePage}</span
@@ -606,39 +624,43 @@
         <div>
           <h3>{def.name}</h3>
           {#if gameRoom}
-            <small>{chatDialog?.thread ? "Continue to join the invited game." : "Room "+gameRoom+" · You’ll confirm before joining."}</small>
+            <small>{chatDialog?.thread ? "Open the game to review the invitation." : "Room "+gameRoom+" · You’ll confirm before joining."}</small>
           {/if}
           {#if def.page?.bundle}
             <small>{def.page.bundle.files} {def.page.bundle.files===1?"file":"files"} · {bytesLabel(def.page.bundle.bytes)} compressed · {bytesLabel(def.page.bundle.unpacked)} expanded</small>
           {/if}
-          <small class="visibility"
-            >{visibilityLabel(def)} · {def.visibility === "public"
-              ? "Visible fleets can download and share copies."
-              : def.visibility==="requestable" && creating
-                ? "Visible fleets can request a copy. Your fleet approves each download."
-              : creating
-                ? "Only your fleet can invite others."
-                : "You can’t share this app again."}</small
-          >
-          {#if creating}
-            <small
-              >{def.client
-                ? clientTitle(def.client)
-                : def.page ? "Self-contained app" : def.view === "room"
-                  ? "Chat room"
-                  : def.view === "service"
-                    ? "Service connection"
-                    : app.fleetNetworkId
-                      ? "Shared checklist"
-                      : "Checklist"} · {def.desktop === "window"
-                ? "Separate desktop window"
-                : "Main window when open"}</small
-            >
+          {#if complete}
+            <small class="installed" role="status">{replacing ? "Updated" : "Installed"} · v{def.version}</small>
           {:else}
-            <small
-              >{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned app"} · Only install if you trust
-              the sender.</small
+            <small class="visibility"
+              >{visibilityLabel(def)} · {def.visibility === "public"
+                ? "Visible fleets can download and share copies."
+                : def.visibility==="requestable" && creating
+                  ? "Visible fleets can request a copy. Your fleet approves each download."
+                : creating
+                  ? "Only your fleet can invite others."
+                  : "You can’t share this app again."}</small
             >
+            {#if creating}
+              <small
+                >{def.client
+                  ? clientTitle(def.client)
+                  : def.page ? "Self-contained app" : def.view === "room"
+                    ? "Chat room"
+                    : def.view === "service"
+                      ? "Service connection"
+                      : app.fleetNetworkId
+                        ? "Shared checklist"
+                        : "Checklist"} · {def.desktop === "window"
+                  ? "Separate desktop window"
+                  : "Main window when open"}</small
+              >
+            {:else}
+              <small
+                >{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned app"} · Only install if you trust
+                the sender.</small
+              >
+            {/if}
           {/if}
         </div>
       </div>
@@ -693,7 +715,7 @@
       {#if link && !gameRoom}<p class="destination">
           <Icon name="rooms" size={16} /> Open at <strong>{readLink(link)?.path}</strong>
         </p>{/if}
-      {#if replacing}
+      {#if replacing && !complete}
         <div class="revision">
           <strong>v{replacing.app.version} → v{def.version}</strong>
           <span>{app.fleetNetworkId ? "Updates this fleet’s installation." : "Updates this installation."} Home placement and saved data stay in place.</span>
@@ -717,6 +739,12 @@
             ? "Review access in Settings → Apps."
             : "Go back and review the app again."}
         </p>
+      {:else if complete}
+        {#if !reviewedItem}
+          <p role="alert">The installation changed. Check the app in App Library.</p>
+        {:else if !canOpenHere}
+          <small>{blockedClient || "Open this app on a compatible computer in your fleet."}</small>
+        {/if}
       {:else}
         {#if !creating && issues.length}
           <div class="readiness" role="status">
@@ -820,7 +848,7 @@
           {/if}
           {#if blockedClient}
             <small>{creating ? blockedClient : "You can still save this app for a compatible device."}</small>
-          {:else}
+          {:else if creating}
             <AppHelp
               label="opening this app"
               tip="Open the app on this device after saving."
@@ -828,15 +856,11 @@
               <label class="check launch">
                 <input
                   type="checkbox"
-                  checked={launchAfterInstall}
+                  checked={launchAfterSave}
                   disabled={busy}
                   onchange={(e) => (openAfter = e.currentTarget.checked)}
                 />
-                {gameRoom ? "Open the game invitation next" : replacing
-                    ? "Open after updating"
-                  : creating
-                    ? "Open after creating"
-                    : "Open after installing"}
+                {editing ? "Open after updating" : "Open after creating"}
               </label></AppHelp
             >
           {/if}
@@ -900,19 +924,14 @@
                 void showStep();
               }
               problem = "";
-            }}>{installedInstance ? "Close" : chatDialog?.filter === "install" ? "Cancel" : "Back"}</button
+            }}>{complete ? "Done" : installedInstance ? "Close" : chatDialog?.filter === "install" ? "Cancel" : "Back"}</button
           >
           {#if duplicate && matches}
             <button
               class="btn primary"
-              disabled={!library.ready}
+              disabled={!library.ready || stale}
               onclick={() => {
-                if (matches && duplicate) {
-                  dialog?.close();
-                  if (gameRoom && duplicate.userApp && chatDialog?.author && chatDialog.thread &&
-                      openInvitation(duplicate.userApp,{thread:chatDialog.thread,author:chatDialog.author},link))return;
-                  go(duplicate, true, undefined, link || undefined);
-                }
+                if (matches && duplicate) launchReviewed(duplicate);
               }}>{gameRoom ? "Join game" : link ? "Open destination" : "Open app"}</button
             >
           {:else if duplicate}
@@ -926,16 +945,28 @@
               }}>Open app settings</button
             >
           {:else if !stale}
-            {#if creating && (!editing || mayShare(incoming)) && !launchAfterInstall && !installedInstance}
+            {#if creating && (!editing || mayShare(incoming)) && !launchAfterSave && !installedInstance}
               <button
                 class="btn share-next"
                 disabled={busy || !library.ready}
                 onclick={() => confirmApp(incoming!, true)}>{editing ? "Save & share" : "Create & share"}</button
               >
             {/if}
-            <button class="btn primary" disabled={busy || !library.ready} onclick={() => confirmApp(incoming!)}
-              >{busy ? "Saving…" : confirmLabel(incoming)}</button
-            >
+            {#if !complete || (canOpenHere && reviewedItem)}
+              <button class="btn primary" class:install-pill={!creating} disabled={busy || !library.ready}
+                aria-busy={busy} aria-live="polite"
+                onclick={() => {
+                  if (!complete) void confirmApp(incoming!);
+                  else if (canOpenHere && reviewedItem) launchReviewed(reviewedItem);
+                }}>
+                {#if busy && !creating}
+                  <IconProgress inline job={{phase:replacing ? "Updating" : "Installing"}} />
+                  {replacing ? "Updating…" : "Installing…"}
+                {:else if busy}Saving…
+                {:else if complete}Open
+                {:else}{confirmLabel(incoming)}{/if}
+              </button>
+            {/if}
           {/if}
         </div>
       </div>
@@ -1462,6 +1493,22 @@
   .install-actions .actions .btn:first-child {
     margin-right: auto;
   }
+  .install-pill {
+    min-width: min(9em, 55vw);
+    border-radius: 3em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .35em;
+  }
+  .install-actions .install-pill[aria-busy=true] {
+    opacity: 1;
+    cursor: progress;
+    color: var(--accent-ink);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
+  }
+  .installed { color: var(--link); font-weight: 650; }
   .check.launch {
     margin: 0.8rem 0 0.2rem;
     display: flex;

@@ -11,6 +11,7 @@ export { reloadBrowserApp };
 import { observeTraffic, trafficCapture, onCapture } from "./browser/browser-traffic";
 import { createBrowserControls } from "./browser/browser-controls";
 import { generateNetworkPhrase } from "./network-phrase";
+import { BrowserRouteTraffic } from "./browser/route-traffic";
 import { createSitesClient } from "./browser/browser-sites";
 import { createPublisher } from "./browser/browser-publisher";
 import { createFleetMeshes, type Catalog } from "./browser/fleet-meshes";
@@ -465,7 +466,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     direct = connections;
     const {chat} = connections;
     listenForChatResume(chat.resume);
+    const traffic = new BrowserRouteTraffic();
     registerBrowserBackend({ ...meshCommands, ...disk!.commands, ...controls.commands, toolbox: toolbox.call,
+      route_traffic: () => traffic.snapshot(),
       fleet_management: ({input}) => connections.manage(input),
       sharing_connection: ({payload}) => (payload as {action: string}).action === "create_contact"
         ? connections.createContact()
@@ -499,7 +502,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         remove: id => app.webCallClosed(id),
         source: (room, id, on) => app.webCallSource(room, id, on),
         warn: message => app.toast("warn", message),
-      });
+      }, traffic);
     app.webCalls = remote.calls;
     setBrowserRouteTransport(remote.transport);
     app.browserFiles = createBrowserFiles(device.displayId,
@@ -509,7 +512,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         grant.media === "storage" && (grant.role === "provide" || grant.role === "both") &&
         grant.capability?.split(":").slice(1).join(":") === "folder:" + folder,
       ) ?? false,
-      route => remote?.transport.disconnect(route),
+      route => remote?.transport.disconnect(route), traffic,
     );
     setBrowserFilesTransport(app.browserFiles);
     remote?.calls.close();
@@ -520,7 +523,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       return !!node?.online && app.sitesAllowed(node) && app.visibleSitesFrom(node).some(site =>
         site.scheme === "http" && site.port === port && site.id === "tcp:" + port &&
         (target === "home" || target === "launcher" || !!node.kvm && (!node.kvm.web || node.kvm.web === site.id)));
-    });
+    }, traffic);
     app.webPublisher = createPublisher(device.displayId, () => device.name || "Browser", sendPeer,
       rows => app.webShares = rows, peer => app.isFleetMember(peer));
     app.webPublisher.peers(new Set(app.webPeers));

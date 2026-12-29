@@ -104,6 +104,7 @@ mod inventory_cache;
 mod live_paths;
 mod management;
 mod phone_pairing;
+mod route_traffic;
 mod viewers;
 pub(crate) fn managed_network(id: &str) -> bool {
     management::reserved(id)
@@ -576,6 +577,7 @@ pub struct Mesh {
     /// successful control handshake; only teardown or a real send failure
     /// releases it for deliberate failover.
     route_networks: Mutex<RouteNetworkPins>,
+    route_traffic: route_traffic::Traffic,
     /// The disabled-networks park store, when the embedding process shares
     /// one (the node binary's `network_set_enabled` seam). Consulted by
     /// [`Mesh::ensure_claim_networks`] so a deliberately switched-off local
@@ -2608,6 +2610,7 @@ impl Mesh {
             video_lane_binds: Mutex::new(HashMap::new()),
             paced_video_routes: Mutex::new(HashSet::new()),
             route_networks: Mutex::new(RouteNetworkPins::default()),
+            route_traffic: route_traffic::Traffic::default(),
             disabled_networks: Mutex::new(None),
             cec: crate::cec::Cec::new(crate::cec::consent_store_path()),
             cec_customer_online: tokio::sync::Mutex::new(false),
@@ -2838,6 +2841,7 @@ impl Mesh {
             .get("route")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let payload_bytes = route_traffic::payload_len(&payload, data);
         let network = match route_id.as_deref() {
             Some(route_id) => self.network_for_route(route_id, peer),
             None => self.network_for_peer(peer),
@@ -2858,8 +2862,10 @@ impl Mesh {
             )
             .await
             .map_err(|e| e.to_string());
-        if result.is_err() {
-            if let Some(route_id) = route_id.as_deref() {
+        if let Some(route_id) = route_id.as_deref() {
+            if result.is_ok() {
+                self.route_traffic.sent(route_id, payload_bytes);
+            } else {
                 self.route_networks
                     .lock()
                     .release_if_network(route_id, &network);
@@ -3288,6 +3294,7 @@ impl Mesh {
         };
         if result.is_ok() {
             crate::performance::media_sent(data.len());
+            self.route_traffic.sent(route_id, data.len());
         } else {
             self.route_networks
                 .lock()
@@ -3334,6 +3341,7 @@ impl Mesh {
         };
         if result.is_ok() {
             crate::performance::media_sent(data.len());
+            self.route_traffic.sent(route_id, data.len());
         } else {
             self.route_networks
                 .lock()
@@ -5960,7 +5968,13 @@ impl Mesh {
                     return;
                 };
                 match media {
-                    MediaPayload::Audio(frame) => self.audio.feed(&frame.route, &frame),
+                    MediaPayload::Audio(frame) => {
+                        if self.inbound_media_ok(&frame.route, &from, MediaKind::Audio) {
+                            self.route_traffic
+                                .received(&frame.route, frame.pcm.len() * 2);
+                        }
+                        self.audio.feed(&frame.route, &frame)
+                    }
                     MediaPayload::Video(frame) => {
                         // Surface frames only for a route this session knows
                         // is live, sinks here, and belongs to the sender —
@@ -6538,6 +6552,7 @@ impl Mesh {
             self.nack_dead_route(from, &route_id);
             return;
         }
+        self.route_traffic.received(&route_id, data.len());
         // Up to 120 ms per packet is legal Opus; ours are 20 ms.
         let mut pcm = vec![0i16; crate::audio::OPUS_FRAME_SAMPLES * 6];
         let decoded = {
@@ -6573,6 +6588,7 @@ impl Mesh {
     /// `video in <route>: 28.4 fps · 4.1 Mbps · H.264`.
     fn note_video_in(&self, route_id: &str, label: &'static str, bytes: usize) {
         const EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+        self.route_traffic.received(route_id, bytes);
         let mut map = self.video_in_stats.lock();
         let st = map
             .entry(route_id.to_string())
@@ -8791,6 +8807,10 @@ impl Mesh {
         Ok(())
     }
 
+    pub(crate) fn route_traffic(&self) -> Value {
+        self.route_traffic.snapshot()
+    }
+
     pub fn snapshot(&self) -> Value {
         const COMPLETED_ROUTE_HISTORY: usize = 256;
         let mut st = self.state.lock();
@@ -10794,6 +10814,7 @@ impl Mesh {
                         }
                         self.note_video_route_started(&route);
                     }
+                    self.route_traffic.start(&route.id);
                     self.start_media(&route)
                 }
                 Effect::RefreshMedia(id) => {
@@ -10885,6 +10906,7 @@ impl Mesh {
                         );
                         continue;
                     }
+                    self.route_traffic.stop(&id);
                     let stop_state = self
                         .state
                         .lock()
@@ -16443,6 +16465,7 @@ impl Mesh {
             }
             match frame.event {
                 TermEvent::Data { bytes } => {
+                    self.route_traffic.received(&frame.route, bytes.len());
                     let _ = self.terminal.write(&frame.route, bytes);
                 }
                 TermEvent::Resize { cols, rows } => {
@@ -16465,6 +16488,7 @@ impl Mesh {
             }
             match frame.event {
                 TermEvent::Data { bytes } => {
+                    self.route_traffic.received(&frame.route, bytes.len());
                     if self.terminal.enqueue(&frame.route, bytes) {
                         // Queue went empty → non-empty: poke the window to
                         // drain (a lost poke costs latency, never bytes —
@@ -16691,6 +16715,12 @@ impl Mesh {
                 mapped,
             )
         };
+        if let FileEvent::Chunk { data, .. }
+        | FileEvent::Write { data, .. }
+        | FileEvent::WriteRange { data, .. } = &frame.event
+        {
+            self.route_traffic.received(&frame.route, data.len());
+        }
         if hosts_here && shared {
             // A Shared Files lane: token-gated, never owner/fleet, and only
             // ever a `Fetch` — no path browsing, no writes. The token's
@@ -19291,6 +19321,9 @@ impl Mesh {
             return;
         }
 
+        if let SiteEvent::Data { data, .. } = &frame.event {
+            self.route_traffic.received(&frame.route, data.len());
+        }
         if hosts_here {
             // The proxy *into* this machine — as privileged as the terminal,
             // so the same owner/fleet gate, re-cleared per frame.
@@ -21184,6 +21217,9 @@ impl Mesh {
             )
         };
 
+        if let ClipboardEvent::Chunk { data, .. } = &frame.event {
+            self.route_traffic.received(&frame.route, data.len());
+        }
         // A receipt is meaningful only to the side that originated this
         // transfer. Route + authenticated peer checks above make it impossible
         // for another node to complete somebody else's pending operation.

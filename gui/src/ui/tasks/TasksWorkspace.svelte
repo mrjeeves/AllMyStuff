@@ -27,7 +27,6 @@
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
   import { appIds, isHome, browserTaskFilters, type BuiltIn, type TaskDestination } from "../../task-navigation";
-  import type { FleetServiceProfile } from "../../tauri";
   import AgentsWorkspace from "../AgentsWorkspace.svelte";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
@@ -61,13 +60,12 @@
   import DeviceArt from "../DeviceArt.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
 
-  let { library, storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
+  let { library, storageAttention, onDismissStorageAttention, performanceMonitor, devices }: {
     library:AppLibrary;
     devices: Snippet;
     storageAttention: FilesStorageAttention | null;
     onDismissStorageAttention: () => void;
     performanceMonitor: PerformanceMonitor;
-    peerProfiles: FleetServiceProfile[];
   } = $props();
   const storageNotice = $derived(storageAttention?.message);
 
@@ -583,7 +581,7 @@
 {#if app.settingsOpen}
   <SettingsPanel bind:this={settingsPanel} {resources} {library} {addDevice} back={closeSettings}>
     {#snippet device()}
-      <ThisDeviceTask {performanceMonitor} {peerProfiles} attention={liveAlerts} />
+      <ThisDeviceTask {performanceMonitor} attention={liveAlerts} />
     {/snippet}
   </SettingsPanel>
 {/if}

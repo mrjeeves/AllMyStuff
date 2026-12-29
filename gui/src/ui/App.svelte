@@ -34,7 +34,6 @@
     filesWindowTarget,
     filesWorkspaceWindowTarget,
     fleetStorageStatus,
-    type FleetServiceProfile,
     isCecWindow,
     onFleetStorage,
     onPerformanceDestination,
@@ -319,7 +318,6 @@
   const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
   // The storage health response already includes local peer history. Reuse it
   // without querying the fleet or switching Performance into foreground mode.
-  let peerProfiles = $state.raw<FleetServiceProfile[]>([]);
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
   // Respect earlier dismissals, including those from the old tour.
@@ -389,7 +387,6 @@
     const scope = filesStorageScope;
     if (!filesStorageReady) return;
     storageRefreshVersion++;
-    peerProfiles = [];
     filesStorageNotices.setScope(scope);
     filesStorageAttention = filesStorageNotices.visible;
     if (scope) void refreshFleetStorageHealth();
@@ -410,7 +407,6 @@
     try {
       const status = await fleetStorageStatus();
       if (!filesStorageReady || version !== storageRefreshVersion || scope !== filesStorageScope) return;
-      peerProfiles = status.profiles ?? [];
       filesStorageNotices.update(scope, status);
       filesStorageAttention = filesStorageNotices.visible;
     } catch {
@@ -617,7 +613,7 @@
 
   <main class="stage">
     <TasksWorkspace {library} bind:this={taskWorkspace} storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
-      {performanceMonitor} {peerProfiles}>
+      {performanceMonitor}>
       {#snippet devices()}
         <div class="workspace">
           <Graph />

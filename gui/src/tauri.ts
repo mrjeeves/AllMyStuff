@@ -1690,6 +1690,10 @@ export async function onShare(
   );
 }
 
+export function routeTraffic() {
+  return tryInvoke<import("./route-traffic").RouteCounter[]>("route_traffic");
+}
+
 export function sessionSnapshot(): Promise<SessionSnapshot | null> {
   return tryInvoke<SessionSnapshot>("session_snapshot");
 }

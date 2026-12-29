@@ -1,26 +1,64 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { app } from "../../store.svelte";
   import { canonicalNodeId, shortId } from "../../device-presence";
-  import { displayName, MEDIA, type Route } from "../../types";
+  import { displayName, humanBytes, MEDIA, type Route } from "../../types";
   import { fleetLabel } from "../../claim-destinations";
   import { connectionType } from "../../fleet-hubs";
   import type { PerformanceReading } from "../../performance";
-  import type { FleetServiceProfile } from "../../tauri";
+  import { routeTraffic } from "../../tauri";
+  import { rates, reading, trafficShare, type TrafficReading } from "../../route-traffic";
   import FleetDiagram from "../FleetDiagram.svelte";
   import Icon from "./Icon.svelte";
   import NetworkTraffic from "./NetworkTraffic.svelte";
 
-  let { history, peerProfiles }: {
-    history: readonly PerformanceReading[];
-    peerProfiles: readonly FleetServiceProfile[];
-  } = $props();
+  let { history }: { history: readonly PerformanceReading[] } = $props();
+  let previous = $state.raw<TrafficReading>();
+  let current = $state.raw<TrafficReading>();
+  let unavailable = $state(false);
+
+  // No background sampler. Only request counters for the open Network panel,
+  // and restart the interval after a hidden tab, failed sample or fleet change.
+  $effect(() => {
+    // Recreate both readings across account changes, even between polls.
+    void app.localId;
+    void app.fleetNetworkId;
+    let timer: ReturnType<typeof setTimeout>;
+    let revision = 0;
+    async function poll(version: number) {
+      const rows = app.browserWorkspace || app.catalog.routes.length
+        ? await routeTraffic().catch(() => null) : [];
+      if (version !== revision) return;
+      unavailable = !rows;
+      previous = rows ? current : undefined;
+      current = rows ? reading(rows, performance.now()) : undefined;
+      timer = setTimeout(() => void poll(version), 1500);
+    }
+    function restart() {
+      clearTimeout(timer);
+      revision++;
+      previous = current = undefined;
+      unavailable = false;
+      if (!document.hidden) void poll(revision);
+    }
+    document.addEventListener("visibilitychange", restart);
+    untrack(restart);
+    return () => {
+      revision++;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", restart);
+    };
+  });
+  const speed = $derived(rates(previous, current));
+  function perSecond(value: number) {
+    return value > 0 && value < 1 ? "<1 B/s" : humanBytes(value) + "/s";
+  }
 
   const fleet = $derived(app.ownedFleet);
   const topology = $derived(connectionType(fleet?.topology));
   const online = $derived(app.onlineFleetIds.length);
   const total = $derived(fleet?.members.length ?? 0);
   const peers = $derived(app.catalog.nodes.filter(n => n.online && !app.isMe(n.id) && !app.isCecOnlyNode(n)).length);
-  const profiles = $derived(new Map(peerProfiles.map(p => [canonicalNodeId(p.peer), p])));
 
   // Drive and Site endpoints exist only for the session. They must not be
   // added to the advertised capability catalog or offered in a wiring picker.
@@ -32,7 +70,9 @@
     const drive = route.media === "storage" && route.to.endsWith(":storage-in");
     const site = route.media === "generic" && route.to.includes(":site-view:")
       ? route.from.match(/:site:tcp:(\d+)$/) : null;
-    if ((!from || !to) && !drive && !site) return;
+    const terminal = route.from.endsWith(":terminal") && route.to.includes(":term-view:");
+    const files = route.from.endsWith(":files") && route.to.includes(":files-view:");
+    if ((!from || !to) && !drive && !site && !terminal && !files && !current?.counters.has(route.id)) return;
     const source = from?.node ?? route.from.split(":", 1)[0];
     const sink = to?.node ?? route.to.split(":", 1)[0];
     const outgoing = app.isMe(source);
@@ -57,15 +97,23 @@
       label = mapping ? "Site · localhost:" + mapping.localPort
         : (outgoing ? "Exposed site" : "Site") + " · Port " + port;
     } else {
-      if (from?.origin === "terminal") { label = "Terminal"; icon = "terminal"; }
-      if (from?.origin === "files") { label = "Files"; icon = "files"; }
+      if (terminal || from?.origin === "terminal") { label = "Terminal"; icon = "terminal"; }
+      if (files || from?.origin === "files") { label = "Files"; icon = "files"; }
       label += outgoing ? " · Sending" : " · Receiving";
     }
-    return { key:route.id, id, name, label, icon, direction };
+    const counter = current?.counters.get(route.id);
+    return { key:route.id, name, label, icon, direction, rate:speed.get(route.id),
+      totals:counter?.unavailable ? undefined : counter };
   }
 
-  const connections = $derived(app.catalog.routes.map(connection).filter(row => row !== undefined));
-  const showHistory = $derived(!app.browserWorkspace || profiles.size > 0);
+  const connections = $derived.by(() => {
+    const routes = new Map(app.catalog.routes.map(r => [r.id,r]));
+    for (const counter of current?.counters.values() ?? []) {
+      if (counter.route && !routes.has(counter.id)) routes.set(counter.id, counter.route);
+    }
+    return [...routes.values()].map(connection).filter(row => row !== undefined);
+  });
+  const traffic = $derived(connections.reduce((sum,r) => sum + (r.rate?.total ?? 0), 0));
 </script>
 
 <section aria-label="Network" class="network">
@@ -99,39 +147,37 @@
 
   <div class="heading">
     <h3>Active connections <span>{connections.length}</span></h3>
-    {#if connections.length && showHistory}<small>Peer availability · 7 days</small>{/if}
+    {#if connections.length}
+      <small>{traffic ? perSecond(traffic) + " total" : "Sent + received"}</small>
+    {/if}
   </div>
   {#each connections as row (row.key)}
-    {@const p = profiles.get(row.id)}
-    {@const measured = p && p.observedHours > 0 && Number.isFinite(p.availability)}
     <details>
       <summary>
         <span class="tile" class:site={row.icon === "sites"}><Icon name={row.icon} size={20}/></span>
         <span class="name"><strong>{row.name}</strong><small>{row.label}</small></span>
-        {#if measured}
-          <span class="meter signal" aria-hidden="true"><i style:width={p.availability * 100 + "%"}></i></span>
-          <span class="score"><b>{(100 * p.availability).toFixed(1)}%</b>
-            <small>{p.observedHours < .1 ? "<0.1" : +p.observedHours.toFixed(1)} h observed</small>
+        {#if row.rate}
+          <span class="meter signal" aria-hidden="true"><i style:width={(traffic ? row.rate.total / traffic * 100 : 0) + "%"}></i></span>
+          <span class="score"><b>{perSecond(row.rate.total)}</b>
+            <small>{trafficShare(row.rate.total, traffic)}{row.rate.total ? " of traffic" : ""}</small>
           </span>
-        {:else if showHistory}
-          <small class="score">Not yet measured</small>
+        {:else}
+          <small class="score">{unavailable || (previous && !row.totals) ? "Unavailable" : "Measuring…"}</small>
         {/if}
         <span class="arrow"><Icon name="next" size={15}/></span>
       </summary>
       <div class="report">
         <strong>{row.direction} {row.name}</strong>
-        {#if measured}
-          <p>Availability measures how often this device could reach {row.name} during observed time in the last seven days.</p>
-        {:else}
-          <p>{app.browserWorkspace ? "Peer history is available in the desktop app." : "No observation time recorded for this peer yet."}</p>
-        {/if}
-        {#if p}
+        {#if row.totals}
           <dl>
-            <dt>Recorded disconnects</dt><dd>{p.disconnects}</dd>
-            {#if p.averageLatencyMs != null}<dt>Average file request</dt><dd>{Math.round(p.averageLatencyMs)} ms</dd>{/if}
-            {#if p.throughputMbps != null}<dt>Average transfer</dt><dd>{p.throughputMbps.toFixed(1)} Mbps</dd>{/if}
-            {#if p.successes + p.failures > 0}<dt>Successful operations</dt><dd>{p.successes} of {p.successes + p.failures}</dd>{/if}
+            <dt>Sending</dt><dd>{row.rate ? perSecond(row.rate.sent) : "Measuring…"}</dd>
+            <dt>Receiving</dt><dd>{row.rate ? perSecond(row.rate.received) : "Measuring…"}</dd>
+            <dt>Sent this session</dt><dd>{humanBytes(row.totals.sent)}</dd>
+            <dt>Received this session</dt><dd>{humanBytes(row.totals.received)}</dd>
           </dl>
+          <small>Percentages compare data sent and received across the connections shown here. Network overhead is excluded.</small>
+        {:else}
+          <p>{unavailable || previous ? "Traffic counters are unavailable for this connection." : "Waiting for the first sample…"}</p>
         {/if}
       </div>
     </details>
@@ -187,7 +233,7 @@
   .report { overflow-wrap:anywhere; padding:.85em 1em; margin-bottom:.65em; background:var(--surface-2); border-radius:.7em; }
   p { margin:.65em 0; }
   .report p { font-size:1em; }
-  dl { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.25em; }
+  dl { margin:.6em 0; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.25em; }
   dd { text-align:right; }
   @container device-side (max-width:32em) {
     .network { padding:.8em .9em .5em; }

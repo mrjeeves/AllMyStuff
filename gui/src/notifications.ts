@@ -16,11 +16,11 @@ export type Notice =
   | { kind: "approved" | "declined"; id: string; sender: string };
 
 export const notificationPrefsKey = "ams.notifications.v1";
-export const defaults = { enabled: true, chat: true, supportChat: true, approvals: true, apps:true, previews: true };
+export const defaults = { enabled: false, chat: true, supportChat: true, approvals: true, apps:true, previews: true };
 export type Preferences = typeof defaults;
 
-export function preferences(raw: string | null, desktop: boolean): Preferences {
-  const result = { ...defaults, enabled: desktop };
+export function preferences(raw: string | null): Preferences {
+  const result = { ...defaults };
   try {
     const stored = JSON.parse(raw ?? "{}");
     for (const key of Object.keys(defaults) as (keyof Preferences)[]) {

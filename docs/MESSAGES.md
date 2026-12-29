@@ -225,9 +225,11 @@ Open the bell or **This Device → Notification history**. Matching alerts
 sync across your fleet when devices reconnect. Each device has its own
 notification preferences.
 
-Open **Settings → Notifications** on each device. On desktop, alerts are on
-by default while AllMyStuff is running, including in the tray. On mobile
-and in supported browsers, enable them there and allow the system prompt.
+System notifications start off on each device. The bell and notification
+history still work. Choose **Set up notifications** in the **App Status**
+widget or open **Settings → Notifications**. Turn on **Show system
+notifications** and allow the system prompt if asked. Desktop alerts work
+while AllMyStuff is running, including in the tray.
 Use **Send test notification** to check delivery without contacting anyone.
 Ordinary alerts need the app to be running and receiving messages.
 For Chat in a closed browser,

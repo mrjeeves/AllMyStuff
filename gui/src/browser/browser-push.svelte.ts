@@ -5,7 +5,7 @@ import { FleetPush, initialPushState, securityPlanKey } from "./fleet-push";
 const state=$state(initialPushState());
 function allowed() {
   try {
-    const prefs=preferences(localStorage.getItem(notificationPrefsKey),false);
+    const prefs=preferences(localStorage.getItem(notificationPrefsKey));
     return webPermission()==="granted" && prefs.enabled && prefs.chat && loadWebOptions().closed;
   } catch { return false; }
 }
@@ -14,7 +14,7 @@ function allowed() {
 const securityState=$state(initialPushState(securityPlanKey));
 export const securityPush=new FleetPush(securityState,
   slot=>notificationWorker("security/"+slot),()=>{
-    try { return webPermission()==="granted" && preferences(localStorage.getItem(notificationPrefsKey),false).enabled; }
+    try { return webPermission()==="granted" && preferences(localStorage.getItem(notificationPrefsKey)).enabled; }
     catch { return false; }
   },true);
 export const browserPush=new FleetPush(state,notificationWorker,allowed);

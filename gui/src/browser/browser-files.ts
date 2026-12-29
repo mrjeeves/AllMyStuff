@@ -21,6 +21,7 @@ export function createBrowserFiles(
   update: (route: string, state: RouteLiveState) => void,
   authorized: (peer: string, folder?: string) => boolean,
   disconnect: (route: string) => void,
+  traffic?: import("./route-traffic").BrowserRouteTraffic,
 ) {
   const opening = new Map<string, Pending>();
   const routes = new Map<string, Folder>();
@@ -31,6 +32,7 @@ export function createBrowserFiles(
     const live = routes.get(route);
     if (!live) return;
     routes.delete(route);
+    if (live.mapping) traffic?.end(route);
     if (!peerEnded && live.mapping) {
       send(live.peer, control, { t: "app", kind: "forget_drive", mapping: live.mapping });
       send(live.peer, control, { t: "route", kind: "teardown", route_id: route });
@@ -49,6 +51,7 @@ export function createBrowserFiles(
     if (!send(live.peer, media, { t: "file", route, seq: ++live.sequence, ...event })) {
       throw new Error("The folder's host disconnected.");
     }
+    traffic?.count(route, "sent", event);
   }
 
   function open(node: string, folder: string, signal: AbortSignal) {
@@ -102,6 +105,7 @@ export function createBrowserFiles(
         pending.cleanup();
         if (routes.has(route.id)) end(route.id, "The shared folder was reopened.", true);
         routes.set(route.id, { peer, folder: pending.folder, mapping: pending.mapping, sequence: 0, reads: new Map() });
+        traffic?.start({ ...route, media: "storage" });
         update(route.id, { state: "active" });
         pending.resolve(route.id);
       } else if (message.t === "route" && ["teardown", "reject"].includes(message.kind ?? "") && message.route_id &&
@@ -117,6 +121,7 @@ export function createBrowserFiles(
       if (wire.t !== "file" || typeof wire.route !== "string" || !Number.isSafeInteger(wire.req)) return;
       const live = routes.get(wire.route);
       if (!live || live.peer !== peer || !authorized(peer, live.folder)) return;
+      traffic?.count(wire.route, "received", wire);
       if (wire.req >= 2 ** 32) {
         if (wire.kind === "chunk" || wire.kind === "err") live.reads.get(wire.req)?.(wire);
       } else live.watch?.(wire);

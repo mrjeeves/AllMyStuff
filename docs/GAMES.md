@@ -91,6 +91,26 @@ If a device is asleep or unreachable, only previously synced progress
 is available. A save conflict needs your choice. If the connection
 fails during the final switch, check both devices before starting again.
 
+### Returning after closing a game
+
+A built-in numbered drop-in game can call `window.ams?.rememberRoom?.()`
+at startup to offer **Rejoin room** when you open a recent save on
+another device. Use **Back** in AMS to finish a checkpoint before closing.
+Use **Leave** in the room to leave deliberately and clear the reminder.
+Choose **Play solo** on the next launch to dismiss it without reconnecting.
+
+This requires progress sync on both devices, the same fleet installation,
+game version and mode, and a room that someone else kept open. The offer
+lasts for one hour from the saved checkpoint. Rejoining uses normal
+approval and a fresh player ID. The new host stays in charge. Use
+**Take control** while both devices are awake to keep the original seat.
+
+AMS stores the room number and session ID with the private save revision
+outside the game's storage. No participant credentials travel with the
+save. Use the session ID to match a personal in-game position when the
+new session event arrives. Continue autosaving regularly in case the OS
+suspends the game before the final checkpoint reaches another device.
+
 ### Save before moving
 
 Save normally during play. To include the last few seconds of a flight,

@@ -16,7 +16,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 <script>
 (() => {
   const handlers = new Map();
-  let port, session, social;
+  let port, session, social, rememberRoom=false;
   // Opaque frames cannot register workers. Make a normal feature check
   // safe for games that also support installation as standalone PWAs.
   try { void navigator.serviceWorker; }
@@ -68,6 +68,10 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   amsDatabase.install(storage);
   window.ams = Object.freeze({
     launchReason: ${handoff ? '"handoff"' : '"open"'},
+    rememberRoom() {
+      rememberRoom=true;
+      port?.postMessage({rememberRoom:true});
+    },
     storage,
     social: Object.freeze({
       send(text,to) {
@@ -120,7 +124,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
     for(const entry of pendingIO.values())port.postMessage(entry.request);
-    const ready = () => port.postMessage({ready:true,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
+    const ready = () => port.postMessage({ready:true,rememberRoom,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
     // Folder apps load their scripts after the frame port is attached.
     // Wait for the bundle loader before choosing a live or turn session.
     ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}

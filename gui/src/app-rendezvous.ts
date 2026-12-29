@@ -81,7 +81,7 @@ export interface RoomSocket {
 // Host admission and pair matching live at the edges. A directed invitation
 // and mutual acceptance must precede any exchange of WebRTC descriptions.
 export function publicRoom(record: Installation, action: Action, number: string, nearby: boolean | "browse" | "nearby" = false,
-  hasLink: (id:string)=>boolean = () => false, lobby=false, returning?:RoomSeat): RoomSocket {
+  hasLink: (id:string)=>boolean = () => false, lobby=false, returning?:RoomSeat, expectedRoom?:string): RoomSocket {
   // A secure web page opening the plain LAN socket would run mixed content.
   // Keep the native bridge separate from the offline QR and relay routes.
   if (nearby === true && !isTauri()) throw new Error("Use offline QR pairing in the web app.");
@@ -325,6 +325,9 @@ export function publicRoom(record: Installation, action: Action, number: string,
         new Set(list).size !== list.length
       )
         return;
+      // A closed game joins as a new player with normal mutual approval.
+      // Never attach its channels to a different session reusing the number.
+      if (expectedRoom && msg.session!==expectedRoom) return finish();
       if (dropIn && !installRoster(msg,list)) return;
       pending = "";
       lobby = !dropIn && msg.lobby===true && (!members.length || lobby);

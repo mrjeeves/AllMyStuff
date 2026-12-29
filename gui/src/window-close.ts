@@ -44,13 +44,11 @@ export function windowClose(button: HTMLButtonElement, close: () => void) {
     if (changed) place();
   });
   function opened(event: Event) {
-    if (event.target === button || !(event.target instanceof HTMLElement) ||
-        !event.target.matches("[popover]") || (event as ToggleEvent).newState !== "open") return;
-    queueMicrotask(() => {
-      if (stopped || !button.isConnected || !button.matches(":popover-open")) return;
-      button.hidePopover();
-      place();
-    });
+    if (stopped || !hasPopover || event.target === button || !(event.target instanceof HTMLElement) ||
+        (event as ToggleEvent).newState !== "open" || !event.target.matches(":popover-open") ||
+        !button.matches(":popover-open")) return;
+    button.hidePopover();
+    place();
   }
   function requestClose(event: MouseEvent) {
     event.stopPropagation();
@@ -63,7 +61,9 @@ export function windowClose(button: HTMLButtonElement, close: () => void) {
   const resize = new ResizeObserver(position);
   resize.observe(slot);
   window.addEventListener("resize", position);
-  document.addEventListener("beforetoggle", opened, true);
+  // With a native popovertarget click even a beforetoggle microtask can run
+  // inside the browser's show operation. Raise Close after it finishes.
+  document.addEventListener("toggle", opened, true);
   queueMicrotask(() => {
     if (stopped) return;
     document.querySelectorAll<HTMLDialogElement>("dialog:modal").forEach(update);
@@ -75,7 +75,7 @@ export function windowClose(button: HTMLButtonElement, close: () => void) {
     observer.disconnect();
     resize.disconnect();
     window.removeEventListener("resize", position);
-    document.removeEventListener("beforetoggle", opened, true);
+    document.removeEventListener("toggle", opened, true);
     button.removeEventListener("click", requestClose);
     button.remove();
   }};

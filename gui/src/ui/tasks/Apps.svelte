@@ -86,6 +86,10 @@
   } = $props();
   let dialog = $state<HTMLDialogElement>();
   let appShares = $state<ReturnType<typeof AppShareOverview>>();
+  let libraryView = $state<ReturnType<typeof HomeLibrary>>();
+  export function back() {
+    return libraryView?.back() ?? false;
+  }
   export function overview(kind?: AppDirection) {
     void appShares?.show("", kind);
   }
@@ -476,7 +480,7 @@
 {#if !chatDialog}
   <AppShareOverview bind:this={appShares} {tiles} share={shareApp} />
   {#if libraryPage}
-    <HomeLibrary page {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId}
+    <HomeLibrary page bind:this={libraryView} {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId}
       install={entry=>{void show("Install app");review(entry);}} />
   {:else}
   <AppGrid

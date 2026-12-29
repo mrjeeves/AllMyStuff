@@ -1213,6 +1213,69 @@ test("Fleet bell mirrors read and clear across local IDs and opens Updates from 
   assert.deepEqual(errors,[]);
 });
 
+test("Needs attention clears completed local and fleet updates while the bell stays open", async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    registerBrowserBackend({app_bundle_send:()=>{}});
+    for (const node of app.catalog.nodes) node.claimable=false;
+    const desk=app.catalog.nodes.find(n=>n.id==="desk");
+    Object.assign(desk,{online:true,version:"0.6.19"});
+    app.ownedFleet={name:"Home",network_id:"home",members:[{device:app.localId},{device:desk.id}]};
+    app.updateInfo={current_version:"0.6.19",staged_version:"0.6.20"};
+    app.latestRelease="0.6.20";
+    app.updateApplied="0.6.20";
+  });
+  const bell=page.locator(".bell");
+  await bell.click();
+  const statuses=page.getByRole("group",{name:"Needs attention"});
+  const restart=statuses.getByText("Restart AllMyStuff to update");
+  await restart.waitFor();
+  await statuses.getByRole("button",{name:"Mark all seen"}).click();
+  await page.evaluate(async()=>{
+    const {notifications}=await import("/src/notifications.svelte.ts");
+    const {updateToken}=await import("/src/fleet-alerts.ts");
+    notifications.fleet.receive({scope:"home",peer:"desk",packet:{
+      alerts:1,digest:"",reply:true,rows:[[updateToken("desk","0.6.20"),"update"]]
+    }});
+  });
+  const remote=statuses.locator(".row").filter({hasText:"Desk PC"}).filter({hasText:"AllMyStuff update available"});
+  await remote.waitFor();
+  await bell.locator(".attention").waitFor();
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.catalog.nodes.find(n=>n.id==="desk").version="0.6.20";
+  });
+  await remote.waitFor({state:"detached"});
+  await bell.locator(".attention").waitFor({state:"detached"});
+  assert.ok(await restart.isVisible());
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.updateInfo.current_version="0.6.20";
+  });
+  await restart.waitFor({state:"detached"});
+  assert.equal(await statuses.getByText(/Review in Updates/).count(),0);
+  await page.evaluate(async()=>{
+    (await import("/src/store.svelte.ts")).app.latestRelease="0.6.21";
+  });
+  await statuses.getByText("0.6.21 · Review in Updates").waitFor();
+  await bell.locator(".attention").waitFor();
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    await app.applyUpdateChecked({outcome:"up_to_date",current:"0.6.20",latest:"0.6.20"});
+  });
+  await bell.locator(".attention").waitFor({state:"detached"});
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.browserUpdate={id:"0.6.20+1234567890abcdef",version:"0.6.20"};
+  });
+  await statuses.getByText("0.6.20 · Review in Updates").waitFor();
+  await bell.locator(".attention").waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test("Devices shows versioned updates and separates mesh edits from switches", async t=>{
   const {page,errors}=await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -2363,12 +2426,39 @@ test("Popout Refresh sits before Minimize and runs AMS checks and hooks only in 
   // popovers and modal dialogs. Do not dismiss the dialog as a substitute.
   await popout.evaluate(() => {
     window.__TAURI_INTERNALS__.metadata = {currentWindow:{label:"devices"}};
+    const play = document.body.appendChild(document.createElement("button"));
+    play.textContent = "Play together";
+    play.style.cssText = "position:fixed;top:80px;left:10px;z-index:9999";
     const cover = document.body.appendChild(document.createElement("div"));
-    cover.popover = "manual";
+    cover.id = "game-room";
+    cover.popover = "auto";
+    play.setAttribute("popovertarget", cover.id);
     cover.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;background:#111";
-    cover.showPopover();
   });
   const close = popout.getByRole("button", {name:"Close window", exact:true});
+  // A native popovertarget click can run a microtask during beforetoggle.
+  // Calling showPopover() from evaluate alone doesn't exercise this path.
+  for (let i=0; i<2; i++) {
+    await popout.getByRole("button",{name:"Play together",exact:true}).click();
+    const menu = popout.locator("#game-room:popover-open");
+    await menu.waitFor();
+    // Even a trial click outside an auto popover can dismiss it.
+    await popout.waitForFunction(() => {
+      const button = document.querySelector("[data-window-close]:popover-open");
+      if (!button) return false;
+      const r = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    });
+    assert.equal(await menu.count(),1);
+    assert.equal(await popout.locator("#fatal-overlay").count(),0);
+    await popout.keyboard.press("Escape");
+    await menu.waitFor({state:"detached"});
+  }
+  await popout.evaluate(() => {
+    const cover = document.querySelector("#game-room");
+    cover.popover = "manual";
+    cover.showPopover();
+  });
   await close.click();
   await popout.waitForFunction(()=>window.steps.includes("plugin:window|close"));
   await popout.evaluate(() => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AttentionList } from "../attention";
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { app } from "../store.svelte";
   import { notifications as alerts } from "../notifications.svelte";
   import { fleetLibrary } from "../fleet-library.svelte";
@@ -10,6 +10,7 @@
 
   let { attention, compact = false, close = () => {} }: { attention: AttentionList; compact?: boolean; close?: () => void } = $props();
   const rows = $derived(attention.rows);
+  onMount(() => alerts.fleet.refreshUpdates());
   const unseen = $derived(rows.filter(row => !attention.marks.has(row.token)));
   function mark(tokens: string[], seen = true) {
     if (!attention.marks.mark(tokens, seen)) app.toast("warn", "Seen status will only last for this session.");

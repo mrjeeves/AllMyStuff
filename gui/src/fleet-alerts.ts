@@ -17,6 +17,7 @@ export type Report = {peer:string; rows:Concern[]};
 type Packet = { alerts:1; receipts?: Receipt[]; digest?:string; rows?:Concern[]; reply?:boolean };
 export type Message = {scope:string; peer:string; packet:Packet};
 const hash = (...parts:unknown[]) => bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(parts))));
+export const updateToken = (peer:string, target:string) => hash("update",peer,target);
 const valid = (key:unknown) => typeof key==="string" && /^[0-9a-f]{64}$/.test(key);
 const capacity = 4096, batch = 256;
 export function noticeKey(scope:string, event:Notice) {
@@ -51,14 +52,14 @@ export class FleetAlerts {
   scope="";
   private key="";
   private roster=new Set<string>();
-  private online=new Set<string>();
+  private online=new Map<string,string | undefined>();
   private receipts=new Map<string,Receipt>();
   private reports=new Map<string,{rows:Concern[]; at:number}>();
   private local:Concern[]=[];
   private digest="";
   private clock=0;
 
-  bind(me:string, fleet:string|null, members:string[], online:string[]) {
+  bind(me:string, fleet:string|null, members:string[], online:string[], versions?:ReadonlyMap<string,string | undefined>) {
     const roster=new Set(members);
     const scope=me && roster.has(me) ? fleet || "" : "";
     roster.delete(me);
@@ -77,8 +78,14 @@ export class FleetAlerts {
       if (key) this.reload();
     }
     this.roster=roster;
-    const next=new Set(online.filter(id=>scope && roster.has(id)));
-    for (const id of next) if (!this.online.has(id)) this.probe(id);
+    const next=new Map<string,string | undefined>();
+    for (const id of online) {
+      if (!scope || !roster.has(id)) continue;
+      const version=versions?.get(id) || this.online.get(id);
+      next.set(id,version);
+      if (!this.online.has(id)) this.probe(id);
+      else if (version && version!==this.online.get(id)) this.refreshUpdate(id,version);
+    }
     this.online=next;
     this.prune();
   }
@@ -118,7 +125,7 @@ export class FleetAlerts {
   record(keys:string[], action:Action) {
     if (!this.scope || !keys.length) return;
     const changed=this.merge(keys.map(key=>[key,action,this.clock=Math.max(Date.now(),this.clock+1)]),true,false);
-    if (changed.length) for (const peer of this.online) this.send(peer,changed);
+    if (changed.length) for (const peer of this.online.keys()) this.send(peer,changed);
   }
   private send(peer:string, rows:Receipt[]) {
     for(let i=0;i<rows.length;i+=batch)
@@ -143,9 +150,28 @@ export class FleetAlerts {
   private probe(peer:string,reply=false) {
     this.hooks.send({scope:this.scope,peer,packet:{alerts:1,digest:this.digest,rows:this.local,reply}});
   }
+  private refreshUpdate(peer:string, newVersion?:string) {
+    const report=this.reports.get(peer);
+    if (!report?.rows.some(([,kind])=>kind==="update")) return;
+    // Retire only the cached reminder for this exact release. Always On and
+    // the desktop can restart separately, so ask for a fresh report too.
+    // A web build ID or a different release still needs confirmation.
+    if (newVersion) {
+      const completed=updateToken(peer,newVersion);
+      const rows=report.rows.filter(([token,kind])=>kind!=="update" || token!==completed);
+      if (rows.length!==report.rows.length) {
+        report.rows=rows;
+        this.publish();
+      }
+    }
+    this.probe(peer);
+  }
+  refreshUpdates() {
+    for (const peer of this.online.keys()) this.refreshUpdate(peer);
+  }
   tick() {
     this.prune();
-    for(const peer of this.online) this.probe(peer);
+    for(const peer of this.online.keys()) this.probe(peer);
   }
   receive({scope,peer,packet}:Message) {
     if (!scope || scope!==this.scope || !this.roster.has(peer) || packet?.alerts!==1) return;

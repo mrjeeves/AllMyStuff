@@ -1,0 +1,5 @@
+{
+  "icon": "bell",
+  "title": "Clear completed update reminders",
+  "detail": "Needs Attention checks the version you’re running and asks devices with pending updates for fresh status when their version changes or you open the bell."
+}

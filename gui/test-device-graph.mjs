@@ -1213,6 +1213,69 @@ test("Fleet bell mirrors read and clear across local IDs and opens Updates from 
   assert.deepEqual(errors,[]);
 });
 
+test("Needs attention clears completed local and fleet updates while the bell stays open", async t=>{
+  const {page,errors}=await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    registerBrowserBackend({app_bundle_send:()=>{}});
+    for (const node of app.catalog.nodes) node.claimable=false;
+    const desk=app.catalog.nodes.find(n=>n.id==="desk");
+    Object.assign(desk,{online:true,version:"0.6.19"});
+    app.ownedFleet={name:"Home",network_id:"home",members:[{device:app.localId},{device:desk.id}]};
+    app.updateInfo={current_version:"0.6.19",staged_version:"0.6.20"};
+    app.latestRelease="0.6.20";
+    app.updateApplied="0.6.20";
+  });
+  const bell=page.locator(".bell");
+  await bell.click();
+  const statuses=page.getByRole("group",{name:"Needs attention"});
+  const restart=statuses.getByText("Restart AllMyStuff to update");
+  await restart.waitFor();
+  await statuses.getByRole("button",{name:"Mark all seen"}).click();
+  await page.evaluate(async()=>{
+    const {notifications}=await import("/src/notifications.svelte.ts");
+    const {updateToken}=await import("/src/fleet-alerts.ts");
+    notifications.fleet.receive({scope:"home",peer:"desk",packet:{
+      alerts:1,digest:"",reply:true,rows:[[updateToken("desk","0.6.20"),"update"]]
+    }});
+  });
+  const remote=statuses.locator(".row").filter({hasText:"Desk PC"}).filter({hasText:"AllMyStuff update available"});
+  await remote.waitFor();
+  await bell.locator(".attention").waitFor();
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.catalog.nodes.find(n=>n.id==="desk").version="0.6.20";
+  });
+  await remote.waitFor({state:"detached"});
+  await bell.locator(".attention").waitFor({state:"detached"});
+  assert.ok(await restart.isVisible());
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.updateInfo.current_version="0.6.20";
+  });
+  await restart.waitFor({state:"detached"});
+  assert.equal(await statuses.getByText(/Review in Updates/).count(),0);
+  await page.evaluate(async()=>{
+    (await import("/src/store.svelte.ts")).app.latestRelease="0.6.21";
+  });
+  await statuses.getByText("0.6.21 · Review in Updates").waitFor();
+  await bell.locator(".attention").waitFor();
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    await app.applyUpdateChecked({outcome:"up_to_date",current:"0.6.20",latest:"0.6.20"});
+  });
+  await bell.locator(".attention").waitFor({state:"detached"});
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.browserUpdate={id:"0.6.20+1234567890abcdef",version:"0.6.20"};
+  });
+  await statuses.getByText("0.6.20 · Review in Updates").waitFor();
+  await bell.locator(".attention").waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test("Devices shows versioned updates and separates mesh edits from switches", async t=>{
   const {page,errors}=await desktopDemo(t);
   page.setDefaultTimeout(6000);

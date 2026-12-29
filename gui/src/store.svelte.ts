@@ -10978,6 +10978,9 @@ class AppStore {
   private applyUpdateChecked(o: CheckOutcome | null) {
     if (o) {
       this.updateOutcome = o;
+      // Replace the release hint captured at startup with the fresh feed result.
+      const release = o.latest || o.version;
+      if (release) this.latestRelease = release;
       this.showUpdateNotice(o);
     }
     return this.loadUpdateStatus();
@@ -10985,6 +10988,13 @@ class AppStore {
 
   /** Keep an available update visible until the user acts or dismisses it. */
   private showUpdateNotice(o: CheckOutcome): boolean {
+    // A pending download can outlive the desktop that staged it.
+    const target = o.version || o.latest;
+    if (!target) return false;
+    if (o.outcome === "up_to_date" || !this.newerDesktopVersion(target)) {
+      if (!this.localUpdate) this.toasts = this.toasts.filter(t => t.tag !== "update");
+      return false;
+    }
     if (o.outcome === "staged") {
       this.toast("info", `AllMyStuff ${o.version} is downloaded and ready.`, {
         persistent: true,
@@ -11337,17 +11347,29 @@ class AppStore {
     return isOlderVersion(node.version, this.latestRelease ?? undefined);
   }
 
+  // Always On can still be advertising an older build after a desktop restart.
+  private get runningVersion() {
+    return this.browserWorkspace?.updates.version || this.updateInfo?.current_version || installedVersion;
+  }
   deviceVersion(node: MeshNode) {
-    return this.isMe(node.id) ? this.updateInfo?.current_version || node.version || installedVersion : node.version;
+    return this.isMe(node.id) ? this.runningVersion : node.version;
+  }
+  private newerDesktopVersion(version?: string | null) {
+    if (version && isOlderVersion(this.runningVersion.replace(/^v/, ""), version.replace(/^v/, ""))) return version;
+    return undefined;
+  }
+  get restartUpdate() {
+    return this.newerDesktopVersion(this.updateApplied);
+  }
+  get stagedUpdate() {
+    return this.newerDesktopVersion(this.updateInfo?.staged_version);
   }
   get localUpdate() {
     if (this.browserUpdate || this.browserWorkspace) return this.browserUpdate?.version;
     if (isMobile()) return;
-    const staged = this.updateApplied || this.updateInfo?.staged_version;
-    if (staged) return staged;
-    const latest = this.updateOutcome?.latest || this.updateOutcome?.version || this.latestRelease;
-    const current = this.updateInfo?.current_version || this.localNode?.version || installedVersion;
-    return isOlderVersion(current, latest ?? undefined) ? latest : undefined;
+    return this.restartUpdate || this.stagedUpdate ||
+      this.newerDesktopVersion(this.updateOutcome?.latest || this.updateOutcome?.version) ||
+      this.newerDesktopVersion(this.latestRelease);
   }
   updateTip(node: MeshNode) {
     const current = this.deviceVersion(node);
@@ -11979,9 +12001,9 @@ class AppStore {
     }
     if (action === "apply_update") {
       await this.applyUpdate();
-      if (this.updateApplied) {
+      if (this.restartUpdate) {
         this.dismissToast(id);
-        this.toast("info", `AllMyStuff ${this.updateApplied} is applied and ready to restart.`, {
+        this.toast("info", `AllMyStuff ${this.restartUpdate} is applied and ready to restart.`, {
           persistent: true,
           tag: "update",
           actions: [

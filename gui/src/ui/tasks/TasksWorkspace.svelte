@@ -10,7 +10,7 @@
   import NotificationBell from "../NotificationBell.svelte";
   import RefreshButton from "../RefreshButton.svelte";
   import { attentionToken, type Attention } from "../../attention";
-  import { concerns, type Concern } from "../../fleet-alerts";
+  import { concerns, updateToken, type Concern } from "../../fleet-alerts";
   import { memberKey } from "../../app-layout";
   import { privateCard,appKey, appIcon, clientTitle, allRefs } from "../../fleet-apps";
   import { sharingDirectory } from "../../fleet-groups";
@@ -322,8 +322,8 @@
       icon: "claim", run: () => { app.claimReview = ticket.id; },
     });
     if (app.localUpdate) rows.unshift({
-      category:"update", token: attentionToken("update", canonicalNodeId(app.localId), app.browserUpdate?.id || app.localUpdate),
-      title: app.updateApplied ? "Restart AllMyStuff to update" : "AllMyStuff update available",
+      category:"update", token: updateToken(canonicalNodeId(app.localId), app.browserUpdate?.id || app.localUpdate),
+      title: app.restartUpdate ? "Restart AllMyStuff to update" : "AllMyStuff update available",
       message: app.localUpdate + " · Review in Updates", icon: "download", run: () => app.openSettings("updates"),
     });
     if (deviceLock.missing.length) rows.push({

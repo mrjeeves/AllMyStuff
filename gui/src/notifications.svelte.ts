@@ -457,7 +457,8 @@ export function startNotifications() {
       const me=canonicalNodeId(app.localId), scope=app.fleetNetworkId;
       const members=app.ownedFleet?.members.map(m=>canonicalNodeId(m.device)) ?? [];
       const online=app.onlineFleetIds;
-      untrack(()=>fleet.bind(me,scope,members,online));
+      const versions=new Map(online.map(id=>[id,app.machineByAnyId(id)?.version]));
+      untrack(()=>fleet.bind(me,scope,members,online,versions));
     });
     $effect(()=>{
       let stopped=false;

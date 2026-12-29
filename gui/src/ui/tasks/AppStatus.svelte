@@ -14,11 +14,10 @@
         detail: claims === 1 ? "Review this device" : "Review devices before adding them",
         open: () => app.openClaim(),
       });
-    const staged = app.updateApplied || app.updateInfo?.staged_version;
     const update = app.localUpdate;
     if (update)
       result.push({
-        label: app.updateApplied ? "Restart to update" : staged ? "Update ready" : "Update available",
+        label: app.restartUpdate ? "Restart to update" : app.stagedUpdate ? "Update ready" : "Update available",
         icon: "download",
         detail: "Review the AllMyStuff update",
         open: () => app.openSettings("updates"),

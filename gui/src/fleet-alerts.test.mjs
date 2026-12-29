@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FleetAlerts, historyKey, noticeKey } from "./fleet-alerts.ts";
+import { FleetAlerts, historyKey, noticeKey, updateToken } from "./fleet-alerts.ts";
 
 const roster=["laptop","phone","pc"];
 const event={kind:"chat",id:"message-id",sender:"Chris",text:"secret text",thread:"private"};
@@ -68,6 +68,46 @@ test("live concerns clear on disconnect while acknowledgement follows the fleet"
   assert.equal(phone.sync.status(token),"unseen");
   pc.sync.setLocal([]);
   assert.equal(phone.reports[0].rows.length,0);
+});
+
+test("a version change retires only the matching cached update and asks that device for current status",t=>{
+  const sent=[];
+  let reports=[];
+  const sync=new FleetAlerts({send:m=>sent.push(m),apply:()=>{},report:r=>reports=r});
+  const bind=version=>sync.bind("phone","fleet",roster,roster,new Map([["pc",version]]));
+  const receive=rows=>sync.receive({scope:"fleet",peer:"pc",packet:{alerts:1,digest:"",rows,reply:true}});
+  const update=target=>[updateToken("pc",target),"update"];
+  const other=[token,"security"];
+  bind("0.6.18");
+  receive([update("0.6.19"),other]);
+  sent.length=0;
+  bind("0.6.19");
+  assert.deepEqual(reports,[{peer:"pc",rows:[other]}]);
+  bind("0.6.19");
+  sync.refreshUpdates();
+  assert.deepEqual(sent.map(m=>m.peer),["pc"]);
+  // A newly restarted service may still have a desktop waiting for restart.
+  receive([update("0.6.19"),other]);
+  assert.equal(reports[0].rows.length,2);
+  for (const [version,target] of [["0.6.20","0.6.21"],["0.6.21","0.6.21+1234567890abcdef"]]) {
+    receive([update(target)]);
+    bind(version);
+    assert.deepEqual(reports[0].rows,[update(target)]);
+  }
+  assert.deepEqual(sent.map(m=>m.peer),["pc","pc","pc"]);
+});
+
+test("opening alerts recovers a missed update completion without polling other fleet members",t=>{
+  const {clients:{phone,pc},sent,online,start}=setup(t);
+  online(...roster);
+  pc.sync.setLocal([[updateToken("pc","0.6.20"),"update"]]);
+  // The desktop restarted behind a still-connected node. No offline event.
+  start("pc");
+  assert.ok(phone.reports.some(r=>r.rows.length));
+  sent.length=0;
+  phone.sync.refreshUpdates();
+  assert.deepEqual(sent.filter(m=>!m.packet.reply).map(m=>m.peer),["pc"]);
+  assert.ok(phone.reports.every(r=>!r.rows.length));
 });
 
 test("wrong fleet, non-members, invalid tokens and arbitrary status text cannot change alerts",t=>{

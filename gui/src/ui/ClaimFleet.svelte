@@ -25,7 +25,7 @@
     multiple = options.length > 0;
   }
 
-  // Only consult the helping fleet's eligible hosts when the claim UI is open.
+  // Only consult eligible hosts when reviewing a specific device or private ID.
   // Destination signers are contacted on selection, never in a background poll.
   async function discover() {
     const ticket = ++generation;
@@ -81,7 +81,7 @@
     }
   }
 
-  // The roster may finish loading after Settings opens. Read it once per
+  // The roster may finish loading after review opens. Read it once per
   // identity/role, without subscribing to the stream of presence updates.
   const scope = $derived(!app.browserWorkspace && app.backendConnected &&
     (app.myFleetRole === "owner" || app.myFleetRole === "manager")

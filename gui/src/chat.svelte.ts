@@ -9,6 +9,7 @@ import { isMobile, isTauri } from "./tauri";
 import { sendPhoneFile } from "./chat-upload";
 import { shortcutPreview } from "./task-navigation";
 import { chatDirectory, upgradeContacts, mergeHistory, unreadTotal, type ChatPrefs, type ResourceCard, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
+import { continuation } from "./chat-followups";
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
@@ -197,7 +198,7 @@ class Inbox {
         else if(p.unread==="1")this.unread[id]=Math.max(1,this.unread[id]??0);
       }
       for (const line of incoming) {
-        if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
+        if(continuation(line) || this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
         const latest=line.group && this.latest.find(row=>row.id===line.id && row.thread===line.thread);
         if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:turnPreview(latest?.text ?? line.text,this.ownDevices.has(line.author),latest?.group ?? line.group,this.ownDevices) ?? wallpaperPreview(line.text) ?? appCardPreview(line.text) ?? shortcutPreview(line.text) ?? line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
@@ -378,7 +379,7 @@ class Inbox {
     finally{if(!older && n===this.view)this.loading=false;}
   }
 
-  async send(params:{card?:ResourceCard;reply?:string;thread?:string;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
+  async send(params:{card?:ResourceCard;reply?:string;thread?:string;fleets?:string[];title?:string},text:string,file?:PendingAttachment,receipt?:(id:string)=>void) {
     if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
     let thread=params.thread;
     const card=readAppCard(text);
@@ -391,10 +392,17 @@ class Inbox {
     }
     if(isTauri() && !this.encryptedChat)throw Error("Update the AMS node to send encrypted messages.");
     if(file && !connected()) throw Error("Attachments require the desktop app.");
+    type Sent = string | {thread:string;id:string};
+    const sent = (result:Sent) => {
+      if (typeof result==="string") return result;
+      receipt?.(result.id);
+      return result.thread;
+    };
+    const payload={...params,text,receipt:!!receipt};
     if(file && isTauri() && isMobile() && !app.browserWorkspace) {
       const account=this.account, scope=app.fleetNetworkId;
-      thread=await sendPhoneFile(file, {...params,text}, request, ()=>account===this.account && scope===app.fleetNetworkId);
-    } else if(connected())thread=await request<string>({action:"send",...params,text,file});
+      thread=sent(await sendPhoneFile(file, payload, request, ()=>account===this.account && scope===app.fleetNetworkId));
+    } else if(connected())thread=sent(await request<Sent>({action:"send",...payload,file}));
     else {
       thread??="group:"+crypto.randomUUID();
       const group=params.title?{title:params.title,host:this.me,members:[this.me,...this.threads

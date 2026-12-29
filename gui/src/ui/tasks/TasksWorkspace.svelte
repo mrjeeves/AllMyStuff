@@ -7,6 +7,7 @@
   import {appOptions, builtInKey} from "../../app-options.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import SettingsPanel from "../SettingsPanel.svelte";
+  import NotificationBell from "../NotificationBell.svelte";
   import RefreshButton from "../RefreshButton.svelte";
   import { attentionToken, type Attention } from "../../attention";
   import { concerns, type Concern } from "../../fleet-alerts";
@@ -27,7 +28,6 @@
   import type { FleetServiceProfile } from "../../tauri";
   import AgentsWorkspace from "../AgentsWorkspace.svelte";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
-  import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
   import BrowserSetup from "./BrowserSetup.svelte";
   import BrowserPairing from "../settings/BrowserPairing.svelte";
@@ -256,8 +256,29 @@
   // An offline device still belongs to the fleet. Don't depend on the
   // online count to decide whether to offer first-time setup.
   let hidePairing = $state(false);
-  const firstDevice = $derived(isHome(page) && totals.total === 1 && !!app.localNode &&
+  let setupPage = $state<"computer" | "phone" | "pair" | "install" | "other" | null>(null);
+  let showFirstDevice = $state(false);
+  const firstDevice = $derived(isHome(page) && !setupPage && !app.browserFleetStatus.joining &&
+    !app.browserPendingFleet.length && !app.direct.deviceRequests?.length &&
+    app.direct.deviceNotice !== "Adding device…" && totals.total === 1 && !!app.localNode &&
     !app.ownedFleet?.members.some(member => !app.isMe(member.device)));
+  $effect(() => {
+    if (!firstDevice) { showFirstDevice = false; return; }
+    // Give a returning browser time to restore its cached membership first.
+    const timer = setTimeout(() => showFirstDevice = true, app.browserWorkspace ? 1500 : 0);
+    return () => clearTimeout(timer);
+  });
+  const waitingForClaim = $derived(app.direct.deviceRequests?.some(r=>!r.inbound && r.preview.intent==="claim"));
+  const joinStatus = $derived(app.browserFleetStatus.joining ? "Confirming fleet membership…" :
+    waitingForClaim ? "Waiting for approval" : app.direct.deviceNotice);
+  let dismissedResult = $state(false);
+  $effect(() => {
+    const status = joinStatus;
+    dismissedResult = false;
+    if (status !== "Device added to your fleet.") return;
+    const timer = setTimeout(() => dismissedResult = true, 12000);
+    return () => clearTimeout(timer);
+  });
   const available = $derived(items.filter(item => item.page === page && matches(item,query)));
   const options = $derived((filters[page] ?? []).filter(option =>
     page !== "remote" || filter === option || available.some(item => item.filter === option)));
@@ -479,7 +500,6 @@
   }
 
   // Keep Add device branches distinct from direct first-run setup.
-  let setupPage = $state<"computer" | "phone" | "pair" | "install" | "other" | null>(null);
   let pairDigits = $state("");
 
   let picker: HTMLDialogElement;
@@ -597,6 +617,9 @@
   <div class="app-title" class:catalog={page === "library"} data-pull-refresh>
     <button class="btn small back" aria-label="Back" onclick={back}><Icon name="back" size={16}/><span>Back</span></button>
     {@render pageHeading()}
+    {#if page === "devices" && isMobile() && (notifications.log.unread || liveAlerts.rows.some(row=>!marks.has(row.token)))}
+      <NotificationBell attention={liveAlerts}/>
+    {/if}
     <RefreshButton mobileOnly />
   </div>
 {/snippet}
@@ -605,6 +628,14 @@
     {@render appTitle()}
   {/if}
   {#if page === "devices"}
+    {#if joinStatus && !dismissedResult}
+      <div class="join-status" role="status">
+        <Icon name="claim" size={16}/>{joinStatus}
+        {#if !waitingForClaim && !app.browserFleetStatus.joining && joinStatus!=="Adding device…"}
+          <button class="btn small" onclick={()=>dismissedResult=true}>Dismiss</button>
+        {/if}
+      </div>
+    {/if}
     {@render devices()}
   {:else}
   <div class="viewport" class:catalog={page === "library"} class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
@@ -654,8 +685,6 @@
         <Security {library} />
       {:else if page === "agents"}
         <AgentsWorkspace />
-      {:else if page === "networking"}
-        <NetworkingTask />
       {:else if page === "performance"}
         <PerformanceWorkspace monitor={performanceMonitor} activeMetric={app.browserWorkspace ? "network" : "cpu"} onNetworking={() => navigate("networking")} />
       {:else if page === "terminal"}
@@ -769,7 +798,7 @@
   <div class="widgets">
     {#if app.browserWorkspace && !app.inFleet && app.canClaimDevice && !hidePairing}
       <BrowserPairing dismiss={() => hidePairing = true} />
-    {:else if firstDevice}
+    {:else if firstDevice && showFirstDevice}
       <button class="first-device" onclick={firstComputer}>
         <Icon name="monitorPhone" size={20} /> Add your first computer <Icon name="next" size={15}/>
       </button>
@@ -838,7 +867,9 @@
 {/if}
 
 <style>
-  .app-title { flex:none; display:flex; flex-wrap:wrap; gap:.65em; align-items:center; padding:.55em .85em;
+  .join-status { display:flex; gap:.5em; align-items:center; font-size:.86em; padding:.5em 1.2em; color:var(--accent-ink); background:var(--accent-soft); }
+  .join-status button { margin-left:auto; }
+  .app-title { position:relative; z-index:3; flex:none; display:flex; flex-wrap:wrap; gap:.65em; align-items:center; padding:.55em .85em;
     background:var(--surface); border-bottom:1px solid var(--line); }
   @media (pointer:coarse) { .app-title { padding-top:calc(.55em + var(--safe-top)); } }
   .app-title h1 { font-size:inherit; letter-spacing:normal; }

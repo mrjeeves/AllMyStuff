@@ -53,8 +53,8 @@ test("Idle device discovery lets its animations finish while it keeps looking", 
   assert.deepEqual(errors,[]);
 });
 
-test("Networking previews mesh switches on hover and navigates on click", async t => {
-  const {page, errors} = await desktopDemo(t);
+test("Networking previews mesh switches on hover and opens the Settings tab on click", async t => {
+  const {page, errors} = await desktopDemo(t, { viewport: {width:1500,height:825} });
   page.setDefaultTimeout(5000);
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
@@ -76,7 +76,7 @@ test("Networking previews mesh switches on hover and navigates on click", async 
     });
     app.networks = [{network_id:"studio",config_id:"studio",label:"Studio"}];
   });
-  const button = page.getByRole("button", {name:"Networking", exact:true});
+  const button = page.locator(".topbar").getByRole("button", {name:"Networking", exact:true});
   const menu = page.getByRole("menu", {name:"Your meshes"});
   await button.hover();
   await menu.waitFor();
@@ -98,7 +98,12 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   await button.hover();
   await menu.waitFor();
   await button.click();
-  await page.getByRole("heading", {name:"Networking",exact:true}).waitFor();
+  const settings = page.getByRole("region", {name:"Settings",exact:true});
+  const networking = settings.locator(".content.networking");
+  await networking.getByRole("region",{name:"Join a mesh"}).waitFor();
+  const tab = settings.getByRole("navigation").getByRole("button",{name:"Networking",exact:true});
+  assert.equal(await tab.getAttribute("aria-current"),"page");
+  assert.equal(await page.locator('.tasks [aria-label="Join a mesh"]').count(),0);
   assert.equal(await button.getAttribute("aria-current"), "page");
   const fleet = page.getByRole("region", {name:"Fleet",exact:true});
   await fleet.getByText("Full Mesh", {exact:true}).waitFor();
@@ -135,7 +140,6 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   for (const state of ["Online","Paused","Offline"]) await bridges.getByText(state,{exact:true}).waitFor();
   await bridges.getByRole("switch", {name:"Manager bridge for Studio"}).click();
   await summary.getByText("0 / 3 online").waitFor();
-  const settings = page.getByRole("region", {name:"Settings"});
   async function expectSection(name) {
     const title = settings.locator("details[open] > summary").filter({hasText:name});
     await title.waitFor();
@@ -146,9 +150,11 @@ test("Networking previews mesh switches on hover and navigates on click", async 
     }, name);
     assert.ok(await settings.locator(".content").evaluate(el => el.scrollTop > 0));
     await page.keyboard.press("Escape");
-    await settings.waitFor({state:"hidden"});
+    await networking.waitFor();
   }
   await page.setViewportSize({width: 1080, height: 560});
+  assert.ok((await region("Device claiming").boundingBox()).y > (await region("Join a mesh").boundingBox()).y);
+  assert.ok(await networking.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   await bridges.getByRole("button", {name:"Fleet settings",exact:true}).first().click();
   await expectSection("External managers");
   await fleet.getByRole("button", {name:/Ring/}).click();
@@ -157,7 +163,10 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   await settings.waitFor();
   assert.equal(await settings.locator("details[open]").count(),0);
   await page.keyboard.press("Escape");
-  await summary.click();
+  await networking.waitFor();
+  await settings.getByRole("button",{name:"Back",exact:true}).click();
+  await settings.waitFor({state:"hidden"});
+  assert.equal(await button.getAttribute("aria-current"),null);
   assert.equal(await menu.count(),0);
   await page.mouse.move(750,300);
   await button.click();
@@ -895,6 +904,79 @@ test("Home highlights live claim offers and puts them above the regular Add devi
   assert.deepEqual(errors, []);
 });
 
+test("claiming checks managed fleets only when reviewing a device or private ID", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    app.backendConnected = true;
+    const home = {name:"Studio", peer:app.localId, fleet:"home"};
+    const contact = {name:"Workshop", peer:"signer", fleet:"workshop"};
+    window.claimTasks = [];
+    registerBrowserBackend({
+      fleet_management: ({input}) => {
+        if (input.kind !== "manage") return {grants:[],destinations:[]};
+        window.claimTasks.push(input.task);
+        if (input.task.op === "browse") return {home,destinations:[{id:"link",contact}]};
+        if (input.task.op === "claim_options") return {home:contact,available:["nuc"],destinations:[]};
+        if (input.task.op === "claim_by_id") throw Error("Test signer unavailable");
+        throw Error("Unexpected claim operation");
+      }
+    });
+    app.openTask("networking");
+  });
+  const tasks = () => page.evaluate(() => window.claimTasks);
+  const form = page.locator(".content.networking .claim-direction");
+  const picker = page.getByRole("combobox",{name:"Add device to"});
+  const button = name => form.getByRole("button",{name,exact:true});
+  await button("Scan QR code").waitFor();
+  await form.getByLabel("Their Connect Number").fill("012345678");
+  assert.equal(await picker.count(),0);
+  await button("More options").click();
+  await button("Use a remote claim ID").click();
+  const id = form.getByLabel("Remote claim ID");
+  await id.fill("test-claim");
+  assert.deepEqual(await tasks(),[]);
+  await button("Review").click();
+  await picker.selectOption({index:1});
+  const claim = button("Claim into Workshop’s fleet");
+  await claim.waitFor();
+  assert.ok((await tasks()).every(task => !("code" in task)));
+  await claim.click();
+  await form.getByRole("alert").filter({hasText:"Test signer unavailable"}).waitFor();
+  assert.deepEqual((await tasks()).filter(task=>task.code),[
+    {op:"claim_by_id",code:"test-claim",destination:"workshop"}
+  ]);
+  // A failed handoff retains the selected destination. Editing starts a new review.
+  assert.ok(await claim.isEnabled());
+  await id.fill("new-device");
+  assert.equal(await picker.count(),0);
+  await button("Review").click();
+  await picker.waitFor();
+  assert.equal(await picker.inputValue(),"");
+  await button("Cancel").click();
+  assert.equal(await picker.count(),0);
+  await page.getByRole("region",{name:"Settings",exact:true}).getByRole("button",{name:"Back",exact:true}).click();
+
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    window.claimTasks = [];
+    app.openClaim();
+  });
+  const sheet = page.getByRole("dialog",{name:"Devices ready to claim"});
+  const review = sheet.getByRole("button",{name:"Review"}).first();
+  await review.waitFor();
+  assert.deepEqual(await tasks(),[]);
+  await review.click();
+  await picker.waitFor();
+  assert.equal(await sheet.locator(".who-name").count(),1);
+  await sheet.getByRole("button",{name:"Back"}).click();
+  await review.waitFor();
+  assert.equal(await picker.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
 test("Add device waits for an offer on desktop and reviews only the selected device", async t => {
   const { page, errors } = await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -1186,9 +1268,16 @@ test("Seen statuses remain actionable and do not change notification history", a
     const {notifications} = await import("/src/notifications.svelte.ts");
     notifications.log = {...notifications.log, unread: 1};
   });
+  const unread = bell.locator(".unread");
+  await unread.waitFor();
+  const a = await yellow.boundingBox(), b = await unread.boundingBox();
+  assert.ok(a.x < b.x && a.y < b.y, "The dots follow the upper-right curve");
+  assert.ok(Math.hypot(b.x-a.x, b.y-a.y) > a.width, "The dots stay separate");
   await allSeen.click();
   await yellow.waitFor({state:"detached"});
-  await bell.locator(".unread").waitFor();
+  await unread.waitFor();
+  const single = await unread.boundingBox();
+  assert.ok(single.x > a.x && single.x < b.x && single.y > a.y && single.y < b.y);
   assert.equal(await rows.count(), total);
   assert.equal(await statuses.getByText("✓ Seen").count(),total);
   if (process.env.AMS_SHOTS) await page.screenshot({path:process.env.AMS_SHOTS+"/seen.png"});

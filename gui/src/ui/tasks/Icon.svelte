@@ -84,7 +84,7 @@
     Browsers: "M2 4h20v16H2z M2 9h20 M5 6.5h1 M8 6.5h1",
     Tasks: "M4 12h16m-7-7 7 7-7 7",
   };
-  const aliases: Record<string, string> = { device: "remote", networking: "mesh", Computers: "remote", Folders: "files", Shares: "sharing",
+  const aliases: Record<string, string> = { security: "shield", device: "remote", networking: "mesh", Computers: "remote", Folders: "files", Shares: "sharing",
     Support: "support", Terminals: "terminal", share: "sharing", map: "Drives", use: "sites", help: "support" };
 </script>
 
@@ -106,6 +106,6 @@
       <path d="M1 19.4c0-3.3 3.6-5.4 7.5-5.4s7.5 2.1 7.5 5.4c0 1-.7 1.6-1.7 1.6H2.7C1.7 21 1 20.4 1 19.4Z" />
     </g>
   {:else}
-    <path d={paths[aliases[name] ?? name]} />
+    <path d={paths[aliases[name] ?? name] || paths.apps} />
   {/if}
 </svg>

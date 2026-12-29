@@ -96,6 +96,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   let revision = 0;
   let progress: string | undefined;
   let serial = Promise.resolve();
+  let rosterTimer: ReturnType<typeof setTimeout> | undefined;
   const lastRosterRequest = new Map<string, number>();
 
   // UI commands need the rejection. A failed command must not poison the
@@ -372,6 +373,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   }
 
   function closeFleet() {
+    clearTimeout(rosterTimer);
     clearTimeout(reconnectTimer);
     round += 1;
     const link = fleetLink;
@@ -420,6 +422,16 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     return role === "owner" || role === "controller";
   }
 
+  // The first signed roster can race establishment of the control channel.
+  // Keep the verified session intact and retry only while admission is pending.
+  function checkRoster() {
+    clearTimeout(rosterTimer);
+    if (stopped || !credential?.key) return;
+    if (!fleetLink) return;
+    for (const peer of peers) requestRoster(peer.id);
+    if (!proof) rosterTimer = setTimeout(checkRoster, 3000);
+  }
+
   function requestRoster(peer: string) {
     if (!isAuthority(peer)) return;
     const now = Date.now();
@@ -448,6 +460,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       await save({ ...recorded, code: undefined, proof: next.proof, labels }, revoked);
     }
     proof = next;
+    clearTimeout(rosterTimer);
     revision += 1;
     closeClaim();
     // publish() re-advertises the profile and endpoints after the first signed roster.
@@ -509,7 +522,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
             if (isOwner()) fleetLink?.sendChannel(peer.id, control, message("fleet_key"));
           }
         }
-        if (!proof) for (const peer of devices) requestRoster(peer.id);
+        if (!proof) checkRoster();
         publish();
       },
       onMeshFrame(peer, frame) {
@@ -764,6 +777,12 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       }
       await clear("leave");
     }),
+    checkPresence() {
+      if (stopped) return;
+      if (!fleetLink && credential?.key) connectFleet();
+      checkRoster();
+      publish();
+    },
     reconnect() {
       if (credential?.key) connectFleet();
       if (credential?.code && !inFleet()) startClaim(credential.code);

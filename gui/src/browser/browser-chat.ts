@@ -3,7 +3,8 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { moveText, readMove, validTurnId } from "../game-turns";
 import { ChatReadiness } from "./chat-readiness";
 import { openChatKeys,type SecureChat } from "./browser-chat-keys";
-import { browserPush } from "./browser-push.svelte";
+import { continuation, followups } from "../chat-followups";
+import { browserPush, securityPush } from "./browser-push.svelte";
 import { attachmentTransfers,digest } from "./chat-transfer";
 import type { ChatLine, PendingAttachment } from "../chat";
 import { archive, isPublic, type Records, type Change } from "./browser-chat-db";
@@ -15,7 +16,7 @@ export type ChatBook = { mesh_id?:string; space:string; inFleet:boolean; me:stri
 type Evaluation = { helpers:string[]; line:ChatLine; recipients:string[]; allowed:boolean; saved:boolean };
 type Wire = {type:"changes";changes:Change[]} | {type:"applied";ids:string[]} | { type:"identity"; updated:number; reveal:boolean } |
   { type:"lines"; lines:ChatLine[] } | { type:"saved"; ids:string[] };
-type Input = { after?:number;through?:number;arrivals?:string[]; device?:string;operation?:string;tab?:string; id?:string;ids?:string[];kind?:string;value?:string;query?:string;saved?:boolean;around?:string;file?:PendingAttachment;reply?:string;limit?:number|null; action:string; reads?:Record<string,number>; thread?:string; before?:number; reveal?:boolean };
+type Input = { receipt?:boolean; after?:number;through?:number;arrivals?:string[]; device?:string;operation?:string;tab?:string; id?:string;ids?:string[];kind?:string;value?:string;query?:string;saved?:boolean;around?:string;file?:PendingAttachment;reply?:string;limit?:number|null; action:string; reads?:Record<string,number>; thread?:string; before?:number; reveal?:boolean };
 export function nonce() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), v=>v.toString(16).padStart(2,"0")).join("");
 }
@@ -350,6 +351,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
     if(thread.startsWith("fleet:mesh:"))await archive(scope.space,"readwrite",db=>db.resolvePair(peer,thread));
     if (thread==="own") {
       browserPush.ready(peer);
+      securityPush.ready(peer);
       const identity=await archive(scope.space,"readwrite",async db=>{
         await db.catchUp(peer);
         return db.setting();
@@ -458,7 +460,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         }
         return;
       }
-      if(thread==="own"){browserPush.receive(peer,channel,payload);return;}
+      if(thread==="own"){browserPush.receive(peer,channel,payload);securityPush.receive(peer,channel,payload);return;}
       // The gateway can return ciphertext only. Authenticate the original
       // sender independently before applying normal Chat author checks.
       const route=browserPush.mailboxes(peer).find(r=>r.bridge===payload.bridge && r.host===payload.manager);
@@ -708,7 +710,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       wakePeers(scope,new Set(result.recipients));
       try{dispatchTurns(scope,result.line,result.recipients);}catch(e){report(e);}
       for(const peer of result.recipients)void announce(scope,peer).catch(report);
-      return result.line.thread;
+      return input.receipt && file ? {thread:result.line.thread,id:result.line.id} : result.line.thread;
     }
     return archive(scope.space,"readonly",async db=>{
       const {reveal}=await db.setting();
@@ -724,7 +726,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         const arrivals:Partial<ChatLine>[]=[];
         for(const id of input.arrivals?.slice(-128)??[]){
           const row=await db.get(id);
-          if(!row || row.seen || row.deleted || row.withdrawn || row.removed ||
+          if(!row || continuation(row) || row.seen || row.deleted || row.withdrawn || row.removed ||
             !call(scope,{action:"history",line:row}).allowed)continue;
           const {thread,author,name,device,text,at,group}=row;
           arrivals.push({id,thread,author,name,device,text:text.slice(0,400),at,
@@ -753,6 +755,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
           if(prev && prev.thread===row.thread && !prev.deleted && !prev.withdrawn)
             line.quote={name:prev.name,author:prev.author,text:prev.text.slice(0,180)};
         }
+        if (!row.deleted && !row.withdrawn && !row.removed) Object.assign(line,followups(row,await db.replies(row)));
         if(row.group?.policy)line.inactive=!await db.participates(row.thread,scope.me);
         lines.push(present(line));
       }

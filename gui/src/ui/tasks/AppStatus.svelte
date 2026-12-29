@@ -70,6 +70,8 @@
     padding: 0.65em 0.85em 0.32em;
     gap: 0.25em;
   }
+  .status.single { justify-content: center; padding-block: .4em; }
+  .single button { flex: 0 1 auto; }
   strong,
   button {
     display: flex;

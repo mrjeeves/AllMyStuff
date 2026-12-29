@@ -25,6 +25,7 @@ export type ChatLine = {
   seq: number; id: string; thread: string; author: string;
   at: number; text: string; name: string; device?: string | null;
   saved?: boolean; unread?: number; replicated?:boolean; seen?:boolean;
+  outdated?:boolean; updateId?:string;
   edited?:boolean; deleted?:boolean; bookmarked?:boolean;
   reactions?:{emoji:string;author:string}[];
   reply?:string; quote?:{name:string;author:string;text:string};

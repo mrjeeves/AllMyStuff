@@ -1,12 +1,15 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
-  import { browserPush } from "../../browser/browser-push.svelte";
+  import { browserPush, securityPush } from "../../browser/browser-push.svelte";
   import AndroidNotificationHelp from "../AndroidNotificationHelp.svelte";
   import BrowserPush from "./BrowserPush.svelte";
-  import { webHint } from "../../browser/browser-notifications";
+  import { webHint, supportsPush } from "../../browser/browser-notifications";
   import { notifications as alerts } from "../../notifications.svelte";
   import { parseLimit, historyLimit, type Preferences } from "../../notifications";
 
+  const security = securityPush.state;
+  let computer = $state("");
+  const sender = $derived(app.webFleetPeers.includes(computer) ? computer : app.webFleetPeers[0]);
   let draft = $state(String(alerts.limit));
   let confirming = $state(false);
   const count = $derived(parseLimit(draft));
@@ -81,6 +84,26 @@
       {/each}
     </div>
     {#if alerts.web.closed || browserPush.state.plan?.removing}<BrowserPush />{/if}
+    {#if security.plan || (app.inFleet && supportsPush())}
+      <div class="block">
+        <strong>Security alerts while closed</strong>
+        <small>One computer in your fleet can send “Review security activity in AMS.” Keep AMS open there. Details stay inside Security.</small>
+        {#if security.plan}
+          <small>{security.plan.removing ? "Removing…" : security.plan.senders.length ? "Paired with " + app.deviceLabel(security.plan.only) : "Waiting for the computer to confirm."}</small>
+          <button class="btn small" disabled={security.busy} onclick={()=>securityPush.remove()}>{security.plan.removing ? "Retry removal" : "Turn off security alerts"}</button>
+        {:else if !alerts.prefs.enabled || alerts.permission!=="granted"}
+          <small>Allow system notifications above to set this up.</small>
+        {:else if !sender}
+          <small>Bring a fleet computer online to pair it.</small>
+        {:else}
+          <select aria-label="Security alert sender" disabled={security.busy} value={sender} onchange={e=>computer=e.currentTarget.value}>
+            {#each app.webFleetPeers as id}<option value={id}>{app.deviceLabel(id)}</option>{/each}
+          </select>
+          <button class="btn small" disabled={security.busy} onclick={()=>securityPush.enable(sender)}>Enable security alerts</button>
+        {/if}
+        {#if security.error}<small role="alert">{security.error}</small>{/if}
+      </div>
+    {/if}
   {/if}
   <div class="block">
     {@render option("previews", "Show message previews", "Include senders, messages and app names, even on the lock screen if your system allows it. Turning this off also removes details from saved previews.")}

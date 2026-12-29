@@ -454,6 +454,17 @@ function worker(windows = [], silent = false, suffix = "", cache) {
   return {events,banners,opened,emit};
 }
 
+test("a separate security wake keeps lock screen copy generic and opens Security",async()=>{
+  const {banners,opened,emit}=worker([],false,"push/security/test/");
+  await emit("push",{data:{text:()=>"Studio PC failed 3 times"}});
+  assert.equal(banners.length,1);
+  assert.equal(banners[0].body,"Review security activity in AMS.");
+  assert.equal(banners[0].tag,"ams-security");
+  assert.ok(!JSON.stringify(banners).includes("Studio PC"));
+  await emit("notificationclick",{notification:{...banners[0],close(){}}});
+  assert.deepEqual(opened,["https://example.org/app/#push-security"]);
+});
+
 test("offline fallback is limited to the current app shell and skips update checks", async () => {
   const seen=[];
   const {events}=worker([],false,"",{match:async key=>{seen.push(key);return new Response("cached");}});

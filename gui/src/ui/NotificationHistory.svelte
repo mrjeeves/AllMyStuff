@@ -4,7 +4,7 @@
   import { app } from "../store.svelte";
   import { notifications as alerts } from "../notifications.svelte";
   import { fleetLibrary } from "../fleet-library.svelte";
-  import { pageSize, redact } from "../notifications";
+  import { notificationGroups, pageSize, redact } from "../notifications";
   import Icon from "./tasks/Icon.svelte";
   import BrowserNotificationAccess from "./BrowserNotificationAccess.svelte";
 
@@ -21,6 +21,8 @@
   const previewLimit = 3;
   const log = $derived(alerts.log);
   const entries = $derived(compact ? log.recent : log.rows);
+  const groups = $derived(notificationGroups(entries));
+  let openBursts = $state<string[]>([]);
   async function act(fn:()=>unknown) {
     try {await fn();}
     catch (e) {app.toast("warn",e instanceof Error?e.message:String(e));}
@@ -118,7 +120,19 @@
     {#if !rows.length}<p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet."}</p>{/if}
   {:else}
     <div class="list" bind:this={list} class:archive={!compact}>
-      {#each entries as entry (entry.id)}
+      {#each groups as group (group[0].id)}
+        {@const burst = group[0].securityBurst ?? ""}
+        {@const show = group.length < 2 || openBursts.includes(burst)}
+        {#if group.length > 1}
+          <button class="row burst" class:unread={group.some(r=>!r.read)} aria-expanded={show}
+            onclick={()=>openBursts=show ? openBursts.filter(v=>v!==burst) : [...openBursts,burst]}>
+            <Icon name="shield" size={18}/>
+            <span class="message"><strong>{group.length} {group[0].title === "Failed unlock" ? "failed unlocks" : "failed PIN checks"}</strong>
+            <span class="body">{group[0].body} · {stamp.format(group[0].at)}</span></span>
+            <span>{show ? "Hide" : "Show all"}</span>
+          </button>
+        {/if}
+        {#each show ? group : [] as entry (entry.id)}
         {@const item = alerts.prefs.previews ? entry : redact(entry)}
         {@const chat = item.kind === "chat"}
         {@const library = item.kind==="app"}
@@ -155,6 +169,7 @@
             </div>
           {/if}
         </div>
+        {/each}
       {/each}
     </div>
   {/if}
@@ -175,6 +190,8 @@
 </section>
 
 <style>
+  button.row.burst { box-sizing:border-box; display:flex; align-items:center; text-align:left; color:var(--ink); gap:.65em; font:inherit; padding:.7em; width:100%; }
+  .burst > span:last-child { margin-left:auto; color:var(--accent-ink); white-space:nowrap; font-size:.82em; }
   .attention { margin-top:.85em; padding-bottom:.55em; border-bottom:1px solid var(--line); }
   .attention-head { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.4em; margin-bottom:.35em; }
   .attention h3 { margin:0 0 0 .5em; font-size:.95em; color:var(--warn); }

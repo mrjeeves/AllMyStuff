@@ -2,7 +2,7 @@
   import { onAmsRefresh } from "../window-refresh";
   import { showTransfers } from "../file-activity.svelte";
   import { videoMime } from "../chat-video";
-  import { getContext, onMount, untrack } from "svelte";
+  import { getContext, onMount, tick, untrack } from "svelte";
   import { AppLibrary } from "../app-library.svelte";
   import AppBackground from "./tasks/AppBackground.svelte";
   import { app } from "../store.svelte";
@@ -1599,6 +1599,23 @@
   const fleetfilesVersionHistory = web?.history ?? nativeFleetfilesVersionHistory;
   const inWebFleet = $derived(!!web && (!!logicalDirectory || searchingFleet));
   const onlineHosts = $derived([...fleetHosts].sort().join(","));
+  const transferHint = $derived(!inWebFleet ? "" :
+    !onlineHosts ? "Waiting for a fleet computer" :
+    !fleetCheck ? "Checking fleet computers…" :
+    fleetCheck?.responded === 0 ? "No response from fleet computers" : "");
+  const showEmptyWithFrames = $derived(inWebFleet && !displayLoading && !visible.length && !query &&
+    view !== "details" && !!frames.length && !transferHint);
+  let checkingHosts = $state(false);
+  async function checkHosts() {
+    if (checkingHosts) return;
+    checkingHosts = true;
+    try {
+      app.browserFleet?.checkPresence();
+      await tick();
+      if (onlineHosts) await web?.refresh();
+      else app.openTask("devices");
+    } finally { checkingHosts = false; }
+  }
   let fleetBusy = $state(false);
   let removedPaths = $state.raw<string[] | null>(null);
   let removedFilter = $state("");
@@ -4993,7 +5010,7 @@ function newTransferId(): string {
 <svelte:window onpointerdowncapture={dismissTransientMenus} onblur={() => dismissTransientMenus()} />
 
 <section class="files-workspace" class:web-files={!!app.browserWorkspace} class:task-browser={!!task} class:compact={task?.compact}
-  class:storage-attention={storageAttention !== null}
+  class:storage-attention={storageAttention !== null || !!transferHint || showEmptyWithFrames}
   class:places-hidden={!showPlaces} class:preview-hidden={!showPreview}
   style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application"
   aria-label="Files workspace" tabindex="-1" oncontextmenu={(event) => event.preventDefault()} onpointerdown={(event) => {
@@ -5060,7 +5077,7 @@ function newTransferId(): string {
         void importFiles(Array.from(picker.files ?? []));
         picker.value = "";
       }} />
-      <button class="file-upload" onclick={() => browserPicker?.click()} title={inWebFleet ? "Upload to Fleetfiles" : "Add files to this browser"}
+      <button class="file-upload" onclick={() => browserPicker?.click()} title={transferHint || (inWebFleet ? "Upload to Fleetfiles" : "Add files to this browser")}
         aria-label={inWebFleet ? "Upload to Fleetfiles" : "Import to Browser files"}
         disabled={loading || fleetBusy || (inWebFleet && !onlineHosts)}><Icon name="upload" size={17}/></button>
     {:else}
@@ -5096,6 +5113,14 @@ function newTransferId(): string {
 
   {#if storageAttention}
     <FilesStorageNotice attention={storageAttention} ondismiss={onDismissStorageAttention} />
+  {:else if showEmptyWithFrames}
+    <div class="fleet-availability" role="status">No files here yet. Upload a file or create a folder.</div>
+  {:else if transferHint}
+    <div class="fleet-availability" role="status">
+      <span>{transferHint}{fleetCheck || !onlineHosts ? " · Saved list" : ""}</span>
+      <button class="btn small" disabled={checkingHosts || (!!onlineHosts && fleetCheck === null)}
+        onclick={checkHosts}>{!onlineHosts ? "View devices" : "Check again"}</button>
+    </div>
   {/if}
 
   <aside class="places" class:collapsed={!showPlaces} onclickcapture={e => {
@@ -5306,9 +5331,9 @@ function newTransferId(): string {
         {:else if !path}Location unavailable
         {:else}
           <div><Icon name="files" size={36}/>
-            {#if inWebFleet && !onlineHosts}
-              <strong>No fleet computers online</strong>
-              <span>Open AllMyStuff on a computer in your fleet to load files.</span>
+            {#if transferHint}
+              <strong>{!onlineHosts ? "No fleet computers online" : transferHint}</strong>
+              <span>Keep AMS open on a fleet computer to load files and upload changes.</span>
             {:else}
               <strong>{fleetHome ? "Your Fleetfiles desktop is empty" : "This folder is empty"}</strong>
               {#if !currentRemoteDirectory}
@@ -5472,7 +5497,7 @@ function newTransferId(): string {
       <div class="ff-heading">
         <div><strong>Activity</strong><small>{deviceName}</small></div>
         {#if web}
-          <button disabled={!onlineHosts || fleetCheck === null} onclick={() => void web?.refresh()}>Refresh Fleetfiles</button>
+          <button disabled={checkingHosts || (!!onlineHosts && fleetCheck === null)} onclick={checkHosts}>{onlineHosts ? "Refresh Fleetfiles" : "View devices"}</button>
         {:else if sync || syncError}
           <button disabled={storageBusy || sync?.scanning} onclick={() => void storageAction("retry", [])}>{retrying || sync?.scanning ? "Scanning…" : "Retry sync"}</button>
         {/if}
@@ -5740,6 +5765,8 @@ function newTransferId(): string {
     overflow: hidden;
     container-type: inline-size;
   }
+  .fleet-availability { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:.5em; padding:.35em .8em; color:var(--ink-soft); background:var(--surface); font-size:.84em; }
+  .fleet-availability button { flex:none; }
   .files-workspace.storage-attention { grid-template-rows: auto auto minmax(0, 1fr); }
   .files-workspace.preview-hidden { --preview-track: 2.5rem; }
   .files-workspace.places-hidden { --navigator-track: 2.5rem; }

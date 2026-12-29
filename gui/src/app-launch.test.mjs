@@ -46,6 +46,29 @@ async function renderer(t, search = "") {
   };
 }
 
+test("Networking shortcuts, native messages and saved tasks share the Settings panel", async t => {
+  const { app, calls } = await renderer(t);
+  app.openTask("agents");
+  const prior = app.taskLocation;
+  for (const open of [() => app.openTask("networking"), () => app.showTask({page:"networking"})]) {
+    open();
+    assert.equal(app.settingsOpen, true);
+    assert.equal(app.settingsTab, "networking");
+    assert.equal(app.settingsIndex, false);
+    assert.equal(app.taskLocation, prior);
+    assert.equal(app.taskHistory.length, 1);
+    app.settingsOpen = false;
+  }
+  assert.equal(calls.filter(c => c.name === "launch_app_view").length, 0);
+
+  const saved = new Map([["allmystuff.uiMode.v2", "tasks"], ["allmystuff.task.v1", "networking"]]);
+  localStorage.getItem = key => saved.get(key) ?? null;
+  app.restoreWorkspace();
+  assert.equal(app.taskLocation.page, "home");
+  assert.equal(app.settingsOpen, true);
+  assert.equal(app.settingsTab, "networking");
+});
+
 test("desktop dispatch keeps the caller on Home and preserves deep-link arguments", async (t) => {
   const { app, calls, flush } = await renderer(t);
   app.openTask("apps");

@@ -1,7 +1,7 @@
 import type { OwnedRoster } from "../types";
 
 export const pushPlanKey = "ams.webpush.v1";
-const lastTarget = pushPlanKey + ".target";
+export const securityPlanKey = "ams.security-push.v1";
 type Sender = { peer:string; slot:string };
 type Plan = { fleet:string; only:string; senders:Sender[]; removing?:boolean };
 type Send = (peer:string, channel:string, data:unknown)=>boolean;
@@ -50,9 +50,9 @@ export function waitForPush<T>(operation:Promise<T>, message:string, options:{
 const workerTimeout="The browser’s notification service didn’t start. Try again.";
 const subscriptionTimeout="The browser’s push service didn’t respond. Check your connection and try again.";
 
-function stored(): Plan | undefined {
+function stored(storageKey=pushPlanKey): Plan | undefined {
   try {
-    const data=JSON.parse(localStorage.getItem(pushPlanKey) ?? "null");
+    const data=JSON.parse(localStorage.getItem(storageKey) ?? "null");
     if (!data?.fleet || typeof data.fleet!=="string") return;
     // An earlier explicit choice must never become consent to add other PCs.
     if (typeof data.peer==="string" && data.peer)
@@ -64,8 +64,8 @@ function stored(): Plan | undefined {
   return undefined;
 }
 
-export function initialPushState() {
-  return {plan:stored(), providers:[] as Provider[], direct:[] as string[], confirmedManager:"", busy:false, phase:"", error:""};
+export function initialPushState(storageKey=pushPlanKey) {
+  return {plan:stored(storageKey), providers:[] as Provider[], direct:[] as string[], confirmedManager:"", busy:false, phase:"", error:""};
 }
 
 // One opt-in per fleet. Every PC signs with its own key and gets its own
@@ -98,7 +98,10 @@ export class FleetPush {
   private generation=0;
   private scheduled?:Promise<void>;
 
-  constructor(state:ReturnType<typeof initialPushState>,worker:Worker,allowed:()=>boolean) {
+  private readonly security:boolean;
+  private get planKey() { return this.security ? securityPlanKey : pushPlanKey; }
+  constructor(state:ReturnType<typeof initialPushState>,worker:Worker,allowed:()=>boolean,security=false) {
+    this.security=security;
     this.state=state;
     this.worker=worker;
     this.allowed=allowed;
@@ -119,9 +122,9 @@ export class FleetPush {
       this.addresses.clear();
       try {
         const saved=JSON.parse(localStorage.getItem(mailboxKey)??"null");
-        if(this.fleet && saved?.fleet===this.fleet && Array.isArray(saved.keys))
+        if(!this.security && this.fleet && saved?.fleet===this.fleet && Array.isArray(saved.keys))
           for(const key of saved.keys)if(typeof key==="string" && managedSender(key))this.mail.add(key);
-        if(this.fleet && saved?.fleet===this.fleet && Array.isArray(saved.addresses))
+        if(!this.security && this.fleet && saved?.fleet===this.fleet && Array.isArray(saved.addresses))
           for(const [key,value] of saved.addresses)if(this.mail.has(key) && value?.expires>Date.now() &&
               /^[a-f0-9]{32}$/.test(value.ticket))this.addresses.set(key,value);
       } catch { /* Relearn on the next signed contact. */ }
@@ -154,6 +157,7 @@ export class FleetPush {
   private eligible(key:string) {
     const route=managedSender(key);
     if (!route) return this.members.has(key);
+    if (this.security) return false;
     return this.signers.has(route.host) && !this.members.has(route.manager) &&
       (!this.discovered.has(route.host) || this.state.providers.some(p=>p.key===key));
   }
@@ -164,6 +168,10 @@ export class FleetPush {
 
   private transmit(peer:string,data:Record<string,unknown>) {
     const route=managedSender(peer);
+    if (this.security) {
+      if (route || !this.members.has(peer)) return false;
+      data = {...data, action:"security_"+data.action};
+    }
     return this.send?.(route?.host ?? peer,this.channel, route ?
       {...data,manager:route.manager,bridge:route.bridge} : data);
   }
@@ -225,7 +233,7 @@ export class FleetPush {
 
   // The signed Chat key can arrive after the presence event.
   ready(peer:string) {
-    if(this.signers.has(peer) && this.online.has(peer) && !this.checking.has(peer) &&
+    if(!this.security && this.signers.has(peer) && this.online.has(peer) && !this.checking.has(peer) &&
         (!this.discovered.has(peer) || Date.now()-(this.refreshed.get(peer)??0)>60000)) {
       this.checking.add(peer);
       void this.discover(peer).finally(()=>this.checking.delete(peer));
@@ -254,7 +262,7 @@ export class FleetPush {
       this.state.busy=true;
       const change=async()=>{
         this.state.phase="Checking notification senders…";
-        this.state.plan=stored();
+        this.state.plan=stored(this.planKey);
         await task();
       };
       try {
@@ -265,7 +273,7 @@ export class FleetPush {
           const timer=setTimeout(()=>controller.abort(new PushTimeout(
             "Another tab is setting up alerts. Close that tab and try again.")),10_000);
           try {
-            await navigator.locks.request(pushPlanKey,{signal:controller.signal},()=>{
+            await navigator.locks.request(this.planKey,{signal:controller.signal},()=>{
               clearTimeout(timer);
               return change();
             });
@@ -280,8 +288,8 @@ export class FleetPush {
   }
 
   private save(plan?:Plan) {
-    if (plan) localStorage.setItem(pushPlanKey,JSON.stringify(plan));
-    else localStorage.removeItem(pushPlanKey);
+    if (plan) localStorage.setItem(this.planKey,JSON.stringify(plan));
+    else localStorage.removeItem(this.planKey);
     this.state.plan=plan;
   }
 
@@ -437,7 +445,7 @@ export class FleetPush {
       // Discard the subscriptions, but never broaden a user's choice on
       // re-enable or automatically grant a new fleet the previous one's access.
       const {fleet,only}=this.state.plan;
-      localStorage.setItem(lastTarget,JSON.stringify({fleet,only}));
+      localStorage.setItem(this.planKey+".target",JSON.stringify({fleet,only}));
       this.save({...this.state.plan,removing:true});
     }
     await this.prune(()=>false);
@@ -453,7 +461,7 @@ export class FleetPush {
   }
 
   checkSubscription() {
-    if (!this.state.plan && !stored()) return;
+    if (!this.state.plan && !stored(this.planKey)) return;
     return this.run(async()=>{
       const plan=this.state.plan;
       if (!plan) return;
@@ -478,11 +486,11 @@ export class FleetPush {
   // Run on enrollment and preference changes, never from a render or timer.
   // Recheck inside the lock in case another tab paired or opted out first.
   ensure() {
-    if (!this.fleet || this.state.plan || !this.allowed()) return;
+    if (this.security || !this.fleet || this.state.plan || !this.allowed()) return;
     const generation=this.generation;
     return this.run(async()=>{
       if (!this.fleet || generation!==this.generation || this.state.plan || !this.allowed()) return;
-      const prior=JSON.parse(localStorage.getItem(lastTarget) ?? "null");
+      const prior=JSON.parse(localStorage.getItem(this.planKey+".target") ?? "null");
       if (prior && (prior.fleet!==this.fleet || typeof prior.only!=="string" ||
           (prior.only && !this.eligible(prior.only)))) return;
       this.state.error="";
@@ -494,6 +502,7 @@ export class FleetPush {
 
   enable(only="") {
     const fleet=this.fleet;
+    if (this.security && (!only || managedSender(only))) throw Error("Choose a computer in your own fleet.");
     const generation=this.generation;
     return this.run(async()=>{
       if (!fleet || fleet!==this.fleet || generation!==this.generation || !this.allowed()) return;
@@ -519,7 +528,7 @@ export class FleetPush {
     const plan=this.state.plan;
     if (!plan) return;
     const generation=this.generation;
-    if (plan.removing || plan.fleet!==this.fleet || (plan.only && !this.eligible(plan.only)) || !this.allowed())
+    if ((this.security && !plan.only) || plan.removing || plan.fleet!==this.fleet || (plan.only && !this.eligible(plan.only)) || !this.allowed())
       return this.stop();
     await this.prune(s=>this.eligible(s.peer) && (!plan.only || s.peer===plan.only));
     if (generation!==this.generation) return;

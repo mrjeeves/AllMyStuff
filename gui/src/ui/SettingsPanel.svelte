@@ -88,6 +88,7 @@
   let backButton: HTMLButtonElement;
   let scroll = 0;
   async function showIndex() {
+    app.settingsReturnTab = undefined;
     app.settingsIndex = true;
     await tick();
     if (nav) {
@@ -99,6 +100,7 @@
     if (index) return false;
     if (!sidebar && target && target === searchTarget) void showIndex();
     else if (detail) select("apps");
+    else if (app.settingsReturnTab) select(app.settingsReturnTab);
     else if (!sidebar && fromIndex) void showIndex();
     else return false;
     return true;
@@ -113,6 +115,7 @@
     else goBack();
   }
   function select(tab: SettingsTab, id = "") {
+    app.settingsReturnTab = undefined;
     searchTarget = index ? id : "";
     if (index) {
       fromIndex = true;

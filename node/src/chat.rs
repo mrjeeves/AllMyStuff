@@ -324,6 +324,7 @@ pub(super) struct Chat {
     importing: tokio::sync::Mutex<()>,
     visible: Mutex<visible::Visible>,
     closed: AtomicBool,
+    security_wake: Mutex<Option<(String, std::time::Instant)>>,
     wakes: Mutex<HashMap<(String, String), push::Batch>>,
     // A verified frame from a returning device can arrive before (or instead of)
     // a discovery event. Resume only the outboxes that ran out of fast retries.
@@ -337,6 +338,8 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
         "CREATE TABLE IF NOT EXISTS lines(
         space TEXT, id TEXT, thread TEXT, at INTEGER, body TEXT, PRIMARY KEY(space,id));
         CREATE INDEX IF NOT EXISTS history ON lines(space,thread,at,id);
+        CREATE INDEX IF NOT EXISTS chat_replies ON lines(space,thread,json_extract(body,'$.reply'),at,id)
+            WHERE json_extract(body,'$.reply') IS NOT NULL;
         CREATE INDEX IF NOT EXISTS arrivals ON lines(space,thread);
         CREATE INDEX IF NOT EXISTS chat_withdrawals ON lines(space,json_extract(body,'$.withdrawn'))
             WHERE json_extract(body,'$.withdrawn') IS NOT NULL;
@@ -381,6 +384,51 @@ fn excluded_senders(b: &Book, own: bool) -> serde_json::Result<String> {
             )
             .collect::<Vec<_>>(),
     )
+}
+
+// Follow-ups are ordinary signed replies, scoped to the same conversation.
+// Use the archive rather than a visible page so older originals stay linked.
+fn decorate_followups(
+    db: &Connection,
+    book: &Book,
+    original: &Line,
+    value: &mut Value,
+) -> anyhow::Result<()> {
+    if value["deleted"] == true || value["removed"] == true {
+        return Ok(());
+    }
+    let mut q = db.prepare_cached(
+        "SELECT body FROM lines WHERE space=? AND thread=? AND json_extract(body,'$.reply')=?
+        AND json_extract(body,'$.reply') IS NOT NULL ORDER BY at,id",
+    )?;
+    for row in q.query_map(params![book.space, original.thread, original.id], |r| {
+        r.get::<_, String>(0)
+    })? {
+        let line: Line = serde_json::from_str(&row?)?;
+        if line.id == original.id
+            || line.withdrawn.is_some()
+            || line.card.is_some()
+            || sync::has(db, &book.space, &line.thread, "delete", &line.id)?
+            || (line.attachment.is_some() && attachments::removed(db, &book.space, &line)?)
+        {
+            continue;
+        }
+        if line
+            .text
+            .strip_prefix("Update · ")
+            .is_some_and(|rest| !rest.is_empty())
+        {
+            value["updateId"] = json!(line.id);
+        }
+        if line.author == original.author && line.attachment.is_none() {
+            match line.text.as_str() {
+                "Marked this as outdated." => value["outdated"] = json!(true),
+                "Marked this as current." => value["outdated"] = json!(false),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 fn visible_line(db: &Connection, space: &str, id: &str) -> anyhow::Result<Option<Line>> {
@@ -998,6 +1046,7 @@ impl Chat {
                     value["saved"] = json!(saved);
                 }
                 sync::decorate(db,book,&line,&mut value)?;
+                if thread.is_some() { decorate_followups(db, book, &line, &mut value)?; }
                 library::presentation(&mut value);
                 if let Some(r)=book.peers.get(&line.author).filter(|r|r.thread!=OWN){
                     value["name"]=json!(r.name);
@@ -1068,6 +1117,14 @@ impl Mesh {
         let book = self.chat_book()?;
         let action = args["action"].as_str().unwrap_or_default();
         match action {
+            "security_wake" => {
+                let network = self.fleet_network_id().ok_or("No active fleet")?;
+                if args["scope"].as_str() != Some(network.as_str()) {
+                    return Err("Fleet changed".into());
+                }
+                self.notify_security(&book)?;
+                return Ok(Value::Null);
+            }
             "play" | "app_catalog" | "game_handoff" => {
                 let handoff = action == "game_handoff";
                 let library = action == "app_catalog";
@@ -1310,6 +1367,9 @@ impl Mesh {
         self.chat_changed(&line.thread);
         for peer in book.recipients(&line) {
             self.chat_flush(peer);
+        }
+        if args["receipt"] == true && line.attachment.is_some() {
+            return Ok(json!({"thread":line.thread,"id":line.id}));
         }
         Ok(json!(line.thread))
     }
@@ -2078,6 +2138,29 @@ mod tests {
         let last = window(121);
         assert_eq!(last["ids"], json!([line(122, "b").id, line(123, "b").id]));
         assert_eq!(last["through"], 123);
+    }
+
+    #[test]
+    fn followups_allow_peer_updates_but_only_authors_change_status() {
+        let mut db = database();
+        let b = book("a", &[("b", PAIR)]);
+        let original = line(1, "a");
+        store(&mut db, &b, &original, "a").unwrap();
+        let mut value = json!({});
+        for (i, author, text) in [
+            (2, "b", "Update · new details"),
+            (3, "b", "Marked this as outdated."),
+            (4, "a", "Marked this as outdated."),
+            (5, "a", "Marked this as current."),
+        ] {
+            let mut next = line(i, author);
+            next.reply = Some(original.id.clone());
+            next.text = text.into();
+            store(&mut db, &b, &next, author).unwrap();
+            decorate_followups(&db, &b, &original, &mut value).unwrap();
+            assert_eq!(value["updateId"], line(2, "b").id);
+            assert_eq!(value["outdated"] == true, i == 4);
+        }
     }
 
     #[test]

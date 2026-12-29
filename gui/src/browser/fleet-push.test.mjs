@@ -4,13 +4,13 @@ import { FleetPush, initialPushState, waitForPush } from "./fleet-push.ts";
 
 const key="ams.webpush.v1";
 const channel="allmystuff/chat/v2";
-function fixture(saved, wrap=worker=>worker) {
+function fixture(saved, wrap=worker=>worker, security=false) {
   const db=new Map();
   if (saved) db.set(key,JSON.stringify(saved));
   Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{
     getItem:k=>db.get(k), setItem:(k,v)=>db.set(k,v), removeItem:k=>db.delete(k)
   }});
-  const state=initialPushState(), active=new Map(), sent=[], removed=[];
+  const state=initialPushState(security?"ams.security-push.v1":key), active=new Map(), sent=[], removed=[];
   let permission=true;
   const worker=async slot=>({
     pushManager:{
@@ -24,12 +24,12 @@ function fixture(saved, wrap=worker=>worker) {
     },
     unregister:async()=>{removed.push(slot);return true}
   });
-  const push=new FleetPush(state,wrap(worker),()=>permission);
+  const push=new FleetPush(state,wrap(worker),()=>permission,security);
   const send=(peer,name,msg)=>{
     sent.push([peer,msg.action]);
     if (peer==="old") return false;
     queueMicrotask(()=>push.receive(peer,name,{type:"push",request:msg.request,
-      action:msg.action==="prepare"?"key":peer==="broken"?"error":"enabled",value:"A".repeat(87)}));
+      action:msg.action.endsWith("prepare")?"key":peer==="broken"?"error":"enabled",value:"A".repeat(87)}));
     return true;
   };
   const connect=(online, members=online, fn=send, fleet="home")=>
@@ -37,6 +37,26 @@ function fixture(saved, wrap=worker=>worker) {
   const settle=async()=>{await push.queue; await push.queue};
   return {push,state,db,active,removed,sent,send,connect,settle,revoke:()=>{permission=false}};
 }
+
+test("security push requires an explicit home computer, and leaves Chat consent alone",async()=>{
+  const {push,state,db,sent,connect,settle,active}=fixture(undefined,undefined,true);
+  const host="a".repeat(52);
+  connect([host]);
+  push.ready(host);
+  await push.ensure();
+  await settle();
+  assert.equal(state.plan,undefined);
+  assert.deepEqual(sent,[]);
+  assert.throws(()=>push.enable("relay:"+host+":"+"b".repeat(52)+":ams-mgr-"+"c".repeat(32)));
+  await push.enable(host);
+  assert.equal(state.plan.only,host);
+  assert.deepEqual(sent.map(s=>s[1]),["security_prepare","security_subscribe"]);
+  assert.equal(db.has(key),false);
+  assert.equal(active.size,1);
+  await push.remove();
+  assert.equal(active.size,0);
+  assert.equal(sent.at(-1)[1],"security_unsubscribe");
+});
 
 test("automatic includes managers, keeps the home PC and permits pickup with notifications off",async()=>{
   const {push,state,active,settle}=fixture();

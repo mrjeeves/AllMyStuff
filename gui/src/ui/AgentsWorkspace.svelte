@@ -105,7 +105,8 @@
           {/if}
         </header>
         {#if local}
-          <code class="path" title={local.path}>{local.path}</code>
+          {@const displayPath = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(local.path) ? local.path.replaceAll("/", "\\") : local.path}
+          <code class="path" title={displayPath}>{displayPath}</code>
         {/if}
         {#if local?.installed}<p>{harness.next}</p>{/if}
         <div class="actions">

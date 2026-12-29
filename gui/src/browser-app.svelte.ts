@@ -1,7 +1,7 @@
 import { retireSavedRooms } from "./chat-call";
 import { appendDirectDevices } from "./device-presence";
 import { listenForChatResume } from "./browser/chat-readiness";
-import { browserPush } from "./browser/browser-push.svelte";
+import { browserPush, securityPush } from "./browser/browser-push.svelte";
 import { refreshStorage } from "./browser/browser-health.svelte";
 import { connectChat } from "./browser/browser-direct";
 import { setupFor, type BrowserSetup } from "./browser/browser-workspace";
@@ -539,7 +539,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         app.browserPendingFleet = pending;
         app.ownedFleet = fleet;
         const computers=peers.filter(p => p.runtime !== "browser").map(p => p.id);
-        browserPush.connect(fleet, computers, bindings.chatCore.browser_chat_channel(),
+        for (const sender of [browserPush, securityPush]) sender.connect(fleet, computers, bindings.chatCore.browser_chat_channel(),
           (peer,channel,data)=>chat.push(peer,channel,data));
         fleetAddress = fleet ? address : undefined;
         fleetPeers = peers;
@@ -919,13 +919,20 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   // The venue layer already probes its sockets on foreground. Show the
   // result without restarting sessions or replaying warnings from sleep.
   let restoring = false;
-  function foreground() {
+  let lastCheck = -Infinity;
+  function foreground(event?: Event) {
     if (document.hidden || restoring) {
       recovery.suspend();
       return;
     }
     app.toasts = app.toasts.filter(toast => toast.tag !== "mesh-retry");
     recovery.begin();
+    // Coalesce online + visibilitychange. A persisted pageshow already reconnects.
+    if (event && performance.now() - lastCheck > 750) {
+      lastCheck = performance.now();
+      direct?.checkPending();
+      app.browserFleet?.checkPresence();
+    }
   }
   foreground();
   document.addEventListener("visibilitychange", foreground, true);

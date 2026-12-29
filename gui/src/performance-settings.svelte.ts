@@ -153,15 +153,16 @@ export function connectPerformanceSettings(mainWindow: boolean) {
       void loadSampling();
     }).then(register),
   ]).then(loadSampling);
-  const subscribe = mainWindow
-    ? onPerformanceSettingsSaved((error) => {
+  if (mainWindow) {
+    void onPerformanceSettingsSaved((error) => {
       if (active) saveError = error ?? "";
-    })
-    : onPerformanceSettings((settings) => {
-      if (!active) return;
-      changed = true;
-      appearance = settings;
-    });
+    }).then(register);
+  }
+  const subscribe = onPerformanceSettings((settings) => {
+    if (!active || pending || applying) return;
+    changed = true;
+    appearance = applied = settings;
+  });
 
   void subscribe.then(async (unsubscribe) => {
     register(unsubscribe);

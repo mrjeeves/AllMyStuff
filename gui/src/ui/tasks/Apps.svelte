@@ -959,12 +959,18 @@
                   if (!complete) void confirmApp(incoming!);
                   else if (canOpenHere && reviewedItem) launchReviewed(reviewedItem);
                 }}>
-                {#if busy && !creating}
-                  <IconProgress inline job={{phase:replacing ? "Updating" : "Installing"}} />
-                  {replacing ? "Updating…" : "Installing…"}
-                {:else if busy}Saving…
-                {:else if complete}Open
-                {:else}{confirmLabel(incoming)}{/if}
+                {#if creating}
+                  {busy ? "Saving…" : confirmLabel(incoming)}
+                {:else}
+                  {@const progress = replacing ? "Updating…" : "Installing…"}
+                  <span class="pill-measure" aria-hidden="true">{progress}</span>
+                  <span class="pill-face">
+                    {#if busy}
+                      <IconProgress inline job={{phase:replacing ? "Updating" : "Installing"}} />
+                      {progress}
+                    {:else}{complete ? "Open" : confirmLabel(incoming)}{/if}
+                  </span>
+                {/if}
               </button>
             {/if}
           {/if}
@@ -1493,14 +1499,17 @@
   .install-actions .actions .btn:first-child {
     margin-right: auto;
   }
-  .install-pill {
+  /* Size to the actual progress label in the current font, including the ring.
+     A fixed em estimate shifts Open on platforms with wider text metrics. */
+  .install-actions .install-pill {
     min-width: min(9em, 55vw);
     border-radius: 3em;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: .35em;
+    display: inline-grid;
+    place-items: center;
   }
+  .pill-measure, .pill-face { grid-area: 1 / 1; }
+  .pill-measure { visibility: hidden; padding-inline-start: 1.9em; min-height: 1.55em; }
+  .pill-face { display: flex; align-items: center; gap: .35em; }
   .install-actions .install-pill[aria-busy=true] {
     opacity: 1;
     cursor: progress;

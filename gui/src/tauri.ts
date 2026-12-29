@@ -3796,7 +3796,7 @@ export async function onPerformanceSettings(callback: (settings: import("./perfo
 export async function onPerformanceSettingsSaved(callback: (error: string | null) => void) {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<string | null>(
-    "allmystuff://performance-settings-saved", ({ payload }) => callback(payload), { target: "main" },
+    "allmystuff://performance-settings-saved", ({ payload }) => callback(payload),
   );
 }
 

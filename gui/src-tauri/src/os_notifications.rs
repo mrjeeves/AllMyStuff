@@ -11,7 +11,15 @@ pub(super) async fn show_os_notification(
     support_peer: Option<String>,
     chat_alert: Option<u64>,
 ) -> Result<(), String> {
-    if window.label() != "main" || title.len() > 512 || body.len() > 1024 {
+    // Settings can send the same fixed preview as Home. It cannot supply
+    // live notification contents or a route into the main window.
+    let settings_test = super::settings_writer(window.label())
+        && id == -1
+        && title == "AllMyStuff"
+        && body == "Test notification · Chat and Support alerts appear here."
+        && support_peer.is_none()
+        && chat_alert.is_none();
+    if (window.label() != "main" && !settings_test) || title.len() > 512 || body.len() > 1024 {
         return Err("Invalid notification".into());
     }
     let app = window.app_handle().clone();

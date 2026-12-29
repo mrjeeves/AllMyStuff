@@ -17,6 +17,16 @@
     type Failure,
   } from "../security";
   import Icon from "./tasks/Icon.svelte";
+  import FleetAuthenticator from "./settings/FleetAuthenticator.svelte";
+  import { isTauri } from "../tauri";
+
+  const canSign = $derived(!app.browserWorkspace && isTauri() && app.inFleet && app.canManageFleet);
+  $effect(() => {
+    if (canSign) {
+      void app.fleetNetworkId;
+      untrack(() => void app.loadFleetMfa());
+    }
+  });
 
   let { library, settings = false }: { library: AppLibrary; settings?: boolean } = $props();
   const policy = $derived(library.policy);
@@ -180,6 +190,13 @@
       {#if policy}<button class="btn primary" onclick={() => guard.lock()}>Lock now</button>
       {:else}<button class="btn primary" onclick={update}>Set up PIN</button>{/if}
     </header>
+    {#if canSign}
+      <section class="authenticator">
+        {#key JSON.stringify([app.localId, app.fleetNetworkId, app.myFleetRole])}
+          <FleetAuthenticator />
+        {/key}
+      </section>
+    {/if}
   {:else}
     <section>
       <h3>{library.securityScope ? "Fleet PIN" : "PIN for this device"}</h3>
@@ -393,6 +410,7 @@
 </div>
 
 <style>
+  .authenticator { container-type: inline-size; }
   .security {
     margin: auto;
     max-width: 55rem;

@@ -4,7 +4,7 @@
   import { builtInKey } from "../../app-options.svelte";
   import { appKey, canMakeMine, mayShare, visibilityLabel, type Installation } from "../../fleet-apps";
   import { shelves as byTag, newerOriginal } from "../../app-catalog";
-  import { fleetLibrary } from "../../fleet-library.svelte";
+  import { libraryView } from "../../library-window.svelte";
   import { memberKey } from "../../app-layout";
   import MakeMine from "./MakeMine.svelte";
   import FleetCollections from "./FleetCollections.svelte";
@@ -47,8 +47,17 @@
     if (location.page!=="library" || !location.selected) return;
     selectedFleet=query="";
     filter="All";
+  });
+  // A newly opened library can receive its queue after the navigation event.
+  let focused: typeof app.taskLocation | undefined;
+  $effect(()=>{
+    const location=app.taskLocation;
+    if (location.page!=="library" || !location.selected || location===focused) return;
+    void libraryView.current;
     void tick().then(()=>{
+      if (app.taskLocation!==location) return;
       const row=document.getElementById("library-alert-"+location.selected);
+      if (row) focused=location;
       row?.focus({preventScroll:true});
       row?.scrollIntoView({block:"center"});
     });
@@ -194,7 +203,7 @@
                 <small class="meta">{record ? "v"+record.app.version+" · " : ""}{location(tile.key)}</small>
               {/if}
               {#if record?.app.basedOn}
-                {@const version=newerOriginal(record,library.installed,fleetLibrary.fleets)}
+                {@const version=newerOriginal(record,library.installed,libraryView.current.fleets)}
                 {#if version}<small class="original">{record.app.basedOn.name} v{version} is available separately</small>{/if}
               {/if}
             </span>

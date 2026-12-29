@@ -111,7 +111,9 @@
   // Remember the phone layout separately from the desktop default.
   const VIEW_STORE_KEY = mobile ? "allmystuff.graphView.mobile.v1" : "allmystuff.graphView.v1";
   let view = $state<ViewMode>(loadView());
-  const isVenn = $derived(view === "venn");
+  // A temporary view leaves the user's mesh filters, search and folds intact.
+  const reviewUpdates = $derived(app.taskLocation.filter === "fleet-updates");
+  const isVenn = $derived(!reviewUpdates && view === "venn");
   const local = $derived(app.meshRows.find(row => row.local));
   const discover = $derived(local?.on && app.backendConnected && app.isVenueActive(PUBLIC_VENUE_ID)
     && (!app.browserWorkspace || app.browserReceivingSupport.online));
@@ -132,7 +134,7 @@
   let highlight = $state("");
   let mapHeight = $state(540);
   const filter = $derived(filterMeshes(meshOptions, meshKeys, exact));
-  const filtered = $derived(filter.selected.length > 0);
+  const filtered = $derived(!reviewUpdates && filter.selected.length > 0);
   const graphNodes = $derived(filtered ? devices.filter(n => filter.includes(n.id)) : devices);
 
   function filterBy(keys: string[], region: string[] = []) {
@@ -183,7 +185,7 @@
   }
 
   const nodeW = $derived(Math.max(136, Math.min(width - 56, Math.round(151 * cardScale))));
-  const isList = $derived(view === "list");
+  const isList = $derived(reviewUpdates || view === "list");
   const nodeH = $derived(Math.ceil(104 * cardScale));
 
   function loadView(): ViewMode {
@@ -275,7 +277,7 @@
 
   let listQuery = $state("");
   let listScroll = $state<HTMLDivElement | null>(null);
-  const listQueryNorm = $derived(listQuery.trim().toLowerCase());
+  const listQueryNorm = $derived(reviewUpdates ? "" : listQuery.trim().toLowerCase());
 
   /** The searchable text for one device — its name(s), OS/CPU, and the meshes
    *  it's on — so a query matches what a person can actually see on the row. */
@@ -299,9 +301,10 @@
   // claimable device is hoisted into a single "Ready to claim" pseudo-fleet
   // that ranks right behind Your Fleet (claiming is the first thing you do with
   // a new box), ahead of the named fleets, with the unknowns last.
+  const updates = $derived(sortedDevices.filter(n => app.fleetUpdateTarget(n)));
   const listGroups = $derived.by((): DeviceFleet[] =>
     groupFleetRows(
-      orderedDevices,
+      reviewUpdates ? updates : orderedDevices,
       (n) =>
         app.standingOf(n).claimable
           ? { key: CLAIMABLE_KEY, label: "Ready to claim" }
@@ -330,7 +333,7 @@
   const listPalette = $derived(new Map(allFleets.map((g, i) => [g.key, i])));
   const totals = $derived(deviceTotals(isList && listQueryNorm ? filteredListGroups.flatMap(g => g.rows) : graphNodes, app.backendConnected));
   // A search opens all matches without changing the user's folded fleets.
-  const listClosed = $derived(listQueryNorm ? new SvelteSet<string>() : folded);
+  const listClosed = $derived(reviewUpdates || listQueryNorm ? new SvelteSet<string>() : folded);
 
   const posOf = $derived.by(() => {
     const m = new Map<string, Placed>();
@@ -495,6 +498,16 @@
       onScroll();
     }
   }
+
+  $effect(() => {
+    if (!reviewUpdates) return;
+    const location = app.taskLocation;
+    void tick().then(() => {
+      if (location !== app.taskLocation || !listScroll) return;
+      listScroll.scrollTop = 0;
+      listScroll.querySelector<HTMLButtonElement>(".update-target:enabled")?.focus({ preventScroll: true });
+    });
+  });
 
   // "Show me this device" from a settings list: when the store bumps a focus
   // request, pan the camera so the node sits at the canvas centre (at the
@@ -1108,9 +1121,9 @@
           </KvmPowerTooltip>
         {:else}
           {@const tip = key === "update" ? app.updateTip(n) : actionLabels[key]}
-          <button class="cbtn" class:available={key === "update" && app.canUpdateAllMyStuff(n)} class:drive-trigger={key === "media" || key === "drives"}
+          <button class="cbtn" class:update-target={reviewUpdates && key === "update" && n.online} class:available={key === "update" && app.canUpdateAllMyStuff(n)} class:drive-trigger={key === "media" || key === "drives"}
             class:active={key === "link" && app.kvmRevealed === n.id}
-            disabled={key === "update" && app.isKvmUpdating(n.id)}
+            disabled={key === "update" && (app.isKvmUpdating(n.id) || (reviewUpdates && !n.online))}
             data-tip={tip} aria-label="{tip} · {displayName(n)}"
             onclick={e => menus?.runAction(e, n, key)}>{@render cicon(key)}</button>
         {/if}
@@ -1208,6 +1221,20 @@
     change={filterBy} highlight={key => highlight = key} />
 {/snippet}
 <div class="device-map" use:instantTips bind:clientHeight={mapHeight}>
+  {#if reviewUpdates}
+    <div class="update-guide">
+      <Icon name="download" size={22} />
+      <div role="status">
+        <strong>Fleet updates{updates.length ? " · " + updates.length : ""}</strong>
+        <span>{#if !updates.length}
+          {app.latestReleaseLoading ? "Checking versions…" : !app.latestRelease && !app.updateOutcome ? "Version check unavailable. Refresh to try again." : "No pending updates found."}
+        {:else if updates.some(n => n.online)}
+          Use the highlighted buttons to update and restart each computer.
+        {:else}Waiting for devices to come online.{/if}</span>
+      </div>
+      <button class="btn small" onclick={() => app.showTask({page:"devices"})}>Done</button>
+    </div>
+  {:else}
   {#if !mobile}
     <div class="map-head">
       <div class="device-count">
@@ -1276,6 +1303,7 @@
       {/if}
     </FleetOption>
   </div>
+  {/if}
 <div
   class="canvas"
   class:panning
@@ -1402,7 +1430,9 @@
     <!-- Only the fleet groups scroll beneath Search and Device claiming. -->
     <div class="list-view">
       <div class="list-scroll" bind:this={listScroll}>
-        {#if filteredListGroups.length === 0}
+        {#if reviewUpdates && !updates.length}
+          <!-- The guide reports completion and keeps Done available. -->
+        {:else if filteredListGroups.length === 0}
           <div class="list-noresults" aria-live="polite">
             {#if !graphNodes.length && filtered}
               <div class="list-noresults-title">No devices on the selected meshes</div>
@@ -1441,7 +1471,7 @@
           {/each}
         {:else}
           <FleetCards groups={filteredListGroups} palette={listPalette} closed={listClosed}
-            {expandedOffline} searching={!!listQueryNorm} online={isOnline} {hasKvm} {attachedTo}
+            {expandedOffline} searching={reviewUpdates || !!listQueryNorm} online={isOnline} {hasKvm} {attachedTo}
             isOwner={n => roleFor(n) === "owner"} gear={fleetGear}>
             {#snippet card(n)}{@render deviceCard(n, null)}{/snippet}
           </FleetCards>
@@ -1499,12 +1529,14 @@
 {#if startingFleet}
   <FleetSetup initial="solo" close={() => startingFleet = false}/>
 {/if}
+{#if !reviewUpdates || updates.some(n => n.id === app.selectedNodeId)}
 <NodeDrawer selected={graphNodes.find(n => n.id === app.selectedNodeId)} startFleet={() => startingFleet = true}
   claimNumber={number => {
     app.selectNode(null);
     nearbyNumber = number;
     claimingOpen = true;
   }} />
+{/if}
 
 <style>
   .canvas {
@@ -1932,6 +1964,18 @@
   .cbtn :global(svg) { width:16px; height:16px; }
   .node-consoles[aria-busy=true] .cbtn {cursor:progress;opacity:.65}
   .cbtn.available { color:var(--accent); background:var(--accent-soft); }
+  .update-guide {
+    display:flex; align-items:center; gap:.85em; margin:.75em; padding:.9em 1em;
+    background:var(--surface); border:1px solid var(--line); border-radius:1em;
+  }
+  .update-guide :global(svg) { color:var(--accent-ink); flex:none; }
+  .update-guide div { flex:1; }
+  .update-guide span { display:block; margin-top:.2em; color:var(--ink-soft); font-size:.9em; }
+  .node-consoles .cbtn.update-target {
+    color:white; background:#b70467; border-color:#ff8bc7;
+    box-shadow:0 0 0 2px #ff52ad55, 0 0 13px #ff299355;
+  }
+  .cbtn.update-target:focus-visible { outline:2px solid white; outline-offset:2px; }
   .cbtn.power-on { color:#55e9b4; }
   .node-gear {
     margin-left:auto; align-self:flex-end; flex:none; width:26px; height:26px;

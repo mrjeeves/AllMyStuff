@@ -1,12 +1,12 @@
-const windowApps = {
+const builtIns = {
   rooms: "Chat", files: "Files & drives", sites: "Services", support: "Support",
   terminal: "Terminal", performance: "Performance", remote: "Remote control", devices: "Devices",
+  agents: "Agents", security: "Security", sharing: "Sharing", settings: "Settings", library: "App Library",
 };
-const builtIns = { ...windowApps, agents: "Agents", security: "Security", sharing: "Sharing", settings: "Settings", library: "App Library" };
 export type BuiltIn = keyof typeof builtIns;
 export const appIds = Object.keys(builtIns) as BuiltIn[];
 export function isBuiltIn(page: string): page is BuiltIn { return Object.hasOwn(builtIns, page); }
-export function windowApp(page: Page) { return Object.hasOwn(windowApps, page) || page === "userApp"; }
+export function windowApp(page: Page) { return isBuiltIn(page) || page === "userApp"; }
 export function isHome(page: Page) { return page === "home" || page === "apps"; }
 
 // Older workspaces and Chat links still use the Apps destination.
@@ -68,7 +68,7 @@ export const shortcuts = [
   { id: "sharing", title: pages.sharing, detail: "Review access and grants", task: "sharing" },
   { id: "rooms", title: pages.rooms, detail: "Message fleets and groups, or start a call", task: "rooms" },
   { id: "performance", title: pages.performance, detail: "Inspect resource usage", task: "performance" },
-  { id: "security", title: pages.security, detail: "Fleet PIN and unlock activity", task: "security" },
+  { id: "security", title: pages.security, detail: "Fleet PIN, Authenticator and activity", task: "security" },
   { id: "agents", title: pages.agents, detail: "Set up the AllMyStuff skill", task: "agents" },
   { id: "this-device", title: pages.device, detail: "Device name, hardware and connections", task: "device" },
   { id: "private-networking", title: pages.networking, detail: "Manage venues and meshes", task: "networking" },

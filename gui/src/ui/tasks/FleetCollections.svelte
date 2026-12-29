@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { onAmsRefresh } from "../../window-refresh";
-  import { fleetLibrary as store, visibleRoutes } from "../../fleet-library.svelte";
+  import { visibleRoutes } from "../../fleet-library.svelte";
+  import { libraryView as actions } from "../../library-window.svelte";
+  const store = $derived(actions.current);
   import { categories, shelves, type Listing, type Offer } from "../../app-catalog";
   import type { Installation } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
@@ -47,8 +49,8 @@
     error="";
     void Promise.resolve().then(fn).catch(e=>error=e instanceof Error?e.message:String(e));
   }
-  function refresh() { store.scan(); }
-  function review(nonce:string) { run(()=>install(store.review(nonce))); }
+  function refresh() { run(actions.scan); }
+  function review(nonce:string) { run(async()=>install(await actions.review(nonce))); }
   $effect(()=>{
     void routes;
     if (library.ready) {
@@ -64,7 +66,7 @@
   onAmsRefresh(refresh);
   $effect(()=>{
     const complete=store.jobs.filter(j=>j.state==="Ready" && installed(j));
-    untrack(()=>complete.forEach(j=>store.dismiss(j.nonce)));
+    untrack(()=>complete.forEach(j=>run(()=>actions.dismiss(j.nonce))));
   });
 </script>
 
@@ -102,17 +104,17 @@
         {/if}
       </button>
       {#if publisher}
-        <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>store.dismiss(job.nonce)}><Icon name="close" size={16}/></button>
+        <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>run(()=>actions.dismiss(job.nonce))}><Icon name="close" size={16}/></button>
       {/if}
     {:else if publisher && job}
       {#if job.entry}<button class="pill yes" onclick={()=>review(job.nonce)}>Review</button>{/if}
-      {#if job.state==="Failed"}<button class="pill" onclick={()=>run(()=>store.request(store.retryOffer(job.nonce)))}>Retry</button>{/if}
-      {#if job.state==="Declined"}<button class="pill" onclick={()=>run(()=>store.request(a))}>Request again</button>{/if}
-      <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>store.dismiss(job.nonce)}><Icon name="close" size={16}/></button>
+      {#if job.state==="Failed"}<button class="pill" onclick={()=>run(()=>actions.retry(job.nonce))}>Retry</button>{/if}
+      {#if job.state==="Declined"}<button class="pill" onclick={()=>run(()=>actions.request(a))}>Request again</button>{/if}
+      <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>run(()=>actions.dismiss(job.nonce))}><Icon name="close" size={16}/></button>
     {:else if job?.entry}<button class="pill" onclick={()=>review(job.nonce)}>Review</button>
     {:else}
       {@const label=info.state==="update" ? (ask?"Request update":"Update") : (ask?"Request":"Get")}
-      <button class="pill" class:yes={!ask} onclick={()=>run(()=>store.request(a))}>{job?.error ? "Retry" : label}</button>
+      <button class="pill" class:yes={!ask} onclick={()=>run(()=>actions.request(a))}>{job?.error ? "Retry" : label}</button>
     {/if}
   </article>
 {/snippet}
@@ -123,13 +125,13 @@
     <h2>Requests <small>{store.requests.length}</small></h2>
     {#each store.requests as r}
       <div class="row box" id={"library-alert-"+r.ref} tabindex="-1">
-        <AppIcon id={r.record.app.icon??"code:lagoon"} size={44}/>
-        <div class="info"><strong>{r.title} wants {r.record.app.name}</strong>
-          <small>One copy · v{r.record.app.version} · No service or drive access</small>
+        <AppIcon id={r.icon??"code:lagoon"} size={44}/>
+        <div class="info"><strong>{r.title} wants {r.name}</strong>
+          <small>One copy · v{r.version} · No service or drive access</small>
         </div>
         <div class="buttons">
-          <button class="pill" onclick={()=>run(()=>store.decide(r,false))}>Decline</button>
-          <button class="pill yes" onclick={()=>run(()=>store.decide(r,true))}>Approve</button>
+          <button class="pill" onclick={()=>run(()=>actions.decide(r.ref,false))}>Decline</button>
+          <button class="pill yes" onclick={()=>run(()=>actions.decide(r.ref,true))}>Approve</button>
         </div>
       </div>
     {/each}
@@ -146,8 +148,8 @@
             {j.state==="Downloading" && j.size ? Math.floor(j.done*100/j.size)+"%" : ""}</small>
         </div>
         {#if j.entry}<button class="pill yes" onclick={()=>review(j.nonce)}>Review</button>{/if}
-        {#if j.state==="Failed"}<button class="pill" onclick={()=>run(()=>store.request(store.retryOffer(j.nonce)))}>Retry</button>{/if}
-        <button class="icon" aria-label={"Dismiss "+j.item.name} onclick={()=>store.dismiss(j.nonce)}><Icon name="close" size={16}/></button>
+        {#if j.state==="Failed"}<button class="pill" onclick={()=>run(()=>actions.retry(j.nonce))}>Retry</button>{/if}
+        <button class="icon" aria-label={"Dismiss "+j.item.name} onclick={()=>run(()=>actions.dismiss(j.nonce))}><Icon name="close" size={16}/></button>
       </div>
     {/each}
   </section>

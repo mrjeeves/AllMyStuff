@@ -1519,8 +1519,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal((await status(host)).status,"Offline");
     await host.evaluate(thread=>window.demo.showTask({page:"rooms",selected:thread}),thread);
     await host.locator("button.resource").last().click();
-    await host.getByRole("button",{name:"Play a game",exact:true}).click();
-    await host.getByRole("dialog",{name:"Send an AllMyStuff resource"}).getByRole("button",{name:"High Tide"}).click();
+    const offer=host.getByRole("dialog",{name:"Send an AllMyStuff resource"});
+    await offer.getByRole("button",{name:"Play a game",exact:true}).click();
+    await offer.getByRole("button",{name:"High Tide"}).click();
     await host.getByText(/Waiting for Alex/).waitFor();
     const card=await host.evaluate(()=>window.player.demo.at(-1));
     assert.ok(card.text.startsWith("AMS app · High Tide"));
@@ -1637,8 +1638,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const rows=await room("chats");
     assert.ok(rows.some(t=>t.key===group && t.kind==="group"));
     await p.getByRole("button",{name:"Send an AllMyStuff resource"}).click();
-    await p.getByRole("button",{name:"Play a game",exact:true}).click();
-    await p.getByRole("button",{name:"Last Light",exact:true}).click();
+    const offer=p.getByRole("dialog",{name:"Send an AllMyStuff resource"});
+    await offer.getByRole("button",{name:"Play a game",exact:true}).click();
+    await offer.getByRole("button",{name:"Last Light",exact:true}).click();
     await board.getByText("Choose your move.").waitFor();
     await board.getByRole("button",{name:"Take one"}).click();
     await p.getByRole("button",{name:"Send move"}).click();

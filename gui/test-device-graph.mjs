@@ -2426,12 +2426,39 @@ test("Popout Refresh sits before Minimize and runs AMS checks and hooks only in 
   // popovers and modal dialogs. Do not dismiss the dialog as a substitute.
   await popout.evaluate(() => {
     window.__TAURI_INTERNALS__.metadata = {currentWindow:{label:"devices"}};
+    const play = document.body.appendChild(document.createElement("button"));
+    play.textContent = "Play together";
+    play.style.cssText = "position:fixed;top:80px;left:10px;z-index:9999";
     const cover = document.body.appendChild(document.createElement("div"));
-    cover.popover = "manual";
+    cover.id = "game-room";
+    cover.popover = "auto";
+    play.setAttribute("popovertarget", cover.id);
     cover.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;background:#111";
-    cover.showPopover();
   });
   const close = popout.getByRole("button", {name:"Close window", exact:true});
+  // A native popovertarget click can run a microtask during beforetoggle.
+  // Calling showPopover() from evaluate alone doesn't exercise this path.
+  for (let i=0; i<2; i++) {
+    await popout.getByRole("button",{name:"Play together",exact:true}).click();
+    const menu = popout.locator("#game-room:popover-open");
+    await menu.waitFor();
+    // Even a trial click outside an auto popover can dismiss it.
+    await popout.waitForFunction(() => {
+      const button = document.querySelector("[data-window-close]:popover-open");
+      if (!button) return false;
+      const r = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    });
+    assert.equal(await menu.count(),1);
+    assert.equal(await popout.locator("#fatal-overlay").count(),0);
+    await popout.keyboard.press("Escape");
+    await menu.waitFor({state:"detached"});
+  }
+  await popout.evaluate(() => {
+    const cover = document.querySelector("#game-room");
+    cover.popover = "manual";
+    cover.showPopover();
+  });
   await close.click();
   await popout.waitForFunction(()=>window.steps.includes("plugin:window|close"));
   await popout.evaluate(() => {

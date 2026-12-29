@@ -1,19 +1,29 @@
 // Run against the desktop UI's built-in demo fleet, without a live node.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { checkSecurity } from "./test-security.mjs";
 
-async function desktopDemo(t, options = {}) {
+// Reuse the transformed modules across the suite. Reloading the whole app
+// in a new Vite instance per test exhausts the CI worker's heap. Browsers
+// and their storage, network stubs and demo fleets stay isolated per test.
+let demoServer;
+after(async () => { if (demoServer) await (await demoServer).close(); });
+
+async function startDemoServer() {
   const server = await createServer({
     root: fileURLToPath(new URL(".", import.meta.url)),
     server: { host: "127.0.0.1", port: 0, strictPort: false },
     optimizeDeps: { entries: ["index.html"] },
   });
-  t.after(() => server.close());
   await server.listen();
+  return server;
+}
+
+async function desktopDemo(t, options = {}) {
+  const server = await (demoServer ??= startDemoServer());
   const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome" });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1320, height: 825 }, ...options });
@@ -249,7 +259,8 @@ test("mobile task lists expand details in place and allow comparing Sharing maps
     await visit(task);
     if (task === "remote") await page.getByRole("button", {name:"List", exact:true}).click();
     const share = task === "sharing";
-    const rows = page.locator(share ? "#ams-inline-sharing button.person" : ".tasks .row");
+    const rows = page.locator(share ? "#ams-inline-sharing button.person" :
+      task === "terminal" ? ".tasks .term-card" : ".tasks .row");
     const panel = share ? ".share-map" : ".details";
     await rows.first().waitFor();
     const count = await rows.count();
@@ -2181,7 +2192,7 @@ test("Managed Remote Control discovers a fleet with no shares and connects a KVM
     const {app}=await import("/src/store.svelte.ts");
     app.showTask({page:"terminal"});
   });
-  await page.locator(".row").filter({hasText:"Alex's laptop"}).waitFor();
+  await page.locator(".term-card").filter({hasText:"Alex's laptop"}).waitFor();
   await page.evaluate(async()=>{
     const {app}=await import("/src/store.svelte.ts");
     app.showTask({page:"sites"});
@@ -2981,6 +2992,12 @@ test("App Status opens just the fleet update actions, then restores Devices", as
   assert.equal(await actions.count(),0);
   await page.evaluate(async()=> (await import("/src/store.svelte.ts")).app.openTask("terminal"));
   await page.locator(".term-card").first().waitFor();
+  const colors=await page.locator(".term-card:not(.offline)").first().evaluate(card=>{
+    const ink=selector=>getComputedStyle(card.querySelector(selector)).color;
+    return {name:ink("strong"), prompt:ink(".term-prompt"), heading:getComputedStyle(document.querySelector(".terminals h3")).color};
+  });
+  assert.equal(colors.name,colors.heading);
+  assert.notEqual(colors.prompt,colors.heading);
   await shot("terminal");
   await page.getByRole("searchbox",{name:"Search terminal hosts"}).fill("Media Server");
   assert.equal(await page.locator(".term-card").count(),1);

@@ -45,8 +45,9 @@ If the monitor is disconnected, the window opens on an available display.
 To keep an app in Home, choose it in **Settings → Apps** and turn on
 **Open in the main window when visible** where available.
 
-In **Terminal**, choose a computer by name and operating system. Green
-cards are online. Offline computers appear dimmed.
+In **Terminal**, choose a computer by name and operating system. The
+title bar shows its connection status. Online computers have a green
+prompt. Offline computers appear dimmed.
 
 On **Home**, **Refresh** runs the device and connection checks once and
 refreshes all open AMS windows on this device. In the web app, this includes

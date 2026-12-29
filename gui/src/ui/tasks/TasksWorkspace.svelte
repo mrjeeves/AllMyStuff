@@ -705,11 +705,13 @@
                 aria-expanded={inline ? item === active : undefined} disabled={!inline && !item.open}
                 onclick={e => inline ? selectRow(item, e.currentTarget) : go(item, true)}>
                 <span class="term-bar">
-                  <Icon name="terminal" size={17} />
-                  <span>{systemLabel(item.node?.summary?.os) || "Terminal"}</span>
+                  <Icon name="terminal" size={20} />
+                  <span class="term-host">
+                    <strong>{item.title}</strong>
+                    <small>{systemLabel(item.node?.summary?.os) || "Terminal"}</small>
+                  </span>
                   <span class="term-status">{item.status}</span>
                 </span>
-                <strong>{item.title}</strong>
                 <span class="term-prompt">
                   <span aria-hidden="true">❯</span>
                   {item.open ? inline ? item === active ? "Hide options" : "Options" : "Open terminal" : "Unavailable"}
@@ -1047,28 +1049,32 @@
   .terminals h3 { color:var(--ink); font-size:1.1em; margin:.45em .15em 0; }
   .term-cell { min-width:0; }
   .term-card {
-    --phosphor:#82ffc2; --edge:#28614d;
     display:grid; grid-template-columns:minmax(0,1fr); text-align:left;
-    padding:0; width:100%; color:var(--phosphor); font: .91em/1.4 var(--mono);
-    background:linear-gradient(115deg,#0d271e,#061410 76%);
-    border:1px solid var(--edge); border-radius:1em; overflow:hidden;
-    box-shadow:0 .28em .75em #0002;
+    width:100%; padding:0; font:inherit; color:var(--ink);
+    background:var(--surface-2); border:1px solid var(--line-strong);
+    border-radius:.9em; overflow:hidden; box-shadow:0 .28em .75em #0002;
   }
   .term-bar {
-    display:flex; gap:.55em; align-items:center; padding:.7em 1.1em;
-    font-size:.9em; background:#ffffff06; border-bottom:1px solid #ffffff16;
+    display:flex; align-items:center; gap:.7em; padding:.8em 1em;
+    border-bottom:1px solid var(--line);
   }
-  .term-bar :global(svg), .term-status { flex:none; }
-  .term-bar > span:first-of-type { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-  .term-status { margin-left:auto; display:flex; align-items:center; gap:.5em; }
-  .term-status::before { content:""; width:.52em; height:.52em; border-radius:50%; background:currentColor; box-shadow:0 0 7px currentColor; }
-  .term-card strong { margin:1em .92em .32em; font-size:1.18em; letter-spacing:-.03em; line-height:1.34; overflow-wrap:anywhere; }
-  .term-prompt { display:flex; align-items:center; gap:.6em; padding:0 1.1em 1.15em; font-size:.96em; }
+  .term-bar :global(svg) { color:var(--ink-soft); flex:none; }
+  .term-host { display:grid; gap:.14em; min-width:0; }
+  .term-host strong { line-height:1.25; overflow-wrap:anywhere; }
+  .term-host small, .term-status { font-size:.85em; color:var(--ink-soft); }
+  .term-host small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .term-status { display:flex; align-items:center; flex:none; gap:.48em; margin-left:auto; }
+  .term-status::before { content:""; width:.58em; height:.58em; border-radius:50%; background:var(--ok); }
+  .term-prompt {
+    display:flex; align-items:center; gap:.6em; padding:1em 1.12em;
+    font:.9em/1.4 var(--mono); color:#82ffc2; background:#080a10;
+  }
   .term-prompt i { background:currentColor; width:.58em; height:1.05em; margin-left:-.16em; opacity:.77; }
-  .term-card.offline { --phosphor:#b2bfbb; --edge:#384541; background:#101a19; opacity:1; }
+  .term-card.offline { background:var(--surface); color:var(--ink-soft); opacity:1; }
+  .offline .term-prompt { color:var(--ink-soft); }
   .offline .term-status::before { background:transparent; box-shadow:0 0 0 1px currentColor; }
-  .term-card:enabled:hover, .term-card[aria-expanded=true] { border-color:currentColor; box-shadow:inset 0 0 1.8em #90ffd00d; }
-  .term-card:focus-visible { outline:2px solid var(--phosphor); outline-offset:3px; }
+  .term-card:enabled:hover, .term-card[aria-expanded=true] { border-color:var(--accent-ink); }
+  .term-card:focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; }
   @media (prefers-reduced-motion:no-preference) {
     .term-card:enabled:is(:hover,:focus-visible) i { animation:cursor 1.2s steps(2,jump-none) infinite; }
     @keyframes cursor { 50% { opacity:.12; } }

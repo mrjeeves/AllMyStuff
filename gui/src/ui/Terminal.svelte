@@ -302,12 +302,13 @@
         "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
       macOptionIsMeta: true,
       theme: {
-        background: "#14121f",
-        foreground: "#d7d2ec",
-        // The accent magenta — oklch(0.64 0.255 350), same as the rest of
-        // the app (xterm wants plain hex).
-        cursor: "#f11ea1",
-        selectionBackground: "#3d3760",
+        // Only the shell uses phosphor green. Keep explicit ANSI colors for
+        // programs that use them to distinguish warnings, diffs and errors.
+        background: "#080a10",
+        foreground: "#82ffc2",
+        cursor: "#82ffc2",
+        cursorAccent: "#080a10",
+        selectionBackground: "#254c40",
       },
       // The remote's ConPTY reflows on resize; telling xterm gets the
       // heuristics (cursor handling, wrapped-line tracking) right.
@@ -1230,6 +1231,7 @@
     display: none;
   }
   .xterm-host {
+    background: #080a10;
     flex: 1;
     min-width: 0;
     min-height: 0;

@@ -70,16 +70,16 @@ For authors, subscribe with `ams.on("turn", handler)`. Events contain `{game, nu
 
 ## Continue on another device
 
-On a phone or in the browser, open **Settings → Apps → the game** on the same fleet installation. Use **Sync progress with my fleet** for checkpoints and **Sync files and databases** for larger saves. Enable only the requested storage types on both devices. Check **App data → Download for offline use** before traveling and verify the actual saved position. Browser storage can be evicted. The CLI examples below run on desktop.
+Open the same Home installation on your other fleet device. Self-contained apps sync progress, files and databases with your own fleet by default. Uncontested saves resume automatically. A saved off switch stays off on that device. App invitations and exports leave these saves behind.
 
-Choose storage by workload. Use `localStorage` for small settings and checkpoints (256 KiB per installation), `indexedDB` for structured records and `ams.storage` for binary data, maps and large saves. AMS gives each Home installation private storage on desktop and web. Updates retain it. A separate installation and a shared app package start fresh. Both sync switches are off by default. Neither is suitable for secrets.
+On desktop and web, check **Settings → Apps → the game** on both devices. **Sync progress with my fleet** covers `localStorage` (256 KiB per installation). **Sync files and databases** covers `indexedDB` and `ams.storage`. Keep secrets out of both. Use **App data → Download for offline use** before traveling and verify the actual saved position. Browser storage can be evicted.
 
 **Move a running game.** Open the same fleet installation and version on a second device and choose **Take control**. For games you build, finish the save in `ams.on("checkpoint", ...)`. After loading a valid save, use `window.ams?.launchReason === "handoff"` to run the normal Continue path once. Leave the title alone on refresh, normal open and older hosts without the signal. For drop-in games, reuse the transferred seat. Test a delayed first connection, cancellation, the actual playable position and a return trip.
 
 **Small checkpoints** use `localStorage`. Sync copies all its keys to your fleet.
 
-1. Close the app. Run `apps sync ID --json` on the source. Check `available`, `enabled`, `pending` and `conflict`. If the user wants fleet sync, preview `apps sync ID --mode on --dry-run` and apply with `apps sync ID --mode on --yes`.
-2. Open the same Home installation on the other device and choose the source save. You can also enable sync in **Settings → Apps → the app** or use the same CLI command there. Confirm the actual position after reopening. Fleet peers must connect for changes to arrive.
+1. Run `apps sync ID --json` on each desktop. Check `available`, `enabled`, `pending` and `conflict`. Check `apps data ID --json` separately if the app uses files. A game with no files can move with file sync off.
+2. Keep the source open for **Take control**. If sync is off and the user wants to turn it back on, use the transfer prompt on the receiving device. For a manual change outside a transfer, close the app, preview `apps sync ID --mode on --dry-run` and apply with `apps sync ID --mode on --yes`. Confirm the actual position after reopening. Fleet peers must connect for changes to arrive.
 3. If saves diverge, show the devices and times from `choices`. Confirm which save to keep before using `apps sync ID --mode on --use SAVE --dry-run` with its exact `id`, then replace `--dry-run` with `--yes`. To stop future syncing on this device use `apps sync ID --mode off --yes`. Existing copies remain.
 
 ## Save worlds, files and databases

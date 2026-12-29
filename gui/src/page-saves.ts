@@ -25,7 +25,7 @@ function validSave(value: unknown): value is string {
 export type Clock = Record<string, number>;
 export type Revision = { digest: string; clock: Clock; at: number };
 type Save = Revision & { value: string; actor: string };
-type Preference = { enabled?: boolean; base?: Revision };
+type Preference = { enabled: boolean; base?: Revision };
 export type SaveChoice = { id: string; device: string; at: number; local: boolean; cleared: boolean };
 export type SaveHost = {
   actor: string;
@@ -100,7 +100,7 @@ function encode(key: string, rev: Revision, value: string, rows: readonly Canvas
   return changes;
 }
 
-// The iframe sees only the existing Storage facade. Consent, device identity,
+// The iframe sees only the existing Storage facade. Sync choices, device identity,
 // revision history and the fleet document stay in the parent window.
 export function pageStorage(fleet: string | null, device: string, record: Installation, host?: SaveHost) {
   const scope = JSON.stringify([fleet, device, record.app.id, record.instance]);
@@ -123,10 +123,12 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
   }
   function preference(): Preference {
     if (eligible) try {
-      const p = JSON.parse(localStorage.getItem(prefs) ?? "{}");
+      const raw = localStorage.getItem(prefs);
+      if (raw === null) return {enabled:true};
+      const p = JSON.parse(raw);
       if (typeof p.enabled === "boolean" && (!p.base || validRevision(p.base))) return p;
-    } catch { /* Default to local-only. */ }
-    return {};
+    } catch { /* An unreadable preference is not permission to publish. */ }
+    return {enabled:false};
   }
   function set(p: Preference) {
     localStorage.setItem(prefs,JSON.stringify(p));
@@ -166,14 +168,15 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
   }
   function status() {
     const {enabled, choices, current, dirty, base} = plan();
-    const offer = enabled === undefined && current.length > 0;
-    return {available:eligible, enabled:enabled === true, offer, choices,
+    // Keep reporting incoming saves to CLI clients. Only a conflict needs a choice.
+    const offer = enabled && !base && current.length > 0;
+    return {available:eligible, enabled, offer, choices,
       conflict:choices.length > 1, pending:!!enabled && dirty, lastSaved:base?.at};
   }
   async function configure(on: boolean, use?: string) {
     if (!eligible) throw Error("Join a fleet to sync this self-contained app.");
     if (!on) { set({...preference(),enabled:false}); return; }
-    const {base, current, options, choices, dirty} = plan();
+    const {enabled, base, current, options, choices, dirty} = plan();
     const pick = use ? options[choices.findIndex(o => o.id === use)] : options[0];
     if (use && !pick) throw Error("Saves changed. Review the available saves again.");
     if (!use && options.length > 1) {
@@ -183,7 +186,7 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
     if (pick?.actor) {
       write(pick.value);
       set({enabled:true,base:{digest:pick.digest,clock:pick.clock,at:pick.at}});
-    } else set({enabled:true,base});
+    } else if (!enabled) set({enabled:true,base});
     if (options.length > 1 || current.length > 1 || (current.length && !pick?.actor))
       await publish(merge([base?.clock ?? {}, ...current.map(s => s.clock)]),true);
     else if (dirty && !pick?.actor) await publish(base?.clock ?? {});
@@ -193,7 +196,7 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
   async function open() {
     if (eligible) {
       const review = status();
-      if (review.offer || (review.enabled && review.conflict)) return review.choices;
+      if (review.enabled && review.conflict) return review.choices;
       if (review.enabled) await configure(true);
     }
     return [];

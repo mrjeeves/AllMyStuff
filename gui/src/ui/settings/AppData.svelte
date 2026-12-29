@@ -37,7 +37,7 @@
       <span>Sync files and databases
         <small>{!info.available ? "Join a fleet to sync files." : info.enabled ?
           "Download as needed. Turning off leaves copies in your fleet." :
-          "Off by default. Enabling shares this app’s files with your fleet."}</small>
+          "Off on this device. Turn on to sync this app’s files with your fleet."}</small>
       </span>
       <input type="checkbox" role="switch" aria-label="Sync files and databases" checked={info.enabled}
         disabled={busy || !info.available} onchange={e=>{const on=e.currentTarget.checked;void change(()=>volume.sync(on));}}/>

@@ -55,35 +55,53 @@ test("a staged handoff can be cancelled and never overrides divergent progress o
   assert.throws(()=>phone.prepareMove(digest));
 });
 
-test("old local progress is private until enabled, and stays with the installation",async t=>{
+test("an eligible app syncs by default, resumes the single save and keeps opt-outs per installation",async t=>{
   const {device,rows,data}=fleet(t);
   const key="ams.page/v1:"+JSON.stringify(["home","pc",app.app.id,app.instance]);
   data.set(key,save("original"));
   const pc=device("pc"),phone=device("phone");
   assert.equal(pc.read(),save("original"));
+  assert.equal(pc.status().enabled,true);
+  assert.equal(phone.status().enabled,true);
+  assert.equal(rows.size,0,"reading status must not publish a save");
   await pc.open();
   await pc.flush();
-  assert.equal(rows.size,0);
-  await pc.configure(true);
-  const [offer]=await phone.open();
+  const [offer]=phone.status().choices;
   assert.equal(offer.device,"pc");
-  assert.equal(phone.read(),"[]");
-  await phone.configure(false);
   assert.deepEqual(await phone.open(),[]);
-  assert.equal(phone.read(),"[]");
+  assert.equal(phone.read(),save("original"));
+  await phone.configure(false);
+  pc.write(save("newer"));
+  await pc.flush();
+  assert.deepEqual(await phone.open(),[]);
+  assert.equal(phone.read(),save("original"));
+  assert.equal(device("phone",{...app,app:{...app.app,version:"2"}}).status().enabled,false);
   assert.equal(device("phone",{...app,instance:crypto.randomUUID()}).status().choices.length,0);
   assert.equal(device("phone",{...app,app:{...app.app,id:"other"}}).status().choices.length,0);
-  assert.equal(device("pc",app,"another",()=>[]).status().enabled,false);
+  assert.equal(device("pc",app,"another",()=>[]).read(),"[]");
   await assert.rejects(device("pc",app,null).configure(true));
   await assert.rejects(device("pc",{...app,instance:undefined}).configure(true));
-  await phone.configure(true,offer.id);
-  assert.equal(phone.read(),save("original"));
+  await phone.configure(true);
+  assert.equal(phone.read(),save("newer"));
   await phone.configure(false);
   phone.write(save("private"));
   await phone.flush();
-  assert.equal(device("pc",{...app,app:{...app.app,version:"2"}}).read(),save("original"));
+  assert.equal(device("pc",{...app,app:{...app.app,version:"2"}}).read(),save("newer"));
   assert.equal(device("other").status().choices.length,1);
   assert.equal(device("other").status().choices[0].device,"pc");
+});
+
+test("defaults require a fleet, device, installation and self-contained page and respect unreadable preferences",async t=>{
+  const {device,rows,data}=fleet(t);
+  data.set("ams.page-sync/v1:"+JSON.stringify(["home","pc",app.app.id,app.instance]),"{");
+  for(const local of [device("pc"),device(""),device("pc",app,null),
+    device("pc",{...app,instance:undefined}),device("pc",{...app,app:{id:app.app.id}})]){
+    assert.equal(local.status().enabled,false);
+    local.write(save("local"));
+    await local.open();
+    await local.flush();
+  }
+  assert.equal(rows.size,0);
 });
 
 test("one complete checkpoint survives chunks arriving out of order, shrinking and clearing",async t=>{

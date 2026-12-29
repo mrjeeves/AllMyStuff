@@ -659,7 +659,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.locator("[data-activity]").waitFor({state:"detached"});
     await p.close();
   });
-  await t.test("Opt in to fleet progress, resume on a phone and bring a move back",async()=>{
+  await t.test("Sync an app by default, resume on a phone and bring a move back",async()=>{
     const pc=await device(),phone=await device(true);
     const id="test.progress";
     const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
@@ -706,19 +706,16 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await pc.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:")&&localStorage[k].includes("spider-table-v1")));
     const original=await table(pc);
     await leave(pc);
-    assert.equal((await run(pc,"sync",{id,mode:"on",...dry})).enabled,false);
-    assert.equal((await run(phone,"sync",{id})).choices.length,0);
-    await assert.rejects(run(pc,"sync",{id,mode:"on"}),/confirm/);
+    assert.equal((await run(pc,"sync",{id,mode:"off",...dry})).enabled,true);
+    await assert.rejects(run(pc,"sync",{id,mode:"off"}),/confirm/);
     await pc.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
-    await pc.getByRole("switch",{name:"Sync progress with my fleet"}).click();
+    for(const name of ["Sync progress with my fleet","Sync files and databases"])
+      assert.equal(await pc.getByRole("switch",{name}).isChecked(),true);
     await phone.waitForFunction(()=>window.progress().offer);
-    assert.equal((await run(phone,"sync",{id})).enabled,false);
+    assert.equal((await run(phone,"sync",{id})).enabled,true);
     await run(phone,"launch",{id});
-    await phone.getByRole("heading",{name:"Continue on this device?"}).waitFor();
-    if (process.env.AMS_RESUME_SHOT) await phone.screenshot({path:process.env.AMS_RESUME_SHOT});
-    assert.equal(await phone.locator("iframe").count(),0);
-    await phone.locator(".resume .choice").click();
     assert.equal(await table(phone),original);
+    if (process.env.AMS_RESUME_SHOT) await phone.screenshot({path:process.env.AMS_RESUME_SHOT});
     assert.equal((await run(phone,"sync",{id})).enabled,true);
     await run(pc,"launch",{id});
     assert.equal(await table(pc),original);
@@ -766,14 +763,16 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const exported=await run(pc,"export",{id});
     assert.equal(exported.page.html,html);
     assert.equal(exported.page.sync,undefined);
-    // File bytes and structured databases use a separate opt-in. These
+    // File bytes and structured databases have an independent switch. These
     // requests exercise the actual opaque frame on both rendering paths.
     const data=(p,action="status",options={})=>run(p,"data",{id,action,...options});
     const files=(p,fn,...args)=>frame(p).locator("body").evaluate(fn,args);
     const active=async p=>{await run(p,"launch",{id});await frame(p).locator("body").waitFor();};
     const enable=(p,mode="on")=>data(p,"sync",{mode,yes:true});
     await active(pc);
-    assert.equal((await data(pc)).enabled,false);
+    assert.equal((await data(pc)).enabled,true);
+    assert.equal((await data(phone)).enabled,true);
+    assert.equal((await run(pc,"sync",{id})).enabled,false);
     assert.equal((await data(pc,"quota",{"limit-mib":"1",...dry})).limitMiB,null);
     await data(pc,"quota",{"limit-mib":"1",yes:true});
     await files(pc,async()=>{
@@ -834,9 +833,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await active(pc);
     assert.deepEqual(await database(pc),[1,500,50]);
     assert.equal((await data(phone)).files.length,0);
-    await enable(pc);
     await phone.waitForFunction(()=>window.testLibrary.saves.filter(r=>r.id.includes("/data/")).length>=6);
-    assert.equal((await enable(phone)).cached,0);
+    assert.equal((await data(phone)).cached,0);
     await active(phone);
     assert.deepEqual(await files(phone,async()=>Array.from(await ams.storage.read("world/region",1048575,2))),[3,4]);
     assert.equal((await data(phone)).cached,2*1048576);

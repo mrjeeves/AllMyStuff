@@ -209,8 +209,10 @@ place keeps that progress. A new copy starts fresh. Publishers and
 versions are informational, unsigned and unverified. Check them independently.
 New versions require review. Accepting a newer copy keeps its installation and progress.
 
-**Continue on another device.** Under **Settings → Apps**, select the app
-and turn on **Sync progress with my fleet**. This is optional on each device.
+**Continue on another device.** Self-contained apps sync saved progress
+with your own fleet by default. Under **Settings → Apps**, select the app
+to change **Sync progress with my fleet** on this device. A saved off
+setting stays off across updates.
 Open the same Home installation on another fleet device. If the original
 game is still open and reachable, choose **Take control** to save there,
 close that copy and resume here. See [Moving a game](GAMES.md#moving-a-game)
@@ -218,7 +220,7 @@ for multiplayer support and the optional save hook. On the receiving
 launch, [`ams.launchReason === "handoff"`](GAMES.md#resume-after-taking-control)
 lets a game resume play without asking the player to choose Continue again.
 
-If the other device is unavailable, AMS offers the latest save it has
+If the other device is unavailable, AMS loads the latest uncontested save it has
 received. An already running game keeps its own state until you reopen it.
 If devices played independently, choose which save to continue. The time
 shown helps identify the save but never decides the winner.
@@ -281,8 +283,9 @@ ordinary structured data, binary buffers, typed arrays, dates, maps, sets and
 blobs. Platform objects such as native file handles are unsupported. Close
 one window before editing the same database in another.
 
-Under **Settings → Apps → the app**, enable **Sync files and databases** on
-both devices. This is independent of small checkpoint sync. With it enabled
+Under **Settings → Apps → the app**, **Sync files and databases** starts on
+for eligible fleet installations. AMS keeps existing switch settings on each
+device. This is independent of small checkpoint sync. With it enabled
 the whole fleet can see file names and retrieve content. A file index is
 published after local saves. Other devices apply it on opening the app or
 requesting a sync. Only missing blocks are fetched on read. Keep AMS open on

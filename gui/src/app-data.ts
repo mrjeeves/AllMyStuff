@@ -45,10 +45,11 @@ async function transaction<T>(write:boolean,work:(tx:IDBTransaction,done:(v:T)=>
     work(tx,value=>result=value);
   });
 }
-function load(key:string){
+function loadVolume(key:string, defaultEnabled:boolean){
   return transaction<Volume>(false,(tx,done)=>{
     const r=tx.objectStore("volumes").get(key);
-    r.onsuccess=()=>done(r.result??{version:0,enabled:false,files:new Map()});
+    // Older volumes persist the actual switch value. Never override a stored off.
+    r.onsuccess=()=>done(r.result??{version:0,enabled:defaultEnabled,files:new Map()});
   });
 }
 function cached(key:string,id:string) {
@@ -169,7 +170,8 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
   const area=dataArea(record),key=local(fleet,device,area),actor=writer(host.actor);
   const prefix=savePrefix+record.app.id+"/"+record.instance+"/data/";
   const check=()=>{if(!current())throw Error("This app or fleet changed. Reopen the app.");};
-  const syncable=!!(fleet && device && record.instance);
+  const syncable=!!(fleet && device && record.instance && record.app.page);
+  const load=()=>loadVolume(key,syncable);
   const peers=()=>syncable ? remote(prefix,host) : [];
   const guard=async<T>(work:()=>Promise<T>)=>{
     const run=async()=>{check();return work();};
@@ -188,7 +190,7 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
   }
   async function status(){
     check();
-    const s=await load(key);
+    const s=await load();
     const conflicts=Array.from(groups(s,peers()).values()).filter(rows=>rows.length>1).map(choices);
     const keys=await transaction<Set<string>>(false,(tx,done)=>{
       const r=tx.objectStore("blocks").getAllKeys(IDBKeyRange.bound([key,""],[key,"\uffff"]));
@@ -207,11 +209,12 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
   }
   function sync(enabled?:boolean,use?:string){
     return guard(async()=>{
-      const s=await load(key);
+      const s=await load();
       if(enabled===false){s.enabled=false;await commit(key,s,current);return;}
       if(enabled===undefined && !s.enabled)return;
       if(!syncable)throw Error("Join a fleet to sync app files.");
       const incoming=groups(s,peers());
+      if(enabled===undefined && !incoming.size)return;
       let selected:Entry|undefined;
       s.enabled=true;
       for(const [path,list] of incoming){
@@ -230,11 +233,11 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       if(selected){
         try{
           for(let i=0;i<selected.blocks.length;i++)await get(selected,i,true);
-          const original=await load(key);
+          const original=await load();
           const latest=groups(original,peers()).get(selected.path)??[];
           if(original.version!==s.version || !choices(latest).some(c=>c.id===use))throw Error(stale);
         }catch(error){
-          if(current())await commit(key,await load(key),current,true).catch(()=>{});
+          if(current())await commit(key,await load(),current,true).catch(()=>{});
           throw error;
         }
       }
@@ -247,7 +250,7 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
     const data=await cached(key,id);
     if(data && await hashBlob(data)===id)return data;
     check();
-    if(!optingIn && !(await load(key)).enabled)throw Error("File not cached. Turn on file sync to retrieve it.");
+    if(!optingIn && !(await load()).enabled)throw Error("File not cached. Turn on file sync to retrieve it.");
     const blob=await fetchAppBlock(fleet,area,id,Math.min(block,f.bytes-index*block));
     check();
     await stage(key,id,blob);
@@ -255,7 +258,7 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
   }
   function cache(path?:string,signal?:AbortSignal){
     return guard(async()=>{
-      const s=await load(key);
+      const s=await load();
       if(path && (!s.files.has(path)||s.files.get(path)?.removed))throw Error("File not found.");
       for(const f of s.files.values())if(!path || f.path===path){
         for(let i=0;i<f.blocks.length;i++){signal?.throwIfAborted();check();await get(f,i);}
@@ -264,7 +267,7 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
   }
   function quota(mib:number|null){
     return guard(async()=>{
-      const s=await load(key);
+      const s=await load();
       if(mib!==null && (!Number.isSafeInteger(mib*MiB)||!Number.isInteger(mib)||mib<1||mib*MiB<used(s)))
         throw Error("Choose whole MiB at least as large as the current data.");
       s.limit=mib??undefined;
@@ -275,14 +278,14 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
   // different device's save, a resolved conflict, or a second open window.
   let opened:Map<string,string>|undefined;
   async function pin(){
-    const s=await load(key);
+    const s=await load();
     opened=new Map(Array.from(s.files,([path,f])=>[path,revision(f)]));
     return s.enabled ? Array.from(groups(s,peers()).values()).filter(rows=>rows.length>1).map(choices) : [];
   }
   function request(input:DataRequest,source?:{size:number;part:(pos:number)=>Promise<Blob>}){
     return guard(async()=>{
       const {action,path="",offset,length,data}=input;
-      const s=await load(key);
+      const s=await load();
       const info=(f:Entry)=>({path:f.path,bytes:f.bytes,at:f.at,revision:revision(f)});
       if(action==="list")return [...s.files.values()].filter(f=>!f.removed).map(info);
       if(action==="estimate"){
@@ -346,19 +349,20 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
         opened?.set(path,revision(row));
         return removed ? true : info(row);
       }catch(error){
-        if(current())await commit(key,await load(key),current,true).catch(()=>{});
+        if(current())await commit(key,await load(),current,true).catch(()=>{});
         throw error;
       }
     });
   }
   // Include deleted paths so a delayed deletion cannot revive a world.
   const checkpoint=()=>guard(async()=>{
-    const s=await load(key);
+    const s=await load();
     if(!s.enabled)return;
     if(Array.from(s.files.values()).some(f=>f.dirty) ||
        Array.from(groups(s,peers()).values()).some(rows=>rows.length!==1 || revision(rows[0])!==revision(s.files.get(rows[0].path))))
       throw Error("Check the synced files before moving this game.");
+    if(!s.files.size)return;
     return hash(JSON.stringify(Array.from(s.files.values(),revision).sort()));
   });
-  return {status,sync,cache,quota,request,pin,checkpoint,flush:()=>guard(async()=>publish(await load(key)))};
+  return {status,sync,cache,quota,request,pin,checkpoint,flush:()=>guard(async()=>publish(await load()))};
 }

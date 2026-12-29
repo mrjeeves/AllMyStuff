@@ -183,6 +183,7 @@ export function createBrowserRoutes(
     source(room: string, id: string, on: boolean): void;
     warn(message: string): void;
   },
+  traffic?: import("./route-traffic").BrowserRouteTraffic,
 ) {
   const storageKey = "allmystuff.browser-console.shares:" + canonical(identity);
   let shares: Record<string, Share & {link?:string}> = {};
@@ -230,7 +231,9 @@ export function createBrowserRoutes(
 
   const clip = browserClipboard((id, packet) => {
     const live = routes.get(id);
-    return !!live?.clipboard && !!live.ready && send(live.peer, mediaChannel, packet);
+    if (!live?.clipboard || !live.ready || !send(live.peer, mediaChannel, packet)) return false;
+    traffic?.count(id, "sent", packet);
+    return true;
   }, saveClipboard);
   function releaseTrack(live?: ActiveRoute) {
     live?.track?.stop?.();
@@ -246,6 +249,7 @@ export function createBrowserRoutes(
     live.audio?.close();
     const message = core.teardown(route);
     routes.delete(route);
+    traffic?.end(route);
     hostStatuses.delete(route);
     if (live.call) {
       detachSender(live.call);
@@ -301,6 +305,7 @@ export function createBrowserRoutes(
     const packet = core.terminal_receive(peer, JSON.stringify(frame));
     if (!packet) return;
     if (packet.is_data()) {
+      traffic?.count(route, "received", frame);
       const bytes = packet.bytes();
       if (output.receive) output.receive(bytes);
       else {
@@ -386,11 +391,15 @@ export function createBrowserRoutes(
         if (!packet) return true;
         if ("samples" in packet) {
           const frame = core.call_audio(id, seq, packet.rate, packet.samples);
-          if (frame) link.sendChannel(live.peer, mediaChannel, JSON.parse(frame));
+          if (frame) {
+            const message = JSON.parse(frame);
+            if (link.sendChannel(live.peer, mediaChannel, message)) traffic?.count(id, "sent", message);
+          }
         } else {
           const frames = core.call_video(id, seq, packet.width, packet.height, packet.jpeg);
           if (frames) for (const f of JSON.parse(frames)) {
             if (!link.sendChannel(live.peer, mediaChannel, f)) break;
+            traffic?.count(id, "sent", f);
           }
         }
       }
@@ -501,6 +510,7 @@ export function createBrowserRoutes(
         catch { end(id, "Audio playback is unavailable."); return; }
       }
       callEvents.route(room, route);
+      traffic?.start(route, () => live.track?.receiver);
       state(id, { state: "active" });
       // Desktop announces a pinned video lane after Accept. Browser peers
       // have one lane per kind and can start immediately.
@@ -530,6 +540,7 @@ export function createBrowserRoutes(
       if (!payload) return null;
       const id: string = JSON.parse(payload).route.id;
       const previous = routes.get(id);
+      traffic?.end(id);
       releaseTrack(previous);
       previous?.audio?.close();
       clearTimeout(previous?.timer);
@@ -546,6 +557,7 @@ export function createBrowserRoutes(
           wire(peer, controlChannel, core.teardown(id));
           const retry = core.offer(peer, from, to, media, attach);
           active.ready = false;
+          traffic?.end(id);
           active.timer = setTimeout(() => end(id, "The host did not answer the compatibility request."), 15_000);
           state(id, { state: "offered" });
           if (!wire(peer, controlChannel, retry)) end(id, "The device is offline.", false);
@@ -595,6 +607,7 @@ export function createBrowserRoutes(
       if (!live || !encoded) throw new Error("This terminal session is no longer active.");
       for (const frame of JSON.parse(encoded)) {
         if (!send(live.peer, mediaChannel, frame)) throw new Error("The terminal host disconnected.");
+        traffic?.count(route, "sent", frame);
       }
     },
     watchTerminal(route, receive) {
@@ -682,13 +695,14 @@ export function createBrowserRoutes(
         const encoded = core.receive_control(peer, JSON.stringify(control));
         if (!encoded) return;
         const live = JSON.parse(encoded) as {
-          route: { id: string }; state: RouteLiveState; term_session?: string;
+          route: Route; state: RouteLiveState; term_session?: string;
         };
         const route = live.route.id;
         if (live.state.state === "active") {
           const binding = routes.get(route);
           if (binding && !binding.ready) {
             binding.ready = true;
+            traffic?.start(live.route, () => binding.track?.receiver ?? binding.call?.sender);
             if (binding.call?.source) attachSender(route, binding, binding.call);
             const track = binding.track;
             if (track) track.stop = playReceiver(track.receiver, binding.audio,
@@ -708,11 +722,15 @@ export function createBrowserRoutes(
         const active = routes.get(route);
         if (!active || active.peer !== peer) return;
         if (active.call && (active.call.source || !permitted(active.call.room, peer))) return;
-        if (active.clipboard && active.ready && media.t === "clip") clip.receive(route, message as {kind:string});
+        if (active.clipboard && active.ready && media.t === "clip") {
+          traffic?.count(route, "received", media);
+          clip.receive(route, message as {kind:string});
+        }
         else if (active.audio) {
           const packet = core.audio(peer, JSON.stringify(media));
           if (packet) {
             releaseTrack(active);
+            traffic?.count(route, "received", media);
             active.audio.play(packet);
           }
         } else if (media.t === "term" && active.terminal) {
@@ -725,6 +743,7 @@ export function createBrowserRoutes(
           const f = core.video(peer, JSON.stringify(media));
           if (!f) return;
           releaseTrack(active);
+          traffic?.count(route, "received", media);
           video.get(route)?.({
             kind: "jpeg", key: true, width: f.width(), height: f.height(),
             sourceWidth: f.source_width(), sourceHeight: f.source_height(), seq: f.seq(), data: f.jpeg(),

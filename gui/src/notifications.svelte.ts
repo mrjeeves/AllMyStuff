@@ -14,8 +14,8 @@ import { notificationPrefsKey as key, readAlerts, historyItem, historyLimit, pag
 
 const desktop = isTauri() && !isMobile();
 function load() {
-  try { return preferences(localStorage.getItem(key), desktop); }
-  catch { return preferences(null, desktop); }
+  try { return preferences(localStorage.getItem(key)); }
+  catch { return preferences(null); }
 }
 
 const limitKey = key + ".limit";

@@ -3,7 +3,6 @@
   import { app } from "../../store.svelte";
   import { appVersion, isMobile, isTauri } from "../../tauri";
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
-  import type { FleetServiceProfile } from "../../tauri";
   import DeviceNetwork from "./DeviceNetwork.svelte";
   import DeviceArt from "../DeviceArt.svelte";
   import { appearance, canStyle, deviceArt } from "../../device-appearance.svelte";
@@ -16,10 +15,9 @@
   import NotificationHistory from "../NotificationHistory.svelte";
   import type { AttentionList } from "../../attention";
 
-  let { performanceMonitor, peerProfiles, attention }: {
+  let { performanceMonitor, attention }: {
     attention: AttentionList;
     performanceMonitor: PerformanceMonitor;
-    peerProfiles: FleetServiceProfile[];
   } = $props();
 
   let draft = $state<string | null>(null);
@@ -144,7 +142,7 @@
     </DeviceDetails>
 
     <div class="device-side">
-      <DeviceNetwork history={performanceMonitor.history} {peerProfiles} />
+      <DeviceNetwork history={performanceMonitor.history} />
       {#if hasToolbox}
         <LocalToolboxCard />
       {:else if app.browserWorkspace}

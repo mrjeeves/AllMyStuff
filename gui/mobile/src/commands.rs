@@ -788,6 +788,17 @@ pub async fn session_snapshot(app: tauri::AppHandle) -> Value {
 }
 
 #[tauri::command]
+pub async fn route_traffic(app: tauri::AppHandle) -> Value {
+    let Some(engine) = engine_of(&app) else {
+        return Value::Null;
+    };
+    engine
+        .request("route_traffic", json!({}))
+        .await
+        .unwrap_or(Value::Null)
+}
+
+#[tauri::command]
 pub async fn owned_roster(app: tauri::AppHandle) -> Value {
     let Some(engine) = engine_of(&app) else {
         return Value::Null;

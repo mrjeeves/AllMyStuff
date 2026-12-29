@@ -939,7 +939,7 @@ async function checkWidgets(mobile) {
     await p.waitForFunction(() => !document.querySelector(".pages.landscape"));
   }
   const status = visible.getByRole("article", { name: "App Status" });
-  await button(status, "Open Agents").waitFor();
+  await button(status, "Set up notifications").waitFor();
   await click(status, "2 ready to claim");
   await p.getByRole("dialog", { name: "Devices ready to claim" }).waitFor();
   await p.keyboard.press("Escape");
@@ -947,7 +947,7 @@ async function checkWidgets(mobile) {
   await p.evaluate(() => (window.preview.app.browserUpdate = { id: "newer", version: "1.2.3" }));
   await button(status, "Update available").waitFor();
   await p.evaluate(() => (window.preview.app.browserUpdate = null));
-  await button(status, "Open Agents").waitFor();
+  await button(status, "Set up notifications").waitFor();
   await launcherAction(p, "Add widget");
   await editor.getByLabel("Find a widget").fill("Performance");
   await editor.locator(".pick").first().click();

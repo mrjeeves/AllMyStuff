@@ -65,7 +65,7 @@ function response(raw:string, appId?:string) {
 
 /** One read-only HTTP request per Sites route. No loopback listener,
  * credentials, redirects, cookies or HTML execution in the AMS origin. */
-export function createSitesClient(local:string, send:Send, allowed:Allowed) {
+export function createSitesClient(local:string, send:Send, allowed:Allowed, traffic?:import("./route-traffic").BrowserRouteTraffic) {
   const active = new Map<string,{peer:string; onFrame:(f:Frame)=>void; check:()=>void}>();
   return {
     reconcile() { for (const route of active.values()) route.check(); },
@@ -96,6 +96,7 @@ export function createSitesClient(local:string, send:Send, allowed:Allowed) {
         function cancel() { end("Request cancelled."); }
         function end(error?:string) {
           if (!active.delete(route)) return;
+          traffic?.end(route);
           clearTimeout(timer);
           signal.removeEventListener("abort",cancel);
           if (started) wire("close");
@@ -111,12 +112,16 @@ export function createSitesClient(local:string, send:Send, allowed:Allowed) {
             if (frame.kind === "teardown" || frame.kind === "reject") return end(frame.reason || "Host declined the service route.");
             if (started || frame.kind !== "accept") return;
             started = true;
+            traffic?.start({ id:route, from, to, media:"generic" });
             const get = `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n`;
-            if (!wire("open",{port}) || !wire("data",{data:btoa(get)})) end("Service disconnected.");
+            const request = {data:btoa(get)};
+            if (!wire("open",{port}) || !wire("data",request)) end("Service disconnected.");
+            else traffic?.count(route,"sent",request);
           } else if (started && frame.kind === "data" && typeof frame.data === "string") {
             try {
               if (frame.data.length > 65536) return end("Invalid service frame.");
               raw += atob(frame.data);
+              traffic?.count(route,"received",frame);
               if (raw.length > 262144) end("The response exceeds the 256 KiB preview limit.");
             } catch { end("Invalid service response."); }
           } else if (started && frame.kind === "close") end();

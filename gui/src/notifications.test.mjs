@@ -7,10 +7,12 @@ const message = { kind: "chat", thread: "fleet:studio", id: "one", sender: "Sam"
 const request = { kind: "request", id: "secret-id", sender: "Alex", control: true };
 const line = { ...message, at: now, author: "them" };
 
+const optedIn = { ...defaults, enabled:true };
+
 test("App Library uses its own notification preference and redacts previews",()=>{
   const gate=new NoticeGate();
   const event={kind:"app",event:"request",id:"local-ref",sender:"Sky Club",name:"Crew Planner",version:"1.2"};
-  assert.equal(preferences('{"chat":false}',false).apps,true);
+  assert.equal(preferences('{"chat":false}').apps,true);
   assert.equal(gate.accept({...event,id:"off"},{...defaults,apps:false},""),false);
   assert.ok(gate.accept(event,{...defaults,approvals:false,chat:false},""));
   assert.equal(gate.accept(event,defaults,""),false);
@@ -19,8 +21,8 @@ test("App Library uses its own notification preference and redacts previews",()=
   assert.equal(item.appRef,event.id);
   assert.deepEqual(redact(item),historyItem(event,77,now,false));
   assert.doesNotMatch(JSON.stringify(content(event,false)),/Sky Club|Crew Planner|local-ref/);
-  assert.ok(gate.banner(event,defaults,now));
-  assert.equal(gate.banner({...event,event:"declined"},defaults,now),false);
+  assert.ok(gate.banner(event,optedIn,now));
+  assert.equal(gate.banner({...event,event:"declined"},optedIn,now),false);
   assert.equal(content({...event,event:"updates",count:5},true).title,"5 app updates available");
   assert.equal(content({...event,event:"ready",approved:true},true).title,"App request approved");
 });
@@ -47,11 +49,16 @@ test("only live incoming Support lines are eligible on each side", () => {
 });
 
 test("defaults, explicit opt-in, disabled categories and corrupt preferences", () => {
-  assert.deepEqual(preferences(null, true), defaults);
-  assert.equal(preferences("?", false).enabled, false);
-  assert.equal(preferences('{"previews":"false"}', true).previews, true);
+  assert.deepEqual(preferences(null), defaults);
+  for (const raw of [null,"?",'{"enabled":"true"}','{"chat":false}','{"enabled":false}']) {
+    assert.equal(preferences(raw).enabled, false);
+  }
+  assert.equal(preferences('{"enabled":true}').enabled, true);
+  assert.equal(preferences('{"previews":"false"}').previews, true);
+  assert.equal(new NoticeGate().accept(message,defaults,""), true);
+  assert.equal(new NoticeGate().banner(message,defaults,now), false);
   for (const [event, category] of [[message,"chat"], [{...message,kind:"supportChat"},"supportChat"], [request,"approvals"]]) {
-    const opts = preferences(JSON.stringify({ [category]: false }), true);
+    const opts = preferences(JSON.stringify({ [category]: false }));
     assert.equal(new NoticeGate().accept(event, opts, ""), false);
     assert.equal(new NoticeGate().banner(event, {...defaults,enabled:false}, now), false);
   }
@@ -80,10 +87,10 @@ test("no repeats after focus changes, and independent threads with the same ID s
 
 test("a chat burst cannot crowd out Support decisions", () => {
   const gate = new NoticeGate();
-  const send = (id, at) => gate.banner({...message,id,thread:id},defaults,at);
+  const send = (id, at) => gate.banner({...message,id,thread:id},optedIn,at);
   for (let i = 0; i < 5; i++) assert.equal(send(String(i),now), true);
   assert.equal(send("six",now), false);
-  assert.equal(gate.banner(request, defaults, now), true);
+  assert.equal(gate.banner(request, optedIn, now), true);
   assert.equal(send("seven",now+10000), true);
 });
 
@@ -146,7 +153,7 @@ test("a busy thread has a fixed deadline, separate history and a quiet interval"
   const add=id=>batches.add({...message,id},events=>events.forEach((e,i)=>{
     if(!gate.accept(e,defaults,""))return;
     history.push(e.id);
-    if(i===events.length-1 && gate.banner(e,defaults,time))shown.push(e.id);
+    if(i===events.length-1 && gate.banner(e,optedIn,time))shown.push(e.id);
   }));
   const tick=ms=>{time+=ms;t.mock.timers.tick(ms)};
   add("1");tick(800);add("2");add("2");tick(100);
@@ -154,8 +161,8 @@ test("a busy thread has a fixed deadline, separate history and a quiet interval"
   add("3");tick(1100);add("4");tick(1100);
   assert.deepEqual(history,["1","2","3","4"]);
   assert.deepEqual(shown,["2"]);
-  assert.ok(gate.banner({...message,thread:"other"},defaults,time));
-  assert.ok(gate.banner(request,defaults,time));
+  assert.ok(gate.banner({...message,thread:"other"},optedIn,time));
+  assert.ok(gate.banner(request,optedIn,time));
   tick(15000);add("5");tick(900);
   assert.deepEqual(shown,["2","5"]);
   add("6");batches.clear();tick(1000);

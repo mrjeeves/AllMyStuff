@@ -1647,6 +1647,7 @@ pub async fn dispatch(
 
         // ---- session + fleet + rooms -------------------------------------
         "session_snapshot" => DispatchOut::Json(mesh.snapshot()),
+        "route_traffic" => DispatchOut::Json(mesh.route_traffic()),
         "files_namespace_adopt" => {
             let parent: String = try_arg!(arg(a, "parent"));
             let observations: Vec<crate::namespace::NamespaceObservation> =

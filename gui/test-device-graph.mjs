@@ -186,20 +186,46 @@ test("Networking previews mesh switches on hover and opens the Settings tab on c
   assert.deepEqual(errors,[]);
 });
 
-test("This Device includes active drive and Site routes without picker capabilities", async t => {
+test("App Status invites system notification opt-in and keeps the saved choice", async t => {
+  const {page,errors}=await desktopDemo(t,{viewport:{width:1000,height:740}});
+  page.setDefaultTimeout(6000);
+  const widget=page.getByRole("article",{name:"App Status"}).first();
+  const setup=widget.getByRole("button",{name:"Set up notifications"});
+  await setup.waitFor();
+  const shot=process.env.AMS_TRAFFIC_SHOT;
+  if (shot) await widget.screenshot({path:shot+"-status.png"});
+  await setup.click();
+  const toggle=page.getByRole("switch",{name:/Show system notifications/});
+  await toggle.waitFor();
+  assert.equal(await toggle.isChecked(),false);
+  assert.equal(await page.evaluate(()=>localStorage.getItem("ams.notifications.v1")),null);
+  await page.context().grantPermissions(["notifications"]);
+  await toggle.click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem("ams.notifications.v1"))?.enabled);
+  await page.reload();
+  await widget.waitFor();
+  assert.equal(await setup.count(),0);
+  await widget.getByRole("button",{name:"Open Agents"}).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test("This Device shows each active connection’s share of current traffic and session totals", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
     const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
     registerBrowserBackend({
-      fleet_storage_status: () => ({
-        profiles: [
-          {peer:"desk", availability:0.975, observedHours:80, disconnects:2, successes:7, failures:1, averageLatencyMs:25, throughputMbps:41},
-          {peer:"kvm", availability:0.85, observedHours:0, disconnects:0, successes:0, failures:0},
-        ],
-        plan:{policy:{value:{}},allocations:[],deviceIntents:[]},
-      }),
+      route_traffic: () => {
+        const tick = window.sample = (window.sample ?? 0) + 1;
+        return [
+          {id:"drive", generation:1, received:tick*4000*1024, sent:tick*500*1024},
+          {id:"site", generation:2, received:0, sent:tick*900*1024},
+          {id:"site2", generation:3, received:tick*600*1024, sent:0},
+          {id:"idle", generation:4, received:0, sent:0},
+          {id:"closed", generation:5, received:tick*1024**3, sent:0},
+        ];
+      },
     });
     app.ownedFleet.network_id = "home";
     app.backendConnected = true;
@@ -213,6 +239,8 @@ test("This Device includes active drive and Site routes without picker capabilit
     app.catalog.routes = [
       {id:"drive", media:"storage", from:"desk-ABCDE:drive-map:01", to:me+":storage-in", drive:{mount:"Z:",label:"Media"}},
       {id:"site", media:"generic", from:"kvm:site:tcp:443", to:me+":site-view:443-ab-12"},
+      {id:"site2", media:"generic", from:"kvm:site:tcp:443", to:me+":site-view:443-ab-13"},
+      {id:"idle", media:"generic", from:me+":site:tcp:5432", to:"desk:site-view:5432-ab-17"},
       {id:"closed", media:"generic", from:"kvm:site:tcp:5432", to:me+":site-view:5432-ab-13"},
       {id:"other", media:"storage", from:"desk:drive-map:02", to:"kvm:storage-in"},
     ];
@@ -222,13 +250,22 @@ test("This Device includes active drive and Site routes without picker capabilit
   });
   const card = page.getByRole("region",{name:"Network",exact:true});
   const drive = card.locator("details").filter({hasText:"Mapped drive · Z:"});
-  await drive.getByText("97.5%").waitFor();
-  await card.getByText("Site · localhost:47000").waitFor();
-  await card.getByText("Not yet measured").waitFor();
-  assert.equal(await card.locator("summary").count(),2);
+  await drive.getByText("75% of traffic").waitFor();
+  assert.equal(await card.getByText("Site · localhost:47000").count(),2);
+  assert.equal(await card.getByText("15% of traffic").count(),1);
+  assert.equal(await card.getByText("10% of traffic").count(),1);
+  assert.equal(await card.locator("summary").count(),4);
+  await card.getByText("Idle",{exact:true}).waitFor();
+  assert.equal(await card.getByText(/availability|observed/i).count(),0);
+  const shot=process.env.AMS_TRAFFIC_SHOT;
+  if (shot) await card.screenshot({path:shot+"-traffic.png"});
   await drive.locator("summary").click();
-  for (const text of ["25 ms","41.0 Mbps","7 of 8"]) await drive.getByText(text,{exact:true}).waitFor();
+  for (const text of ["Sending","Receiving","Sent this session","Received this session"])
+    await drive.getByText(text,{exact:true}).waitFor();
+  assert.match(await drive.locator("dd").first().innerText(),/KB\/s|MB\/s/);
+  if (shot) await card.screenshot({path:shot+"-detail.png"});
   await page.setViewportSize({width:390,height:790});
+  if (shot) await card.screenshot({path:shot+"-phone.png"});
   assert.ok(await card.evaluate(el => el.scrollWidth<=el.clientWidth + 1));
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");

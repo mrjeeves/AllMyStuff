@@ -4286,6 +4286,16 @@ fn apply_taskbar_identity(window: &tauri::WebviewWindow, aumid: &str) {
     drop(wide);
 }
 
+/// Local route payload totals, sampled only while This Device is visible.
+#[tauri::command]
+async fn route_traffic(app: tauri::AppHandle) -> Value {
+    app.state::<AppState>()
+        .node
+        .request("route_traffic", json!({}))
+        .await
+        .unwrap_or(Value::Null)
+}
+
 /// Current peers + live route states.
 #[tauri::command]
 async fn session_snapshot(app: tauri::AppHandle) -> Value {
@@ -6711,6 +6721,7 @@ fn main() {
             site_remote_list,
             site_remote_set_exposed,
             session_snapshot,
+            route_traffic,
             room_send,
             room_share_files,
             room_set_share_peers,

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
+  import { notifications } from "../../notifications.svelte";
   import Icon from "./Icon.svelte";
   import { graphFleetDevices } from "../../fleet-groups";
   let { big, warning }: { big: boolean; warning: string | null } = $props();
@@ -30,21 +31,27 @@
         detail: "Review updates in Devices",
         open: () => app.openTask("devices", "fleet-updates"),
       });
-    result.push(
-      warning
-        ? {
-            label: "Set up Always On",
-            icon: "always",
-            detail: warning,
-            open: () => app.openSettings("always_on"),
-          }
-        : {
-            label: "Agents",
-            icon: "agents",
-            detail: "Set up the AllMyStuff skill",
-            open: () => app.openTask("agents"),
-          }
-    );
+    if (warning)
+      result.push({
+        label: "Set up Always On",
+        icon: "always",
+        detail: warning,
+        open: () => app.openSettings("always_on"),
+      });
+    if (!notifications.prefs.enabled)
+      result.push({
+        label: "Set up notifications",
+        icon: "bell",
+        detail: "Get alerts outside AMS",
+        open: () => app.openSettings("notifications"),
+      });
+    if (!warning)
+      result.push({
+        label: "Agents",
+        icon: "agents",
+        detail: "Set up the AllMyStuff skill",
+        open: () => app.openTask("agents"),
+      });
     return big ? result : result.slice(0, 2);
   });
 </script>

@@ -253,6 +253,7 @@ pub fn run() {
             commands::site_remote_list,
             commands::site_remote_set_exposed,
             commands::session_snapshot,
+            commands::route_traffic,
             commands::room_send,
             commands::room_share_files,
             commands::room_set_share_peers,

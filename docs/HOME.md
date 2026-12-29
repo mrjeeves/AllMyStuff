@@ -188,7 +188,8 @@ again, open that copy and choose **Frame → Return to regular pages**.
 
 New layouts start with **Get help** and **App Status**, both Small. The
 status card offers device claims, updates and setup for Always On, or
-**Agents** once setup is complete. Small shows up to two actions. Choose
+**Agents** once setup is complete. Choose **Set up notifications** to
+turn on optional system alerts in Settings. Small shows up to two actions. Choose
 Large for more detail. Add **Performance** for a resource preview or **Recent**
 to reopen the last two items on this device, up to six with Large. **Clear**
 empties the local history and keeps the widget in place.
@@ -234,7 +235,11 @@ Open **This Device** at the right of the header to manage this computer.
   graph. Select the pencil to rename it. Clear the name to use the hostname.
 - Use **Rescan** to refresh hardware and storage details. The gear next to it
   opens the same device actions as the graph card.
-- Review active connections and notification history. Copy the device ID
+- Check **Active connections** for each connection’s current send and
+  receive rates combined. Its percentage is its share of traffic across the
+  measured connections in the list. Expand a row to see each direction
+  and how much data has passed since the connection started.
+- Review notification history. Copy the device ID
   if you need to identify this computer to another person.
 
 The Settings app opens **This Device**. Choose **Fleet** just below it, then

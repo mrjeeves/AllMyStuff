@@ -344,19 +344,11 @@ const CEC_ASK_NETWORK_ID = "cecsupport-asking";
 export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
-export type SettingsTab =
-  | "networking"
-  | "apps"
-  | "notifications"
-  | "device"
-  | "font_size"
-  | "devices"
-  | "fleet"
-  | "files"
-  | "always_on"
-  | "updates"
-  | "danger"
-  | "dev_tools";
+const settingsTabs = [
+  "networking", "apps", "notifications", "device", "font_size", "devices", "fleet",
+  "files", "always_on", "updates", "danger", "dev_tools",
+] as const;
+export type SettingsTab = typeof settingsTabs[number];
 
 /** A capability the Share Flow builder can switch on between two devices.
  *  Audio / Video (the screen feed) / Control all ride the remote-control
@@ -796,8 +788,7 @@ class AppStore {
   deviceSettingsTarget = $state("");
   appSettingsTarget=$state("");
   openAppSettings(id:string) {
-    this.openSettings("apps");
-    this.appSettingsTarget=id;
+    this.openSettings("apps", undefined, id);
   }
   fleetSettingsTarget = $state<"connections" | "managers">();
   // ---- CEC Support (technician-side remote help desk) --------------
@@ -1656,7 +1647,7 @@ class AppStore {
    *  drawer can tell which of your fleet machines are behind it. Null until
    *  loaded; stays null in web mode / if the feed can't be reached. */
   latestRelease = $state<string | null>(null);
-  private latestReleaseLoading = false;
+  latestReleaseLoading = $state(false);
 
   // ---- "Always On": background service + window behaviour ----------
   /** OS background-service status, for the Always On tab. Null until loaded
@@ -2991,6 +2982,7 @@ class AppStore {
   }
 
   openTask(task: TaskDestination, filter?: string, selected?: string, inline = false) {
+    if (task === "networking") return this.openSettings("networking");
     if (task === "settings" || task === "device") return this.openSettings(task === "device" || selected ? "device" : undefined, undefined, selected);
     const next = taskLocation(task, filter, selected);
     this.netMenuOpen = false;
@@ -3000,7 +2992,7 @@ class AppStore {
         (windowApp(next.page) || this.appWindow)) {
       const launch = next.page === "performance" ? openPerformanceWindow()
         : launchAppView(next.page, next.filter, next.selected, next.page==="userApp"
-          ? inline : appOptions.get(builtInKey(next.page),"inline",next.page === "sites"));
+          ? inline : appOptions.get(builtInKey(next.page),"inline",false));
       void launch.catch(error => {
         if (this.appWindow) this.toast("warn", String(error));
         else {
@@ -3018,12 +3010,17 @@ class AppStore {
   showTask(next: TaskLocation) {
     const current = this.taskLocation;
     if (this.appWindow && this.appWindow !== next.page) return;
-    if (this.appWindow && current.page === next.page && !next.selected &&
+    // Native deliveries and legacy shortcuts must never dispatch a second window.
+    if (next.page === "networking" || next.page === "device") return this.showSettings(next.page, undefined, next.selected);
+    if (next.page === "settings") {
+      if (this.settingsOpen && !next.filter && !next.selected) return;
+      const tab = settingsTabs.find(t => t === next.filter) ?? (next.selected ? "device" : undefined);
+      const section = tab === "fleet" && (next.selected === "connections" || next.selected === "managers")
+        ? next.selected : undefined;
+      return this.showSettings(tab, section, next.selected);
+    }
+    if (this.appWindow && current.page === next.page && current.filter !== "fleet-updates" && !next.selected &&
         (!next.filter || next.filter === "All")) return;
-    // Keep the old destination for shortcuts and native window messages.
-    // Settings owns the only Networking view and returns to this task on Back.
-    if (next.page === "networking") return this.openSettings("networking");
-    if (next.page === "settings" || next.page === "device") return this.openSettings(next.page === "device" || next.selected ? "device" : undefined, undefined, next.selected);
     this.settingsOpen = false;
     if (!this.appWindow && !isHome(next.page) && current.page !== next.page) {
       this.taskHistory = [...this.taskHistory.slice(-31), {
@@ -3032,7 +3029,7 @@ class AppStore {
     } else if (isHome(next.page)) {
       this.taskHistory = [];
     }
-    if (next.page !== "devices") {
+    if (next.page !== "devices" || next.filter === "fleet-updates") {
       this.selectedNodeId = null;
       this.kvmRevealed = null;
     }
@@ -3082,7 +3079,7 @@ class AppStore {
     // Forward the selection with the launch. The Devices renderer consumes
     // the same request locally once showTask has selected the graph.
     if (this.taskLocation.page !== "devices") {
-      this.settingsOpen = false;
+      if (this.appWindow !== "settings") this.settingsOpen = false;
       this.openTask("devices", undefined, idOrDevice);
       return;
     }
@@ -9989,6 +9986,19 @@ class AppStore {
 
   openSettings(tab?: SettingsTab, section?: "connections" | "managers", target = "") {
     this.netMenuOpen = false;
+    if (isTauri() && !isMobile() && !this.settingsOpen && this.appWindow !== "settings") {
+      const inline = appOptions.get(builtInKey("settings"), "inline", false);
+      void launchAppView("settings", tab, section || target || undefined, inline).catch(() => {
+        this.toast("warn", "Couldn’t open a window. Showing Settings here instead.");
+        this.showSettings(tab, section, target);
+      });
+      return;
+    }
+    this.showSettings(tab, section, target);
+  }
+
+  private showSettings(tab?: SettingsTab, section?: "connections" | "managers", target = "") {
+    this.netMenuOpen = false;
     // Follow a link between the two sections without losing the way back.
     this.settingsReturnTab = this.settingsOpen && !this.settingsIndex &&
       ((this.settingsTab === "networking" && tab === "fleet") || (this.settingsTab === "fleet" && tab === "networking"))
@@ -10001,7 +10011,7 @@ class AppStore {
       this.openTask("device");
       return;
     }
-    this.appSettingsTarget="";
+    this.appSettingsTarget = tab === "apps" ? target : "";
     this.settingsTab = tab;
     this.settingsOpen = true;
     // Networking already loads active and disabled networks and the fleet on mount.
@@ -11391,6 +11401,10 @@ class AppStore {
     const current = node.version;
     const latest = this.latestRelease ?? this.updateOutcome?.latest ?? this.updateOutcome?.version;
     return isOlderVersion(current, latest);
+  }
+
+  fleetUpdateTarget(node: MeshNode) {
+    return !this.isMe(node.id) && this.canUpdateAllMyStuff(node);
   }
 
   async checkDeviceRelease(node: MeshNode) {

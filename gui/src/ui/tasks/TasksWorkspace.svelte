@@ -16,6 +16,8 @@
   import { sharingDirectory } from "../../fleet-groups";
   import { appRelationships } from "../../app-relationships";
   import { tick, untrack, type Snippet } from "svelte";
+  import { systemLabel } from "../../device-map";
+  import { frame } from "../../window-frame.svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { launchUserApp, mapKey } from "../../user-app-launch";
   import {appReadiness} from "../../app-readiness";
@@ -146,7 +148,7 @@
     performance: app.browserWorkspace ? "Network traffic" : "System & traffic",
     remote: "Computers & KVMs",
     agents: "Skills & setup",
-    security: "Fleet PIN & activity",
+    security: app.canManageFleet && !app.browserWorkspace ? "Fleet PIN & Authenticator" : "Fleet PIN & activity",
     devices: totals.online + " of " + totals.total + " online",
     sharing: "Folders, Sites & access",
     settings: "Fleet, apps & preferences",
@@ -204,6 +206,7 @@
     app.settingsOpen = false;
   }
   function closeSettings() {
+    if (app.appWindow === "settings") return frame.close();
     if (browserDepth && history.state?.amsApp === browserDepth) history.back();
     else exitSettings();
   }
@@ -473,7 +476,7 @@
       void launchUserApp(library,item.userApp,()=>resources,link).catch(error => {
         app.toast("warn", String(error));
         if (library.installed.includes(item.userApp!))
-          app.showTask({page:"userApp", selected:def.id, filter:link});
+          app.openTask("userApp",link,def.id);
       });
       return;
     }
@@ -694,17 +697,29 @@
       {:else if page === "terminal"}
         <div class="terminals">
           {#each visible as item, i (item.key)}
-            {#if item.group && visible[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
-            <button class="row" class:selected={inline && item === active}
-              aria-expanded={inline ? item === active : undefined} disabled={!inline && !item.open}
-              onclick={e => inline ? selectRow(item, e.currentTarget) : go(item, true)}>
-              <span data-kind={item.kind}><Icon name="terminal" size={22} /></span>
-              {@render rowDescription(item)}
-              <small class:live={item.live}>{item.status}</small>
-              {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>
-              {:else if item.open}<span class="open-terminal">Open ↗</span>{/if}
-            </button>
-            {#if inline && item === active}{@render detail(item)}{/if}
+            {#if item.group && visible[i-1]?.group?.key !== item.group.key}
+              <h3>{item.group.label}</h3>
+            {/if}
+            <div class="term-cell">
+              <button class="term-card" class:offline={!item.live} title={item.title}
+                aria-expanded={inline ? item === active : undefined} disabled={!inline && !item.open}
+                onclick={e => inline ? selectRow(item, e.currentTarget) : go(item, true)}>
+                <span class="term-bar">
+                  <Icon name="terminal" size={20} />
+                  <span class="term-host">
+                    <strong>{item.title}</strong>
+                    <small>{systemLabel(item.node?.summary?.os) || "Terminal"}</small>
+                  </span>
+                  <span class="term-status">{item.status}</span>
+                </span>
+                <span class="term-prompt">
+                  <span aria-hidden="true">❯</span>
+                  {item.open ? inline ? item === active ? "Hide options" : "Options" : "Open terminal" : "Unavailable"}
+                  {#if item.open}<i></i>{/if}
+                </span>
+              </button>
+              {#if inline && item === active}{@render detail(item)}{/if}
+            </div>
           {:else}
             <p>{query ? "No matching hosts." : "Computers with terminal access will appear here."}</p>
           {/each}
@@ -1024,9 +1039,46 @@
   .split { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
   .details { position:sticky; top:1em; max-height:calc(100dvh - 7rem); overflow:auto; }
   .row { width:100%; border:1px solid transparent; padding:.7em; }
-  .terminals .row { background:var(--surface); border-color:var(--line); padding:1em; margin-bottom:.5em; }
-  .terminals .row:enabled:hover { border-color:var(--accent); background:var(--surface-2); }
-  .terminals .row:disabled { cursor:default; }
+  .terminals {
+    display:grid;
+    grid-template-columns:repeat(auto-fill, minmax(min(100%, 17em), 1fr));
+    gap:.85em;
+    align-items:start;
+  }
+  .terminals h3, .terminals > p, .terminals > button { grid-column:1/-1; }
+  .terminals h3 { color:var(--ink); font-size:1.1em; margin:.45em .15em 0; }
+  .term-cell { min-width:0; }
+  .term-card {
+    display:grid; grid-template-columns:minmax(0,1fr); text-align:left;
+    width:100%; padding:0; font:inherit; color:var(--ink);
+    background:var(--surface-2); border:1px solid var(--line-strong);
+    border-radius:.9em; overflow:hidden; box-shadow:0 .28em .75em #0002;
+  }
+  .term-bar {
+    display:flex; align-items:center; gap:.7em; padding:.8em 1em;
+    border-bottom:1px solid var(--line);
+  }
+  .term-bar :global(svg) { color:var(--ink-soft); flex:none; }
+  .term-host { display:grid; gap:.14em; min-width:0; }
+  .term-host strong { line-height:1.25; overflow-wrap:anywhere; }
+  .term-host small, .term-status { font-size:.85em; color:var(--ink-soft); }
+  .term-host small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .term-status { display:flex; align-items:center; flex:none; gap:.48em; margin-left:auto; }
+  .term-status::before { content:""; width:.58em; height:.58em; border-radius:50%; background:var(--ok); }
+  .term-prompt {
+    display:flex; align-items:center; gap:.6em; padding:1em 1.12em;
+    font:.9em/1.4 var(--mono); color:#82ffc2; background:#080a10;
+  }
+  .term-prompt i { background:currentColor; width:.58em; height:1.05em; margin-left:-.16em; opacity:.77; }
+  .term-card.offline { background:var(--surface); color:var(--ink-soft); opacity:1; }
+  .offline .term-prompt { color:var(--ink-soft); }
+  .offline .term-status::before { background:transparent; box-shadow:0 0 0 1px currentColor; }
+  .term-card:enabled:hover, .term-card[aria-expanded=true] { border-color:var(--accent-ink); }
+  .term-card:focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; }
+  @media (prefers-reduced-motion:no-preference) {
+    .term-card:enabled:is(:hover,:focus-visible) i { animation:cursor 1.2s steps(2,jump-none) infinite; }
+    @keyframes cursor { 50% { opacity:.12; } }
+  }
   .split.inline { grid-template-columns:minmax(0,1fr); gap:0; }
   .body.node-board { max-width:none; padding:1em; }
   .node-board .head { margin-bottom:.85em; }
@@ -1042,7 +1094,6 @@
   .row[aria-expanded=true] .description :is(strong,small) { white-space:normal; overflow-wrap:anywhere; }
   .chevron { display:flex; color:var(--ink-soft); flex:none; }
   .chevron.expanded { color:var(--accent-ink); transform:rotate(90deg); }
-  .open-terminal { font-weight:650; color:var(--accent-ink); }
   .selected { border-color:var(--accent); background:var(--accent-soft); }
   .nested { width:calc(100% - 2em); margin-left:2em; position:relative; }
   .nested::before { content:""; position:absolute; left:-1em; top:0; height:50%; width:1em; border:solid var(--line-strong); border-width:0 0 1px 1px; border-radius:0 0 0 .5em; }

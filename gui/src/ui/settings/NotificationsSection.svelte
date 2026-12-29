@@ -7,6 +7,8 @@
   import { notifications as alerts } from "../../notifications.svelte";
   import { parseLimit, historyLimit, type Preferences } from "../../notifications";
 
+  // Re-read counts before confirming a smaller limit in a separate window.
+  if (app.appWindow === "settings") void alerts.page(0);
   const security = securityPush.state;
   let computer = $state("");
   const sender = $derived(app.webFleetPeers.includes(computer) ? computer : app.webFleetPeers[0]);

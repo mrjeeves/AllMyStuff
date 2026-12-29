@@ -163,7 +163,7 @@ impl Store {
             if let Some(error) = &error {
                 tracing::warn!(%error, "saving Performance settings");
             }
-            let _ = app.emit_to("main", "allmystuff://performance-settings-saved", &error);
+            let _ = app.emit("allmystuff://performance-settings-saved", &error);
         }
     }
 }

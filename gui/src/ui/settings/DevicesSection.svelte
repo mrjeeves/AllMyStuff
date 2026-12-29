@@ -105,12 +105,12 @@
       row.scrollIntoView({block:row.clientHeight > viewport ? "start" : "nearest"});
     }
   }
-  function startAdding() { app.settingsOpen = false; addDevice(); }
+  function startAdding() { if (app.appWindow !== "settings") app.settingsOpen = false; addDevice(); }
   function review(id: string) {
     if (app.nearbyClaimBlockReason || !app.canReviewClaim(id) || !offers.has(id) || app.isSendingClaim(id)) return;
     if (!app.inFleet && !app.browserWorkspace) return startAdding();
     app.openClaim(id);
-    if (app.claimSheet) app.settingsOpen = false;
+    if (app.claimSheet && app.appWindow !== "settings") app.settingsOpen = false;
   }
   async function forget() {
     const pending = confirmation;

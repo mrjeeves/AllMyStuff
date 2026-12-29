@@ -173,16 +173,23 @@ async fn set_performance_foreground(
     performance_monitor::heartbeat(&state.node, window.label(), foreground, observed_at).await
 }
 
+fn settings_writer(label: &str) -> bool {
+    label == "main"
+        || label
+            .strip_prefix("ams-app-settings-")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 #[tauri::command]
 async fn performance_sampling(
     window: tauri::Window,
     state: State<'_, AppState>,
     patch: Option<Value>,
 ) -> Result<Value, String> {
-    if !performance_monitor::is_reader(window.label())
-        || (patch.is_some() && window.label() != "main")
+    if !settings_writer(window.label())
+        && (patch.is_some() || !performance_monitor::is_reader(window.label()))
     {
-        return Err("Use Performance settings in the main window.".into());
+        return Err("Use Performance settings in Settings.".into());
     }
     performance_monitor::sampling(&state.node, patch).await
 }
@@ -198,8 +205,8 @@ fn set_performance_settings(
     state: State<'_, AppState>,
     settings: performance_settings::Settings,
 ) -> Result<performance_settings::Settings, String> {
-    if window.label() != "main" {
-        return Err("Performance settings can be changed from the main window.".into());
+    if !settings_writer(window.label()) {
+        return Err("Open Settings to change Performance preferences.".into());
     }
     let before = state.performance_settings.get();
     let applied = state.performance_settings.set(settings)?;
@@ -423,7 +430,12 @@ async fn launch_app_view(
         "terminal" => ("Terminal", AUMID_TERMINAL),
         "devices" => ("Devices", "works.allmystuff.devices"),
         "userApp" => ("User app", "works.allmystuff.apps"),
-        "home" | "apps" | "sharing" | "networking" | "device" | "agents" | "security" => ("", ""),
+        "agents" => ("Agents", "works.allmystuff.agents"),
+        "security" => ("Security", "works.allmystuff.security"),
+        "sharing" => ("Sharing", "works.allmystuff.sharing"),
+        "settings" => ("Settings", "works.allmystuff.settings"),
+        "library" => ("App Library", "works.allmystuff.library"),
+        "home" | "apps" | "networking" | "device" => ("", ""),
         _ => return Err("Unknown app".into()),
     };
     let mut key = format!("ams-app-{page}");
@@ -6018,9 +6030,8 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                 let handle = app.clone();
                 let target = page.to_owned();
                 tauri::async_runtime::spawn(async move {
-                    let inline = target == "sites";
                     if let Err(error) =
-                        launch_app_view(handle.clone(), target, None, None, inline).await
+                        launch_app_view(handle.clone(), target, None, None, false).await
                     {
                         tracing::warn!(%error, "could not open tray app");
                         reveal_main_window(&handle);

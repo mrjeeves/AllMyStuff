@@ -1,19 +1,29 @@
 // Run against the desktop UI's built-in demo fleet, without a live node.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { checkSecurity } from "./test-security.mjs";
 
-async function desktopDemo(t, options = {}) {
+// Reuse the transformed modules across the suite. Reloading the whole app
+// in a new Vite instance per test exhausts the CI worker's heap. Browsers
+// and their storage, network stubs and demo fleets stay isolated per test.
+let demoServer;
+after(async () => { if (demoServer) await (await demoServer).close(); });
+
+async function startDemoServer() {
   const server = await createServer({
     root: fileURLToPath(new URL(".", import.meta.url)),
     server: { host: "127.0.0.1", port: 0, strictPort: false },
     optimizeDeps: { entries: ["index.html"] },
   });
-  t.after(() => server.close());
   await server.listen();
+  return server;
+}
+
+async function desktopDemo(t, options = {}) {
+  const server = await (demoServer ??= startDemoServer());
   const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome" });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1320, height: 825 }, ...options });
@@ -249,7 +259,8 @@ test("mobile task lists expand details in place and allow comparing Sharing maps
     await visit(task);
     if (task === "remote") await page.getByRole("button", {name:"List", exact:true}).click();
     const share = task === "sharing";
-    const rows = page.locator(share ? "#ams-inline-sharing button.person" : ".tasks .row");
+    const rows = page.locator(share ? "#ams-inline-sharing button.person" :
+      task === "terminal" ? ".tasks .term-card" : ".tasks .row");
     const panel = share ? ".share-map" : ".details";
     await rows.first().waitFor();
     const count = await rows.count();
@@ -2181,7 +2192,7 @@ test("Managed Remote Control discovers a fleet with no shares and connects a KVM
     const {app}=await import("/src/store.svelte.ts");
     app.showTask({page:"terminal"});
   });
-  await page.locator(".row").filter({hasText:"Alex's laptop"}).waitFor();
+  await page.locator(".term-card").filter({hasText:"Alex's laptop"}).waitFor();
   await page.evaluate(async()=>{
     const {app}=await import("/src/store.svelte.ts");
     app.showTask({page:"sites"});
@@ -2929,4 +2940,172 @@ test("desktop Chat lists Mesh with AMS resources and shares a name-only card by 
   await page.getByRole("region",{name:"Join a mesh"}).waitFor();
   assert.ok(await page.locator(".content.networking").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.deepEqual(errors, []);
+});
+
+test("App Status opens just the fleet update actions, then restores Devices", async t => {
+  const {page, errors} = await desktopDemo(t, {viewport:{width:980,height:680}});
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    registerBrowserBackend({app_bundle_send:()=>{}});
+    app.backendConnected=true;
+    for(const node of app.catalog.nodes) node.claimable=false;
+    const desk=app.node("desk");
+    Object.assign(desk,{online:true,version:"0.6.19",features:["terminal"],summary:{os:"Windows 11"}});
+    app.catalog.nodes.push(...["Studio Mac", "Media Server", "Travel laptop", "Office"].map((label,i)=>({
+      ...desk, id:"host"+i, label, version:i>1?"0.6.21":"0.6.20", online:i!==2,
+      summary:{os:["macOS 15","Ubuntu 24.04","Windows 11","Debian 12"][i]}
+    })));
+    app.ownedFleet={name:"Studio",network_id:"home",is_owner:true,
+      members:[app.localId,"desk","host0","host1","host2","host3"].map(device=>({device,role:"owner"}))};
+    app.latestRelease="0.6.21";
+    window.updates=[];
+    app.updateAllMyStuff=id=>window.updates.push(id);
+  });
+  const shot=async name=>{
+    if (process.env.AMS_WINDOW_SHOT) await page.screenshot({path:process.env.AMS_WINDOW_SHOT+"-"+name+".png"});
+  };
+  await page.getByRole("button",{name:"Fleet updates",exact:true}).click();
+  await page.locator(".update-guide").waitFor();
+  const actions=page.locator(".update-target");
+  assert.equal(await actions.count(),3);
+  assert.deepEqual(await page.evaluate(()=>window.updates),[]);
+  await shot("updates");
+  const online = value => page.evaluate(async value => {
+    (await import("/src/store.svelte.ts")).app.node("host0").online=value;
+  },value);
+  await online(false);
+  assert.equal(await actions.count(),2);
+  await page.getByText("Studio Mac",{exact:true}).first().waitFor();
+  await online(true);
+  assert.equal(await actions.count(),3);
+  assert.deepEqual(await page.evaluate(()=>window.updates),[]);
+  await actions.first().click();
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.node(window.updates[0]).version="0.6.21";
+  });
+  assert.equal(await actions.count(),2);
+  await page.locator(".update-guide").getByRole("button",{name:"Done"}).click();
+  await page.getByRole("button",{name:"List view",exact:false}).first().waitFor();
+  assert.equal(await actions.count(),0);
+  await page.evaluate(async()=> (await import("/src/store.svelte.ts")).app.openTask("terminal"));
+  await page.locator(".term-card").first().waitFor();
+  const colors=await page.locator(".term-card:not(.offline)").first().evaluate(card=>{
+    const ink=selector=>getComputedStyle(card.querySelector(selector)).color;
+    return {name:ink("strong"), prompt:ink(".term-prompt"), heading:getComputedStyle(document.querySelector(".terminals h3")).color};
+  });
+  assert.equal(colors.name,colors.heading);
+  assert.notEqual(colors.prompt,colors.heading);
+  await shot("terminal");
+  await page.getByRole("searchbox",{name:"Search terminal hosts"}).fill("Media Server");
+  assert.equal(await page.locator(".term-card").count(),1);
+  await page.getByRole("searchbox",{name:"Search terminal hosts"}).fill("");
+  await page.setViewportSize({width:390,height:844});
+  await shot("terminal-phone");
+  assert.equal(await page.locator(".term-card").evaluateAll(cards=>cards.some(c=>c.scrollWidth>c.clientWidth+1)),false);
+  assert.deepEqual(errors, []);
+});
+
+test("Security shares Fleet Authenticator controls and respects management and role changes",async t=>{
+  const {page, errors}=await desktopDemo(t,{viewport:{width:900,height:688}});
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.showTask({page:"security"});
+    app.ownedFleet={...app.ownedFleet,in_fleet:true,is_owner:true};
+    window.enrolled=false;
+    window.__TAURI_INTERNALS__={invoke:async name=>{
+      if(name==="fleet_mfa_status")return {enrolled:window.enrolled,externally_managed:false};
+      if(name==="fleet_mfa_enroll"){
+        window.enrolled=true;
+        return {secret:"demo-secret",otpauth_uri:"demo-uri",recovery_codes:["mock-recovery"]};
+      }
+      if(name==="fleet_mfa_disable")window.enrolled=false;
+    }};
+  });
+  const panel=page.locator(".security .mfa-block");
+  const enroll=panel.getByRole("button",{name:"Enroll an authenticator"});
+  await enroll.waitFor();
+  if(process.env.AMS_WINDOW_SHOT) await page.screenshot({path:process.env.AMS_WINDOW_SHOT+"-security.png"});
+  await enroll.click();
+  await panel.getByText("mock-recovery").waitFor();
+  await panel.getByText("I've saved these").click();
+  assert.equal(await panel.getByText("demo-secret").count(),0);
+  await panel.getByText("Remove authenticator").click();
+  const disable=panel.getByRole("button",{name:"Disable",exact:true});
+  assert.ok(await disable.isDisabled());
+  await panel.getByLabel("Current authenticator or recovery code").fill("mock-recovery");
+  await disable.click();
+  await enroll.waitFor();
+  await page.evaluate(async()=>{(await import("/src/store.svelte.ts")).app.fleetExternallyManaged=true;});
+  await panel.getByText("Managed externally").waitFor();
+  assert.ok(await panel.locator(".auth-choice button").first().isDisabled());
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.ownedFleet={...app.ownedFleet,is_owner:false,members:[{device:app.localId,role:"member"}]};
+    delete window.__TAURI_INTERNALS__;
+  });
+  assert.equal(await panel.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("separate App Library windows follow Home downloads across close and reopen", async t => {
+  const {page:home,errors}=await desktopDemo(t);
+  // Substitute only the native event transport. Each window has its own AMS state.
+  const connect=async(page,label)=>page.evaluate(async label=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {deviceLock}=await import("/src/device-lock.svelte.ts");
+    const {connectLibraryWindow,libraryView}=await import("/src/library-window.svelte.ts");
+    const {fleetLibrary}=await import("/src/fleet-library.svelte.ts");
+    const bus=new BroadcastChannel("test-library-ipc");
+    const listeners=new Map();
+    bus.onmessage=({data})=>{
+      if(data.target.label===label) listeners.get(data.event)?.({payload:data.payload});
+    };
+    window.__TAURI_INTERNALS__={
+      metadata:{currentWebview:{label},currentWindow:{label}},
+      transformCallback:fn=>fn,
+      invoke:async(command,args)=>{
+        if(command==="plugin:event|listen")listeners.set(args.event,args.handler);
+        if(command==="plugin:event|emit_to")bus.postMessage(JSON.parse(JSON.stringify(args)));
+      }
+    };
+    if(label!=="main")app.appWindow="library";
+    window.collection=libraryView;
+    window.owner=fleetLibrary;
+    await connectLibraryWindow({ready:true,securityScope:app.fleetNetworkId??"",policy:deviceLock.policy});
+  },label);
+  await connect(home,"main");
+  const open=async()=>{
+    const page=await home.context().newPage();
+    page.on("pageerror",error=>errors.push(error.stack || error.message));
+    page.setDefaultTimeout(7000);
+    await page.goto(home.url());
+    await page.getByRole("button",{name:"Settings",exact:true}).first().waitFor();
+    await connect(page,"ams-app-library-"+crypto.randomUUID().replaceAll("-",""));
+    return page;
+  };
+  const first=await open();
+  await home.evaluate(()=>{
+    window.owner.jobs=[{nonce:"job",ref:"alert",title:"Studio fleet",item:{id:"studio",name:"Studio",version:"1.0.0",visibility:"public"},
+      thread:"fleet",device:"peer",size:128,done:32,state:"Downloading",parts:["only in Home"]}];
+  });
+  await first.waitForFunction(()=>window.collection.current.jobs[0]?.done===32);
+  assert.equal(await first.evaluate(()=>"parts" in window.collection.current.jobs[0]),false);
+  await first.close();
+  await home.evaluate(()=>{
+    const job=window.owner.jobs[0];
+    window.owner.jobs=[{...job,state:"Ready",done:128,entry:{app:job.item}}];
+    window.owner.review=nonce=>window.owner.jobs.find(j=>j.nonce===nonce).entry;
+  });
+  const second=await open();
+  await second.waitForFunction(()=>window.collection.current.jobs[0]?.entry===true);
+  const reviewed=await second.evaluate(()=>window.collection.review("job"));
+  assert.equal(reviewed.app.id,"studio");
+  await second.evaluate(()=>window.collection.dismiss("job"));
+  await home.waitForFunction(()=>window.owner.jobs.length===0);
+  await second.waitForFunction(()=>window.collection.current.jobs.length===0);
+  assert.deepEqual(errors,[]);
 });

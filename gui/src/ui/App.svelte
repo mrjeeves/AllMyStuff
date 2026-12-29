@@ -119,9 +119,9 @@
     }
   });
   $effect(() => {
-    if (!mainWindow) return;
+    if (!mainWindow && appTarget !== "settings") return;
     const device = inbox.me;
-    untrack(() => void notifications.useDevice(device));
+    untrack(() => void notifications.useDevice(device, !mainWindow));
   });
   $effect(() => {
     if (mainWindow && app.browserWorkspace && !notifications.loading) {
@@ -131,7 +131,7 @@
   // A result may arrive between the initial snapshot and event subscription,
   // or while a WebView was suspended. Only poll while an invitation is live.
   $effect(() => {
-    if (!isTauri() || !(mainWindow || appTarget === "devices") ||
+    if (!isTauri() || !(mainWindow || appTarget === "devices" || appTarget === "settings") ||
       !(app.direct.deviceRequests?.some(r => !r.inbound && r.preview.intent === "claim") ||
         app.direct.deviceNotice === "Adding device…")) return;
     let pending = false;
@@ -156,7 +156,8 @@
       await windowRefresh.run();
     }
   }, () => app.toast("warn", "Couldn’t refresh this window.")));
-  const usesInbox = mainWindow || appTarget === "rooms" || appTarget === "userApp";
+  const usesInbox = mainWindow || appTarget === "rooms" || appTarget === "userApp" ||
+    appTarget === "library" || appTarget === "sharing" || appTarget === "settings";
   onMount(() => usesInbox ? inbox.connect() : undefined);
   if (usesInbox) onAmsRefresh(async () => { await inbox.refresh(); });
   $effect(() => {
@@ -171,6 +172,12 @@
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
+  onMount(() => {
+    if (!isTauri() || isMobile() || (!mainWindow && appTarget !== "library")) return;
+    const bridge = import("../library-window.svelte").then(m => m.connectLibraryWindow(library))
+      .catch(error => console.warn("App Library window unavailable", error));
+    return () => { void bridge.then(stop => stop?.()); };
+  });
   onMount(() => {
     if (!mainWindow) return;
     let closed=false, stop:(()=>void)|undefined;
@@ -275,7 +282,7 @@
     return () => { style.removeProperty("--title-inset"); };
   });
 
-  onMount(() => connectPerformanceSettings(mainWindow));
+  onMount(() => connectPerformanceSettings(mainWindow || appTarget === "settings"));
   $effect(() => {
     const root = document.documentElement;
     root.style.fontSize = `${performancePreferences.current.overallFontScale}%`;
@@ -437,7 +444,7 @@
     // backend is here; otherwise the demo graph stands in so the app is
     // never empty.
     void app.init();
-    if (appTarget && appTarget !== "files") return;
+    if (appTarget && appTarget !== "files" && appTarget !== "settings") return;
     let mounted = true;
     filesStorageReady = true;
     let stopFleetStorage = () => {};

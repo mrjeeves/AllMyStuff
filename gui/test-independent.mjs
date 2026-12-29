@@ -42,7 +42,7 @@ async function install({page,button},dropIn=false) {
   game.page.html = await source("high-tide.html");
   for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
   await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
-  for (const label of ["Review invitation","Install & open","Play together"]) await button(label).click();
+  for (const label of ["Review invitation","Install","Open","Play together"]) await button(label).click();
 }
 async function play(a,b) {
   await a.hand.locator("#hand button").last().click();
@@ -78,7 +78,7 @@ for (const role of ["solo","files","host","guest","closed-host","closed-guest","
         </script></body>`}};
     for(const label of ["Launcher menu","Apps","Install app"])await p.button(label).click();
     await p.page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
-    for(const label of ["Review invitation","Install & open"])await p.button(label).click();
+    for(const label of ["Review invitation","Install","Open"])await p.button(label).click();
     await flight(p).waitFor();
   }
   const number=await phone.page.locator(".get-help .number-block strong").first().innerText();
@@ -245,7 +245,7 @@ test("drop-in play keeps the page and room through late joins, link repair, hand
         html:'<body><script>window.log=[];window.events=[];ams.on("session",s=>{window.current=s;events.push(s)});ams.on("message",m=>log.push(m));</script></body>'}};
     for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
     await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(game));
-    for (const label of ["Review invitation","Install & open"]) await button(label).click();
+    for (const label of ["Review invitation","Install","Open"]) await button(label).click();
     const body=page.frameLocator('iframe[title="Flight"]').locator("body");
     const frame=await (await page.locator('iframe[title="Flight"]').elementHandle()).contentFrame();
     await frame.waitForFunction(()=>window.current?.phase==="solo");
@@ -368,7 +368,7 @@ test("Home refreshes open AMS tabs while an app refresh replaces just its sandbo
   };
   for (const label of ["Launcher menu","Apps","Install app"]) await button(label).click();
   await page.locator("dialog[open]").last().locator("textarea").fill(JSON.stringify(manifest));
-  for (const label of ["Review invitation","Install & open"]) await button(label).click();
+  for (const label of ["Review invitation","Install","Open"]) await button(label).click();
   const frame = p => p.frameLocator('iframe[title="Refresh test"]');
   const refresh = p => p.locator(".topbar button.refresh");
   const level = p => frame(p).locator("b");

@@ -115,13 +115,14 @@ async function view(mobile, emptyGrid = false) {
 async function screenshot(page, label) {
   if (process.env.AMS_SHOTS) await page.screenshot({ path: process.env.AMS_SHOTS + "/" + label + ".png" });
 }
-async function install(page, definition, action = "Install app") {
+async function install(page, definition, action = "Install") {
   await launcherAction(page, "Install app");
   await page.locator("dialog textarea").fill(JSON.stringify(definition));
   await click(page, "Review invitation");
   const review = page.getByRole("dialog", { name: "Install app", exact: true });
-  await review.getByLabel("Open after installing").uncheck();
+  assert.equal(await review.getByLabel("Open after installing").count(), 0);
   await click(review, action);
+  await click(review, "Done");
 }
 async function checkFleetChanges() {
   const p = await view(true);
@@ -231,8 +232,8 @@ async function checkFleetChanges() {
   await primary.selectOption({ index: 1 });
   await click(dialog, "Review installation");
   const install = p.getByRole("dialog", { name: "Install app", exact: true });
-  await install.getByLabel("Open after installing").uncheck();
-  await click(install, "Install app");
+  await click(install, "Install");
+  await click(install, "Done");
   await button(p, "Studio service").waitFor();
   const restored = await p.evaluate(
     () => JSON.parse(localStorage.getItem("ams.apps.preview.v1")).find((r) => r.id === "test.studio")?.value
@@ -1877,10 +1878,11 @@ async function checkAppDelivery() {
   });
   assert.equal(await rd.getByLabel("Map service when opening").isChecked(),false);
   await rd.getByLabel("Map service when opening").check();
-  assert.ok(await rd.getByLabel("Open after installing").isChecked());
+  assert.equal(await rd.getByLabel("Open after installing").count(), 0);
   assert.equal(await rd.getByLabel(/duration/).count(),0);
   await screenshot(r, "delivery-install");
-  await click(rd, "Install & open");
+  await rd.locator(".install-pill").click();
+  await click(rd, "Open");
   await checkBreak(r);
   await button(r, "Open in browser ↗").waitFor();
   await screenshot(r, "delivery-open");
@@ -2006,7 +2008,7 @@ async function checkAppDelivery() {
   await click(r, "Review app");
   await rd.getByText(/This version has different contents/).waitFor();
   assert.equal(await button(rd, "Open destination").count(), 0);
-  assert.equal(await button(rd, "Install & open").count(), 0);
+  assert.equal(await rd.locator(".install-pill").count(), 0);
   await click(rd, "Open app settings");
   await settings.getByRole("heading", { name: "Studio clock", exact: true }).waitFor();
   assert.equal(await button(settings, "Edit connections").count(), 0);
@@ -2178,8 +2180,8 @@ async function checkClientKinds() {
   await click(phone, "Review app");
   const install = phone.locator("dialog[open]").last();
   if (await install.getByLabel("Map service when opening").count()) await install.getByLabel("Map service when opening").check();
-  await install.getByLabel("Open after installing").check();
-  await click(install, "Install & open");
+  await install.locator(".install-pill").click();
+  await click(install, "Open");
   await click(phone, "App controls");
   await phone.getByLabel("Item ID").fill("break");
   await phone.getByText("Send link only", { exact: true }).click();
@@ -2395,7 +2397,8 @@ async function checkPreparation() {
   assert.equal(await review.getByLabel("Map drives when opening").isChecked(),false);
   await review.getByLabel("Map services when opening").check();
   assert.equal(await review.getByLabel(/Studio Chat · Optional/).isChecked(), false);
-  await click(review, "Install & open");
+  await review.locator(".install-pill").click();
+  await click(review, "Open");
   await r.getByText("Map drive",{exact:true}).first().waitFor();
   assert.deepEqual(await r.evaluate(() => window.mounts), []);
   assert.equal(await r.getByText("Ready to launch").count(), 0);
@@ -2754,8 +2757,8 @@ try {
       .locator("dialog textarea")
       .fill(JSON.stringify({ format: "ams.invite/v1", type, app: service, binding }));
     await click(a, "Review invitation");
-    await a.getByLabel("Open after installing").uncheck();
     await click(a, type === "client" ? "Install client" : "Add hosted app");
+    await click(a, "Done");
     await open(a, service.name);
     await a.getByText("Server unavailable.", { exact: false }).waitFor();
     const draft = a.getByLabel("Draft on this device");

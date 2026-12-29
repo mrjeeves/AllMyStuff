@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
   import Icon from "./Icon.svelte";
+  import { graphFleetDevices } from "../../fleet-groups";
   let { big, warning }: { big: boolean; warning: string | null } = $props();
   type Status = { label: string; icon: string; detail: string; open: () => void };
 
@@ -22,12 +23,12 @@
         detail: "Review the AllMyStuff update",
         open: () => app.openSettings("updates"),
       });
-    if (app.catalog.nodes.some((node) => !app.isMe(node.id) && app.canUpdateAllMyStuff(node)))
+    if (graphFleetDevices().some(node => app.fleetUpdateTarget(node)))
       result.push({
         label: "Fleet updates",
         icon: "monitorPhone",
         detail: "Review updates in Devices",
-        open: () => app.openTask("devices"),
+        open: () => app.openTask("devices", "fleet-updates"),
       });
     result.push(
       warning

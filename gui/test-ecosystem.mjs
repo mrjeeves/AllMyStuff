@@ -340,7 +340,44 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await panel.getByRole("button",{name:"Get",exact:true}).click();
     await ready("example.flight");
     await panel.getByRole("region",{name:"App downloads"}).getByRole("button",{name:"Review",exact:true}).first().click();
-    await guest.getByRole("button",{name:"Install & open",exact:true}).click();
+    const reviewInstall=guest.getByRole("dialog",{name:"Install app",exact:true});
+    const installButton=reviewInstall.getByRole("button",{name:"Install",exact:true});
+    // Fail the first attempt, then hold the retry to check the button without a timing race.
+    await guest.evaluate(()=>{
+      const library=window.testLibrary, install=library.install;
+      let retry=false;
+      library.install=async function(...args) {
+        if(!retry) {
+          retry=true;
+          throw Error("Test write interrupted");
+        }
+        this.install=install;
+        await new Promise(resolve=>window.resumeInstall=resolve);
+        return install.apply(this,args);
+      };
+    });
+    await installButton.click();
+    await reviewInstall.getByText(/Test write interrupted/).waitFor();
+    assert.equal(await reviewInstall.getByRole("button",{name:"Open",exact:true}).count(),0);
+    const primary=await installButton.elementHandle();
+    await installButton.click();
+    const busyInstall=reviewInstall.getByRole("button",{name:"Installing…"});
+    await busyInstall.waitFor();
+    assert.ok(await busyInstall.isDisabled());
+    assert.ok(await busyInstall.locator('[data-activity="Installing"]').isVisible());
+    const installingBox=await primary.boundingBox();
+    if(process.env.AMS_INSTALL_SHOT) await guest.screenshot({path:process.env.AMS_INSTALL_SHOT+"-pending.png"});
+    await guest.evaluate(()=>window.resumeInstall());
+    await reviewInstall.getByRole("button",{name:"Open",exact:true}).waitFor();
+    assert.equal((await primary.innerText()).trim(),"Open");
+    const openBox=await primary.boundingBox();
+    for(const axis of ["x","y"])
+      assert.ok(Math.abs(installingBox[axis]-openBox[axis])<4, "Open should stay in place on "+axis);
+    assert.equal(await guest.locator('iframe[title="Daybreak"]').count(),0);
+    if(process.env.AMS_INSTALL_SHOT) await guest.screenshot({path:process.env.AMS_INSTALL_SHOT+"-ready.png"});
+    await reviewInstall.getByRole("button",{name:"Done",exact:true}).click();
+    const installedFlight=panel.locator("article").filter({hasText:"Daybreak"});
+    await installedFlight.getByRole("button",{name:"Open",exact:true}).click();
     const flight=guest.frameLocator('iframe[title="Daybreak"]').locator("h1");
     await flight.evaluate(()=>localStorage.setItem("checkpoint","harbor"));
     await guest.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") &&
@@ -450,7 +487,12 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(plan.update,{from:"1.0.0",to:"1.10.0",replacesEdits:false,senderVerified:true});
     assert.equal((await run(guest,"inspect",{id:"example.flight"})).record.app.version,"1.0.0");
     await updates.getByRole("button",{name:"Review"}).click();
-    await guest.getByRole("button",{name:"Update & open",exact:true}).click();
+    const reviewUpdate=guest.getByRole("dialog",{name:"Update app",exact:true});
+    await reviewUpdate.getByRole("button",{name:"Update",exact:true}).click();
+    await reviewUpdate.getByText(/Updated · v1.10.0/).waitFor();
+    assert.equal(await guest.locator('iframe[title="Daybreak"]').count(),0);
+    if(process.env.AMS_INSTALL_SHOT) await guest.screenshot({path:process.env.AMS_INSTALL_SHOT+"-update.png"});
+    await reviewUpdate.getByRole("button",{name:"Open",exact:true}).click();
     await guest.frameLocator('iframe[title="Daybreak"]').getByText("New flight").waitFor();
     assert.equal(await flight.evaluate(()=>localStorage.getItem("checkpoint")),"harbor");
     const after=(await run(guest,"inspect",{id:"example.flight"})).record;
@@ -1205,7 +1247,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.getByLabel("Open app file").setInputFiles({name:"Next.amsapp",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(next))});
     const update=p.getByRole("dialog",{name:"Update app"});
     await update.getByText(/replaces your edits/).waitFor();
-    await click(update,"Update & open");
+    await click(update,"Update");
+    await click(update,"Open");
     await p.frameLocator('iframe[title="Card table"]').getByText("New deal").waitFor();
     assert.equal((await run(p,"inspect",{id})).record.instance,instance);
     await click(p,"Back");
@@ -1879,7 +1922,10 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await review.getByText(/Unsigned app/).waitFor();
     assert.equal(await phone.locator("iframe").count(),0);
     await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
-    await review.getByRole("button",{name:"Install & continue"}).click();
+    await review.getByRole("button",{name:"Install",exact:true}).click();
+    await review.getByRole("button",{name:"Open",exact:true}).waitFor();
+    assert.equal(await phone.locator("iframe").count(),0);
+    await review.getByRole("button",{name:"Open",exact:true}).click();
     await phone.getByRole("button",{name:"Request to join"}).waitFor();
     assert.equal(await phone.getByLabel("Room number").inputValue(),"012345678");
     if(process.env.AMS_GAME_ROOM_SHOT)await phone.screenshot({path:process.env.AMS_GAME_ROOM_SHOT});

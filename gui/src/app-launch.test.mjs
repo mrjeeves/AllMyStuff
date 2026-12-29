@@ -48,9 +48,9 @@ async function renderer(t, search = "") {
 
 test("Networking shortcuts, native messages and saved tasks share the Settings panel", async t => {
   const { app, calls } = await renderer(t);
-  app.openTask("agents");
+  app.showTask({page:"agents"});
   const prior = app.taskLocation;
-  for (const open of [() => app.openTask("networking"), () => app.showTask({page:"networking"})]) {
+  for (const open of [() => app.showTask({page:"settings",filter:"networking"}), () => app.showTask({page:"networking"})]) {
     open();
     assert.equal(app.settingsOpen, true);
     assert.equal(app.settingsTab, "networking");
@@ -69,6 +69,40 @@ test("Networking shortcuts, native messages and saved tasks share the Settings p
   assert.equal(app.settingsTab, "networking");
 });
 
+test("built-ins, settings links and fleet updates open dedicated desktop windows", async t => {
+  const {app,calls,flush,server}=await renderer(t);
+  const {appIds}=await server.ssrLoadModule("/src/task-navigation.ts");
+  for (const id of appIds) if (id!=="performance") app.openTask(id);
+  app.openSettings("fleet","managers");
+  app.openAppSettings("security");
+  app.openTask("networking");
+  app.openTask("devices","fleet-updates");
+  await flush(appIds.length+3);
+  const launches=calls.filter(c=>c.name==="launch_app_view").map(c=>c.args);
+  const pages=appIds.filter(id=>id!=="performance");
+  assert.deepEqual(launches.slice(0,pages.length).map(l=>l.page).sort(),pages.sort());
+  assert.ok(launches.every(l=>!l.inline));
+  assert.deepEqual(launches.slice(-4).map(({page,filter,selected})=>[page,filter,selected]),[
+    ["settings","fleet","managers"],["settings","apps","security"],
+    ["settings","networking",undefined],["devices","fleet-updates",undefined],
+  ]);
+  assert.equal(app.settingsOpen,false);
+  assert.equal(app.taskLocation.page,"home");
+});
+
+test("an existing Settings window consumes focused destinations without opening more windows",async t=>{
+  const {app,calls,flush}=await renderer(t,"?ams-app=settings");
+  app.showTask({page:"settings",filter:"apps",selected:"security"});
+  assert.equal(app.appSettingsTarget,"security");
+  app.showTask({page:"settings",filter:"fleet",selected:"managers"});
+  assert.equal(app.fleetSettingsTarget,"managers");
+  assert.equal(app.appSettingsTarget,"");
+  app.openSettings("networking");
+  await flush(2);
+  assert.equal(app.settingsTab,"networking");
+  assert.ok(!calls.some(c=>c.name==="launch_app_view"));
+});
+
 test("desktop dispatch keeps the caller on Home and preserves deep-link arguments", async (t) => {
   const { app, calls, flush } = await renderer(t);
   app.openTask("apps");
@@ -83,7 +117,7 @@ test("desktop dispatch keeps the caller on Home and preserves deep-link argument
   assert.equal(launches.length, 4);
   assert.equal(launches.find((a) => a.page === "rooms").selected, "dm:peer");
   assert.equal(launches.find((a) => a.page === "files").filter, "Drives");
-  assert.equal(launches.find((a) => a.page === "sites").inline, true);
+  assert.equal(launches.find((a) => a.page === "sites").inline, false);
   assert.equal(launches.find((a) => a.page === "userApp").inline, true);
   assert.equal(launches.find((a) => a.page === "userApp").filter, "ams://app/studio.editor/project/clip");
   assert.ok(calls.some((c) => c.name === "open_performance_window"));
@@ -226,4 +260,28 @@ test("a secondary window cannot become a different app and refocus retains a sel
   const command = calls.find((c) => c.name === "launch_app_view");
   assert.equal(command.args.page, "devices");
   assert.equal(command.args.selected, "peer");
+});
+
+test("library windows can review current downloads and cannot approve stale requests or inject packages", async t => {
+  const {server}=await renderer(t);
+  const {librarySnapshot,handleLibraryAction}=await server.ssrLoadModule("/src/library-window.svelte.ts");
+  const item={id:"game",name:"A game",version:"2.0.0",visibility:"public"};
+  const offer={thread:"chat",device:"desktop",item};
+  const request={ref:"current",title:"Studio",record:{app:item,binding:"local-only"}};
+  const entry={app:item,source:"copy"};
+  const queue={fleets:[{thread:offer.thread,apps:[offer]}],requests:[request],
+    jobs:[{...offer,nonce:"one",entry,parts:["private bytes"],previous:request.record}],
+    request:a=>assert.equal(a,offer),
+    review:id=>{assert.equal(id,"one");return entry;},
+    decide:(current,approved)=>{assert.equal(current,request);assert.equal(approved,true);}};
+  const snapshot=librarySnapshot(queue);
+  assert.equal(snapshot.jobs[0].entry,true);
+  assert.doesNotMatch(JSON.stringify(snapshot),/local-only|private bytes|previous/);
+  const get={type:"request",...item,device:"desktop",thread:"chat"};
+  await handleLibraryAction(get,queue);
+  await assert.rejects(handleLibraryAction({...get,version:"1.0.0"},queue),/listing changed/);
+  assert.equal(await handleLibraryAction({type:"review",nonce:"one"},queue),entry);
+  await handleLibraryAction({type:"decide",ref:"current",approve:true},queue);
+  queue.requests=[];
+  await assert.rejects(handleLibraryAction({type:"decide",ref:"current",approve:true},queue),/no longer/);
 });

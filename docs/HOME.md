@@ -10,9 +10,9 @@ layouts for a workstation, a phone and a shared screen.
 
 ## The main view
 
-Use the AllMyStuff logo to return Home. On desktop, **Devices** opens the
-graph in its own window by default. **Sharing** and **Settings** open in the
-main window. Use **Back** to return to the previous screen.
+Use the AllMyStuff logo to return Home. On desktop, built-in apps open
+in their own windows by default. Open an app again to bring its window
+forward. On a phone or in the web app, use **Back** to return.
 
 In the header, hover over **Networking** for mesh switches or click to manage
 your networks. On a phone, tap once for switches and again to open Networking.
@@ -40,11 +40,14 @@ icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
 **Done** when you finish.
 
-On a computer, apps usually open in separate windows. AMS remembers each
-app’s monitor, position and size on that computer. If the monitor is
-disconnected, the window opens on an available display.
-Services uses the main window when it is open. On a phone or in the web app,
-use the title bar’s **Back** button to return.
+AMS remembers each app’s monitor, position and size on that computer.
+If the monitor is disconnected, the window opens on an available display.
+To keep an app in Home, choose it in **Settings → Apps** and turn on
+**Open in the main window when visible** where available.
+
+In **Terminal**, choose a computer by name and operating system. The
+title bar shows its connection status. Online computers have a green
+prompt. Offline computers appear dimmed.
 
 On **Home**, **Refresh** runs the device and connection checks once and
 refreshes all open AMS windows on this device. In the web app, this includes
@@ -190,6 +193,11 @@ Large for more detail. Add **Performance** for a resource preview or **Recent**
 to reopen the last two items on this device, up to six with Large. **Clear**
 empties the local history and keeps the widget in place.
 
+Choose **Fleet updates** in **App Status** to see the computers that need
+an update in **Devices**. Select a highlighted button to ask that computer
+to update and restart. Offline computers stay listed while you wait.
+Choose **Done** to return to your previous Devices view and filters.
+
 1. Open the Home menu and choose **Add widget**. Search
    for an app, device, folder, drive, service, share or action.
 2. Preview **Small** or **Large**, then tap **Choose position**. Swipe
@@ -238,6 +246,11 @@ attachments and identity, or **Performance** for sampling and popout
 settings on desktop. Open **Sharing** or **Support** from Home.
 
 ## Security
+
+On supported desktops, fleet owners and managers can enroll or remove a
+**Fleet Authenticator** in **Security** or **Settings → Fleet**. It protects
+fleet changes signed on that device. If an external manager has access,
+AMS explains why enrollment is unavailable.
 
 Open **Security → Set up PIN**. Owners and managers can set a fleet PIN of
 4 to 12 digits. Download the recovery file and select the saved file to

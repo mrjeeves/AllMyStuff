@@ -66,7 +66,7 @@ export async function launchUserApp(
     return;
   }
   if (clientRestriction(record)) {
-    app.showTask({ page: "userApp", selected: def.id, filter: link });
+    app.openTask("userApp", link, def.id, appOptions.get(appKey(def.id), "inline", def.desktop === "main-if-open"));
     return;
   }
   const map = !!record.instance && (command?.connect || appOptions.get(mapKey(record), "map", false));

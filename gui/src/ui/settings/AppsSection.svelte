@@ -238,7 +238,7 @@
         {@render toggle(
           "Open in the main window when visible",
           "inline",
-          record ? record.app.desktop === "main-if-open" : builtin === "sites"
+          record ? record.app.desktop === "main-if-open" : false
         )}
       {/if}
       {#if external && record?.app.client}

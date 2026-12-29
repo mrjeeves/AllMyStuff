@@ -20,11 +20,7 @@
   import FleetDiagram from "../FleetDiagram.svelte";
   import { connectionType } from "../../fleet-hubs";
   import { canonicalNodeId } from "../../device-presence";
-  import {
-    fleetMfaEnroll,
-    fleetMfaDisable,
-    type FleetMfaEnrolled,
-  } from "../../tauri";
+  import FleetAuthenticator from "./FleetAuthenticator.svelte";
 
   const browser = !!app.browserWorkspace;
   let reviewingManagers = $state(false);
@@ -191,61 +187,16 @@
   }
 
   // ---- fleet custody (TOTP / MFA) ----
-  // The fleet is a closed network underneath; enrolling an authenticator on
-  // this device tells the daemon to refuse a fleet governance change (kind
-  // flip, owner grant/revoke) without a fresh code. It guards *this device's*
-  // signing key for the fleet: it doesn't replace the shared fleet key.
-  let mfaBusy = $state(false);
-  let mfaError = $state<string | null>(null);
-  let mfaEnrollResult = $state<FleetMfaEnrolled | null>(null);
-  let mfaDisableCode = $state("");
-  let mfaDisableOpen = $state(false);
+  let savingCodes = $state(false);
 
   $effect(() => {
     if (!app.isFleetOwner) connectionDirty = false;
     if (!app.canManageFleet) {
       revealed = false;
-      mfaError = null;
       externalGrant = false;
       checkingGrants = false;
     }
-    if (!app.canManageFleet || !app.fleetMfaEnrolled) {
-      mfaEnrollResult = null;
-      mfaDisableOpen = false;
-      mfaDisableCode = "";
-    }
   });
-
-  async function enrollMfa() {
-    mfaBusy = true;
-    mfaError = null;
-    try {
-      mfaEnrollResult = await fleetMfaEnroll();
-      app.fleetMfaEnrolled = true;
-      await app.loadFleetMfa();
-    } catch (e) {
-      mfaError = e instanceof Error ? e.message : String(e);
-    }
-    mfaBusy = false;
-  }
-
-  async function disableMfa() {
-    const code = mfaDisableCode.trim();
-    if (!code) return;
-    mfaBusy = true;
-    mfaError = null;
-    try {
-      await fleetMfaDisable(code);
-      app.fleetMfaEnrolled = false;
-      await app.loadFleetMfa();
-      mfaEnrollResult = null;
-      mfaDisableCode = "";
-      mfaDisableOpen = false;
-    } catch (e) {
-      mfaError = e instanceof Error ? e.message : String(e);
-    }
-    mfaBusy = false;
-  }
 
   let { addDevice }: { addDevice: () => void } = $props();
   let search = $state("");
@@ -264,7 +215,7 @@
   const connected = $derived(onlineIds.length);
   const conflict = $derived(managed && app.fleetMfaEnrolled);
   const security = $derived(!hasKey ? "Waiting for key" : conflict ? "Review access" :
-    mfaEnrollResult ? "Save codes" : app.fleetExternallyManaged === null ? "Check status" :
+    savingCodes ? "Save codes" : app.fleetExternallyManaged === null ? "Check status" :
     app.fleetMfaEnrolled ? "Code required" : managed ? "Managed" : "No code required");
 </script>
 
@@ -346,7 +297,7 @@
           {#if app.nearbyClaimBlockReason}
             <p class="hint">{app.nearbyClaimBlockReason}</p>
           {:else}
-            <ClaimDiscovery showNumber={hasFleet} review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }} />
+            <ClaimDiscovery showNumber={hasFleet} review={id => { app.openClaim(id); if (app.claimSheet && app.appWindow !== "settings") app.settingsOpen = false; }} />
           {/if}
         {/if}
       </section>
@@ -375,7 +326,7 @@
             <strong>{app.fleetName || "Unnamed owner"}</strong>
           {/if}
         </div>
-        <button class="btn primary add" onclick={() => { app.settingsOpen = false; addDevice(); }}>
+        <button class="btn primary add" onclick={() => { if (app.appWindow !== "settings") app.settingsOpen = false; addDevice(); }}>
           <Icon name="add" size={17} /> Add device
         </button>
       </div>
@@ -533,97 +484,14 @@
           </FleetOption>
         {/if}
         <FleetOption icon="shield" title="Fleet security" description="Authenticator and shared fleet key."
-          status={security} warn={!!conflict || !!mfaEnrollResult || !hasKey} active={app.fleetMfaEnrolled}
+          status={security} warn={!!conflict || savingCodes || !hasKey} active={app.fleetMfaEnrolled}
           ontoggle={open => {
             if (!open) revealed = false;
             else if (app.isFleetOwner) managers?.checkGrants();
           }}>
-          <section class="block mfa-block">
-            <h4>Authenticator</h4>
-            <div class="auth-choice" class:blocked={managed}>
-              <div inert={managed}>
-                <p class="hint">Require a code when this device signs fleet changes.</p>
-                {#if !app.fleetMfaEnrolled}
-                  <button class="btn small primary" disabled={mfaBusy || checkingGrants || managed || app.fleetExternallyManaged !== false} onclick={enrollMfa}>
-                    {checkingGrants && !managed ? "Checking management…" : "Enroll an authenticator"}
-                  </button>
-                  {#if app.fleetExternallyManaged === null && !managed}
-                    <button class="btn small" onclick={() => app.loadFleetMfa()}>Check security status</button>
-                  {/if}
-                {/if}
-              </div>
-              {#if managed}
-                <div class="auth-overlay">
-                  <Icon name="shield" size={22} />
-                  <div><strong>Managed externally</strong>
-                    <p class="hint">An external manager needs to sign changes without a code. Remove external access before enrolling an authenticator.</p>
-                  </div>
-                </div>
-              {/if}
-            </div>
-            {#if conflict}
-              <p class="hint conflict">Remove this authenticator or revoke external management to resolve the conflict.</p>
-            {/if}
-
-            {#if app.fleetMfaEnrolled}
-              <div class="mfa-status on">✓ An authenticator is enrolled on this device for the fleet.</div>
-
-              <div class="mfa-disable">
-                <button
-                  class="btn small"
-                  onclick={() => (mfaDisableOpen = !mfaDisableOpen)}
-                >
-                  {mfaDisableOpen ? "Cancel" : "Remove authenticator"}
-                </button>
-                {#if mfaDisableOpen}
-                  <div class="mfa-disable-row">
-                    <input
-                      class="mfa-input"
-                      type="text"
-                      inputmode="numeric"
-                      autocomplete="one-time-code"
-                      placeholder="Current 6-digit or recovery code"
-                      bind:value={mfaDisableCode}
-                      onkeydown={(e) => e.key === "Enter" && disableMfa()}
-                    />
-                    <button
-                      class="btn small danger"
-                      disabled={mfaBusy || !mfaDisableCode.trim()}
-                      onclick={disableMfa}
-                    >
-                      Disable
-                    </button>
-                  </div>
-                {/if}
-              </div>
-            {/if}
-
-            {#if mfaEnrollResult}
-              <div class="mfa-enroll">
-                <p class="mfa-enroll-lead">
-                  <b>Add this to your authenticator app now, and save the recovery
-                  codes</b>: they won't be shown again.
-                </p>
-                <div class="mfa-kv"><span>Secret</span><code>{mfaEnrollResult.secret}</code></div>
-                <div class="mfa-kv"><span>otpauth URI</span><code class="wrap">{mfaEnrollResult.otpauth_uri}</code></div>
-                <div class="mfa-kv">
-                  <span>Recovery codes</span>
-                  <ul class="mfa-recovery">
-                    {#each mfaEnrollResult.recovery_codes as rc (rc)}
-                      <li><code>{rc}</code></li>
-                    {/each}
-                  </ul>
-                </div>
-                <button class="btn small" onclick={() => (mfaEnrollResult = null)}>
-                  I've saved these
-                </button>
-              </div>
-            {/if}
-
-            {#if mfaError}
-              <div class="mfa-status err" role="alert">⚠ {mfaError}</div>
-            {/if}
-          </section>
+          {#key JSON.stringify([app.localId, app.fleetNetworkId, app.myFleetRole])}
+            <FleetAuthenticator {externalGrant} {checkingGrants} bind:savingCodes />
+          {/key}
           {#if hasKey}
             <section class="block key-block">
               <div class="key-head">
@@ -812,20 +680,9 @@
   .hint { color:var(--ink-soft); line-height:1.45; margin:.4rem 0 0; font-size:.83rem; }
   .muted { font-size:.8rem; color:var(--ink-soft); }
   h4 { margin:0 0 .48rem; font-size:.94rem; }
-  .auth-choice { display:grid; }
-  .auth-choice > div { grid-area:1/1; }
-  .auth-choice .hint { margin:.3rem 0 .7rem; }
-  .blocked { background:var(--surface-2); border:1px solid var(--line); border-radius:.8rem; overflow:hidden; }
-  .blocked [inert] { opacity:.15; filter:blur(1px); padding:.6rem 1rem; }
-  .auth-overlay { position:relative; display:flex; gap:.75rem; padding:1rem; align-items:center;
-    background:color-mix(in srgb, var(--surface) 78%,transparent); color:var(--violet); }
-  .auth-overlay :global(svg) { flex:none; }
-  .auth-overlay .hint { margin:0; }
-  .auth-choice + .mfa-status, .auth-choice + .hint, .mfa-block + .block { margin-top:.75rem; }
+  .key-block { margin-top:.75rem; }
   .offer-buttons { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.6rem; }
-  .key-row, .mfa-disable-row, .mfa-kv { flex-wrap:wrap; }
-  .mfa-block .conflict { color:var(--warn); }
-  .mfa-block > .hint:first-of-type { margin-bottom:.85rem; }
+  .key-row { flex-wrap:wrap; }
   .key-head {
     display: flex;
     align-items: center;
@@ -859,28 +716,6 @@
     word-break: break-all;
     white-space: normal;
   }
-  .mfa-status {
-    font-size: 0.8rem;
-    border-radius: var(--r-sm);
-    padding: 0.45rem 0.6rem;
-    margin: 0.5rem 0;
-  }
-  .mfa-status.on {
-    color: var(--ok);
-    background: var(--ok-soft);
-  }
-  .mfa-status.err {
-    color: var(--danger);
-    background: var(--danger-soft);
-  }
-  .btn.danger {
-    color: var(--danger);
-    border-color: oklch(0.7 0.19 14 / 0.5);
-    background: var(--danger-soft);
-  }
-  .mfa-disable {
-    margin-top: 0.5rem;
-  }
   .claim-direction {
     margin-top: 0.65rem;
     padding: 0.65rem 0.7rem;
@@ -913,73 +748,6 @@
     letter-spacing: 0.035em;
     user-select: all;
   }
-  .mfa-disable-row {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    margin-top: 0.5rem;
-  }
-  .mfa-input {
-    flex: 1;
-    min-width: 0;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
-    padding: 0.4rem 0.6rem;
-    font-size: 0.84rem;
-    font-family: var(--mono);
-    background: var(--surface);
-    color: var(--ink);
-  }
-  .mfa-enroll {
-    margin-top: 0.7rem;
-    padding: 0.7rem 0.8rem;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
-  }
-  .mfa-enroll-lead {
-    margin: 0 0 0.5rem;
-    font-size: 0.8rem;
-    color: var(--ink-soft);
-    line-height: 1.45;
-  }
-  .mfa-kv {
-    display: flex;
-    gap: 0.5rem;
-    align-items: baseline;
-    margin: 0.35rem 0;
-    font-size: 0.78rem;
-  }
-  .mfa-kv > span {
-    min-width: 6.5rem;
-    flex-shrink: 0;
-    color: var(--ink-faint);
-  }
-  .mfa-kv code {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    padding: 0.15rem 0.4rem;
-    font-size: 0.76rem;
-    font-family: var(--mono);
-  }
-  .mfa-kv code.wrap {
-    word-break: break-all;
-  }
-  .mfa-recovery {
-    margin: 0;
-    padding-left: 1rem;
-    columns: 2;
-    list-style: none;
-  }
-  .mfa-recovery code {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    padding: 0.1rem 0.3rem;
-    font-size: 0.74rem;
-    font-family: var(--mono);
-  }
 
   @container (max-width: 35rem) {
     .fleet-members summary { display:grid; grid-template-columns:1fr auto; gap:.25rem .5rem; padding:.75rem .85rem; }
@@ -997,8 +765,6 @@
     .art { width:3.5rem; }
     .group-title { margin-top:1rem; font-size:1rem; }
     .name-label { flex-basis:100%; }
-    .mfa-kv { display:flex; flex-direction:column; align-items:stretch; }
-    .mfa-recovery { grid-template-columns:minmax(0,1fr); }
   }
   @container (max-width: 20rem) {
     .btn.add { width:100%; }

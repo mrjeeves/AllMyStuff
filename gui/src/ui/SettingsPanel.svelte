@@ -63,7 +63,7 @@
     return !tab.hidden && search.toLocaleLowerCase().includes(term);
   })).filter(items => items.length));
   const results = $derived(!term ? [] : [
-    ...appIds.map(id => ({ key:builtInKey(id), label:pages[id], icon:id, hint:id === "security" ? "fleet pin recovery" : "" })),
+    ...appIds.map(id => ({ key:builtInKey(id), label:pages[id], icon:id, hint:id === "security" ? "fleet pin recovery authenticator" : "" })),
     ...library.installed.map(({app:a}) => ({key:appKey(a.id), label:a.name, icon:appIcon(a), hint:a.publisher || ""}))
   ].filter(item => (item.label + " " + item.hint).toLocaleLowerCase().includes(term)));
   let sidebar = $state(false);

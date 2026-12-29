@@ -62,7 +62,7 @@ async function permission(request: boolean, signal?: AbortSignal) {
 
 async function show(item: HistoryItem) {
   const { title, body, peer } = item;
-  const id = item.bannerId ?? ++next;
+  const id = item.kind === "test" && app.appWindow === "settings" ? -1 : item.bannerId ?? ++next;
   routes.set(id, { ...item, title: "", body: "" });
   if (routes.size > 100) routes.delete(routes.keys().next().value!);
   const data = { title, body };
@@ -189,7 +189,7 @@ class Notifications {
       .map(i=>this.prefs.previews?i:redact(i)).sort((a,b)=>b.id-a.id);
   }
 
-  async useDevice(device: string) {
+  async useDevice(device: string, settings = false) {
     if (isTauri() && device === "this") device = "";
     if (this.device === device) return;
     const generation = ++this.generation;
@@ -209,6 +209,12 @@ class Notifications {
       const db = await openHistory(device);
       if (generation !== this.generation) { db.close(); return; }
       this.db = db;
+      // A Settings window reads history for the limit confirmation. Only
+      // the main renderer owns startup cleanup and fleet synchronization.
+      if (settings) {
+        await this.page(0);
+        return;
+      }
       const changes = this.pending.splice(0);
       await Promise.all([{action:"resetApps"} as const, ...changes, { action: "trim" } as const]
         .map(change => changeHistory(db, change, this.limit)));
@@ -493,10 +499,17 @@ export function startNotifications() {
       waiting = !!request;
     });
     $effect(() => {
-      if (!app.browserWorkspace) return;
-      // Settings and subscriptions are shared across tabs for this browser.
       const sync = (event: StorageEvent) => {
-        if (event.key === key) notifications.prefs = load();
+        if (event.key === key) {
+          const previous = notifications.prefs;
+          notifications.prefs = load();
+          if (previous.previews && !notifications.prefs.previews) void notifications.change({action:"redact"});
+        }
+        if (event.key === limitKey) {
+          notifications.limit = loadLimit();
+          void notifications.change({action:"trim"});
+        }
+        if (!app.browserWorkspace) return;
         if (event.key === webOptionsKey) notifications.web = loadWebOptions();
         if (event.key === securityPlanKey) void securityPush.checkSubscription();
         if (event.key === pushPlanKey) void browserPush.checkSubscription();

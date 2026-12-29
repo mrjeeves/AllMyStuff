@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Activity } from "../../app-activity";
-  let { job }: { job: Pick<Activity, "phase" | "percent"> } = $props();
+  let { job, inline = false }: { job: Pick<Activity, "phase" | "percent">; inline?: boolean } = $props();
 </script>
 
-<span class="progress" aria-hidden="true" data-activity={job.phase} data-percent={job.percent}>
+<span class="progress" class:inline aria-hidden="true" data-activity={job.phase} data-percent={job.percent}>
   <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5">
     <circle cx="24" cy="24" r="17" opacity=".3"/>
     <circle cx="24" cy="24" r="17" pathLength="100" stroke-linecap="round"
@@ -29,6 +29,8 @@
     pointer-events:none;
   }
   .progress svg { width:88%; height:88%; filter:drop-shadow(0 1px 2px #0005); }
+  .progress.inline { position:static; width:1.55em; height:1.55em; color:inherit; background:none; flex:none; }
+  .inline svg { width:100%; height:100%; filter:none; }
   .spin { transform-origin:center; animation:turn 1.05s linear infinite; }
   @keyframes turn { from { transform:rotate(-90deg) } to { transform:rotate(270deg) } }
   @media (prefers-reduced-motion: reduce) { .spin { animation:none; } }

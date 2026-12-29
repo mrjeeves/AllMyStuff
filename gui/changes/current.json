@@ -1,11 +1,26 @@
 {
-  "version": "0.6.20",
+  "version": "0.6.21",
   "date": "2026-12-29",
   "items": [
     {
-      "icon": "mesh",
-      "title": "Reach friends over a shared mesh",
-      "detail": "Chat, game invitations and App Library can use a verified shared mesh while a saved Fleet Connect link is offline."
+      "icon": "apps",
+      "title": "Go back to App Library",
+      "detail": "From a fleet’s apps, use Back to return to your library with your search intact. Use Back again to leave."
+    },
+    {
+      "icon": "apps",
+      "title": "Load every script in packaged apps",
+      "detail": "Games and other apps with multiple scripts now load their artwork and controls in order, including after an edit or a share."
+    },
+    {
+      "icon": "apps",
+      "title": "Open Play together without interrupting the game",
+      "detail": "Opening multiplayer and other pop-up menus on Windows keeps the game visible and the window’s Close button within reach."
+    },
+    {
+      "icon": "bell",
+      "title": "Clear completed update reminders",
+      "detail": "Needs Attention checks the version you’re running and asks devices with pending updates for fresh status when their version changes or you open the bell."
     }
   ]
 }

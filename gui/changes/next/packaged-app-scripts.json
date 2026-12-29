@@ -1,5 +1,0 @@
-{
-  "icon": "apps",
-  "title": "Load every script in packaged apps",
-  "detail": "Games and other apps with multiple scripts now load their artwork and controls in order, including after an edit or a share."
-}

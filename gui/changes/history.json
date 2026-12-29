@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.6.20",
+    "date": "2026-12-29",
+    "items": [
+      {
+        "icon": "mesh",
+        "title": "Reach friends over a shared mesh",
+        "detail": "Chat, game invitations and App Library can use a verified shared mesh while a saved Fleet Connect link is offline."
+      }
+    ]
+  },
+  {
     "version": "0.6.19",
     "date": "2026-12-29",
     "items": [

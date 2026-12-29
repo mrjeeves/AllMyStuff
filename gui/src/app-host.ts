@@ -119,11 +119,11 @@ export function appSurface(
     };
   if (def.page) return {
     kind: "page" as const,
-    start(action: Action, code: string, changed: (state: RoomState) => void, received: (peer:string, value:unknown)=>void, nearby: RoomRoute = false, lobby=false, returning?:RoomSeat) {
+    start(action: Action, code: string, changed: (state: RoomState) => void, received: (peer:string, value:unknown)=>void, nearby: RoomRoute = false, lobby=false, returning?:RoomSeat, expectedRoom?:string) {
       check();
       if (!def.page?.multiplayer || !["join","host","match"].includes(action) ||
           (action==="join" && !/^\d{9}$/.test(code))) throw Error("Invalid app room.");
-      return connectRoom(record, action, code, changed, received, nearby, lobby, returning);
+      return connectRoom(record, action, code, changed, received, nearby, lobby, returning,expectedRoom);
     },
   };
   if (def.view === "room")

@@ -14,7 +14,7 @@
   import RoomOptions from "./RoomOptions.svelte";
   import { gameSession, type connectRoom, type RoomState, type RoomRoute } from "../../app-room";
   import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
-  import { hash, type SaveChoice } from "../../page-saves";
+  import { hash, type SaveChoice, type RoomReturn } from "../../page-saves";
   import { gameHandoff, type Offer } from "../../game-handoff";
   import { validSeat, type RoomSeat } from "../../app-rendezvous";
   import type { Action } from "../../app-room";
@@ -74,10 +74,27 @@
   let saving = $state(false);
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
   let pending = Promise.resolve();
-  function flush() {
+  let remember=false, lastRoom:RoomReturn|null=null;
+  let previousRoom=$state.raw<RoomReturn>(), rejoin=$state.raw<RoomReturn>();
+  let returnTimer:ReturnType<typeof setTimeout>|undefined;
+  function rememberSession(){
+    if(!remember || closed || blocked || turns)return;
+    try{
+      const seat=session?.seat();
+      if(seat && !seat.matching && seat.members.length>1){
+        if(lastRoom?.session!==seat.session)flushTimer??=setTimeout(flush,1200);
+        lastRoom={code:seat.code,session:seat.session,mode:record.mode,version:record.app.version};
+      }else if(seat)lastRoom=null;
+    }catch{ /* Keep the last established room while its links repair. */ }
+  }
+  function recentFlight(){
+    if(!target && !destination && !turns && !blocked && page.dropIn)
+      previousRoom=storage.returnRoom();
+  }
+  function flush(bookmark:RoomReturn|null|undefined=remember?lastRoom:undefined) {
     clearTimeout(flushTimer);
     flushTimer = undefined;
-    pending = pending.then(() => storage.flush()).catch(() => {
+    pending = pending.then(() => storage.flush(bookmark)).catch(() => {
       error = "Saved on this device. Reopen the app to retry fleet sync.";
     });
   }
@@ -88,6 +105,7 @@
     try {
       await storage.configure(!!use,use);
       initial = checkpoint = storage.read();
+      if(use)recentFlight();
       choices = [];
     } catch (e) {
       error = String(e);
@@ -246,6 +264,10 @@
         }).catch(e=>channel.port1.postMessage({reply,error:String(e)})).finally(()=>requests--);
         return;
       }
+      if (data?.rememberRoom===true && page.dropIn && !turns && !record.app.signal){
+        remember=true;
+        rememberSession();
+      }
       if (data?.ready===true) {
         frameReady=true;
         if (files) sync();
@@ -272,7 +294,7 @@
           storage.write(data.save);
           checkpoint = data.save;
           // Coalesce bursts, but checkpoint even during continuous play.
-          flushTimer ??= setTimeout(flush, 1200);
+          flushTimer ??= setTimeout(flush, document.hidden?0:1200);
         }
         catch { error = "Couldn’t save progress on this device. Check available storage."; }
         return;
@@ -296,14 +318,25 @@
     if(files) frame.contentWindow?.postMessage({kind:"ams.assets/v1",...files},"*");
     else sync();
   }
-  function openRoom(action:Action,number:string,nearby:RoomRoute,lobby:boolean,returning?:RoomSeat){
+  function openRoom(action:Action,number:string,nearby:RoomRoute,lobby:boolean,returning?:RoomSeat,expectedRoom?:string){
+    clearTimeout(returnTimer);
+    lastRoom=null;
     session = surface.start(action, number, state=>{
       room=state;
+      if(state.connected || state.ended)clearTimeout(returnTimer);
+      if(state.connected)rememberSession();
+      // A device lock also tears down links. Keep its last successful
+      // checkpoint available to the next device, as on ordinary close.
+      if(!closed && !blocked && !moving && lastRoom &&
+         (state.ended || (state.members===1 && !state.reconnecting))){
+        lastRoom=null;
+        flush();
+      }
       if (state.ended) social=undefined;
       if (state.hosting) guest=undefined;
       if (!state.search) sync();
     },
-      (from,data)=>post("message",{from,data}),nearby,lobby,returning);
+      (from,data)=>post("message",{from,data}),nearby,lobby,returning,expectedRoom);
     social=session.social;
     const current=social;
     current?.observe(line=>{
@@ -500,6 +533,27 @@
       else if(!target.code && !supportsTurns && live)invite(target.thread);
     });
   });
+  // Closing releases the old seat. Request ordinary admission to the
+  // same session, even if another player has since become host.
+  $effect(()=>{
+    if(!rejoin || !frameReady || !controls || blocked || moving)return;
+    const request=rejoin;
+    rejoin=undefined;
+    untrack(()=>{
+      if(!remember || target || destination || active || !live || !storage.status().enabled)return;
+      try{
+        controls?.showPopover();
+        openRoom("join",request.code,false,false,undefined,request.session);
+        const joining=session;
+        returnTimer=setTimeout(()=>{
+          if(!closed && session===joining && active && !connected){
+            joining?.leave();
+            error="The room is unavailable. You can keep playing solo.";
+          }
+        },45000);
+      }catch(e){error=String(e);}
+    });
+  });
   // A page can put a control anywhere. Let players slide either tab out of the way.
   function movable(button: HTMLButtonElement) {
     const tab = button.closest<HTMLElement>(".edge, .room-tray") ?? button;
@@ -525,7 +579,13 @@
     }, true);
   }
 
-  $effect(()=>{ if (blocked) session?.leave(); });
+  $effect(()=>{
+    if(blocked){
+      if(lastRoom && !moving)flush();
+      session?.leave();
+      lastRoom=null;
+    }
+  });
   $effect(()=>{ code=destination || ""; });
   // A join link or consent prompt needs attention even when the player is in the game.
   $effect(() => {
@@ -554,22 +614,13 @@
       if(active && !original)throw Error("Wait for the room to reconnect.");
       social?.mute();
       const id=crypto.randomUUID();
-      await new Promise<void>((resolve,reject)=>{
-        const timeout=setTimeout(()=>finish(false),6500);
-        const finish=(ok:boolean)=>{
-          clearTimeout(timeout);barrier=undefined;
-          ok ? resolve() : reject(Error("The game couldn’t finish saving. Try again."));
-        };
-        barrier={id,finish};
-        signal.addEventListener("abort",()=>{if(barrier?.id===id)finish(false);},{once:true});
-        post("checkpoint",id);
-      });
+      await checkpointFrame(id,signal);
       while(requests){signal.throwIfAborted();await delay(40);}
       signal.throwIfAborted();
       clearTimeout(flushTimer);clearTimeout(volumeTimer);
       flushTimer=volumeTimer=undefined;
       await pending;
-      await storage.flush();
+      await storage.flush(remember?lastRoom:undefined);
       await volume.flush();
       signal.throwIfAborted();
       const status=storage.status();
@@ -667,6 +718,35 @@
   });
   const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
   let barrier:{id:string;finish:(ok:boolean)=>void}|undefined;
+  function checkpointFrame(id:string,signal?:AbortSignal){
+    return new Promise<void>((resolve,reject)=>{
+      const timeout=setTimeout(()=>finish(false),6500);
+      const finish=(ok:boolean)=>{
+        clearTimeout(timeout);barrier=undefined;
+        ok ? resolve() : reject(Error("The game couldn’t finish saving. Try again."));
+      };
+      barrier={id,finish};
+      signal?.addEventListener("abort",()=>{if(barrier?.id===id)finish(false);},{once:true});
+      post("checkpoint",id);
+    });
+  }
+  let closeFailed=$state(false);
+  async function saveAndClose(){
+    if(!back || closed || moving || barrier || saving)return;
+    if(!remember || !port || !frameReady || blocked || turns)return back();
+    saving=true;closeFailed=false;error="";
+    try{
+      await checkpointFrame(crypto.randomUUID());
+      if(closed)return;
+      flush();
+      await Promise.race([pending,delay(1800)]);
+      if(!closed)back();
+    }catch(e){
+      post("resume-play",null);
+      closeFailed=true;
+      error=String(e);
+    }finally{saving=false;}
+  }
   let offers=$state.raw<Offer[]>([]),moving=$state(""),retryMove=$state(false),checking=$state(false);
   let needsSync=$state<"file"|"progress">();
   let canSkipCheck=$state(false);
@@ -725,6 +805,7 @@
       if(!closed && !offers.length){
         const options=await storage.open();
         initial=checkpoint=storage.read();
+        if(!options.length)recentFlight();
         choices=options;
       }
     }catch(e){
@@ -749,6 +830,8 @@
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",finish);
       closed=true;
+      clearTimeout(returnTimer);
+      barrier?.finish(false);
       offHandoff?.();transfer.close();
       port?.close();
       stopListening?.();
@@ -762,7 +845,7 @@
 <section class="page-app">
   {#if back}
     <div class="edge">
-      <button use:movable class="float back" aria-label="Back" title="Back" onclick={back}>
+      <button use:movable class="float back" aria-label="Back" title="Back" disabled={saving} onclick={saveAndClose}>
         <span><Icon name="back" size={21} /></span>
       </button>
       <button use:movable class="float reload" aria-label="Refresh" title="Refresh this app and connections"
@@ -904,7 +987,11 @@
       </div>
     </div>
   {/if}
-  {#if error && !retryMove}<p role="alert">{error}</p>{/if}
+  {#if error && !retryMove}
+    <p role="alert">{error}
+      {#if closeFailed && back}<button class="btn small" onclick={back}>Close with last save</button>{/if}
+    </p>
+  {/if}
   {#if moving}
     <section class="moving resume" role="status">
       <AppIcon id={appIcon(record.app)} size={50} />
@@ -972,6 +1059,14 @@
         </button>
       {/each}
       <button class="btn" disabled={saving} onclick={()=>resume()}>Play without sync</button>
+    </section>
+  {:else if previousRoom && !target && !destination && !blocked}
+    <section class="resume" aria-label="Recent game room">
+      <AppIcon id={appIcon(record.app)} size={50}/>
+      <h3>Return to your game?</h3>
+      <p>{record.app.name} · Request to join your last room if it’s still open.</p>
+      <button class="btn primary" onclick={()=>{rejoin=storage.returnRoom();previousRoom=undefined;}}>Rejoin room</button>
+      <button class="btn" onclick={()=>{previousRoom=undefined;lastRoom=null;flush(null);}}>Play solo</button>
     </section>
   {:else if canEmbedWebApp() && choices}
     {#await contents}

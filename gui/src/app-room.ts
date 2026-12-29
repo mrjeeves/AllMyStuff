@@ -76,7 +76,7 @@ export function connectRoom(
   received?: (from:string, data:unknown) => void,
   nearby: RoomRoute = false,
   lobby = false,
-  returning?:RoomSeat
+  returning?:RoomSeat, expectedRoom?:string
 ) {
   const page = !!record.app.page?.multiplayer;
   const limit = action === "match" ? 2 : record.app.page?.players ?? 8;
@@ -98,8 +98,9 @@ export function connectRoom(
   let local = direct || nearby === true;
   const scope = JSON.stringify([record.app.id,record.app.version,record.mode]);
   if(returning && !dropIn)throw Error("This room cannot move to another device.");
+  if(expectedRoom && (!dropIn || action!=="join" || returning))throw Error("Cannot rejoin this room.");
   const venue = direct || endpoint ? undefined : publicRoom(record, action, code, nearby, id => online(links.get(id)),
-    !dropIn && lobby && action==="host" && page && limit>2, returning);
+    !dropIn && lobby && action==="host" && page && limit>2, returning,expectedRoom);
   const ws = endpoint ? new WebSocket(endpoint, "ams-room-v1") : venue;
   let standby=!!returning;
   const state: RoomState = { status: "Connecting…", connected: 0, members: 0, lines: [], ended: false };

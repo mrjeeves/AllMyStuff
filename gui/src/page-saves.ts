@@ -24,8 +24,12 @@ function validSave(value: unknown): value is string {
 // layout. Causal history, not wall time, decides whether play has diverged.
 export type Clock = Record<string, number>;
 export type Revision = { digest: string; clock: Clock; at: number };
-type Save = Revision & { value: string; actor: string };
-type Preference = { enabled: boolean; base?: Revision };
+// A short-lived invitation to request admission again. This is shell
+// metadata on the selected save, never part of the page's Storage facade.
+export type RoomReturn = {code:string; session:string; version:string; mode:string};
+type Checkpoint = Revision & { room?: RoomReturn };
+type Save = Checkpoint & { value: string; actor: string };
+type Preference = { enabled: boolean; base?: Checkpoint };
 export type SaveChoice = { id: string; device: string; at: number; local: boolean; cleared: boolean };
 export type SaveHost = {
   actor: string;
@@ -55,7 +59,7 @@ function heads(prefix: string, rows: readonly CanvasRecord[]) {
   for (const [key,row] of parts) {
     if (key.slice(prefix.length).includes("/")) continue;
     const actor = row.stamp.actor;
-    const meta = row.value as Revision & { count: number };
+    const meta = row.value as Checkpoint & { count: number };
     if (!meta || typeof meta !== "object" || key !== prefix + writer(actor) ||
         !validRevision(meta) || !meta.clock[writer(actor)] ||
         !Number.isInteger(meta.count) || meta.count < 1 || meta.count > Math.ceil(saveLimit / chunk)) continue;
@@ -73,18 +77,23 @@ function heads(prefix: string, rows: readonly CanvasRecord[]) {
       }
       const value = new TextDecoder("utf-8", {fatal:true}).decode(bytes.subarray(0,size));
       if (validSave(value) && hash(value) === meta.digest)
-        saves.push({ value, actor, digest:meta.digest, clock:meta.clock, at:meta.at });
+        saves.push({ value, actor, digest:meta.digest, clock:meta.clock, at:meta.at, room:meta.room });
     } catch { /* Incomplete or invalid. Leave the local checkpoint intact. */ }
   }
   return saves.filter(a => !saves.some(b => covers(b.clock,a.clock) && !covers(a.clock,b.clock)))
     .sort((a,b) => b.at - a.at);
 }
 
-function encode(key: string, rev: Revision, value: string, rows: readonly CanvasRecord[]) {
+function encode(key: string, rev: Checkpoint, value: string, rows: readonly CanvasRecord[]) {
   const changes: CanvasMutation[] = [];
   const bytes = utf8.encode(value);
   const count = Math.ceil(bytes.length / chunk);
   const header = { ...rev, count };
+  // An optional invitation must never displace the actual save.
+  if (header.room && utf8.encode(JSON.stringify(header)).length > 8192) {
+    delete header.room;
+    delete rev.room;
+  }
   if (utf8.encode(JSON.stringify(header)).length > 8192) throw Error("Too many devices in this save.");
   const previous = new Map(rows.filter(r => !r.deleted && r.id.startsWith(key + "/")).map(r => [r.id, r]));
   for (let i = 0; i < count; i++) {
@@ -109,6 +118,20 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
   const prefix = savePrefix + record.app.id + "/" + record.instance + "/";
   const eligible = !!(host && fleet && device && record.instance && record.app.page);
   const me = host && writer(host.actor);
+  function roomOf(save?:Checkpoint):RoomReturn|undefined {
+    const room=save?.room;
+    if(!room || !save || !record.app.page?.dropIn || record.app.signal ||
+       room.version!==record.app.version || room.mode!==record.mode ||
+       typeof room.code!=="string" || !/^\d{9}$/.test(room.code) ||
+       typeof room.session!=="string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(room.session) ||
+       save.at>Date.now()+60000 || Date.now()-save.at>=3600000)return;
+    return {code:room.code,session:room.session,version:room.version,mode:room.mode};
+  }
+  function returnRoom(){
+    const p=preference();
+    if(p.enabled && p.base?.digest===hash(read()))return roomOf(p.base);
+    return undefined;
+  }
   function read() {
     try {
       const value = localStorage.getItem(key);
@@ -153,14 +176,17 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
     }));
     return {enabled, base, dirty, current, options, choices};
   }
-  async function publish(clock: Clock, force = false) {
+  async function publish(clock: Clock, force = false, room?:RoomReturn|null) {
     const p = preference();
     if (!host || !eligible || !me || !p.enabled) return;
     const value = read(), digest = hash(value);
-    if (!force && (p.base ? digest === p.base.digest : value === "[]")) return;
+    if (!force && (p.base ? digest === p.base.digest : value === "[]") &&
+      (room===undefined || JSON.stringify(roomOf(p.base)??null)===JSON.stringify(room))) return;
     const next = merge([clock]);
     next[me] = (next[me] ?? 0) + 1;
-    const base = {clock:next, digest, at:Date.now()};
+    const base:Checkpoint = {clock:next, digest, at:Date.now()};
+    const hint=room===undefined && p.base?.digest===digest ? roomOf(p.base) : room;
+    if(hint && value!=="[]")base.room=roomOf({...base,room:hint});
     await host.commit(encode(prefix + me,base,value,host.records()));
     // An off switch or another window can win while a commit is in flight.
     const latest = preference();
@@ -185,7 +211,7 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
     }
     if (pick?.actor) {
       write(pick.value);
-      set({enabled:true,base:{digest:pick.digest,clock:pick.clock,at:pick.at}});
+      set({enabled:true,base:{digest:pick.digest,clock:pick.clock,at:pick.at,room:roomOf(pick)}});
     } else if (!enabled) set({enabled:true,base});
     if (options.length > 1 || current.length > 1 || (current.length && !pick?.actor))
       await publish(merge([base?.clock ?? {}, ...current.map(s => s.clock)]),true);
@@ -215,7 +241,7 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
     const pick=options[0];
     if((pick?.digest ?? hash(read()))!==digest)throw Error("The save changed. Try again.");
     const old=read(), before=preference();
-    const after=pick?.actor ? {enabled:true,base:{digest,clock:pick.clock,at:pick.at}} : {...before,enabled:true};
+    const after=pick?.actor ? {enabled:true,base:{digest,clock:pick.clock,at:pick.at,room:roomOf(pick)}} : {...before,enabled:true};
     try {
       if(pick?.actor)write(pick.value);
       set(after);
@@ -231,5 +257,5 @@ export function pageStorage(fleet: string | null, device: string, record: Instal
     };
   }
   return { read, write, status, configure, open, matches, prepareMove, optedOut:()=>preference().enabled===false,
-    flush: () => publish(preference().base?.clock ?? {}) };
+    returnRoom, flush: (room?:RoomReturn|null) => publish(preference().base?.clock ?? {},false,room) };
 }

@@ -33,6 +33,81 @@ function fleet(t) {
   return { device, rows, data };
 }
 
+test("close first: only the matching, synced installation can offer a recent private room",async t=>{
+  const {device,rows}=fleet(t);
+  const game={...app,mode:"local",app:{...app.app,version:"1.0",page:{dropIn:true}}};
+  const room={session:crypto.randomUUID(),version:"1.0",mode:"local",code:"123456789"};
+  const pc=device("pc",game),phone=device("phone",game),local=device("local",game);
+  await phone.configure(true);await pc.configure(true);await local.configure(false);
+  phone.write(save("solo"));await phone.flush(room);
+  await pc.open();
+  assert.equal(pc.read(),save("solo"));
+  assert.deepEqual(pc.returnRoom(),room);
+  assert.equal(local.returnRoom(),undefined);
+  const update=device("pc",{...game,app:{...game.app,version:"1.1"}});
+  assert.equal(update.returnRoom(),undefined);
+  assert.equal(device("pc",{...game,mode:"other"}).returnRoom(),undefined);
+  const expired=device("late",game,"home",()=>[...rows.values()].map(r=>
+    r.value?.room ? {...r,value:{...r.value,at:Date.now()-3600001}} : r));
+  await expired.configure(true);assert.equal(expired.returnRoom(),undefined);
+  await pc.flush(null);
+  await phone.open();
+  assert.equal(phone.returnRoom(),undefined);
+  await phone.flush(room);
+  await pc.open();assert.deepEqual(pc.returnRoom(),room);
+  pc.write(save("independent solo change"));assert.equal(pc.returnRoom(),undefined);
+  await pc.flush();await phone.open();assert.equal(phone.returnRoom(),undefined);
+});
+
+test("a rejoin offer follows the chosen progress and never brings seat credentials into a save",async t=>{
+  const {device,rows}=fleet(t);
+  const game={...app,mode:"local",app:{...app.app,version:"1.0",page:{dropIn:true}}};
+  const room={session:crypto.randomUUID(),version:"1.0",mode:"local",code:"123456789"};
+  const pc=device("pc",game),phone=device("phone",game),tablet=device("tablet",game);
+  pc.write(save("home"));
+  await pc.flush();
+  await phone.open();
+  phone.write(save("away"));
+  await phone.flush({...room,me:"old seat",keys:["private"]});
+  assert.deepEqual([...rows.values()].find(r=>r.value?.room).value.room,room);
+  pc.write(save("independent"));
+  await pc.flush();
+  const choices=await tablet.open();
+  assert.equal(choices.length,2);
+  assert.equal(tablet.returnRoom(),undefined);
+  await tablet.configure(true,choices.find(c=>c.device==="phone").id);
+  assert.equal(tablet.read(),save("away"));
+  assert.deepEqual(tablet.returnRoom(),room);
+  await pc.open();
+  assert.deepEqual(pc.returnRoom(),room);
+  pc.write("[]");
+  await pc.flush(room);
+  await tablet.open();
+  assert.equal(tablet.returnRoom(),undefined);
+});
+
+test("invalid or ineligible room details never prevent a private save from opening",async t=>{
+  const {device,rows}=fleet(t);
+  const game={...app,mode:"local",app:{...app.app,version:"1.0",page:{dropIn:true}}};
+  const room={session:crypto.randomUUID(),version:"1.0",mode:"local",code:"123456789"};
+  const phone=device("phone",game);
+  phone.write(save("flight"));
+  await phone.flush(room);
+  const variants=[
+    [game,{...room,code:"123"}],
+    [game,{...room,session:"other"}],
+    [{...game,app:{...game.app,signal:"wss://example.org"}},room],
+    [{...game,app:{...game.app,page:{dropIn:false}}},room],
+  ];
+  for(const [index,[record,invitation]] of variants.entries()){
+    const next=device("other"+index,record,"home",()=>[...rows.values()].map(r=>
+      r.value?.room ? {...r,value:{...r.value,room:invitation}} : r));
+    await next.open();
+    assert.equal(next.read(),save("flight"));
+    assert.equal(next.returnRoom(),undefined);
+  }
+});
+
 test("a staged handoff can be cancelled and never overrides divergent progress or an explicit opt-out",async t=>{
   const {device}=fleet(t);
   const pc=device("pc"),phone=device("phone");

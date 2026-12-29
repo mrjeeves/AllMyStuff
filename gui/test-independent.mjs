@@ -50,9 +50,10 @@ async function play(a,b) {
   await a.hand.getByText("Your point!").waitFor();
 }
 
-for (const role of ["solo","files","host","guest"]) test("fleet handoff resumes "+role+" play on the first launch", async t=>{
+for (const role of ["solo","files","host","guest","closed-host","closed-guest","closed-solo"]) test("fleet handoff resumes "+role+" play on the first launch", async t=>{
+  const closing=role.startsWith("closed-");
   const url=await serveBundle(t), pool=relay("myownmesh.com");
-  const single=role==="solo" || role==="files";
+  const single=role.endsWith("solo") || role==="files";
   const [owner,phone,friend]=await Promise.all(Array.from({length:single?2:3},()=>fresh(t,url,pool)));
   const flight=p=>p.page.locator('iframe[title="Flight"]');
   const ready=async p=>{
@@ -71,7 +72,8 @@ for (const role of ["solo","files","host","guest"]) test("fleet handoff resumes 
           document.getElementById("go").onclick=play;
           if(ams.launchReason==="handoff")play();
           localStorage.setItem("quest",quest);
-          if("${role}"==="host")ams.on("checkpoint",async()=>{await Promise.resolve();localStorage.setItem("quest",quest);});
+          if(${closing})ams.rememberRoom();
+          if("${role}"==="host" || ${closing})ams.on("checkpoint",async()=>{await Promise.resolve();localStorage.setItem("quest",quest);});
           else addEventListener("pagehide",()=>localStorage.setItem("quest",quest));
         </script></body>`}};
     for(const label of ["Launcher menu","Apps","Install app"])await p.button(label).click();
@@ -97,6 +99,22 @@ for (const role of ["solo","files","host","guest"]) test("fleet handoff resumes 
   await owner.button("Close setup").click();
   await Promise.all([installFlight(owner),friend && installFlight(friend)]);
   await owner.page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:") && localStorage[k].includes("quest")));
+  async function closeAndOpen(){
+    await owner.page.locator(".back[aria-label=Back]").click();
+    await flight(owner).waitFor({state:"detached"});
+    await phone.button("Flight").click();
+    const choice=phone.page.locator(".resume .choice").first();
+    await phone.page.locator('.resume .choice,[aria-label="Recent game room"],iframe[title="Flight"]').first().waitFor();
+    if(await choice.count())await choice.click();
+  }
+  if(role==="closed-solo"){
+    const frame=await (await flight(owner).elementHandle()).contentFrame();
+    await frame.evaluate(()=>window.quest=42);
+    await closeAndOpen();
+    const next=await (await flight(phone).elementHandle()).contentFrame();
+    assert.equal(await next.evaluate(()=>quest),42);
+    return;
+  }
   if(single){
     const original=await (await flight(owner).elementHandle()).contentFrame();
     assert.equal(await original.evaluate(()=>ams.launchReason),"open");
@@ -153,7 +171,7 @@ for (const role of ["solo","files","host","guest"]) test("fleet handoff resumes 
     await p.button("Play together").click();
     await p.page.getByText("More ways to connect").click();
   };
-  const [host,joiner]=role==="host"?[owner,friend]:[friend,owner];
+  const [host,joiner]=role.endsWith("host")?[owner,friend]:[friend,owner];
   await open(host);
   await host.button("Host").click();
   const code=(await host.page.locator("#game-room").getByText(/Copy link · \d{9}/).textContent()).match(/\d{9}/)[0];
@@ -163,6 +181,28 @@ for (const role of ["solo","files","host","guest"]) test("fleet handoff resumes 
   await Promise.all([owner.button("Accept").click(),friend.button("Accept").click()]);
   const [old,guest]=await Promise.all([ready(owner),ready(friend)]);
   const before=await old.evaluate(()=>{window.quest=42;return current;});
+  if(closing){
+    await closeAndOpen();
+    await phone.button("Rejoin room").click();
+    await Promise.all([phone.button("Accept").click(),friend.button("Accept").click()]);
+    const next=await ready(phone);
+    assert.equal(await next.evaluate(()=>quest),42);
+    assert.equal(await next.evaluate(()=>current.id),before.id);
+    assert.notEqual(await next.evaluate(()=>current.me),before.me);
+    await next.evaluate(()=>ams.send("back again"));
+    await guest.waitForFunction(()=>log.some(m=>m.data==="back again"));
+    if(role==="closed-guest"){
+      await phone.button("Play together").click();
+      await phone.button("Leave").click();
+      await next.waitForFunction(()=>current.phase==="solo");
+      await phone.page.locator(".back[aria-label=Back]").click();
+      await flight(phone).waitFor({state:"detached"});
+      await phone.button("Flight").click();
+      await flight(phone).waitFor();
+      assert.equal(await phone.button("Rejoin room").count(),0);
+    }
+    return;
+  }
   await phone.button("Flight").click();
   await phone.page.getByRole("heading",{name:"Take control from Casey PC?"}).waitFor();
   if(process.env.AMS_HANDOFF_SHOT && role==="host"){

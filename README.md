@@ -185,7 +185,9 @@ appear first. Another device introduces itself when it reaches out.
 
 - **Play together.** Choose **Play a game** from the Chat share menu. In
   [games that support drop-in play](docs/GAMES.md#drop-in-play), a friend
-  can join mid-game. For [turn-based games](gui/examples/ecosystem/README.md#last-light),
+  can join mid-game. If a supported game has closed and your friend is
+  still playing, [rejoin the room](docs/GAMES.md#returning-after-closing-a-game)
+  from your synced save. For [turn-based games](gui/examples/ecosystem/README.md#last-light),
   the same Chat card shows whose turn it is.
 - **Share a resource.** Choose a [folder, service, terminal or screen](docs/SHARING.md#share-with-another-person)
   in **Sharing**. Connecting fleets alone grants no resource access.

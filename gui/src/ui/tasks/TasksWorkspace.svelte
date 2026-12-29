@@ -183,6 +183,7 @@
   ]);
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
+  let libraryPage = $state<ReturnType<typeof Apps>>();
   let settingsPanel = $state<ReturnType<typeof SettingsPanel>>();
   let chatDialog = $state<{filter: string; selected: string; author?:string;thread?:string}>();
   function chatApp(filter:string, selected:string, author?:string,thread?:string) {
@@ -206,8 +207,11 @@
     if (browserDepth && history.state?.amsApp === browserDepth) history.back();
     else exitSettings();
   }
+  function backWithinTask() {
+    return chat?.back() || libraryPage?.back();
+  }
   function back() {
-    if (chat?.back()) return;
+    if (backWithinTask()) return;
     if (!browserDepth || history.state?.amsApp !== browserDepth) return previousApp();
     if (!embeddedApp) return history.back();
     // Remove the frame first so Back exits the app even after in-frame navigation.
@@ -239,7 +243,7 @@
       return;
     }
     if (!inApp) return;
-    if (chat?.back()) {
+    if (backWithinTask()) {
       history.pushState({ ...history.state, amsApp: browserDepth }, "");
       return;
     }
@@ -657,7 +661,7 @@
       {/key}
     {:else if page === "library"}
       {#key app.fleetNetworkId}
-        <Apps libraryPage {library} {resources} {userApps} {tiles} {go} />
+        <Apps libraryPage bind:this={libraryPage} {library} {resources} {userApps} {tiles} {go} />
       {/key}
     {:else if page === "userApp"}
       {#if launched}

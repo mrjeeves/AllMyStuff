@@ -30,6 +30,11 @@
   const installed=(offer:Offer)=>library.installed.some(r=>r.app.id===offer.item.id && r.receivedFrom===offer.device &&
     (r.customizedFrom??r.app.version)===offer.item.version);
   function choose(thread:string) {selected=thread;tag=error="";}
+  export function back() {
+    if (!selected) return false;
+    choose("");
+    return true;
+  }
   function run(fn:()=>unknown) {
     error="";
     void Promise.resolve().then(fn).catch(e=>error=e instanceof Error?e.message:String(e));
@@ -136,7 +141,7 @@
 {/if}
 {#if selected}
   <section class="detail" aria-label="Fleet apps">
-    <button class="back" onclick={()=>choose("")}>‹ All fleets</button>
+    <button class="back" onclick={back}>‹ All fleets</button>
     {#if fleet}
       <div class="title"><h2>{fleet.title}</h2><small>{fleet.apps.length} {fleet.apps.length===1?"app":"apps"}</small></div>
       {#if tags.length}

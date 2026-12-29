@@ -977,10 +977,15 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const ref=await owner.evaluate(async id=>{
       const {prepareFolder}=await import("/src/bundle-cache.ts");
       const bundle=await prepareFolder([
-        ["index.html",'<link rel="stylesheet" href="css/game.css"><button id="deal"></button><script src="game.js"></script>'],
+        ["index.html",`<link rel="stylesheet" href="css/game.css">
+          <script>const steps=["head"]</script>
+          <script>steps.push("art")</script>
+          <button id="deal"></button>
+          <script src="game.js"></script>
+          <script>document.querySelector("#deal").dataset.steps=steps.join(",")</script>`],
         ["css/game.css","#deal{color:rgb(3, 7, 11);background-image:url('../star.svg')}"],
         ["star.svg",'<svg xmlns="http://www.w3.org/2000/svg"/>'],
-        ["game.js",'fetch("cards.json").then(r=>r.json()).then(cards=>{document.querySelector("#deal").textContent=cards[0];localStorage.setItem("cards","saved")})'],
+        ["game.js",'steps.push("game");fetch("cards.json").then(r=>r.json()).then(cards=>{document.querySelector("#deal").textContent=cards[0];localStorage.setItem("cards","saved")})'],
         ["cards.json",'["Deal"]'],["cards.bin",new Uint8Array(2200000)]
       ].map(([path,data])=>({path,file:new Blob([data])})));
       const app={format:"ams.app/v1",id,name:"Packaged Cards",desktop:"main-if-open",visibility:"public",
@@ -1041,6 +1046,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await run(phone,"launch",{id});
     const deal=phone.frameLocator('iframe[title="Packaged Cards"]').getByText("Deal",{exact:true});
     await deal.waitFor();
+    assert.equal(await deal.getAttribute("data-steps"),"head,art,game");
     assert.equal(await deal.evaluate(el=>getComputedStyle(el).color),"rgb(3, 7, 11)");
     assert.match(await deal.evaluate(el=>getComputedStyle(el).backgroundImage),/blob:/);
     await phone.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.page/v1:")&&localStorage[k].includes("cards")));

@@ -59,7 +59,9 @@ addEventListener("message", async function mount(event) {
   }
   for (const node of doc.querySelectorAll("style")) node.textContent = css(node.textContent);
   for (const node of doc.querySelectorAll("[style]")) node.setAttribute("style", css(node.getAttribute("style")));
-  const scripts = Array.from(doc.scripts, (script) => {
+  // doc.scripts is live. Snapshot it before replacing any nodes or the next
+  // script slides into the current index and is skipped on every iteration.
+  const scripts = Array.from(doc.scripts).map((script) => {
     const marker = doc.createComment("app script");
     script.replaceWith(marker);
     return { marker, script };

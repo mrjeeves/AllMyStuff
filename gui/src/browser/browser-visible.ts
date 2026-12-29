@@ -4,7 +4,7 @@ import type { ChatBook } from "./browser-chat";
 
 export type ChatLink = { config: { mesh: string }; session?: BrowserMeshSession; peers: BrowserDevice[] };
 export function ordinaryMesh(id: string, home?: string) {
-  return !!id && id !== home && !/^(?:ams-direct-|amsclaim-|cecsupport-(?:asking|clients)$|cec-\d{9}$)/.test(id);
+  return !!id && id !== home && !/^(?:ams-direct-|amsclaim-|ams-(?:mgr|use)-|cecsupport-(?:asking|clients)$|cec-\d{9}$)/.test(id);
 }
 
 type Route = { thread:string; name:string; sessions:Set<BrowserMeshSession>; networks:Set<string> };
@@ -58,10 +58,15 @@ export function meshChat(core:RouteModule) {
         networks.set(session,config.mesh);
       }
     }
-    // Keep offline recipients queued until they return or we leave the
-    // last shared mesh. Signed siblings and direct connections win.
+    // Keep home membership and live direct sessions authoritative. A saved
+    // offline link must not hide a verified peer on a different, live mesh.
+    // Use the actual mesh conversation, never the old link's audience.
     for (const [peer,r] of peers) {
-      book.peers[peer] ??= {thread:r.thread,name:r.name,online:r.sessions.size>0};
+      const current = book.peers[peer];
+      const online = r.sessions.size>0;
+      if (current && (current.thread==="own" || current.online || !online)) continue;
+      book.peers[peer] = {thread:r.thread,name:r.name,online,
+        ...(current ? {insteadOf:current.thread} : {})};
     }
   }
   return {update,network:(link:BrowserMeshSession)=>networks.get(link),

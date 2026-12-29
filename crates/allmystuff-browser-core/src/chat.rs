@@ -25,6 +25,8 @@ enum Wire {
 struct Route {
     thread: String,
     name: String,
+    #[serde(rename = "insteadOf")]
+    instead_of: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +47,10 @@ impl Book {
     // may accept a queued reply, but only its verified route can send it.
     pub(super) fn archive_allowed(&self, thread: &str) -> bool {
         self.allowed(thread)
+            || self
+                .peers
+                .values()
+                .any(|r| r.instead_of.as_deref() == Some(thread))
             || self
                 .mesh_id
                 .as_deref()
@@ -572,6 +578,7 @@ mod tests {
                     "sibling".into(),
                     Route {
                         thread: "own".into(),
+                        instead_of: None,
                         name: "Local".into(),
                     },
                 ),
@@ -579,6 +586,7 @@ mod tests {
                     "peer".into(),
                     Route {
                         thread: "fleet:link".into(),
+                        instead_of: None,
                         name: "Studio".into(),
                     },
                 ),

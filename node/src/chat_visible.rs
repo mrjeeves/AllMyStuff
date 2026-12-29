@@ -10,6 +10,7 @@ fn ordinary(network: &str) -> bool {
     !network.is_empty()
         && !crate::cec::is_cec_network(network)
         && !direct::managed(network)
+        && !management::reserved(network)
         && !network.starts_with("amsclaim-")
 }
 
@@ -75,22 +76,37 @@ impl Visible {
         }
     }
 
-    fn add_routes(&self, book: &mut Book, joined: &[String], preferred: &HashMap<String, String>) {
+    fn add_routes(
+        &self,
+        book: &mut Book,
+        joined: &[String],
+        preferred: &HashMap<String, String>,
+        live: &live_paths::LivePaths,
+    ) {
         let Some(mine) = book.mesh_id.as_deref() else {
             return;
         };
         for (id, peer) in &self.peers {
-            if peer.fleet == mine || id == &book.me || book.peers.contains_key(id) {
+            if peer.fleet == mine || id == &book.me {
                 continue;
             }
-            let active = |n: &String| joined.contains(n) && peer.networks.contains(n);
-            let Some(network) = preferred
-                .get(id)
-                .filter(|n| active(n))
-                .or_else(|| peer.networks.iter().find(|n| active(n)))
+            let saved = book.peers.get(id);
+            if saved.is_some_and(|r| !direct::managed(&r.network) || live.has(id, &r.network)) {
+                continue;
+            }
+            // An offline mesh can still queue its own messages. Only a live
+            // path with that peer's proof can displace a saved conversation.
+            let Some(network) = peer
+                .networks
+                .iter()
+                .filter(|n| joined.contains(n) && (saved.is_none() || live.has(id, n)))
+                .min_by_key(|n| (!live.has(id, n), preferred.get(id) != Some(*n)))
             else {
                 continue;
             };
+            if let Some(route) = saved {
+                book.displaced.insert(id.clone(), route.clone());
+            }
             book.peers.insert(
                 id.clone(),
                 Route {
@@ -108,6 +124,7 @@ impl Book {
     // may accept a queued reply, but only its verified route can send it.
     pub(super) fn archive_allowed(&self, thread: &str) -> bool {
         self.allowed(thread)
+            || self.displaced.values().any(|r| r.thread == thread)
             || self
                 .mesh_id
                 .as_deref()
@@ -118,7 +135,10 @@ impl Book {
         self.peers
             .iter()
             .filter(|(_, r)| r.thread.starts_with(PREFIX))
-            .map(|(key, r)| json!({"key":key,"thread":r.thread,"name":r.name}))
+            .map(|(key, r)| {
+                json!({"key":key,"thread":r.thread,"name":r.name,
+                "insteadOf":self.displaced.get(key).map(|d| &d.thread)})
+            })
             .collect()
     }
 }
@@ -167,7 +187,8 @@ impl Mesh {
             .chars()
             .take(96)
             .collect();
-        if self.chat.visible.lock().observe(peer, network, proof, name) {
+        let live = self.state.lock().live_paths.set(network, peer, true);
+        if self.chat.visible.lock().observe(peer, network, proof, name) || live {
             self.chat_changed("");
             self.chat_peer_ready(network, peer);
         }
@@ -177,7 +198,27 @@ impl Mesh {
         let st = self.state.lock();
         let mut visible = self.chat.visible.lock();
         book.mesh_id = visible.identity(self, &book.me).map(|p| p.key);
-        visible.add_routes(book, &st.networks, &st.peer_networks);
+        visible.add_routes(book, &st.networks, &st.peer_networks, &st.live_paths);
+    }
+
+    pub(in crate::mesh) fn chat_paths_changed(self: &Arc<Self>, peers: &[String]) {
+        if peers.is_empty() {
+            return;
+        }
+        let known = {
+            let visible = self.chat.visible.lock();
+            peers.iter().any(|p| visible.peers.contains_key(p))
+        };
+        if !known {
+            return;
+        }
+        self.chat_changed("");
+        let Ok(book) = self.chat_book() else { return };
+        for id in peers {
+            if let Some(r) = book.peers.get(id).filter(|r| r.thread.starts_with(PREFIX)) {
+                self.chat_route_ready(&book, id, r);
+            }
+        }
     }
 
     /// A daemon channel is addressed by a device-local config ID. Bind
@@ -212,12 +253,14 @@ impl Mesh {
 
     pub(in crate::mesh) fn retain_chat_routes(&self, joined: &[String]) {
         let mut visible = self.chat.visible.lock();
-        let n = visible.peers.len();
+        let mut changed = false;
         visible.peers.retain(|_, peer| {
+            let before = peer.networks.len();
             peer.networks.retain(|n| joined.contains(n));
+            changed |= before != peer.networks.len();
             !peer.networks.is_empty()
         });
-        if n != visible.peers.len() {
+        if changed {
             drop(visible);
             self.chat_changed("");
         }
@@ -479,10 +522,11 @@ mod tests {
         ] {
             assert!(visible.observe(device, "public", Some(proof(key, device)), "Studio".into()));
         }
-        visible.add_routes(&mut a, &["unrelated".into()], &HashMap::new());
+        let paths = live_paths::LivePaths::default();
+        visible.add_routes(&mut a, &["unrelated".into()], &HashMap::new(), &paths);
         assert!(a.mesh_contacts().is_empty());
-        visible.add_routes(&mut a, &["public".into()], &HashMap::new());
-        visible.add_routes(&mut b, &["public".into()], &HashMap::new());
+        visible.add_routes(&mut a, &["public".into()], &HashMap::new(), &paths);
+        visible.add_routes(&mut b, &["public".into()], &HashMap::new(), &paths);
         let thread = a.peers["b"].thread.clone();
         assert_eq!(thread, b.peers["a"].thread);
         assert_eq!(thread, a.peers["b2"].thread);
@@ -513,7 +557,57 @@ mod tests {
         assert!(!b.validate("a", &b.peers["a"], &mut msg, None));
         let mut linked = book("a", &[("b", "fleet:direct")]);
         linked.mesh_id = a.mesh_id;
-        visible.add_routes(&mut linked, &["public".into()], &HashMap::new());
+        visible.add_routes(&mut linked, &["public".into()], &HashMap::new(), &paths);
         assert_eq!(linked.peers["b"].thread, "fleet:direct");
+    }
+
+    #[test]
+    fn a_saved_solo_link_does_not_hide_the_peers_new_fleet() {
+        let mut visible = Visible::default();
+        let mut paths = live_paths::LivePaths::default();
+        let mut joined = vec!["ams-direct-old".into(), "stale".into(), "studio".into()];
+        let preferred = HashMap::from([("b".into(), "stale".into())]);
+        let remote = proof("new fleet", "b");
+        for network in ["stale", "studio"] {
+            visible.observe("b", network, Some(remote.clone()), "Browser".into());
+        }
+        let choose = |paths: &live_paths::LivePaths, joined: &[String], own: bool| {
+            let mut b = book("a", &[("b", if own { OWN } else { "fleet:old" })]);
+            b.mesh_id = Some(proof("home", "a").key);
+            if !own {
+                b.peers.get_mut("b").unwrap().network = "ams-direct-old".into();
+            }
+            visible.add_routes(&mut b, joined, &preferred, paths);
+            b
+        };
+        assert_eq!(
+            choose(&paths, &joined, false).peers["b"].thread,
+            "fleet:old"
+        );
+        paths.set("studio", "b", true);
+        let b = choose(&paths, &joined, false);
+        assert_eq!(b.peers["b"].network, "studio");
+        assert_eq!(
+            b.peers["b"].thread,
+            pair(b.mesh_id.as_deref().unwrap(), &remote.key)
+        );
+        assert_eq!(b.mesh_contacts()[0]["insteadOf"], "fleet:old");
+        assert!(b.archive_allowed("fleet:old"));
+        let mut old = line(1, "a");
+        old.thread = "fleet:old".into();
+        assert!(!b.recipients(&old).contains(&"b".into()));
+        assert_eq!(choose(&paths, &joined, true).peers["b"].thread, OWN);
+        paths.set("ams-direct-old", "b", true);
+        assert_eq!(
+            choose(&paths, &joined, false).peers["b"].thread,
+            "fleet:old"
+        );
+        paths.set("ams-direct-old", "b", false);
+        assert_eq!(choose(&paths, &joined, false).peers["b"].network, "studio");
+        joined.pop();
+        assert_eq!(
+            choose(&paths, &joined, false).peers["b"].thread,
+            "fleet:old"
+        );
     }
 }

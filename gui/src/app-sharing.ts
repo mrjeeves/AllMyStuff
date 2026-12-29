@@ -34,7 +34,7 @@ type Plan = {
 // route. A group, a display alias and an archived thread are never authority.
 export function privateAudience(row: Conversation) {
   if (row.key === "own") return { from: inbox.me, to: inbox.me };
-  const target = destination(row);
+  const target = destination(row, true);
   if (target) return { from: inbox.me, to: canonicalNodeId(target.receiver) };
   return undefined;
 }
@@ -114,7 +114,7 @@ export async function reviewParcel(line: ChatLine) {
   check(await inbox.originalMessage(line));
   return { body, entry: data ? verifyDetails(header,body) : verifyParcel(header, body) };
 }
-function destination(row: Conversation) {
+function destination(row: Conversation, audienceOnly = false) {
   if (row.kind !== "fleet" || row.unavailable || row.inactive || row.key === "own") return;
   const link = app.direct.links.find((l) => "fleet:" + l.id === row.key);
   if (link && !link.local.devices.some((d) => canonicalNodeId(d.key) === inbox.me)) return;
@@ -127,7 +127,10 @@ function destination(row: Conversation) {
       continue;
     const route = app.shareRoute(node.id);
     const mesh = visible.find((peer) => canonicalNodeId(peer.key) === id);
-    if (link ? route !== link.id : !mesh || !row.key.startsWith("fleet:mesh:") || route !== "mesh:" + id)
+    // A private app invitation addresses one verified peer. Service grants
+    // still require their own exact relationship and source checks.
+    const alternate = audienceOnly && mesh?.insteadOf === "fleet:" + route;
+    if (link ? route !== link.id : !mesh || !row.key.startsWith("fleet:mesh:") || (route !== "mesh:" + id && !alternate))
       continue;
     const anchor = link?.remote.anchor ?? id;
     const fleet = link?.remote.name || mesh?.name || row.title;

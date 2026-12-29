@@ -101,6 +101,7 @@ mod bulk;
 mod fleetfiles_sync;
 mod hub_observations;
 mod inventory_cache;
+mod live_paths;
 mod management;
 mod phone_pairing;
 mod viewers;
@@ -2007,6 +2008,7 @@ struct State {
     /// only share one of them, so control/media must be addressed to the
     /// network that peer actually lives on — not a single "primary" mesh.
     peer_networks: HashMap<String, String>,
+    live_paths: live_paths::LivePaths,
     /// Networks on which each peer most recently advertised itself as
     /// claimable (canonical pubkey → network ids). Presence is intentionally
     /// network-scoped: a claimable machine says `true` on the LAN/claim-code
@@ -2042,6 +2044,23 @@ struct State {
 }
 
 impl State {
+    /// A dropped direct link can still be the last mesh that carried presence.
+    /// Prefer a live ordinary path before dialling or pinning a new session.
+    fn proven_path(&self, peer: &str, contacts: &direct::Connections) -> Option<&String> {
+        let permitted = |n: &str| !direct::managed(n) || contacts.permits(n, peer);
+        let last = self
+            .peer_networks
+            .get(pubkey_part(peer))
+            .filter(|n| permitted(n));
+        last.filter(|n| self.live_paths.has(peer, n))
+            .or_else(|| {
+                self.networks
+                    .iter()
+                    .find(|n| self.live_paths.general(peer, n) && permitted(n))
+            })
+            .or(last)
+    }
+
     fn peer_supports_feature(&self, peer: &str, feature: &str) -> bool {
         self.peer_features
             .get(pubkey_part(peer))
@@ -2068,6 +2087,7 @@ impl State {
                 }
             }
         }
+        self.live_paths.retain(&self.networks);
         self.network = self
             .networks
             .iter()
@@ -2526,6 +2546,7 @@ impl Mesh {
                 networks: Vec::new(),
                 wire_networks: HashMap::new(),
                 peer_networks: HashMap::new(),
+                live_paths: live_paths::LivePaths::default(),
                 peer_claimable_networks: HashMap::new(),
                 local_claim_sighted: HashSet::new(),
                 peer_features: HashMap::new(),
@@ -3327,8 +3348,7 @@ impl Mesh {
     /// peer that only shares a secondary network with us.
     fn network_for_peer(&self, peer: &str) -> Option<String> {
         let st = self.state.lock();
-        st.peer_networks
-            .get(pubkey_part(peer))
+        st.proven_path(peer, &self.direct)
             .cloned()
             .or_else(|| st.network.clone())
     }
@@ -3472,11 +3492,18 @@ impl Mesh {
             else {
                 continue;
             };
-            let changed = {
+            let (changed, paths) = {
                 let mut st = self.state.lock();
+                if !st.networks.contains(&network) {
+                    continue;
+                }
                 seed_peer_networks(&mut st.peer_networks, peers, &network);
-                seed_peer_links(&mut st.peer_links, peers)
+                (
+                    seed_peer_links(&mut st.peer_links, peers),
+                    st.live_paths.reconcile(&network, peers),
+                )
             };
+            self.chat_paths_changed(&paths);
             // The LAN claim rendezvous is an application directory, but its
             // claimable presence still rides the normal app channel. A newly
             // discovered peer can remain only `sighted`, which deadlocks
@@ -4740,10 +4767,19 @@ impl Mesh {
                     // watching technician keeps the cache; the polled
                     if let Some(device) = event.get("device_id").and_then(Value::as_str) {
                         if matches!(peer_kind, Some("approved" | "dropped")) {
-                            self.state
-                                .lock()
-                                .inventory_cache
-                                .reset_link(device, event_network);
+                            let changed = {
+                                let mut st = self.state.lock();
+                                st.inventory_cache.reset_link(device, event_network);
+                                st.networks.iter().any(|n| n == event_network)
+                                    && st.live_paths.set(
+                                        event_network,
+                                        device,
+                                        peer_kind == Some("approved"),
+                                    )
+                            };
+                            if changed {
+                                self.chat_paths_changed(&[pubkey_part(device).to_owned()]);
+                            }
                         }
                         if peer_kind == Some("dropped") {
                             self.state
@@ -14609,7 +14645,7 @@ impl Mesh {
             st.kvm_power_requests
                 .retain(|_, (_, network)| joined.contains(network));
             // Peers whose last-seen network is gone from the joined set.
-            let stale: std::collections::HashSet<String> = st
+            let mut stale: std::collections::HashSet<String> = st
                 .peer_networks
                 .iter()
                 .filter(|(_, net)| !joined.contains(net.as_str()))
@@ -14618,6 +14654,17 @@ impl Mesh {
             if stale.is_empty() {
                 return;
             }
+            stale.retain(|peer| {
+                if let Some(network) = st
+                    .proven_path(peer, &self.direct)
+                    .filter(|n| joined.contains(*n))
+                    .cloned()
+                {
+                    st.peer_networks.insert(peer.clone(), network);
+                    return false;
+                }
+                true
+            });
             for peer in &stale {
                 st.peer_networks.remove(peer);
                 st.peer_claimable_networks.remove(peer);
@@ -22956,8 +23003,8 @@ impl Mesh {
     /// site opens, but nothing connects."
     fn peer_network_candidates(&self, peer: &str) -> Vec<String> {
         let st = self.state.lock();
-        ordered_send_candidates(
-            st.peer_networks.get(pubkey_part(peer)),
+        let mut candidates: Vec<_> = ordered_send_candidates(
+            st.proven_path(peer, &self.direct),
             st.network.as_ref(),
             &st.networks,
         )
@@ -22967,7 +23014,9 @@ impl Mesh {
                 && (!management::reserved(network) || self.manager_mesh_peer(network, peer))
         })
         .filter(|network| !direct::managed(network) || self.direct.permits(network, peer))
-        .collect()
+        .collect();
+        st.live_paths.prefer(peer, &mut candidates);
+        candidates
     }
 
     /// Ask the daemon to bring the link to `peer` up, before we try to talk
@@ -23014,7 +23063,7 @@ impl Mesh {
         let canon = pubkey_part(peer).to_string();
         let proven = {
             let st = self.state.lock();
-            st.peer_networks.get(&canon).cloned()
+            st.proven_path(&canon, &self.direct).cloned()
         };
         let targets = match proven {
             Some(network) => vec![network],
@@ -26619,6 +26668,37 @@ mod tests {
         // (the media is part of the contract, not just the suffix).
         let display = term_route("host:terminal", "me:term-view:1", MediaKind::Display);
         assert!(!is_terminal_route(&display));
+    }
+
+    #[test]
+    fn authenticated_mesh_beats_a_stale_saved_route_for_new_sessions() {
+        let mesh = Mesh::new(Arc::new(ControlClient::new().unwrap()), Arc::new(NoopSink));
+        {
+            let mut st = mesh.state.lock();
+            st.networks = vec![
+                "ams-direct-old".into(),
+                "amsclaim-code".into(),
+                "shared".into(),
+            ];
+            st.peer_networks
+                .insert("friend".into(), "ams-direct-old".into());
+            st.live_paths.set("amsclaim-code", "friend", true);
+            st.live_paths.set("shared", "friend", true);
+        }
+        assert_eq!(
+            mesh.network_for_peer("friend-ABCDE").as_deref(),
+            Some("shared")
+        );
+        let candidates = mesh.peer_network_candidates("friend");
+        assert_eq!(candidates[0], "shared");
+        assert!(!candidates.iter().any(|n| n == "ams-direct-old"));
+        mesh.state
+            .lock()
+            .live_paths
+            .set("ams-direct-old", "friend", true);
+        // A live session alone does not authorize a direct recipient.
+        assert_eq!(mesh.network_for_peer("friend").as_deref(), Some("shared"));
+        assert_eq!(mesh.peer_network_candidates("friend")[0], "shared");
     }
 
     #[test]

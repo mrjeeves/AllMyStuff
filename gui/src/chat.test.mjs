@@ -24,6 +24,17 @@ test("same-name fleets stay separate and offline devices stay visible", () => {
   assert.deepEqual(address(rows[1]),{thread:"fleet:a"});
 });
 
+test("route changes address each device once and keep the former thread read-only", () => {
+  const visible=["a-pc","a-mac"].map(key=>({key,thread:"fleet:mesh:new",name:"New",insteadOf:"fleet:a"}));
+  const partial=chatDirectory({...book,visible:visible.slice(0,1)},[]);
+  assert.deepEqual(partial.find(t=>t.key==="fleet:a").peers.map(p=>p.id),["a-mac"]);
+  const rows=chatDirectory({...book,visible},[{thread:"fleet:a",author:"a-pc"}]);
+  assert.deepEqual(rows.find(t=>t.key==="fleet:mesh:new").peers.map(p=>p.id),["a-mac","a-pc"]);
+  assert.throws(()=>address(rows.find(t=>t.key==="fleet:a")),/No shared mesh/);
+  assert.equal(chatDirectory({...book,visible},[]).some(t=>t.key==="fleet:a"),false);
+  assert.equal(chatDirectory(book,[]).find(t=>t.key==="fleet:a").peers.length,2);
+});
+
 test("groups stay separate from fleet chats even for matching names", () => {
   const latest = [{thread:"group:a:key",group:{title:"Studio", host:"a-pc", members:["me","a-pc","b-pc"]}}];
   const rows = chatDirectory(book,latest);

@@ -32,7 +32,7 @@ export type ChatLine = {
   group?: { title: string; host: string; members: string[]; policy?:{rev:number;issuer?:string;notice?:string;removed?:string[];signers?:Record<string,string>;signature?:string} } | null;
 };
 export type Contact = { id: string; label: string; online: boolean };
-export type MeshContact = { key: string; thread: string; name: string };
+export type MeshContact = { key: string; thread: string; name: string; insteadOf?: string | null };
 export type Conversation = {
   key: string; title: string; kind: "fleet" | "group";
   peers: Contact[]; hint?: string;
@@ -85,10 +85,19 @@ export function chatDirectory(book: Directory, latest: ChatLine[]) {
   }
   if (mine) threads.push({key:"own",title:"My devices",kind:"fleet",
     peers:contacts(members.map(m => ({key:m.device,label:m.label}))), hint:name || "Your fleet"});
+  // Only a transport-selected, signed mesh contact can supersede the
+  // corresponding saved route. Never promote label or legacy matches.
+  const replacements = new Map((book.visible ?? []).flatMap(p =>
+    p.insteadOf && p.thread.startsWith("fleet:mesh:") ? [[canonical(p.key),p.insteadOf] as const] : []));
   for (const link of links) {
     if (!link.local.devices.some(d => canonical(d.key) === me)) continue;
-    threads.push({ key:"fleet:" + link.id, title:link.remote.name || "Connected fleet", kind:"fleet",
-      peers:contacts(link.remote.devices) });
+    const key="fleet:" + link.id;
+    const saved=contacts(link.remote.devices);
+    const peers=saved.filter(p=>replacements.get(p.id)!==key);
+    const archived=saved.length>0 && !peers.length;
+    if (archived && !latest.some(line=>line.thread===key)) continue;
+    threads.push({ key, title:link.remote.name || "Connected fleet", kind:"fleet",
+      peers, ...(archived ? {unavailable:"offline" as const} : {}) });
   }
   // Only the node can assign a routable mesh conversation. Display labels
   // and cached fleet IDs are useful for finding older peers, never for sending.

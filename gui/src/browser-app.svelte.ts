@@ -21,6 +21,8 @@ import { createLedger } from "./browser/browser-ledger";
 import { createToolboxClient } from "./browser/browser-toolbox";
 import { registerBrowserBackend, type Commands } from "./browser/browser-backend";
 import { createBrowserNetworks, meshAddress } from "./browser/browser-networks";
+import { peerPaths } from "./browser/peer-paths";
+import { canonicalNodeId } from "./device-presence";
 import { connectionProgress } from "./browser/connection-progress";
 import { notify } from "./notifications";
 import { mount, tick } from "svelte";
@@ -163,9 +165,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     recovery.update();
   }
 
-  function sendPeer(peer: string, channel: string, payload: unknown) {
-    return app.browserFleet?.send(peer, channel, payload) || direct?.session(peer)?.sendChannel(peer,channel,payload) || networks.send(peer, channel, payload);
-  }
+  const paths = peerPaths(canonicalNodeId, peer => app.browserFleet?.mediaSession(peer),
+    peer => direct?.session(peer), networks.sessions);
+  const sendPeer = paths.send;
 
   const rooms = "allmystuff/rooms/v1";
   let roomCodec: ((value:string) => string | undefined) | undefined;
@@ -408,8 +410,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
 
   async function initializeRoutes(device: Identity) {
     const bindings = await loadBrowserRoutes(device.displayId);
-    app.webProbe = peer => app.browserFleet?.owns(peer)
-      ? app.browserFleet?.probe(peer) ?? networks.probe(peer) : networks.probe(peer);
+    app.webProbe = paths.probe;
     roomCodec = bindings.roomMessage;
     localCapabilities = bindings.capabilities.filter(c => c.origin !== "call" ||
       (c.media === "display" ? typeof navigator.mediaDevices?.getDisplayMedia === "function" :
@@ -475,7 +476,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       chat_action: ({payload}) => chat.action(payload as Parameters<typeof chat.action>[0]) });
     remote = createBrowserRoutes(device.displayId, bindings,
       peer => peer === supportConsolePeer ? app.browserSupport?.mediaSession(peer)
-        : app.browserFleet?.mediaSession(peer) ?? direct?.session(peer) ?? networks.mediaSession(peer),
+        : paths.first(peer),
       (peer, channel, payload) => {
         if (peer === supportConsolePeer && isSupportRoute(channel, payload)) {
           return app.browserSupport?.sendRoute(peer, channel, payload) ?? false;
@@ -489,7 +490,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       connections.incoming.project, peer => !!app.browserFleet?.owns(peer), files => {
         if (disk) void runtime.importFiles("/", files).then(() => app.toast("info", "Clipboard files saved to Browser files."), report);
       }, {
-        link: peer => app.browserFleet?.mediaSession(peer) ?? direct?.session(peer) ?? networks.mediaSession(peer),
+        link: paths.first,
         validSource: route => {
           const cap = app.capability(route.from);
           return !!cap && cap.media === route.media && cap.flow !== "sink" && cap.origin !== "application";

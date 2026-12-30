@@ -50,6 +50,24 @@ test("only a fresh probe from the same installation and own peer can request a m
   assert.deepEqual(order,[]);
 });
 
+test("a silent fleet costs at most 3 s for games or 650 ms for ordinary pages",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  for (const [extended,ms,attempts] of [[true,3000,6],[false,650,2]]) {
+    const {phone,wire}=pair(t,{drop:()=>true});
+    let result;
+    phone.find(extended).then(found=>result=found);
+    for(let elapsed=0;elapsed<ms;elapsed+=25){
+      assert.equal(result,undefined);
+      t.mock.timers.tick(25);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    assert.deepEqual(result,[]);
+    assert.equal(wire.length,attempts);
+    assert.equal(new Set(wire.map(p=>p.id)).size,1);
+  }
+});
+
 test("a cold roster and missed early messages recover during the same launch",async t=>{
   let visible=false, misses=0;
   const {phone,wire}=pair(t,{

@@ -1,4 +1,6 @@
-import { hashBlob, MiB, packAssets, splitBundle, unpack, type Content, type SourceFile } from "./app-bundle";
+import { hashBlob, MiB, packAssets, splitBundle, type Content, type SourceFile } from "./app-bundle";
+import { windowReader } from "./bundle-window";
+import type { Opened, ReadRequest } from "./bundle-reader";
 import type { BundleRef, Installation } from "./fleet-apps";
 import { startActivity } from "./app-activity";
 import { memberKey } from "./app-layout";
@@ -17,6 +19,16 @@ function db() {
 type Fallback = (ref: BundleRef) => Promise<Blob|undefined>;
 type Session = { fallback?:Fallback; scope: string; prefix: string; installed: () => Installation[] };
 let session: Session = { scope: "", prefix: "local/", installed: () => [] };
+let reader: ReturnType<typeof windowReader> | undefined;
+async function read(s: Session, content: Content, mode: ReadRequest["mode"]) {
+  check(s);
+  const files = await (reader ??= windowReader()).read({
+    scope: s.prefix, limit: quotaMiB() * MiB, mode,
+    content: { archive: content.archive, ref: { ...content.ref } },
+  });
+  check(s);
+  return files;
+}
 const key = (s: Session, ref: BundleRef) => s.prefix + ref.sha256;
 const drafts = new Map<string, Blob>();
 const policy = "ams.app-package-quota-mib";
@@ -103,7 +115,7 @@ export async function checkSpace(bytes: number) {
 // A review can outlive the picker, but never the session. Don't commit a
 // downloaded archive before confirmation, or evict a working version on failure.
 async function stage(s: Session, data: Content) {
-  await unpack(data, quotaMiB() * MiB, false);
+  await read(s, data, "verify");
   check(s);
   const id = key(s, data.ref);
   drafts.delete(id); // Reviewing the same package again makes it the most recent draft.
@@ -179,22 +191,55 @@ export async function saveBundle(ref: BundleRef) {
   check(s);
   drafts.delete(id);
 }
-export async function getBundle(ref: BundleRef, progress?: (done: number) => void): Promise<Content> {
+type Loaded = { content: Content; files?: Opened };
+type Progress = (done: number) => void;
+const fetching = new Map<string, Promise<unknown>>();
+async function load(ref: BundleRef, opening: boolean, progress?: Progress): Promise<Loaded> {
   const s = session;
   const staged = drafts.get(key(s, ref));
   if (staged && live(s).has(key(s, ref))) {
-    await unpack({ ref, archive: staged }, quotaMiB() * MiB, false);
+    await read(s, { ref, archive: staged }, "verify");
     await saveBundle(ref);
     check(s);
   }
-  const archive = await cached(s, ref);
-  check(s);
-  if (archive) {
+  async function fromDisk(archive: Blob) {
+    const content = { archive, ref };
+    // The reader checks the digest on a cold launch. Exports still verify
+    // the archive itself, even if a validated copy is already in memory.
+    if (opening) return { content, files: await read(s, content, "cached") };
     if (archive.size !== ref.bytes || (await hashBlob(archive)) !== ref.sha256)
       throw Error("Damaged package. Install the original file again.");
     check(s);
-    return { archive, ref };
+    return { content };
   }
+  const archive = await cached(s, ref);
+  check(s);
+  if (archive) return fromDisk(archive);
+
+  // A second window may have finished the same download while we waited.
+  // Lock only misses, and keep the per-window guard for engines without locks.
+  const id = key(s, ref);
+  const pending = fetching.get(id);
+  if (pending) {
+    await pending;
+    check(s);
+    return load(ref, opening, progress);
+  }
+  const fetch = async () => {
+    const saved = await cached(s, ref);
+    check(s);
+    if (saved) return fromDisk(saved);
+    return fetchMissing(s, ref, opening, progress);
+  };
+  const job = navigator.locks ? navigator.locks.request("ams.package/" + id, fetch) : fetch();
+  fetching.set(id, job);
+  try {
+    return await job;
+  } finally {
+    if (fetching.get(id) === job) fetching.delete(id);
+  }
+}
+async function fetchMissing(s: Session, ref: BundleRef, opening: boolean, progress?: Progress): Promise<Loaded> {
   if (ref.unpacked > quotaMiB() * MiB) throw Error("Increase the limit in App Library → App storage.");
   await checkSpace(ref.bytes);
   if ((await audit(s)).used + ref.bytes > quotaMiB() * MiB)
@@ -205,6 +250,8 @@ export async function getBundle(ref: BundleRef, progress?: (done: number) => voi
   const jobs = s.installed().filter(r => r.app.page?.bundle?.sha256 === ref.sha256)
     .map(r => startActivity(memberKey(r), "Downloading"));
   try {
+    jobs.forEach(job => job.update("Downloading", 0, ref.bytes));
+    progress?.(0);
     const downloaded = await download(s, ref, done => {
       jobs.forEach(job => job.update("Downloading", done, ref.bytes));
       progress?.(done);
@@ -215,18 +262,24 @@ export async function getBundle(ref: BundleRef, progress?: (done: number) => voi
       return {ref,archive:backup};
     });
     jobs.forEach(job => job.update("Verifying"));
-    await unpack(downloaded, quotaMiB() * MiB, false);
+    const files = await read(s, downloaded, opening ? "download" : "verify");
     check(s);
     if (!live(s).has(key(s, ref))) throw Error("App changed during download.");
     await audit(s, downloaded);
     check(s);
-    return downloaded;
+    return { content: downloaded, files };
   } finally {
     jobs.forEach(job => job.end());
   }
 }
-export const openBundle = async (ref: BundleRef, progress?: (done: number) => void) =>
-  unpack(await getBundle(ref, progress), quotaMiB() * MiB);
+export async function getBundle(ref: BundleRef, progress?: Progress) {
+  return (await load(ref, false, progress)).content;
+}
+export async function openBundle(ref: BundleRef, progress?: Progress) {
+  const { files } = await load(ref, true, progress);
+  if (!files) throw Error("Couldn’t open this app.");
+  return files;
+}
 
 // Only current authenticated members exchange data. Advertise a digest first,
 // then request bounded slices from one replica. Unsolicited data is ignored.
@@ -243,7 +296,7 @@ export async function fetchAppBlock(scope:string,area:string,sha256:string,bytes
   if(await hashBlob(archive)!==sha256)throw Error("Received damaged app data. Retry with the original device online.");
   return archive;
 }
-function download(s: Session, ref: BundleRef, progress?: (n: number) => void, area?:string): Promise<Content> {
+async function download(s: Session, ref: BundleRef, progress?: (n: number) => void, area?:string): Promise<Content> {
   if (!s.scope) throw Error("Reinstall the original .amsapp on this device.");
   const id = crypto.randomUUID(),
     hash = ref.sha256;
@@ -320,6 +373,8 @@ function download(s: Session, ref: BundleRef, progress?: (n: number) => void, ar
 export function connectBundles(scope: string, device: string, installed: () => Installation[], serve = true,
   savedBlock?:(area:string,hash:string)=>Promise<Blob|undefined>, fallback?:Fallback) {
   const s = (session = { scope, prefix: JSON.stringify([device, scope]) + "/", installed, fallback });
+  // Keep the shared reader alive between popouts while Home is open.
+  if (serve) reader ??= windowReader();
   drafts.clear();
   let stop: (() => void) | undefined;
   let serving = 0;
@@ -377,6 +432,9 @@ export function connectBundles(scope: string, device: string, installed: () => I
   return () => {
     stop?.();
     if (s === session) {
+      reader?.close();
+      reader = undefined;
+      fetching.clear();
       drafts.clear();
       session = { scope: "", prefix: "local/", installed: () => [] };
     }

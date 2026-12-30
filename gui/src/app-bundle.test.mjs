@@ -1,9 +1,43 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {packAssets, unpack, hashBlob, checkPath, envelope, splitBundle, MiB} from "./app-bundle.ts";
+import {bundleReader,cacheable} from "./bundle-reader.ts";
 
 const file=(path,data)=>({path,file:new Blob([data])});
 const page=file("index.html","<p>Hello</p>");
+test("bundle launches reuse verified code without sharing mutable state or trusting new imports",async()=>{
+  const read=bundleReader();
+  const content=await packAssets([page,file("a.txt","hello")],MiB);
+  const {ref,archive}=content;
+  let reads=0;
+  const stream=archive.stream.bind(archive);
+  archive.stream=()=>{reads++;return stream();};
+  const request={scope:"device/fleet",content,limit:MiB,mode:"cached"};
+  const [a,b]=await Promise.all([read(request),read(request)]);
+  a.assets.clear();
+  assert.equal(await b.assets.get("a.txt").text(),"hello");
+  assert.equal((await read(request)).html,"<p>Hello</p>");
+  assert.equal(reads,1);
+  await assert.rejects(read({...request,limit:1}),/App storage/);
+  await read({...request,scope:"other"});
+  assert.equal(reads,2);
+  const changed=await packAssets([file("index.html","updated")],MiB);
+  assert.equal((await read({...request,content:changed})).html,"updated");
+  const bad={ref,archive:new Blob(["x",archive.slice(1)])};
+  for(const mode of ["verify","download"]){
+    await read(request);
+    await assert.rejects(read({...request,content:bad,mode}),/checksum/);
+  }
+  await assert.rejects(read({...request,content:{archive,ref:{...ref,files:1}}}),/asset count/);
+  const before=reads;
+  await read({...request,mode:"verify"});
+  await read(request);
+  assert.equal(reads,before+1,"verified installer output is ready for the first launch");
+  for(const scope of ["b","c","d"])await read({...request,scope});
+  await read(request);
+  assert.equal(reads,before+5,"oldest entry evicted");
+  assert.equal(cacheable({ref:{...ref,unpacked:33*MiB}}),false);
+});
 test("bundle round-trips files above the old page limit and excludes assets from the descriptor",async()=>{
   const content=await packAssets([page,file("art/deck.bin",new Uint8Array(3*MiB))],4*MiB);
   assert.equal(content.ref.unpacked,3*MiB+12);

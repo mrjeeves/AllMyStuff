@@ -60,7 +60,8 @@ async function run() {
   };
   if(verb==="init"){
     const url=libraryURL(flag("url"));
-    const recipe={url,id:"featured",title:"Featured apps",revision:1,
+    const host=new URL(url).hostname;
+    const recipe={url,id:"featured",title:host.length<=64?host:"Apps",revision:1,
       expires:new Date(Date.now()+90*86400000).toISOString(),apps:[]};
     if(output&&!preview)await fs.writeFile(output,JSON.stringify(recipe,null,2)+"\n",{flag:"wx"});
     return recipe;
@@ -106,7 +107,7 @@ async function run() {
       }
     }
     await visit(root);
-    return {pin:root.pin,pages:pages.size,listings,...releaseLinks(root.pin.url)};
+    return {pin:root.pin,icon:root.body.icon,pages:pages.size,listings,...releaseLinks(root.pin.url)};
   }
   if(verb!=="build"||!input)throw Error("Use domain init, build, preview or check.");
   const recipe=JSON.parse(await fs.readFile(input,"utf8"));
@@ -143,7 +144,7 @@ async function run() {
         throw Error("Build into a fresh staging directory. Existing files are never replaced.");}
     }
   }
-  return {pin:view.pin,files:[...files.keys()],preview:!!preview,keyRef:key,newKey:created,...releaseLinks(recipe.url)};
+  return {pin:view.pin,icon:view.body.icon,files:[...files.keys()],preview:!!preview,keyRef:key,newKey:created,...releaseLinks(recipe.url)};
 }
 try{console.log(JSON.stringify({ok:true,result:await run()}))}
 catch(e){console.log(JSON.stringify({ok:false,error:e.message}));process.exitCode=1}

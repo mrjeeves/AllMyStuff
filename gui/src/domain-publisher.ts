@@ -1,9 +1,11 @@
+import { canonicalIcon, pngPrefix, maxIconBytes } from "./app-icon-format";
 import { packageLimit, code, digest, encoder, signPage, verifyPage, validatePage, validRef, libraryURL, type Category, type DomainItem, type DomainPage, type ObjectRef } from "./domain-format";
 
 export type Recipe = {
   url:string; id:string; title:string; revision:number; expires:string;
+  icon?:string;
   apps?:string[];
-  categories?:(Omit<Recipe,"url"|"expires"|"revision"> & {cover?:string;accent?:Category["accent"]})[];
+  categories?:(Omit<Recipe,"url"|"expires"|"revision"|"icon"> & {cover?:string;accent?:Category["accent"]})[];
 };
 export async function newPublisher() {
   const pair=await crypto.subtle.generateKey("Ed25519",true,["sign","verify"]) as CryptoKeyPair;
@@ -60,6 +62,18 @@ export async function publish(recipe:Recipe, jwk:JsonWebKey, read:(name:string)=
       categories.push(c);
     }
     const body:DomainPage={url,id,title:node.title,revision,expires,page:name,apps,categories};
+    if(depth===0 && recipe.icon!==undefined){
+      let icon=recipe.icon;
+      if(typeof icon==="string" && /\.png$/i.test(icon)){
+        const file=await read(icon);
+        if(file.size>maxIconBytes)throw Error("Choose a library PNG up to 32 KiB.");
+        const data=pngPrefix+btoa(String.fromCharCode(...new Uint8Array(await file.arrayBuffer())));
+        const normalized=canonicalIcon(data,true);
+        if(!normalized)throw Error("Choose a square RGB or RGBA PNG up to 192 px.");
+        icon=normalized;
+      }
+      body.icon=icon;
+    }
     validatePage(body);
     return new Blob([await signPage(body,key,jwk.x!)]);
   }

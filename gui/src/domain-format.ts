@@ -1,3 +1,4 @@
+import { customIcon, iconStyle } from "./app-icon-format.ts";
 // Shared by the desktop, PWA and offline publisher. No platform imports.
 // Sign bytes, not a reconstructed object. The header is deliberately outside
 // the signed JSON; the version is included in the signed prefix.
@@ -16,7 +17,7 @@ export type DomainItem = {
 };
 export type DomainPage = {
   id: string; title: string; url: string; revision: number; page: string;
-  expires: string; apps?: DomainItem[]; categories?: Category[];
+  expires: string; icon?: string; apps?: DomainItem[]; categories?: Category[];
 };
 export type Pin = {url:string; id:string; key:string; revision:number; digest:string; title:string};
 export type Receipt = {pin:Pin; path:string[]; instance:string; version:string; file:ObjectRef; follow:boolean};
@@ -82,7 +83,9 @@ export function continuity(old:Pin, pin:Pin) {
     throw Error("The publisher offered an older or conflicting catalog.");
 }
 export function validatePage(d:DomainPage) {
-  keys(d,"id url title page revision expires apps categories");
+  keys(d,"id url title page revision expires icon apps categories");
+  if(d.icon!==undefined && (d.page!=="root" || typeof d.icon!=="string" || d.icon.length>65536 ||
+      !(iconStyle(d.icon) || customIcon(d.icon))))throw Error("Choose an AMS symbol or a square library PNG up to 192 px and 32 KiB.");
   checkPin({url:d.url,id:d.id,title:d.title,revision:d.revision,digest:"0".repeat(64),key:"A".repeat(43)});
   if(!label(d.page,48) || !code.test(d.page) || !label(d.expires,32) ||
      !(Date.parse(d.expires)>Date.now())) throw Error("This library has expired or is invalid.");

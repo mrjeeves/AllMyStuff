@@ -123,13 +123,13 @@ async function pageBytes(key:string|undefined, fetcher:()=>Promise<Blob>, offlin
     return {bytes:new Uint8Array(await cached.arrayBuffer()),cachedAt:Number(cached.headers.get("ams-checked"))||1};
   }
 }
-export async function fetchRoot(library:AppLibrary,url:string,expected?:Pin){
+export async function fetchRoot(library:AppLibrary,url:string,expected?:Pin,cacheOnly=false){
   const address=libraryURL(url);
   if(!address.endsWith(".amslib"))throw Error("Choose a .amslib file.");
   const saved=library.domains.sites.find(p=>p.url===address)??
     Array.from(library.domains.receipts.values()).find(r=>r.pin.url===address && r.follow)?.pin;
   const key=saved?pinKey(JSON.stringify([library.securityScope,address,saved.key])):undefined;
-  const file=await pageBytes(key,()=>download(address,pageLimit));
+  const file=await pageBytes(key,()=>download(address,pageLimit),cacheOnly);
   const page=await verifyPage(file.bytes,address);
   page.body.apps?.forEach(readListing);
   if(expected)continuity(expected,page.pin);
@@ -149,6 +149,37 @@ export async function childPage(parent:Verified,card:Category){
   await file.remember?.();
   return {...page,cacheKey:parent.cacheKey,cachedAt:parent.cachedAt??file.cachedAt};
 }
+// The saved pin stays small. Read only signed catalog pages, never packages,
+// covers or a site's favicon. Old libraries can have every app inside a category.
+export async function libraryIcons(library:AppLibrary,pin:Pin,current:()=>boolean,refresh=false) {
+  const scope=library.securityScope;
+  const active=()=>current() && library.ready && scope===library.securityScope &&
+    library.domains.sites.some(site=>site.url===pin.url && site.digest===pin.digest && site.key===pin.key);
+  async function collect(cacheOnly:boolean) {
+    const root=await fetchRoot(library,pin.url,pin,cacheOnly);
+    if(root.body.icon)return [root.body.icon];
+    const seen=new Set<string>(), icons=new Map<string,string>();
+    async function walk(page:Verified){
+      if(!active() || seen.has(page.body.page) || seen.size>=32)return;
+      seen.add(page.body.page);
+      for(const app of page.body.apps??[]){
+        if(!icons.has(app.id))icons.set(app.id,app.icon??"code:lagoon");
+        if(icons.size===4)return;
+      }
+      for(const card of page.body.categories??[]){
+        if(!active() || icons.size===4 || seen.size>=32)return;
+        if(!seen.has(card.id))await walk(await childPage(page,card));
+      }
+    }
+    await walk(root);
+    return [...icons.values()];
+  }
+  if(!refresh && active()){
+    try{return await collect(true);}catch{ /* No complete verified local listing yet. */ }
+  }
+  return active()?collect(false):[];
+}
+
 export async function descend(root:Verified,path:string[]){
   const pages=[root];
   for(const id of path){

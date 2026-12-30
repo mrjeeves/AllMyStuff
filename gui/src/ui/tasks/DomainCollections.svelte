@@ -19,6 +19,7 @@
   import {bytesLabel} from "../../app-bundle";
   import Icon from "./Icon.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import DomainLibraryIcon from "./DomainLibraryIcon.svelte";
   import {readListing} from "../../app-catalog";
 
   let {library,tiles,install,term,visible,expanded=$bindable(false),reset}:{
@@ -241,6 +242,7 @@
       <small>Preview contacts the site. You choose what to add.</small>
     {:else}
       <div class="row">
+        {#if stack[0].body.icon}<AppIcon id={stack[0].body.icon} size={48}/>{/if}
         <div class="grow"><h2>{searching?"Search all":page.body.title}</h2><small>{host(page.pin.url)} · {saved?"In your library":"Preview"}</small></div>
         {#if saved}
           <button class="btn small" onclick={()=>{stopChecks=false;remove=saved}}>Remove library</button>
@@ -310,9 +312,12 @@
         <span aria-hidden="true">›</span>
       </button>
     {/if}
-    {#each library.domains.sites.filter(p=>matches(p.title+" "+host(p.url))) as p}
-      <button class="site entry" onclick={()=>visit(p)}><span class="glyph"><Icon name="sites" size={23}/></span>
-        <span class="grow"><b>{p.title}</b><small>{host(p.url)}</small></span><span>›</span></button>
+    {#each library.domains.sites.filter(p=>matches(p.title+" "+host(p.url))) as p (p.url)}
+      <button class="site entry" onclick={()=>visit(p)}>
+        <DomainLibraryIcon {library} pin={p}/>
+        <span class="grow"><b>{host(p.url)}</b>{#if p.title!==host(p.url)}<small>{p.title}</small>{/if}</span>
+        <span aria-hidden="true">›</span>
+      </button>
     {/each}
     {#if origins.length}
       <details><summary>Website updates · {origins.length}</summary>
@@ -336,13 +341,13 @@
   .domain{display:grid;gap:.85rem;margin:1.2rem 0;overflow-wrap:anywhere;min-width:0}
   .row,.entry{display:flex;align-items:center;gap:.8rem;justify-content:space-between;flex-wrap:wrap}
   h2,h3,p{margin:0}h2{font-size:1.3rem}small{display:block;color:var(--ink-soft);margin-top:.2rem}
-  .grow{min-width:7rem;flex:1;text-align:left}.site{width:100%;text-align:left;background:linear-gradient(115deg,#204e684f,#20194338);border:1px solid #608bd44f;color:inherit;border-radius:1rem;padding:1rem}
+  .grow{min-width:7rem;flex:1;text-align:left}.site{width:100%;font:inherit;flex-wrap:nowrap;text-align:left;background:linear-gradient(115deg,#204e684f,#20194338);border:1px solid #608bd44f;color:inherit;border-radius:1rem;padding:1rem}
   .site:hover,.category:hover{border-color:var(--accent-ink)}.entry:not(.site){border-bottom:1px solid var(--line);padding:.8em 0}
-  .add-library{border-style:dashed;border-color:#74baff75;flex-wrap:nowrap;color:var(--link);font:inherit}
+  .add-library{border-style:dashed;border-color:#74baff75;color:var(--link)}
   .add-library:focus-visible{outline:2px solid var(--link);outline-offset:3px}
-  .add-library .grow{min-width:0}
+  .site .grow{min-width:0}
   .add-library .glyph{flex:none}
-  .add-library > span:last-child{font-size:1.25rem}
+  .site > span:last-child{font-size:1.25rem}
   .glyph{display:grid;place-items:center;width:2.9rem;height:2.9rem;color:white;border-radius:.85rem;background:linear-gradient(135deg,#166bca,#18b2ac)}
   .pill,.link{font-weight:700;color:#82c4ff;border:none;background:none;padding:.45em 0}.link{text-align:left;justify-self:start}
   .pill{padding:.5em 1.2em;border-radius:2em;background:#7b8fc22b}.pill:hover,.link:hover{color:var(--accent-ink)}

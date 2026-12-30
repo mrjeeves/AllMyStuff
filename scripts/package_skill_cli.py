@@ -105,6 +105,7 @@ def check(cli, archive, work):
     app["visibility"] = "private"
     url = "https://example.org/libraries/featured.amslib"
     recipe = apps("domain", "init", "--url", url, "--json")["result"]
+    recipe["icon"] = "game:lagoon"
     recipe["categories"] = [{"id": "games", "title": "Games", "apps": ["cards.amsapp"]}]
     (work / "recipe.json").write_text(json.dumps(recipe), encoding="utf-8")
     build = ["domain", "build", "recipe.json", "--key-ref", "fixture", "--out", "stage", "--json"]
@@ -113,6 +114,7 @@ def check(cli, archive, work):
     signed = apps(*build, "--yes")["result"]
     verified = apps("domain", "check", "stage/featured.amslib", "--json")["result"]
     require(signed["pin"] == verified["pin"] and verified["pages"] == 2, "Domain pin or path mismatch")
+    require(verified["icon"] == recipe["icon"], "Published library icon missing")
     require(verified["listings"][0]["id"] == app["id"], "Test listing is missing")
     require(not list((work / "stage").glob("*.jwk")), "Signing key reached published files")
 

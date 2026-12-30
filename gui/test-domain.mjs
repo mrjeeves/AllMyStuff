@@ -19,6 +19,23 @@ try {
     const {files}=await publish(recipe,key,async file=>new Blob([readFileSync(file)]));
     releases.push(files);
   }
+  const catalogs=new Map(), requests=[];
+  const art=["book:indigo","bolt:sunset","music:berry","camera:lagoon","film:graphite"];
+  async function shelf(site,title,icon,apps,categories=[]){
+    const url="https://"+site+".example.org/apps.amslib";
+    const {files}=await publish({url,title,id:site,icon,apps,categories,revision:1,
+      expires:new Date(Date.now()+86400000).toISOString()},key,async name=>new Blob([JSON.stringify({
+        format:"ams.app/v1",visibility:"public",id:"example."+name,name,version:"1.0.0",
+        icon:art[Number(name)],view:"checklist"
+      })]));
+    for(const [name,file] of files)catalogs.set(new URL(name,url).href,file);
+    return url;
+  }
+  const sites=[
+    await shelf("studio","Studio tools","brush:orchid",["0","1"]),
+    await shelf("arcade","Arcade",undefined,["0"],[{id:"more",title:"More",apps:["0","1","2","3","4"]}]),
+    await shelf("duo","Two apps",undefined,["1","2"])
+  ];
   let index=0,offline=false;
   let hold;
   async function whilePaused(suffix,run){
@@ -32,10 +49,11 @@ try {
   p.on("pageerror",e=>{errors.push(e.message);console.error(e.message)});
   await p.route("**/*",async route=>{
     const href=route.request().url();
-    if(href.startsWith("https://allmystuff.works/libraries/")){
+    if(href.startsWith("https://allmystuff.works/libraries/")||catalogs.has(href)){
+      requests.push(href);
       if(offline)return route.abort();
       if(hold && href.endsWith(hold.suffix))await hold.wait;
-      const file=releases[index].get(href.split("/").pop());
+      const file=catalogs.get(href)??releases[index].get(href.split("/").pop());
       return route.fulfill({status:file?200:404,headers:{"access-control-allow-origin":"*"},body:file?Buffer.from(await file.arrayBuffer()):""});
     }
     if(!href.startsWith(base))return route.abort();
@@ -70,6 +88,11 @@ try {
     await button(domain,"Add library").click();
     await pane.getByText("Library added.",{exact:false}).waitFor();
     assert.equal(await p.evaluate(()=>window.testLibrary.installed.some(i=>i.app.id==="games.sunwake")),false);
+    await domain.getByText("‹ App Library").click();
+    const saved=pane.getByRole("button",{name:/allmystuff\.works Featured apps/});
+    await saved.locator('img[data-app-icon="custom"]').waitFor();
+    assert.equal(requests.some(s=>s.endsWith(".amsapp")),false);
+    await saved.click();
     await domain.getByText("Games ›").click();
     await button(domain,"Get").click();
     await button(dialog,"Install").click();
@@ -213,7 +236,42 @@ try {
     assert.equal(cleared.ids.length,1);
     assert.notEqual(cleared.ids[0],manual);
     await button(domain,"Open").waitFor();
+    await domain.getByText("‹ Featured apps").click();
+    await domain.getByText("‹ App Library").click();
+    const start=requests.length;
+    await p.evaluate(async sites=>{
+      const {fetchRoot}=await import("/src/domain-library.ts");
+      const lib=window.testLibrary;
+      for(const url of sites)await lib.rememberSite((await fetchRoot(lib,url)).pin);
+    },sites);
+    const verifyIcons=async(title,expected)=>{
+      const icons=pane.getByRole("button",{name:title}).locator("[data-app-icon]");
+      await icons.nth(expected.length-1).waitFor();
+      assert.deepEqual(await icons.evaluateAll(els=>els.map(e=>e.dataset.appIcon)),expected);
+    };
+    await verifyIcons(/Studio tools/,["brush:orchid"]);
+    await verifyIcons(/Arcade/,art.slice(0,4));
+    await verifyIcons(/Two apps/,art.slice(1,3));
+    const square=await pane.getByRole("button",{name:/Two apps/}).locator(".quad").boundingBox();
+    assert.equal(square.width,square.height);
+    await saved.locator('img[data-app-icon="custom"]').waitFor();
+    assert(!requests.slice(start).some(s=>s.endsWith(".amsapp")));
+    offline=true;
+    await saved.click();
+    await domain.getByText("Offline · Last checked",{exact:false}).waitFor();
+    await domain.getByText("‹ App Library").click();
+    await verifyIcons(/Arcade/,art.slice(0,4));
+    await saved.locator('img[data-app-icon="custom"]').waitFor();
+    await pane.getByRole("region",{name:"Fleet libraries"}).getByRole("button",{name:/Yours/}).click();
+    await pane.getByText("Publish a library",{exact:true}).click();
+    const picker=button(pane,"Choose library icon");
+    await picker.click();
+    await button(pane,"Book icon").click();
+    await picker.locator('[data-app-icon="book:indigo"]').waitFor();
+    await button(pane,"Reset").click();
+    assert.equal(await picker.locator('[data-app-icon="book:indigo"]').count(),0);
+    await button(pane,"Done").click();
     assert.deepEqual(errors,[]);
-    console.log("Passed: signed root, Games category, install, Back, phone-width update, offline cache, matching receipt, removal, CLI bridge, manual linking, conflicts, progress and fresh storage",first.version,result.version);
+    console.log("Passed: signed root, Games category, install, Back, phone-width update, offline cache, matching receipt, removal, CLI bridge, manual linking, conflicts, progress, fresh storage and library icons",first.version,result.version);
   }catch(e){console.error((await p.locator("body").innerText()).slice(-1100));throw e;}
 }finally{await browser.close();await server.close();}

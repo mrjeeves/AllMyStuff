@@ -5,20 +5,27 @@
   import {sharePackage} from "../../fleet-apps";
   import {publish,newPublisher,releaseLinks,type Recipe} from "../../domain-publisher";
   import {libraryURL} from "../../domain-format";
+  import AppIconPicker from "./AppIconPicker.svelte";
+  import LibraryArtwork from "./LibraryArtwork.svelte";
   let {library}:{library:AppLibrary}=$props();
   const eligible=$derived(library.installed.filter(r=>r.source==="own" && r.app.visibility==="public" && !r.app.setup?.apps?.length));
-  let chosen=$state<string[]>([]),title=$state("Featured apps"),url=$state(""),id=$state("featured");
+  let chosen=$state<string[]>([]),title=$state(""),url=$state(""),id=$state("featured");
+  let icon=$state<string>(),preparing=$state(false);
+  const artwork=$derived(chosen.slice(0,4).map(id=>eligible.find(r=>r.app.id===id)?.app.icon??"code:lagoon"));
   let revision=$state(1),category=$state(""),accent=$state<"lagoon"|"violet"|"rose">("lagoon");
   let cover=$state<File>(),key=$state<File>(),status=$state(""),busy=$state(false);
   let output=$state.raw<Awaited<ReturnType<typeof publish>>>();
+  $effect(()=>{void icon;output=undefined;});
   function download(name:string,body:Blob){
     const a=document.createElement("a");a.href=URL.createObjectURL(body);a.download=name;a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   }
   async function build(){
+    if(preparing || busy)return;
     busy=true;status="";output=undefined;
     try{
-      const recipe:Recipe={title,url:libraryURL(url),id,revision,expires:new Date(Date.now()+90*86400000).toISOString()};
+      const address=libraryURL(url), host=new URL(address).hostname;
+      const recipe:Recipe={title:title.trim()||(host.length<=64?host:"Apps"),icon,url:address,id,revision,expires:new Date(Date.now()+90*86400000).toISOString()};
       const files=new Map<string,Blob>();
       for(const item of chosen){
         const record=eligible.find(r=>r.app.id===item);
@@ -54,7 +61,13 @@
       {:else}
         <p>Choose Public on an original app first. Publish companion apps separately.</p>
       {/each}
-      <label>Library title<input required bind:value={title} maxlength="64"/></label>
+      <div class="identity">
+        <AppIconPicker label="Library icon" fallback="library" bind:icon bind:busy={preparing}>
+          <LibraryArtwork icons={artwork}/>
+        </AppIconPicker>
+        <label>Library title<input placeholder="Use the website domain" bind:value={title} maxlength="64"/></label>
+      </div>
+      <small>{icon?"Custom icons require updated AMS readers. Reset to use app icons.":"Uses up to four app icons. Select the icon to customize it."}</small>
       <label>Published URL<input required type="url" placeholder="https://example.org/featured.amslib" bind:value={url}/></label>
       <div><label>Stable library ID<input required bind:value={id} maxlength="48"/></label>
         <label>Revision<input type="number" min="1" step="1" bind:value={revision}/></label></div>
@@ -65,7 +78,7 @@
       {/if}
       <label>Private signing key<input type="file" accept=".jwk" onchange={e=>key=e.currentTarget.files?.[0]}/></label>
       <small>Reuse the same key and increase the revision for each release. Never upload your private key.</small>
-      <button class="btn primary" disabled={busy||!chosen.length}>{busy?"Building…":!key?"Create and save private key":"Build library"}</button>
+      <button class="btn primary" disabled={busy||preparing||!chosen.length}>{busy?"Building…":!key?"Create and save private key":"Build library"}</button>
     </fieldset>
   </form>
   {#if status}<p role="status">{status}</p>{/if}
@@ -83,5 +96,11 @@
   details{padding:1em 0}summary{font-weight:700;cursor:pointer;color:var(--accent-ink)}
   label,fieldset{display:grid;gap:.45em;min-width:0}fieldset{border:0;gap:.9em;padding:0}
   input,select{width:100%;min-width:0;box-sizing:border-box}div{display:grid;grid-template-columns:2fr 1fr;gap:1em}
+  input:not([type="checkbox"]),select{background:var(--field);color:var(--ink);border:1px solid var(--line);
+    font:inherit;border-radius:.75rem;padding:.62em .76em}
+  input:focus-visible,select:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+  small{color:var(--ink-soft)}
+  .identity{grid-template-columns:auto minmax(0,1fr);align-items:center}
+  .identity label{grid-row:1;grid-column:2}
   .choice{display:flex;align-items:center}.choice input{width:auto}button{margin:.25em 0;max-width:100%;overflow-wrap:anywhere;white-space:normal;height:auto}
 </style>

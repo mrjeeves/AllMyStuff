@@ -155,6 +155,10 @@
   let selected = $state(""),
     problem = $state("");
   import type { Release } from "../../domain-library";
+  import type { SwitchReview, SwitchData } from "../../library-switch";
+  import SwitchApp from "./SwitchApp.svelte";
+  let switching = $state.raw<SwitchReview>();
+  let switchData = $state<SwitchData>("keep");
   let release=$state.raw<Release>();
   let incoming = $state.raw<Installation>(),
     busy = $state(false);
@@ -232,7 +236,7 @@
     link = $state("");
   import { openInvitation } from "../../play-together";
   const gameRoom = $derived(incoming && invitedGameRoom(incoming.app,link));
-  const reviewTitle = $derived(gameRoom ? "Game invitation" : replacing && incoming && !editing ? "Update app" : screen);
+  const reviewTitle = $derived(switching ? "Switch app source" : gameRoom ? "Game invitation" : replacing && incoming && !editing ? "Update app" : screen);
   const packagePreview = $derived.by(() => {
     if (!record || !delivery) return;
     if (!options.includes(delivery)) return { error: "The app’s connections changed. Review the sharing options." };
@@ -322,6 +326,7 @@
   );
   async function show(next: typeof screen, recipient = "") {
     editing = replacing = undefined;
+    switching = undefined;
     conflict = "";
     reconnecting=undefined;
     session++;
@@ -344,8 +349,10 @@
     if (!dialog?.open) dialog?.showModal();
     if (creating || incoming) void showStep();
   }
-  function review({ link: destination, audience: _audience, ...candidate }: AppReview, origin?:Release) {
+  function review({ link: destination, audience: _audience, ...candidate }: AppReview, origin?:Release, change?:SwitchReview) {
     release=origin;
+    switching=change;
+    switchData=change && change.previous.app.view!==candidate.app.view ? "clear" : "keep";
     let entry = candidate;
     const current = library.installed.find(r => r.app.id === candidate.app.id);
     replacing = undefined;
@@ -355,6 +362,8 @@
           compareVersions(entry.app.version, editing.app.version) <= 0)
         throw Error("The installed app changed. Reopen the editor.");
       replacing = editing;
+    } else if (change) {
+      replacing = change.previous;
     } else if (current && !creating && !reconnecting && !sameInvitation(current, candidate)) {
       try {
         entry = planSharedUpdate(current, candidate);
@@ -371,7 +380,7 @@
     incoming = entry;
     companions = [];
     const scope = mapKey(entry);
-    const compatible = !!replacing && mapKey(replacing) === scope;
+    const compatible = !switching && !!replacing && mapKey(replacing) === scope;
     connect = compatible && appOptions.get(scope, "map", false);
     mount = compatible && appOptions.get(scope, "mount", false);
     openAfter = false;
@@ -394,7 +403,8 @@
     busy = true;
     problem = "";
     try {
-      if (!installedInstance) installedInstance = await library.install(entry, companions, replacing,release);
+      if (!installedInstance) installedInstance = await library.install(entry, companions, replacing, release,
+        switching && {...switching, data:switchData});
       await tick();
       if (!dialog?.open || incoming !== entry) return;
       const item = reviewedItem;
@@ -441,6 +451,7 @@
   function confirmLabel(entry: Installation) {
     if (installedInstance) return "Retry saving choices";
     if (editing) return launchAfterSave ? "Save & open" : "Save changes";
+    if (switching) return switchData==="clear" ? "Clear & switch" : "Switch & keep";
     if (replacing) return "Update";
     if (creating) return launchAfterSave ? "Create & open" : "Create app";
     if (!canChooseProgram && offersBinary(entry) && !offersBrowser(entry) && app.fleetNetworkId)
@@ -499,7 +510,7 @@
   <AppShareOverview bind:this={appShares} {tiles} share={shareApp} />
   {#if libraryPage}
     <HomeLibrary page bind:this={libraryView} {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId}
-      install={(entry,origin)=>{void show("Install app");review(entry,origin);}} />
+      install={(entry,origin,change)=>{void show("Install app");review(entry,origin,change);}} />
   {:else}
   <AppGrid
     {editApp}
@@ -563,7 +574,7 @@
       <AppIcon id={appIcon(record.app)} size={42}/>
     {/if}
     <h2 bind:this={heading} tabindex="-1">
-      {#if complete}{replacing ? "App updated" : "App installed"}
+      {#if complete}{switching ? "App switched" : replacing ? "App updated" : "App installed"}
       {:else if delivery && screen === "Share app" && record}Share {record.app.name}
       {:else}{reviewTitle}{/if}{#if creating}<span
           class="sr-only"
@@ -633,16 +644,16 @@
             <small>{def.page.bundle.files} {def.page.bundle.files===1?"file":"files"} · {bytesLabel(def.page.bundle.bytes)} compressed · {bytesLabel(def.page.bundle.unpacked)} expanded</small>
           {/if}
           {#if complete}
-            <small class="installed" role="status">{replacing ? "Updated" : "Installed"} · v{def.version}</small>
+            <small class="installed" role="status">{switching ? "Switched" : replacing ? "Updated" : "Installed"} · v{def.version}</small>
           {:else}
             <small class="visibility"
-              >{visibilityLabel(def)} · {def.visibility === "public"
+              >{visibilityLabel(def)}{#if !switching} · {def.visibility === "public"
                 ? "Visible fleets can download and share copies."
                 : def.visibility==="requestable" && creating
                   ? "Visible fleets can request a copy. Your fleet approves each download."
                 : creating
                   ? "Only your fleet can invite others."
-                  : "You can’t share this app again."}</small
+                  : "You can’t share this app again."}{/if}</small
             >
             {#if creating}
               <small
@@ -659,7 +670,7 @@
                   : "Main window when open"}</small
               >
             {:else if release}
-              <small>Signed library · {new URL(release.pin.url).hostname} · Updates from this site</small>
+              <small>Signed library · {new URL(release.pin.url).hostname}{switching ? "" : " · Updates from this site"}</small>
             {:else}
               <small
                 >{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned app"} · Only install if you trust
@@ -720,7 +731,10 @@
       {#if link && !gameRoom}<p class="destination">
           <Icon name="rooms" size={16} /> Open at <strong>{readLink(link)?.path}</strong>
         </p>{/if}
-      {#if replacing && !complete}
+      {#if switching && !complete}
+        <SwitchApp review={switching} next={incoming} fleet={!!app.fleetNetworkId}
+          disabled={busy || !!installedInstance} bind:data={switchData}/>
+      {:else if replacing && !complete}
         <div class="revision">
           <strong>v{replacing.app.version} → v{def.version}</strong>
           <span>{app.fleetNetworkId ? "Updates this fleet’s installation." : "Updates this installation."} Home placement and saved data stay in place.</span>
@@ -881,12 +895,14 @@
               : "Files & drives"}.</small
           >
         {/if}
+        {#if !switching}
         <small class="scope"
           >{app.fleetNetworkId
             ? "The app syncs to your fleet. Device setup stays here."
             : "The app and your choices stay on this device."}
 </small
         >
+        {/if}
         <details class="limits">
           <summary>App details & privacy</summary>
           <small>{def.id} · v{def.version}</small>
@@ -919,7 +935,7 @@
             class="btn"
             disabled={busy}
             onclick={() => {
-              if (installedInstance || chatDialog?.filter === "install") dialog?.close();
+              if (installedInstance || switching || chatDialog?.filter === "install") dialog?.close();
               else if (reconnecting && recovering) {
                 dialog?.close();
                 reconnecting=undefined;
@@ -931,7 +947,7 @@
                 void showStep();
               }
               problem = "";
-            }}>{complete ? "Done" : installedInstance ? "Close" : chatDialog?.filter === "install" ? "Cancel" : "Back"}</button
+            }}>{complete ? "Done" : installedInstance ? "Close" : switching || chatDialog?.filter === "install" ? "Cancel" : "Back"}</button
           >
           {#if duplicate && matches}
             <button
@@ -969,7 +985,7 @@
                 {#if creating}
                   {busy ? "Saving…" : confirmLabel(incoming)}
                 {:else}
-                  {@const progress = replacing ? "Updating…" : "Installing…"}
+                  {@const progress = switching ? "Switching…" : replacing ? "Updating…" : "Installing…"}
                   <span class="pill-measure" aria-hidden="true">{progress}</span>
                   <span class="pill-face">
                     {#if busy}

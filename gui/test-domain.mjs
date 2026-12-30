@@ -19,16 +19,41 @@ try {
     const {files}=await publish(recipe,key,async file=>new Blob([readFileSync(file)]));
     releases.push(files);
   }
+  const catalogs=new Map(), requests=[];
+  const art=["book:indigo","bolt:sunset","music:berry","camera:lagoon","film:graphite"];
+  async function shelf(site,title,icon,apps,categories=[]){
+    const url="https://"+site+".example.org/apps.amslib";
+    const {files}=await publish({url,title,id:site,icon,apps,categories,revision:1,
+      expires:new Date(Date.now()+86400000).toISOString()},key,async name=>new Blob([JSON.stringify({
+        format:"ams.app/v1",visibility:"public",id:"example."+name,name,version:"1.0.0",
+        icon:art[Number(name)],view:"checklist"
+      })]));
+    for(const [name,file] of files)catalogs.set(new URL(name,url).href,file);
+    return url;
+  }
+  const sites=[
+    await shelf("studio","Studio tools","brush:orchid",["0","1"]),
+    await shelf("arcade","Arcade",undefined,["0"],[{id:"more",title:"More",apps:["0","1","2","3","4"]}]),
+    await shelf("duo","Two apps",undefined,["1","2"])
+  ];
   let index=0,offline=false;
+  let hold;
+  async function whilePaused(suffix,run){
+    let resume;
+    hold={suffix,wait:new Promise(done=>{resume=done;})};
+    try{await run();}finally{hold=undefined;resume();}
+  }
   const errors=[];
   const p=await browser.newPage({viewport:{width:990,height:850},reducedMotion:"reduce"});
   p.setDefaultTimeout(9000);
   p.on("pageerror",e=>{errors.push(e.message);console.error(e.message)});
   await p.route("**/*",async route=>{
     const href=route.request().url();
-    if(href.startsWith("https://allmystuff.works/libraries/")){
+    if(href.startsWith("https://allmystuff.works/libraries/")||catalogs.has(href)){
+      requests.push(href);
       if(offline)return route.abort();
-      const file=releases[index].get(href.split("/").pop());
+      if(hold && href.endsWith(hold.suffix))await hold.wait;
+      const file=catalogs.get(href)??releases[index].get(href.split("/").pop());
       return route.fulfill({status:file?200:404,headers:{"access-control-allow-origin":"*"},body:file?Buffer.from(await file.arrayBuffer()):""});
     }
     if(!href.startsWith(base))return route.abort();
@@ -53,12 +78,21 @@ try {
     await p.waitForFunction(()=>window.testLibrary?.ready,null,{timeout:60000});
     await button(p.locator(".pages"),"App Library").click();
     await pane.waitFor();
-    await pane.getByText("Add library",{exact:false}).first().click();
+    const addLibrary=pane.getByRole("button",{name:/Add library/});
+    const addCard=addLibrary.filter({hasText:".amslib"});
+    await addCard.waitFor();
+    assert.equal(await addLibrary.count(),1);
+    await addCard.click();
     await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
     await button(domain,"Preview").click();
     await button(domain,"Add library").click();
     await pane.getByText("Library added.",{exact:false}).waitFor();
     assert.equal(await p.evaluate(()=>window.testLibrary.installed.some(i=>i.app.id==="games.sunwake")),false);
+    await domain.getByText("‹ App Library").click();
+    const saved=pane.getByRole("button",{name:/allmystuff\.works Featured apps/});
+    await saved.locator('img[data-app-icon="custom"]').waitFor();
+    assert.equal(requests.some(s=>s.endsWith(".amsapp")),false);
+    await saved.click();
     await domain.getByText("Games ›").click();
     await button(domain,"Get").click();
     await button(dialog,"Install").click();
@@ -69,6 +103,8 @@ try {
     await p.setViewportSize({width:390,height:844});
     await domain.getByText("‹ Featured apps").click();
     await domain.getByText("‹ App Library").click();
+    await addLibrary.waitFor();
+    assert.equal(await addCard.count(),0);
     await pane.getByText("Featured apps",{exact:true}).first().click();
     await domain.getByText("Games ›").click();
     await button(domain,"Update").waitFor();
@@ -93,6 +129,8 @@ try {
     await button(domain,"Remove library").click();
     await button(domain,"Confirm removal").click();
     await p.waitForFunction(()=>window.testLibrary.domains.sites.length===0);
+    await addCard.waitFor();
+    assert.equal(await addLibrary.count(),1);
     assert.deepEqual(await receipt(),result);
     const cli=await p.evaluate(async url=>{
       const l=window.testLibrary,id="games.sunwake";
@@ -134,7 +172,106 @@ try {
         after.copies[0].follow,rejected,manual===linked.copies[0].instance];
     },url);
     assert.deepEqual(cli,[result.version,true,false,0,true,3,true]);
+    // Leave the site for an independently supplied copy with the same ID, then
+    // return through a signed listing. No new source can inherit a receipt.
+    const other=await p.evaluate(async()=>{
+      const {reviewSwitch}=await import("/src/library-switch.ts");
+      const lib=window.testLibrary, old=lib.installed.find(r=>r.app.id==="games.sunwake");
+      const review=reviewSwitch(lib,old,"Studio");
+      const next={app:old.app,source:"copy",mode:old.mode,receivedFrom:"studio"};
+      await lib.install(next,[],old,undefined,{...review,data:"keep"});
+      return {instance:old.instance,receipt:lib.domains.receipts.has(old.app.id)};
+    });
+    assert.equal(other.receipt,false);
+    await addCard.click();
+    await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
+    await button(domain,"Preview").click();
+    await domain.getByText("Games ›").click();
+    await button(domain,"Add library").click();
+    await button(domain,"Remove library").waitFor();
+    await domain.getByText("Installed · Received copy",{exact:true}).waitFor();
+    await whilePaused(".amsapp",async()=>{
+      await button(domain,"Switch").click();
+      await domain.locator('[aria-busy="true"] [data-activity="Downloading"]').waitFor();
+    });
+    const change=p.getByRole("dialog",{name:"Switch app source"});
+    await change.getByText(/allmystuff.works · v/).waitFor();
+    await button(change,"Switch & keep").click();
+    await button(change,"Done").click();
+    assert.deepEqual(await receipt(),{ids:[other.instance],version:result.version,site:url});
+    await button(domain,"Open").waitFor();
+    await whilePaused("featured.amslib",async()=>{
+      await p.evaluate(async()=>{
+        const {windowRefresh}=await import("/src/window-refresh.ts");
+        window.refreshDone=windowRefresh.run();
+      });
+      await domain.locator('[data-activity="Checking"]').waitFor();
+    });
+    await p.evaluate(()=>window.refreshDone);
+    await domain.getByRole("heading",{name:"Games",exact:true}).waitFor();
+    await button(domain,"Open").waitFor();
+
+    // A manually installed build with the same version but different contents
+    // needs a switch review. Linking it as if the packages matched would be unsafe.
+    const manual=await p.evaluate(async url=>{
+      const lib=window.testLibrary;
+      await lib.remove("games.sunwake");
+      const {fetchRoot,descend,fetchEntry}=await import("/src/domain-library.ts");
+      const page=(await descend(await fetchRoot(lib,url),["games"])).at(-1);
+      const entry=await fetchEntry({page,item:page.body.apps[0]});
+      return lib.install({...entry,app:{...entry.app,description:"Local draft"}});
+    },url);
+    await button(domain,"Review").click();
+    assert(await change.getByRole("radio",{name:/Keep data/}).isChecked());
+    await button(change,"Cancel").click();
+    assert.deepEqual((await receipt()).ids,[manual]);
+    assert.equal((await receipt()).site,undefined);
+    await button(domain,"Review").click();
+    await change.getByRole("radio",{name:/Clear data/}).check();
+    await button(change,"Clear & switch").click();
+    await button(change,"Done").click();
+    const cleared=await receipt();
+    assert.equal(cleared.site,url);
+    assert.equal(cleared.version,result.version);
+    assert.equal(cleared.ids.length,1);
+    assert.notEqual(cleared.ids[0],manual);
+    await button(domain,"Open").waitFor();
+    await domain.getByText("‹ Featured apps").click();
+    await domain.getByText("‹ App Library").click();
+    const start=requests.length;
+    await p.evaluate(async sites=>{
+      const {fetchRoot}=await import("/src/domain-library.ts");
+      const lib=window.testLibrary;
+      for(const url of sites)await lib.rememberSite((await fetchRoot(lib,url)).pin);
+    },sites);
+    const verifyIcons=async(title,expected)=>{
+      const icons=pane.getByRole("button",{name:title}).locator("[data-app-icon]");
+      await icons.nth(expected.length-1).waitFor();
+      assert.deepEqual(await icons.evaluateAll(els=>els.map(e=>e.dataset.appIcon)),expected);
+    };
+    await verifyIcons(/Studio tools/,["brush:orchid"]);
+    await verifyIcons(/Arcade/,art.slice(0,4));
+    await verifyIcons(/Two apps/,art.slice(1,3));
+    const square=await pane.getByRole("button",{name:/Two apps/}).locator(".quad").boundingBox();
+    assert.equal(square.width,square.height);
+    await saved.locator('img[data-app-icon="custom"]').waitFor();
+    assert(!requests.slice(start).some(s=>s.endsWith(".amsapp")));
+    offline=true;
+    await saved.click();
+    await domain.getByText("Offline · Last checked",{exact:false}).waitFor();
+    await domain.getByText("‹ App Library").click();
+    await verifyIcons(/Arcade/,art.slice(0,4));
+    await saved.locator('img[data-app-icon="custom"]').waitFor();
+    await pane.getByRole("region",{name:"Fleet libraries"}).getByRole("button",{name:/Yours/}).click();
+    await pane.getByText("Publish a library",{exact:true}).click();
+    const picker=button(pane,"Choose library icon");
+    await picker.click();
+    await button(pane,"Book icon").click();
+    await picker.locator('[data-app-icon="book:indigo"]').waitFor();
+    await button(pane,"Reset").click();
+    assert.equal(await picker.locator('[data-app-icon="book:indigo"]').count(),0);
+    await button(pane,"Done").click();
     assert.deepEqual(errors,[]);
-    console.log("Passed: signed root, Games category, install, Back, phone-width update, offline cache, matching receipt, removal, CLI bridge, manual linking and conflicts",first.version,result.version);
+    console.log("Passed: signed root, Games category, install, Back, phone-width update, offline cache, matching receipt, removal, CLI bridge, manual linking, conflicts, progress, fresh storage and library icons",first.version,result.version);
   }catch(e){console.error((await p.locator("body").innerText()).slice(-1100));throw e;}
 }finally{await browser.close();await server.close();}

@@ -7,7 +7,9 @@
   import { app } from "../../store.svelte";
   import { fleetLabel } from "../../claim-destinations";
   import { categories, shelves, previewListings, type Listing, type Offer } from "../../app-catalog";
-  import type { Installation } from "../../fleet-apps";
+  import { reviewSwitch, type LibraryInstaller } from "../../library-switch";
+  import { libraryActivity } from "../../app-activity";
+  import LibraryProgress from "./LibraryProgress.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import { memberKey } from "../../app-layout";
   import type { AppTile } from "./catalog";
@@ -18,7 +20,7 @@
 
   let {library,tiles,install,term,show,showUpdates,selected=$bindable("")}:{
     tiles:AppTile[];
-    library:AppLibrary;install:(entry:Installation)=>void;term:string;show:boolean;showUpdates:boolean;selected:string;
+    library:AppLibrary;install:LibraryInstaller;term:string;show:boolean;showUpdates:boolean;selected:string;
   }=$props();
   let tag=$state(""),error=$state("");
   const routes=$derived(JSON.stringify(visibleRoutes()));
@@ -38,7 +40,9 @@
   const sameRelease=(a:Offer,b:Offer)=>a.device===b.device && a.thread===b.thread &&
     a.item.id===b.item.id && a.item.version===b.item.version && a.item.visibility===b.item.visibility;
   const separateDownloads=$derived(!selected && showUpdates
-    ? downloads.filter(j=>!updates.some(u=>sameRelease(u.offer,j))) : downloads);
+    ? downloads.filter(j=>!updates.some(u=>sameRelease(u.offer,j)))
+    : downloads.filter(j=>j.thread!==selected || !store.fleets.find(f=>f.thread===selected)?.apps.some(
+        a=>a.availability.state==="conflict" && sameRelease(j,a))));
   type Row = Offer | {item:Listing};
   const available=$derived<Row[]>(fleet?.apps.filter(a=>(preview ? matchOwn : fleet.title.toLocaleLowerCase().includes(term))||matches(a.item))??[]);
   const tags=$derived(categories(available,a=>a.item.tags));
@@ -50,34 +54,74 @@
     const copy=library.installed.find(r=>r.app.id===offer.item.id && r.source==="copy" && r.receivedFrom===offer.device);
     return copy && tiles.find(tile=>tile.key===memberKey(copy));
   }
-  function choose(thread:string) {selected=thread;tag=error="";}
+  let waiting = $state.raw<Offer>();
+  function choose(thread:string) {waiting=undefined;selected=thread;tag=error="";}
   export function back() {
     if (!selected) return false;
     choose("");
     return true;
   }
-  function run(fn:()=>unknown) {
-    error="";
-    void Promise.resolve().then(fn).catch(e=>error=e instanceof Error?e.message:String(e));
+  function run(fn:()=>unknown, background=false) {
+    if(!background)error="";
+    return Promise.resolve().then(fn).catch(e=>{
+      if(!background || !error)error=e instanceof Error?e.message:String(e);
+    });
   }
   function refresh() { run(actions.scan); }
-  function review(nonce:string) { run(async()=>install(await actions.review(nonce))); }
+  // An automatic scan must not erase a failed install review.
+  function rescan() { run(actions.scan,true); }
+  let reviewing=false, active=true;
+  function review(nonce:string) {
+    if(reviewing)return;
+    reviewing=true;
+    run(async()=>{
+      const job=downloads.find(j=>j.nonce===nonce);
+      if(!job)throw Error("Refresh App Library to review this download.");
+      const current=library.installed.find(r=>r.app.id===job.item.id);
+      const entry=await actions.review(nonce);
+      if(!active || !store.jobs.some(j=>j.nonce===nonce && j.entry))return;
+      if(job.availability.state!=="conflict")return install(entry);
+      if(!current || !library.installed.includes(current) || entry.receivedFrom!==job.device)
+        throw Error("This app changed. Review the listing again.");
+      install(entry,undefined,reviewSwitch(library,current,job.title));
+    }).finally(()=>{reviewing=false;});
+  }
+  async function requestSwitch(offer: Offer) {
+    error="";
+    waiting=offer.item.visibility==="public" ? offer : undefined;
+    try { await actions.request(offer); }
+    catch(e) {
+      waiting=undefined;
+      error=e instanceof Error?e.message:String(e);
+    }
+  }
+  // Only continue a public switch opened here. Approval may arrive much later.
+  $effect(()=>{
+    const target=waiting;
+    if(!target)return;
+    const job=downloads.find(j=>sameRelease(target,j));
+    if(!job || !["Ready","Declined","Failed"].includes(job.state))return;
+    untrack(()=>{
+      waiting=undefined;
+      if(job.entry && selected===job.thread && !document.hidden)review(job.nonce);
+    });
+  });
   $effect(()=>{
     void routes;
     if (library.ready) {
-      const timer=setTimeout(refresh,200);
+      const timer=setTimeout(rescan,200);
       return ()=>clearTimeout(timer);
     }
     return;
   });
   onMount(()=>{
-    const timer=setInterval(()=>{if (!document.hidden && !store.scanning) refresh();},60_000);
-    return ()=>clearInterval(timer);
+    const timer=setInterval(()=>{if (!document.hidden && !store.scanning) rescan();},60_000);
+    return ()=>{active=false;clearInterval(timer);};
   });
   onAmsRefresh(refresh);
   $effect(()=>{
     const complete=store.jobs.filter(j=>j.state==="Ready" && installed(j));
-    untrack(()=>complete.forEach(j=>run(()=>actions.dismiss(j.nonce))));
+    untrack(()=>complete.forEach(j=>run(()=>actions.dismiss(j.nonce),true)));
   });
 </script>
 
@@ -86,6 +130,8 @@
   {@const job=a && downloads.find(j=>sameRelease(j,a))}
   {@const ask=row.item.visibility==="requestable"}
   {@const info=a?.availability}
+  {@const busy=a && libraryActivity(a.item.id)}
+  {@const checking=a && (store.checking.includes(a.device) || !library.ready)}
   <article class="row" tabindex="-1" id={publisher && job ? "library-alert-"+job.ref : undefined}>
     <AppIcon id={row.item.icon??"code:lagoon"} size={54}/>
     <div class="info"><strong>{row.item.name}</strong>
@@ -98,16 +144,14 @@
         {/if}
       {:else}
         <small>{ask?"Approval required":"Public"} · v{row.item.version}</small>
+        {#if info?.state==="conflict" && (job?.error || job?.state==="Declined")}
+          <small role="status">{job.error || "Request declined"}</small>
+        {/if}
       {/if}
     </div>
     {#if !a || !info}
       <span class="pill sample" class:yes={!ask}>{ask?"Request":"Get"}</span>
-    {:else if info.state==="conflict"}<small class="explain">ID already in use</small>
-    {:else if info.state==="installed" || info.state==="newer"}
-      {@const tile=installedTile(a)}
-      {#if tile}
-        <button class="pill yes" disabled={!library.ready} onclick={tile.run}>Open</button>
-      {:else}<small>Installed</small>{/if}
+    {:else if busy}<LibraryProgress job={busy}/>
     {:else if job && !job.entry && job.state!=="Failed" && job.state!=="Declined"}
       {@const percent=job.state==="Downloading" && job.size ? Math.floor(job.done*100/job.size) : undefined}
       <button class="pill pending" disabled aria-busy="true" aria-live="polite">
@@ -117,9 +161,21 @@
           {percent===undefined ? job.state : percent+"%"}
         {/if}
       </button>
-      {#if publisher}
-        <button class="icon" aria-label={"Dismiss "+job.item.name+" update"} onclick={()=>run(()=>actions.dismiss(job.nonce))}><Icon name="close" size={16}/></button>
+      {#if publisher || info.state==="conflict"}
+        <button class="icon" aria-label={"Dismiss "+job.item.name+" download"} onclick={()=>run(()=>actions.dismiss(job.nonce))}><Icon name="close" size={16}/></button>
       {/if}
+    {:else if info.state==="installed" || info.state==="newer"}
+      {@const tile=installedTile(a)}
+      {#if tile}
+        <button class="pill yes" disabled={!library.ready} onclick={tile.run}>Open</button>
+      {:else}<small>Installed</small>{/if}
+    {:else if info.state==="conflict" && job?.entry}
+      <button class="pill yes" onclick={()=>review(job.nonce)}>Review</button>
+      <button class="icon" aria-label={"Dismiss "+job.item.name+" download"} onclick={()=>run(()=>actions.dismiss(job.nonce))}><Icon name="close" size={16}/></button>
+    {:else if checking}<LibraryProgress/>
+    {:else if info.state==="conflict"}
+      <button class="pill" class:yes={!ask} onclick={()=>requestSwitch(a)}>{job?.error ? "Retry" : ask ? "Request" : "Switch"}</button>
+      {#if job}<button class="icon" aria-label={"Dismiss "+job.item.name+" download"} onclick={()=>run(()=>actions.dismiss(job.nonce))}><Icon name="close" size={16}/></button>{/if}
     {:else if publisher && job}
       {#if job.entry}<button class="pill yes" onclick={()=>review(job.nonce)}>Review</button>{/if}
       {#if job.state==="Failed"}<button class="pill" onclick={()=>run(()=>actions.retry(job.nonce))}>Retry</button>{/if}
@@ -155,13 +211,15 @@
   <section aria-label="App downloads">
     <h2>Downloads</h2>
     {#each separateDownloads as j (j.nonce)}
+      {@const progress=libraryActivity(j.item.id)}
       <div class="row box" id={"library-alert-"+j.ref} tabindex="-1">
         <AppIcon id={j.item.icon??"code:lagoon"} size={42}/>
         <div class="info"><strong>{j.item.name}</strong>
           <small role="status">{j.title} · v{j.item.version} · {j.error || (j.state==="Requested" ? "Waiting for approval" : j.state)}
             {j.state==="Downloading" && j.size ? Math.floor(j.done*100/j.size)+"%" : ""}</small>
         </div>
-        {#if j.entry}<button class="pill yes" onclick={()=>review(j.nonce)}>Review</button>{/if}
+        {#if j.entry && progress}<LibraryProgress job={progress}/>
+        {:else if j.entry}<button class="pill yes" onclick={()=>review(j.nonce)}>Review</button>{/if}
         {#if j.state==="Failed"}<button class="pill" onclick={()=>run(()=>actions.retry(j.nonce))}>Retry</button>{/if}
         <button class="icon" aria-label={"Dismiss "+j.item.name} onclick={()=>run(()=>actions.dismiss(j.nonce))}><Icon name="close" size={16}/></button>
       </div>
@@ -268,8 +326,7 @@
   .info strong {font-size:1.02rem;letter-spacing:-.017em}
   small {color:var(--ink-soft);font-size:.84rem;display:block;margin-top:.22rem}
   .title small {flex:none}
-  .explain {max-width:7rem;text-align:right}
-  .grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));column-gap:1.7rem}
+    .grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));column-gap:1.7rem}
   article {border-top:1px solid var(--line);padding:.95rem 0}
   .box {margin-top:.5rem;flex-wrap:wrap}
   .box .info {min-width:min(9rem,100%)}

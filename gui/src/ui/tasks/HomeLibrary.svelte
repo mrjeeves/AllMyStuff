@@ -8,7 +8,7 @@
   import { memberKey } from "../../app-layout";
   import MakeMine from "./MakeMine.svelte";
   import DomainCollections from "./DomainCollections.svelte";
-  import type {Release} from "../../domain-library";
+  import type {LibraryInstaller} from "../../library-switch";
   import FleetCollections from "./FleetCollections.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { AppGroup } from "../../app-layout";
@@ -20,7 +20,7 @@
 
   let { library, tiles, fleet, shareApp, editApp, open, install, page = false }: {
     library: AppLibrary; tiles: AppTile[]; fleet: boolean; page?: boolean;
-    install?:(entry:Installation,source?:Release)=>void;
+    install?:LibraryInstaller;
     shareApp:(id:string) => void;
     editApp:(id:string) => void;
     open:(action:"Create app"|"Install app") => void;

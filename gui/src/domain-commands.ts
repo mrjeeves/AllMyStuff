@@ -81,7 +81,7 @@ export async function domainCommand(library:AppLibrary, input:Args, active:()=>b
   }
   const path=req.path?.split("/")??(target.path.length?target.path:receipt?.path??[]);
   const page=(await descend(root,path)).at(-1)!;check();
-  if(action==="browse")return {pin:page.pin,path,cachedAt:page.cachedAt,collections:page.body.categories,
+  if(action==="browse")return {pin:page.pin,icon:root.body.icon,path,cachedAt:page.cachedAt,collections:page.body.categories,
     apps:page.body.apps?.map(item=>({...item,action:available(library,{item,page}),...releaseLinks(page.pin.url,path,item.id)}))};
   const item=page.body.apps?.find(a=>a.id===(req.id??target.id));
   if(!item||!["get","link"].includes(action))throw Error("Choose a listed app and category.");

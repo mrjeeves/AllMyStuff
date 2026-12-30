@@ -117,11 +117,11 @@
     busy = true;
     error = "";
     try {
-      await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan, outbound.file);
+      const delivered = await deliverAppMessage(row, text, () => !!valid(), plan, () => review?.plan, outbound.file);
       if (!thread || gameRoom) app.toast("ok", (gameRoom ? "Game invite sent to " : "Sent to ") + row.title);
       sent?.();
       // Navigating away would close the room we just invited them to.
-      if (!invitation?.app.page || !invitation.link) app.openTask("rooms", undefined, row.key);
+      if (!invitation?.app.page || !invitation.link) app.openTask("rooms", undefined, delivered || row.key);
     } catch (e) {
       error =
         (plan ? "Send incomplete. Access may already be saved. Check Sharing before retrying. " : "") +

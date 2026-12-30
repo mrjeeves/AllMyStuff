@@ -66,6 +66,84 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("Sharing opens the recipient in Chat, including a separate Chat window",async()=>{
+    const sender=await device(), chat=await device();
+    for(const page of [sender,chat])await page.evaluate(async()=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      window.box=inbox;
+      const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+      window.demo.direct={...window.demo.direct,links:["Alex","Taylor"].map(name=>({
+        id:name,local:side(inbox.me,"Studio"),remote:side(name.toLowerCase(),name)
+      }))};
+      await inbox.refresh();
+    });
+    await chat.evaluate(()=>{
+      window.demo.appWindow="rooms";
+      window.demo.showTask({page:"rooms",selected:"fleet:Alex"});
+      window.box.supportsChanges=true;
+    });
+    const heading=(page,name)=>page.locator(".chat section header h2").filter({hasText:name});
+    await heading(chat,"Alex").waitFor();
+    await chat.locator(".chat .filters").getByText("Unread",{exact:true}).click();
+    await sender.locator(".pages").getByRole("button",{name:"Devices",exact:true}).first().click({button:"right"});
+    await sender.getByRole("menuitem",{name:"Share shortcut",exact:true}).click();
+    const dialog=sender.getByRole("dialog",{name:"Share app",exact:true});
+    await dialog.getByLabel("Choose a chat").selectOption("fleet:Taylor");
+    await dialog.getByRole("button",{name:"Send to Chat",exact:true}).click();
+    await heading(sender,"Taylor").waitFor();
+    const line=await sender.evaluate(()=>window.box.demo.at(-1));
+    assert.equal(line.thread,"fleet:Taylor");
+    // Separate renderers can receive navigation before the Chat update event.
+    await chat.evaluate(line=>{
+      window.box.demo.push(line);
+      window.demo.showTask({page:"rooms",selected:line.thread});
+    },line);
+    await heading(chat,"Taylor").waitFor();
+    await chat.locator('.person[aria-pressed="true"]').filter({hasText:"Taylor"}).waitFor();
+    await chat.getByRole("log").getByRole("button",{name:"Open Devices"}).waitFor();
+    // Reopening the same conversation should show the new message, even
+    // when the window has not received its background update yet.
+    await chat.evaluate(line=>{
+      window.box.demo.push({...line,id:"again",seq:2,text:"Shared again"});
+      window.demo.showTask({page:"rooms",selected:line.thread});
+    },line);
+    await chat.getByRole("log").getByText("Shared again").waitFor();
+    // A newly created group isn't in the popout's cached directory.
+    await chat.setViewportSize({width:390,height:844});
+    await chat.getByRole("button",{name:"Back to conversations"}).click();
+    await chat.evaluate(line=>{
+      const thread="group:friends";
+      window.box.demo.push({...line,thread,id:"group-share",seq:3,
+        group:{title:"Friends",members:[window.box.me,"alex","taylor"],host:window.box.me}});
+      window.demo.showTask({page:"rooms",selected:thread});
+    },line);
+    await heading(chat,"Friends").waitFor();
+    await chat.getByRole("log").getByRole("button",{name:"Open Devices"}).waitFor();
+    // If the directory is visible before the account initializes, keep the
+    // explicit navigation through the first refresh that clears local state.
+    await chat.evaluate(async()=>{
+      window.box.account="";
+      window.demo.showTask({page:"rooms",selected:"fleet:Alex"});
+      await new Promise(requestAnimationFrame);
+      await window.box.refresh();
+    });
+    await heading(chat,"Alex").waitFor();
+    // Never leave the previous recipient's composer live while waiting.
+    await chat.evaluate(()=>window.demo.showTask({page:"rooms",selected:"fleet:missing"}));
+    await chat.getByText("Opening conversation…").waitFor();
+    assert.equal(await chat.getByLabel("Message",{exact:true}).count(),0);
+    await chat.getByRole("button",{name:"Back to conversations"}).click();
+    await chat.locator(".person").filter({hasText:"Taylor"}).click();
+    await heading(chat,"Taylor").waitFor();
+    await sender.evaluate(()=>window.box.supportsChanges=true);
+    await sender.getByRole("button",{name:"Message options",exact:true}).first().click();
+    await sender.getByRole("button",{name:"Forward",exact:true}).click();
+    await sender.getByRole("dialog",{name:"Message options"}).getByRole("button",{name:/^Alex/}).click();
+    await heading(sender,"Alex").waitFor();
+    await sender.getByRole("log").getByRole("button",{name:"Open Devices"}).waitFor();
+    await sender.close();
+    await chat.close();
+  });
   await t.test("Game chat, private messages, team and proximity voice across three live devices",async t=>{
     const pages=await Promise.all([device(),device(true),device()]);
     t.after(()=>Promise.all(pages.map(p=>p.close())));
@@ -255,7 +333,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const {prepareFolder}=await import("/src/bundle-cache.ts");
       const {parsePackage}=await import("/src/fleet-apps.ts");
       const bundle=await prepareFolder([{path:"index.html",file:new Blob(["<h1>Storyboard</h1>"])},
-        {path:"scene.bin",file:new Blob([crypto.getRandomValues(new Uint8Array(60000))])}]);
+        {path:"scene.bin",file:new Blob(Array.from({length:4},()=>crypto.getRandomValues(new Uint8Array(60000))))}]);
       const app={format:"ams.app/v1",id:"example.board",name:"Storyboard",visibility:"public",tags:["Creative"],
         icon:"book:sunset",view:"page",page:{html:"",bundle,multiplayer:false}};
       await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
@@ -454,7 +532,82 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await guest.evaluate(id=>window.alerts.openById(Number(id)),installAlert.alert);
     await guest.locator('[id^="library-alert-"]:focus').getByText("Storyboard").waitFor();
     assert.equal((await run(guest,"list")).length,2);
-    await catalog(guest,"install",{request:folder.request,yes:true});
+    // Home owns the real encrypted download. Give the library its own JS heap
+    // and storage, and substitute only the native window event transport.
+    const popup=await device();
+    const label="ams-app-library-"+"d".repeat(32);
+    const parts=[];
+    let damage=true;
+    for(const [page,from,dest,to] of [[guest,"main",label,popup],[popup,label,"main",guest]]){
+      await page.exposeFunction("sendLibraryEvent",async(target,event,payload)=>{
+        assert.equal(target,dest);
+        if(payload.action?.type==="review-part")parts.push(payload.action.offset);
+        if(damage && typeof payload.value==="string") {
+          damage=false;
+          payload.value=(payload.value.startsWith("A")?"B":"A")+payload.value.slice(1);
+        }
+        if(payload.view)assert.doesNotMatch(JSON.stringify(payload.view),/"parts"|"archive"/);
+        await to.evaluate(([event,payload])=>{void window.listeners[event]?.({payload});},[event,payload]);
+      });
+      await page.evaluate(async label=>{
+        const {bindLibraryWindow}=await import("/src/library-window.svelte.ts");
+        if(label!=="main")window.demo.appWindow="library";
+        window.listeners={};
+        window.stopLibrary=await bindLibraryWindow(window.testLibrary,{
+          label,listen:async(event,fn)=>{
+            window.listeners[event]=fn;
+            return ()=>delete window.listeners[event];
+          }
+        },window.sendLibraryEvent);
+      },from);
+    }
+    await open(popup);
+    const review=popup.getByRole("region",{name:"App downloads"}).getByRole("button",{name:"Review",exact:true}).first();
+    await review.click();
+    await popup.getByRole("alert").filter({hasText:"checksum mismatch"}).waitFor();
+    assert.equal((await run(popup,"storage")).used,0);
+    parts.length=0;
+    await review.click();
+    const modal=popup.getByRole("dialog",{name:"Install app",exact:true});
+    await modal.waitFor();
+    assert.equal((await run(popup,"storage")).used,0);
+    assert.ok(parts.length>1);
+    await modal.getByRole("button",{name:"Close",exact:true}).click();
+    assert.equal((await run(popup,"storage")).used,0);
+    await review.click();
+    await modal.waitFor();
+    await modal.getByRole("button",{name:"Install",exact:true}).click();
+    await modal.getByRole("button",{name:"Open",exact:true}).waitFor();
+    const installed=await popup.evaluate(async id=>{
+      const {openBundle}=await import("/src/bundle-cache.ts");
+      const record=window.testLibrary.installed.find(r=>r.app.id===id);
+      const content=await openBundle(record.app.page.bundle);
+      return {version:record.app.version,hash:record.app.page.bundle.sha256,size:content.html.length};
+    },get.id);
+    assert.equal(installed.hash,(await run(studio,"inspect",{id:get.id})).record.app.page.bundle.sha256);
+    assert.ok(installed.size>0);
+    await cleared(guest,"ready"); // Installing in the popout dismisses the Home download.
+    await popup.evaluate(()=>window.stopLibrary());
+    await guest.evaluate(()=>window.stopLibrary());
+    await popup.close();
+    // The test profiles have separate stores. Download again for the CLI
+    // install, and evict the draft before reviewing it on Home.
+    const cooldown=()=>pollUntil(()=>studio.evaluate(()=>window.store.requested.size),
+      size=>size===0,"publisher request cooldown");
+    await cooldown();
+    await catalog(guest,"get",{...get,yes:true});
+    const evicted=await ready(get.id);
+    await guest.evaluate(async()=>{
+      const {prepareFolder}=await import("/src/bundle-cache.ts");
+      for(let i=0;i<3;i++)
+        await prepareFolder([{path:"index.html",file:new Blob(["<p>Draft "+i+"</p>"])}]);
+    });
+    await assert.rejects(catalog(guest,"install",{request:evicted.request,yes:true}),/downloaded package expired/);
+    await cooldown();
+    await catalog(guest,"retry",{request:evicted.request,yes:true});
+    const redownload=await ready(get.id);
+    assert.notEqual(redownload.request,evicted.request);
+    await catalog(guest,"install",{request:redownload.request,yes:true});
     await cleared(guest,"ready");
     await run(guest,"launch",{id:"example.flight"});
     await catalog(guest,"alerts",{mode:"off",yes:true});
@@ -626,6 +779,78 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(newNight.app.page.html,"<h1>Night sky</h1>");
     assert.deepEqual(newNight.app.basedOn,mine.app.basedOn);
     assert.equal((await run(host,"inspect",{id:"example.flight"})).record.app.version,"1.11.0");
+    // A matching ID from another fleet is neither an automatic update nor a dead end.
+    // Try both storage choices, including going back to an older, different source.
+    await guest.bringToFront();
+    const changeSource = guest.getByRole("dialog",{name:"Switch app source"});
+    const currentFlight = () => guest.evaluate(async()=>{
+      const lib=window.testLibrary;
+      const record=lib.installed.find(r=>r.app.id==="example.flight");
+      const device=window.demo.localId;
+      const storage=lib.progress(record,lib.securityScope,device);
+      const files=await lib.data(record,lib.securityScope,device).request({action:"list"});
+      return {instance:record.instance,source:record.receivedFrom,save:storage.read(),files:files.map(f=>f.path)};
+    });
+    await guest.evaluate(async()=>{
+      const lib=window.testLibrary, device=window.demo.localId;
+      const record=lib.installed.find(r=>r.app.id==="example.flight");
+      lib.progress(record,lib.securityScope,device).write(JSON.stringify([["checkpoint","island"]]));
+      await lib.data(record,lib.securityScope,device).request({action:"write",path:"world.txt",data:new Blob(["island"])});
+    });
+    const initialFlight=await currentFlight();
+    assert.equal(initialFlight.save,'[["checkpoint","island"]]');
+    assert.deepEqual(initialFlight.files,["world.txt"]);
+    await panel.getByRole("button",{name:/North Studio/}).click();
+    const otherFlight=panel.locator("article").filter({hasText:"Another Daybreak"});
+    await otherFlight.getByRole("button",{name:"Switch",exact:true}).waitFor();
+    await guest.evaluate(device=>{
+      const send=window.peerInbox.catalog;
+      window.peerInbox.catalog=(thread,peer,value)=>{
+        if(peer!==device || JSON.parse(value).type!=="list")return send(thread,peer,value);
+        return new Promise(resolve=>window.resumeScan=()=>{
+          window.peerInbox.catalog=send;
+          resolve(send(thread,peer,value));
+        });
+      };
+      window.store.scan();
+    },ids[2]);
+    await otherFlight.getByText("Checking…",{exact:true}).waitFor();
+    await guest.evaluate(()=>window.resumeScan());
+    await otherFlight.getByRole("button",{name:"Switch",exact:true}).waitFor();
+    await guest.evaluate(async()=>{
+      const {startActivity}=await import("/src/app-activity.ts");
+      const {memberKey}=await import("/src/app-layout.ts");
+      window.installing=startActivity(memberKey(window.testLibrary.installed.find(r=>r.app.id==="example.flight")),"Updating");
+    });
+    await otherFlight.locator('[data-activity="Updating"]').waitFor();
+    if(process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-busy.png"});
+    assert.equal(await otherFlight.getByRole("button",{name:"Switch"}).count(),0);
+    await guest.evaluate(()=>window.installing.end());
+    await otherFlight.getByRole("button",{name:"Switch",exact:true}).click();
+    await changeSource.getByText(/North Studio · v9.0.0/).waitFor();
+    await changeSource.getByText(/Cloud Harbor · v1.10.0/).waitFor();
+    assert.ok(await changeSource.getByRole("radio",{name:/Keep data/}).isChecked());
+    assert.ok(await changeSource.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if(process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-switch.png"});
+    await changeSource.getByRole("button",{name:"Cancel",exact:true}).click();
+    assert.deepEqual(await currentFlight(),initialFlight);
+    const pendingSwitch=(await catalog(guest,"status")).downloads.find(j=>j.id==="example.flight" && j.state==="Ready");
+    await assert.rejects(catalog(guest,"install",{request:pendingSwitch.request,yes:true}),/Keep data or Clear data/);
+    await otherFlight.getByRole("button",{name:"Review",exact:true}).click();
+    await changeSource.getByRole("button",{name:"Switch & keep"}).click();
+    await changeSource.getByRole("button",{name:"Done"}).click();
+    assert.deepEqual(await currentFlight(),{...initialFlight,source:ids[2]});
+    await otherFlight.getByRole("button",{name:"Open",exact:true}).waitFor();
+    await panel.getByRole("button",{name:/All fleets/}).click();
+    await fleetCard.click();
+    await installedFlight.getByRole("button",{name:"Switch",exact:true}).click();
+    await changeSource.getByRole("radio",{name:/Clear data/}).check();
+    await changeSource.getByRole("button",{name:"Clear & switch"}).click();
+    await changeSource.getByRole("button",{name:"Done"}).click();
+    const fresh=await currentFlight();
+    assert.notEqual(fresh.instance,initialFlight.instance);
+    assert.deepEqual(fresh,{instance:fresh.instance,source:ids[0],save:"[]",files:[]});
+    await installedFlight.getByRole("button",{name:"Open",exact:true}).waitFor();
     await guest.evaluate(()=>{window.demo.direct={...window.demo.direct,links:[]};});
     assert.equal(await guest.evaluate(()=>window.store.fleets.length),0);
     // Only the host remembers the old solo connection. Both devices now

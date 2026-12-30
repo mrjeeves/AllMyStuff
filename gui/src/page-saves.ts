@@ -111,6 +111,14 @@ function encode(key: string, rev: Checkpoint, value: string, rows: readonly Canv
 
 // The iframe sees only the existing Storage facade. Sync choices, device identity,
 // revision history and the fleet document stay in the parent window.
+export function discardPageSave(fleet: string, device: string, record: Installation) {
+  // Standalone launchers have used both null and "" for no fleet.
+  for (const id of fleet ? [fleet] : ["",null]) {
+    const scope = JSON.stringify([id, device, record.app.id, record.instance]);
+    localStorage.removeItem("ams.page/v1:" + scope);
+    localStorage.removeItem("ams.page-sync/v1:" + scope);
+  }
+}
 export function pageStorage(fleet: string | null, device: string, record: Installation, host?: SaveHost) {
   const scope = JSON.stringify([fleet, device, record.app.id, record.instance]);
   const key = "ams.page/v1:" + scope;

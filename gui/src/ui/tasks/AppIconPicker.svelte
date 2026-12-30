@@ -3,9 +3,10 @@
   import { prepareIcon } from "../../app-icon-file";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
-  let { icon = $bindable(), fallback }: { icon?: string; fallback: string } = $props();
+  let { icon = $bindable(), fallback, label="App icon", busy=$bindable(false), children }: {
+    icon?: string; fallback: string; label?: string; busy?: boolean; children?: import("svelte").Snippet;
+  } = $props();
   let open = $state(false);
-  let busy = $state(false);
   let problem = $state("");
   let upload = $state<HTMLInputElement>();
   const catalog = $derived(icon?.startsWith(pngPrefix) ? undefined : icon);
@@ -40,22 +41,22 @@
 <button
   class="preview"
   type="button"
-  aria-label="Choose app icon"
+  aria-label={"Choose "+label.toLowerCase()}
   aria-expanded={open}
   onclick={() => (open = !open)}
-  title="Choose app icon"
+  title={"Choose "+label.toLowerCase()}
 >
-  <AppIcon id={icon ?? fallback} size={54} />
+  {#if !icon && children}{@render children()}{:else}<AppIcon id={icon ?? fallback} size={54} />{/if}
   <span><Icon name="edit" size={12} /></span>
 </button>
 {#if open}
-  <div class="picker" role="group" aria-label="App icon" inert={busy}>
+  <div class="picker" role="group" aria-label={label} inert={busy}>
     <header>
-      <strong>App icon</strong>
+      <strong>{label}</strong>
       <button type="button" class="btn small" disabled={!icon} onclick={() => (icon = undefined)}>Reset</button>
       <button type="button" class="btn small" onclick={() => (open = false)}>Done</button>
     </header>
-    <input type="file" hidden accept="image/png,image/jpeg" aria-label="Custom app icon" bind:this={upload} onchange={selectFile}/>
+    <input type="file" hidden accept="image/png,image/jpeg" aria-label={"Custom "+label.toLowerCase()} bind:this={upload} onchange={selectFile}/>
     <button type="button" class="btn small upload" onclick={() => upload?.click()}>
       <Icon name="picture" size={17} />{busy ? "Preparing…" : "Upload icon"}
     </button>

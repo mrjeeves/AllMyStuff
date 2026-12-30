@@ -620,7 +620,11 @@ fn bundled(req: &Value) -> Result<Value, String> {
 fn domain(args: &[String]) -> Result<Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
+    let icons = include_str!("../../../gui/src/app-icon-format.ts");
     let format = include_str!("../../../gui/src/domain-format.ts");
+    let (_, format) = format
+        .split_once("from \"./app-icon-format.ts\";")
+        .ok_or("Library format is missing the shared icon import.")?;
     let publisher = include_str!("../../../gui/src/domain-publisher.ts");
     let (_, publisher) = publisher
         .split_once("from \"./domain-format\";")
@@ -639,7 +643,7 @@ fn domain(args: &[String]) -> Result<Value, String> {
         .spawn()
         .map_err(|_| "Install Node.js 22.18+ to publish a domain library.")?;
     let mut input = child.stdin.take().ok_or("Publisher input unavailable.")?;
-    writeln!(input, "{format}\n{publisher}\n{script}").map_err(|e| e.to_string())?;
+    writeln!(input, "{icons}\n{format}\n{publisher}\n{script}").map_err(|e| e.to_string())?;
     drop(input);
     let result = child.wait_with_output().map_err(|e| e.to_string())?;
     serde_json::from_slice(&result.stdout)

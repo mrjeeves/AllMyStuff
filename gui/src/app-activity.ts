@@ -1,7 +1,7 @@
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 
-const phases = ["Installing", "Updating", "Downloading", "Uploading", "Transferring", "Verifying", "Removing", "Opening", "Connecting"] as const;
+const phases = ["Checking", "Installing", "Updating", "Downloading", "Uploading", "Transferring", "Verifying", "Removing", "Opening", "Connecting"] as const;
 export type Phase = typeof phases[number];
 export type Activity = {
   key: string;
@@ -112,6 +112,15 @@ export function startActivity(key: string, phase: Phase, preview?: Activity["pre
       if (local.delete(job)) changed();
     }
   };
+}
+
+// The first install may already be busy before its new instance appears in Home.
+export function libraryActivity(id: string) {
+  const prefix = "user:" + id + ":";
+  for (const job of activities.values()) {
+    if (job.key.startsWith(prefix) && job.phase !== "Opening" && job.phase !== "Connecting") return job;
+  }
+  return undefined;
 }
 
 export function activityLabel(job: Activity) {

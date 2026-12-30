@@ -46,3 +46,17 @@ test("catalogs contain public packages and constrained same-site addresses",()=>
   assert.throws(()=>validatePage({...root,apps:[app,app]}));
   assert.throws(()=>validatePage({...root,expires:"2020-01-01"}));
 });
+
+test("a library icon is signed, bounded, and belongs only to the root",async()=>{
+  const sign=await publisher();
+  const bytes=await sign({...root,icon:"game:lagoon"});
+  const verified=await verifyPage(bytes,url);
+  assert.equal(verified.body.icon,"game:lagoon");
+  assert.equal("icon" in verified.pin,false);
+  const changed=new TextEncoder().encode(new TextDecoder().decode(bytes).replace("game:lagoon","game:orchid"));
+  await assert.rejects(verifyPage(changed,url),/signature/);
+  assert.throws(()=>validatePage({...root,page:"games",icon:"game:lagoon"}));
+  for(const icon of [null,{}, "file:///logo.png","https://example.org/logo.png","data:image/svg+xml,<svg/>",
+    "data:image/png;base64,QQ==","game:unknown","data:image/png;base64,"+"A".repeat(66000)])
+    assert.throws(()=>validatePage({...root,icon}));
+});

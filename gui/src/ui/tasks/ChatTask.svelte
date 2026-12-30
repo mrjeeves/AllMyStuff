@@ -223,7 +223,15 @@
         return p.online && ((features?.length && !features.includes(FEATURE_CHAT)) || (inbox.encryptedChat && !inbox.securePeers.includes(p.id)));
       })
     : []);
+  const destination=$derived(app.taskLocation.page==="rooms" ? app.taskLocation.selected : undefined);
+  const recipient=$derived(destination && inbox.readyForNavigation ? inbox.threads.find(t=>t.key===destination) : undefined);
+  const waitingForChat=$derived(!!destination && !recipient);
   export function back() {
+    if (waitingForChat) {
+      app.taskLocation.selected=undefined;
+      expanded=false;
+      return true;
+    }
     if (detailsOpen) { detailsOpen = false; return true; }
     if (!expanded) return false;
     expanded = false;
@@ -233,7 +241,7 @@
   const call = $derived(app.calls.find(c => c.thread === key));
 
   $effect(()=>{
-    if(!inbox.jumpTo && !app.taskLocation.selected && !group && !current && rows.length && !query && !within && filter==="All") {
+    if(!destination && !group && !current && rows.length && !query && !within && filter==="All") {
       const first=rows[0];
       untrack(()=>void inbox.select(first));
     }
@@ -242,22 +250,28 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || app.taskLocation.selected || group || detailsOpen || inbox.around || showLatest || connecting || offering || !inbox.attentive() || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
+    if (!t || t.unavailable==="upgrade" || destination || group || detailsOpen || inbox.around || showLatest || connecting || offering || !inbox.attentive() || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
     if(lines.length && !fetching && !inbox.loading && inbox.historyReady) untrack(()=>inbox.read(t.key));
     return ()=>{inbox.reading="";};
   });
   $effect(()=>{
-    const key=inbox.jumpTo || app.taskLocation.selected;
-    if (!key) return undefined;
-    const row=inbox.threads.find(t=>t.key===key);
-    if (!row && (app.browserWorkspace || app.taskLocation.selected)) return;
-    untrack(()=>{
-      inbox.jumpTo="";
-      if (app.taskLocation.page === "rooms") app.taskLocation.selected = undefined;
-      if (row) {query="";connecting=null;void choose(row);}
+    // A second window can receive the destination before its Chat update.
+    // Only the destination and account readiness should trigger this refresh.
+    if(destination && inbox.readyForNavigation)untrack(()=>{
+      if(!recipient)void inbox.refresh();
     });
-    return undefined;
+  });
+  $effect(()=>{
+    const row=recipient;
+    if(!row)return;
+    untrack(()=>{
+      query=within="";
+      filter=inbox.prefs[row.key]?.archive==="1" ? "Archived" : "All";
+      connecting=null;
+      popup=undefined;
+      void choose(row,true);
+    });
   });
   $effect(()=>{
     const box=log;
@@ -281,16 +295,23 @@
     connecting = null;
     void choose(thread);
   }
-  async function choose(t:Conversation){
-    inbox.jumpTo="";
+  async function choose(t:Conversation, targeted=false){
     app.taskLocation.selected=undefined;
     firstUnread=inbox.unread[t.key]?String(inbox.unread[t.key]):"";
     if(inbox.prefs[t.key]?.unread==="1")void inbox.change(t.key,"unread","0").catch(e=>error=String(e));
-    if(t.key===inbox.selected && inbox.around)await inbox.jump();
     showLatest=false;offering=detailsOpen=menu=group=false; expanded=true;error="";follow=true;
-    await inbox.select(t);
+    if(t.key===inbox.selected && inbox.around)await inbox.jump();
+    else if(t.key===inbox.selected && targeted)await inbox.load();
+    else await inbox.select(t);
+    if(inbox.selected!==t.key)return;
+    if(targeted){
+      await tick();
+      conversations?.querySelector(".row.active")?.scrollIntoView({block:"nearest"});
+      if(log)log.scrollTop=log.scrollHeight;
+    }
     input?.focus({preventScroll:true});
   }
+  let conversations = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
   let dragging = $state(false);
   let detailsOpen = $state(false);
@@ -531,11 +552,11 @@
     <label class="find"><Icon name="search" size={16}/><input type="search" bind:this={searchBox} aria-label="Search chats" placeholder={within?"Search this chat":"Search chats"} bind:value={query} oninput={()=>{if(filter==="Saved")filter="All";}}/></label>
 {/snippet}
 <WallpaperEditor bind:this={wallpaper} {library} fleet={!!app.fleetNetworkId}/>
-<div class="chat" class:expanded bind:clientWidth={layoutWidth}>
+<div class="chat" class:expanded={expanded || waitingForChat} bind:clientWidth={layoutWidth}>
   <aside>
     <div class="tools">
       {#if app.appWindow}<h1>Chat</h1>{:else}{@render chatSearch()}{/if}
-      <button class="icon" title="New group" aria-label="New group" onclick={()=>{group=true;expanded=true;menu=false;error="";}}><Icon name="edit"/></button>
+      <button class="icon" title="New group" aria-label="New group" onclick={()=>{app.taskLocation.selected=undefined;group=true;expanded=true;menu=false;error="";}}><Icon name="edit"/></button>
       <button class="icon more" title="Chat options" aria-label="Chat options" aria-expanded={menu} onclick={()=>menu=!menu}>•••</button>
       {#if menu}
         <div class="options">
@@ -560,7 +581,7 @@
         {/if}
       </div>
     {/if}
-    <nav aria-label="Conversations">
+    <nav aria-label="Conversations" bind:this={conversations}>
       {#each rows as t,j (t.key)}
         {@const line=last(t)}
         {@const album=line && continuation(line)}
@@ -610,7 +631,12 @@
 
   <section bind:this={pane}>
     {#if dragging}<div class="drop">Drop to attach to {group?"new group":current?.title}</div>{/if}
-    {#if group || current}
+    {#if waitingForChat}
+      <div class="empty">
+        <p role="status">{inbox.error || "Opening conversation…"}</p>
+        <button class="btn small" onclick={back}>Back to conversations</button>
+      </div>
+    {:else if group || current}
       <header>
         <button class="icon back" aria-label="Back to conversations" onclick={()=>{expanded=false;menu=false;}}><Icon name="back"/></button>
         {#if group}<h2>New group</h2>

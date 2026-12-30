@@ -10,7 +10,7 @@ import { combineListings, listing, published, publishedListings, readListing, ty
 import { parsePackage, planSharedUpdate, type Installation } from "./fleet-apps";
 import type { AppLibrary } from "./app-library.svelte";
 import { envelope, hashBlob } from "./app-bundle";
-import { checkSpace, getBundle, importPackage } from "./bundle-cache";
+import { checkSpace, getBundle, importPackage, reviewArchive } from "./bundle-cache";
 
 type Frame = Route & {data:string};
 type Page = Route & {items:Listing[]; previous?:Listing[]; title:string; nonce:string; complete:boolean};
@@ -64,6 +64,7 @@ class FleetLibrary {
   requests=$state.raw<Approval[]>([]);
   jobs=$state.raw<Download[]>([]);
   scanning=$state(false);
+  checking=$derived(this.scanning ? this.pages.filter(p=>!p.complete).map(p=>p.device) : []);
   fleets=$derived.by(()=>{
     const routes=visibleRoutes();
     const pages=this.pages.filter(p=>routes.some(r=>same(r,p)));
@@ -228,12 +229,14 @@ class FleetLibrary {
     try { await this.send(p,{type:"list",nonce:p.nonce,offset:p.items.length}); }
     catch { p.complete=true; }
   }
-  request(offer:Offer) {
+  request(offer:Offer, switching=false) {
     const route=this.eligible(offer);
     if (!route || !this.fleets.some(f=>f.apps.includes(offer))) throw Error("Refresh this fleet’s library.");
     const previous=this.library!.installed.find(r=>r.app.id===offer.item.id);
-    if (offer.availability.state==="conflict") throw Error("This ID belongs to another installation. Check the original sender.");
-    if (offer.availability.state!=="available" && offer.availability.state!=="update")
+    // A source switch can fetch a copy for review. It is never a normal update.
+    if (switching !== (offer.availability.state==="conflict"))
+      throw Error("Review the source in App Library before switching.");
+    if (!switching && offer.availability.state!=="available" && offer.availability.state!=="update")
       throw Error("You already have this version or a newer one.");
     const old=this.jobs.find(j=>j.thread===offer.thread && j.item.id===offer.item.id);
     if (old && !finished(old)) throw Error("A request is already in progress.");
@@ -253,12 +256,21 @@ class FleetLibrary {
       throw Error("The fleet or app changed. Refresh App Library and review the listing.");
     return offer;
   }
-  review(nonce:string) {
+  review(nonce:string, switchPrompt=false) {
     const job=this.jobs.find(j=>j.nonce===nonce && j.state==="Ready");
     if (!job?.entry || job.expires<=Date.now()) throw Error("Choose a ready download.");
+    if (job.availability.state==="conflict" && !switchPrompt)
+      throw Error("Choose Keep data or Clear data in App Library before switching sources.");
     if (!this.unlocked() || this.scope!==this.identity() ||
         this.library!.installed.find(r=>r.app.id===job.item.id)!==job.previous)
       throw Error("The installation changed. Dismiss this download and check for updates again.");
+    const ref=job.entry.app.page?.bundle;
+    if(ref && !reviewArchive(ref)){
+      // A newer download can evict one of the three drafts before review.
+      const error="The downloaded package expired. Retry the download.";
+      this.jobs=this.jobs.map(j=>j===job?{...j,state:"Failed",error,entry:undefined,expires:Date.now()+ttl}:j);
+      throw Error(error);
+    }
     return job.entry;
   }
   dismiss(id:string) {
@@ -421,9 +433,9 @@ class FleetLibrary {
     const body=await importPackage(file,validate);
     if (!this.eligible(j) || !this.jobs.includes(j) || j.state!=="Verifying") throw Error("Fleet changed.");
     j.entry={...validate(body),receivedFrom:j.device};
-    // Check the complete definition, including type and compatible bindings,
-    // before exposing Review. Both installers repeat this at apply time.
-    if (j.previous) planSharedUpdate(j.previous,j.entry);
+    // Regular updates require the original sender. A switch uses a freshly
+    // verified copy and a separate confirmation without inherited bindings.
+    if (j.previous && j.availability.state!=="conflict") planSharedUpdate(j.previous,j.entry);
     j.state="Ready"; j.expires=Date.now()+ttl;
     this.jobs=[...this.jobs];
   }

@@ -189,7 +189,9 @@ again, open that copy and choose **Frame → Return to regular pages**.
 New layouts start with **Get help** and **App Status**, both Small. The
 status card offers device claims, updates and setup for Always On, or
 **Agents** once setup is complete. Choose **Set up notifications** to
-turn on optional system alerts in Settings. Small shows up to two actions. Choose
+turn on optional system alerts in Settings. Choose **×** beside the suggestion
+to dismiss it on this device. You can still turn alerts on under
+**Settings → Notifications**. Small shows up to two actions. Choose
 Large for more detail. Add **Performance** for a resource preview or **Recent**
 to reopen the last two items on this device, up to six with Large. **Clear**
 empties the local history and keeps the widget in place.

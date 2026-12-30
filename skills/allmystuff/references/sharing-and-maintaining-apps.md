@@ -4,7 +4,9 @@ Run `allmystuff apps` on the unlocked desktop. Check `apps list --json` and `app
 
 ## Browse connected fleets
 
-Use `apps library` for local icons and `apps catalog --json` to browse live fleet libraries. Only reachable fleets with listed originals appear. This uses a direct encrypted AMS connection. Both sides need compatible versions with AMS open and unlocked. Private apps travel only by invitation.
+Use `apps catalog --action preview --json` to check the **Yours** card in Fleet libraries. This reads your local Public and Requestable originals without contacting anyone. Private apps and installed copies stay out. Use `apps library` for all local icons.
+
+Use `apps catalog --json` to browse live fleet libraries. Only reachable fleets with listed originals appear. This uses a direct encrypted AMS connection. Both sides need compatible versions with AMS open and unlocked. Private apps travel only by invitation.
 
 1. Choose the fleet key and exact app ID from the browse result. Preview `apps catalog ID --fleet KEY --action get --dry-run` for public apps or `apps catalog ID --fleet KEY --action request --dry-run` for requestable apps. Replace `--dry-run` with `--yes` for an authorized download or request.
 2. Check `apps catalog --action status --json`. Incoming requests and downloads have separate tokens. On the publishing device, preview `apps catalog --action approve --request TOKEN --dry-run` or use `decline`. Verify the fleet, app and version. Confirm only an authorized decision with `--yes`. Approval releases one independent copy. It grants no resource access.
@@ -26,7 +28,7 @@ To change only App Library alerts on this device, preview `apps catalog --action
 
 Use **Edit app** to keep an installation and its saves. Use **Make my own** when the user wants a second app with independent updates. Start with `apps inspect ID --json`. Check `canMakeMine`. This works on the fleet’s originals and installed public copies. Install an eligible public app through the catalog first if needed. A private or requestable copy or a hosted connection stays under the sender’s sharing rules.
 
-1. Preview `apps make-mine ID --name "My Table" --tags "Cards,Games" --icon game:lagoon --visibility private --dry-run --json`. Omit tags and icon to inherit them. Use `--publisher` for the new app’s optional public byline. Review the source credit in `record.app.basedOn`, embedded addresses and the intended audience. The default is private.
+1. Preview `apps make-mine ID --name "My Table" --tags "Cards,Games" --icon game:lagoon --dry-run --json`. Omit tags and icon to inherit them. Use `--publisher` for the new app’s optional public byline. Review the source credit in `record.app.basedOn`, embedded addresses and the intended audience. The new original defaults to Requestable. Add `--visibility private` or `--visibility public` if requested.
 2. Replace `--dry-run` with `--yes` for an authorized creation. Capture **the returned ID**, since the preview ID is temporary. Confirm both entries with `apps list --json`. The new one starts at 1.0.0 as `own`, with separate saves and no inherited bindings or grants. Set up its local resources if needed.
 3. Edit, publish or share using the new ID. Use a higher version and keep the credit. Run `apps catalog --json` then `apps inspect NEW_ID --json` to see `newerOriginal` when a newer source version is visible. That version is informational. Updates to the original never replace the new app.
 

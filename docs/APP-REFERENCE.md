@@ -30,6 +30,13 @@ allmystuff apps validate ./editor.amsapp --json
 allmystuff apps create ./editor.amsapp --service "Studio database" --drive "Media" --dry-run --json
 ```
 
+New originals default to **Requestable**. Use `--visibility private` for
+share cards only or `--visibility public` for free downloads. **template**,
+**pack**, **create** and **make-mine** accept this option. An explicit flag
+overrides the manifest. Keep the original visibility when preparing updates.
+Use `allmystuff apps catalog --action preview --json` to see your own
+listings locally without contacting other fleets.
+
 Use **create** for your own definition. Use **install** for a received
 file or public invitation. For a private invitation use **inbox** to locate
 the original Chat card and **receive CARD --dry-run** to review it. Confirm

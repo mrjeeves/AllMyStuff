@@ -18,6 +18,12 @@ function load() {
   catch { return preferences(null); }
 }
 
+// A dismissed Home hint is local UI state, separate from delivery preferences.
+const setupKey = key + ".setupDismissed";
+function setupDismissed() {
+  try { return localStorage.getItem(setupKey)==="1"; }
+  catch { return false; }
+}
 const limitKey = key + ".limit";
 const incidentKey = key + ".incident";
 function loadLimit() {
@@ -80,6 +86,12 @@ async function show(item: HistoryItem) {
 
 class Notifications {
   prefs = $state(load());
+  setupDismissed = $state(setupDismissed());
+  dismissSetup() {
+    this.setupDismissed = true;
+    try { localStorage.setItem(setupKey,"1"); }
+    catch { /* Keep it dismissed in this window when storage is unavailable. */ }
+  }
   web = $state(loadWebOptions());
   permission:ReturnType<typeof webPermission> = $state(webPermission());
   private waiting?:number;
@@ -505,6 +517,7 @@ export function startNotifications() {
           notifications.prefs = load();
           if (previous.previews && !notifications.prefs.previews) void notifications.change({action:"redact"});
         }
+        if (event.key === setupKey || event.key === null) notifications.setupDismissed = setupDismissed();
         if (event.key === limitKey) {
           notifications.limit = loadLimit();
           void notifications.change({action:"trim"});

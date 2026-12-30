@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { appIcon, myAppName, type Installation, type Visibility } from "../../fleet-apps";
+  import { appIcon, myAppName, newAppVisibility, type Installation, type Visibility } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
   import AppIconPicker from "./AppIconPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -11,7 +11,7 @@
   const base=untrack(()=>source.app);
   let dialog:HTMLDialogElement;
   let name=$state(myAppName(base.name)),publisher=$state(""),tags=$state(base.tags?.join(", ")??"");
-  let icon=$state(base.icon),visibility=$state<Visibility>("private");
+  let icon=$state(base.icon),visibility=$state<Visibility>(newAppVisibility);
   let working=$state(false),error=$state("");
   onMount(()=>dialog.showModal());
   async function create() {

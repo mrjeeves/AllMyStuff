@@ -259,7 +259,8 @@ test("Make my own creates an independent original and keeps source credit across
   assert.notEqual(first.app.id,source.app.id);
   assert.notEqual(first.app.id,second.app.id);
   assert.equal(first.app.version,"1.0.0");
-  assert.equal(first.app.visibility,"private");
+  assert.equal(first.app.visibility,"requestable");
+  assert.equal(makeMine(source,{visibility:"private"}).app.visibility,"private");
   assert.equal(first.app.publisher,"");
   assert.deepEqual(first.app.tags,["Time"]);
   assert.equal(second.app.visibility,"requestable");

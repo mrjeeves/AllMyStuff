@@ -33,7 +33,7 @@ def check(cli, archive, work):
                 f"Missing desktop app workflow for {verb}")
         focused = apps(verb, "--help", "--json")
         require(focused["commands"][verb] == commands[verb], f"Inconsistent help for {verb}")
-    for action in ("alerts", "read", "retry", "dismiss", "status", "updates", "approve", "install"):
+    for action in ("preview", "alerts", "read", "retry", "dismiss", "status", "updates", "approve", "install"):
         require(f"catalog --action {action}" in sharing and action in commands["catalog"]["usage"],
                 f"Catalog workflow missing for {action}")
 
@@ -50,6 +50,7 @@ def check(cli, archive, work):
     manifest = work / "game.json"
     apps(*example("template"))
     app = json.loads(manifest.read_bytes())
+    require(app["visibility"] == "requestable", "New page should default to requestable")
     app.update(id="studio.cards", name="Cards", version="1.0.0", visibility="private")
     manifest.write_text(json.dumps(app), encoding="utf-8")
     folder = work / "game"
@@ -64,6 +65,7 @@ def check(cli, archive, work):
     magic, header, payload = output.read_bytes().split(b"\n", 2)
     require(magic == b"AMSAPP2" and json.loads(header) == packed["result"], "Bad package header")
     page = packed["result"]
+    require(page["visibility"] == "private", "Pack lost the explicit private choice")
     require(page == preview["result"] and page["id"] == app["id"], "Preview drift")
     bundle = page["page"]["bundle"]
     require(bundle["files"] == 2 and bundle["sha256"] == hashlib.sha256(payload).hexdigest(),
@@ -81,6 +83,7 @@ def check(cli, archive, work):
     for name, guide in (("davinci-client", creation), ("davinci-server", creation),
                         ("high-tide", games), ("last-light", games)):
         template = apps("template", name, "--json")["result"]
+        require(template["visibility"] == "requestable", f"Unexpected visibility on {name}")
         require(f"apps template {name}" in guide, f"Missing recipe for {name}")
         if name.startswith("davinci"):
             client = name == "davinci-client"

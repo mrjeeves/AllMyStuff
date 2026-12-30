@@ -11,15 +11,15 @@ const SECTIONS: &[Section] = &[
         ("list", "Find installed app IDs, versions, origins and delivery options."),
         ("inspect ID", "Check the definition, bindings, selected program and launch issues."),
         ("library", "Find Home IDs including built-ins, hidden icons, widgets and Quick launch."),
-        ("catalog [ID] [--action browse|updates|get|request|status|approve|decline|install|retry|dismiss|alerts|read] [--fleet KEY] [--request TOKEN] [--mode on|off] [--yes]", "Browse online fleets, manage App Library alerts and exchange portable apps with no resource grants."),
+        ("catalog [ID] [--action browse|preview|updates|get|request|status|approve|decline|install|retry|dismiss|alerts|read] [--fleet KEY] [--request TOKEN] [--mode on|off] [--yes]", "Browse online fleets, manage App Library alerts and exchange portable apps with no resource grants."),
     ]),
     ("Build offline", &[
-        ("template NAME [--out FILE]", "Start from page, high-tide, last-light, davinci-server or davinci-client."),
-        ("pack MANIFEST (--html FILE | --dir FOLDER) [--icon PNG] --out FILE", "Compress a single page or a folder with index.html at its root."),
+        ("template NAME [--visibility private|requestable|public] [--out FILE]", "Start from page, high-tide, last-light, davinci-server or davinci-client."),
+        ("pack MANIFEST (--html FILE | --dir FOLDER) [--visibility private|requestable|public] [--icon PNG] --out FILE", "Compress a single page or a folder with index.html at its root."),
     ]),
     ("Install or receive", &[
         ("validate FILE", "Check a complete package or portable invitation without installing."),
-        ("create FILE [connections]", "Add your original to your fleet."),
+        ("create FILE [--visibility private|requestable|public] [connections]", "Add your original to your fleet."),
         ("install FILE [connections] [--yes]", "Install a received file. Confirm a replacement with --yes."),
         ("inbox [--before SEQ]", "Find original Chat cards and their keys."),
         ("receive CARD --yes", "Install or update from the original Chat card."),
@@ -65,11 +65,11 @@ Supply the full list for each changed group of slots. Binding grants no access."
 fn guidance(name: &str) -> &'static str {
     match name {
         "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
-        "make-mine" => "Choose your own original or an installed public copy. Defaults to private. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
+        "make-mine" => "Choose your own original or an installed public copy. Defaults to requestable. Choose private for share cards only or public for free downloads. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
         "library" | "hide" | "show" | "widget" => "Use an ID from apps library. Verify the layout there after saving. Choose Make Widget on the Home icon for interactive placement.",
-        "template" => "Choose a stable ID, name, version and visibility in the manifest before creating an original. Check for an existing ID first.\n  allmystuff apps template page --out game.json",
-        "pack" => "Put only shareable files in the folder and keep output outside it. Use a static build and relative paths. Save the original sources for updates. With --out, both inputs produce an AMSAPP2 binary file. Without --out, a small single HTML page can still return legacy inline JSON.\n  allmystuff apps pack game.json --dir ./game --out game.amsapp\n  allmystuff apps pack game.json --html game.html --icon icon.png --out game.amsapp",
-        "create" | "install" | "validate" => "Use create for your own work, install for received files and receive for Chat cards. Installation syncs to your fleet. Check issues and connections before launch.\n  allmystuff apps validate game.amsapp --json",
+        "template" => "Templates start requestable. Connected fleets can see the listing and ask for a copy. Set --visibility private for share cards only or public for free downloads. Choose a stable ID, name and version. Check for an existing ID first.\n  allmystuff apps template page --out game.json",
+        "pack" => "Visibility follows the manifest, defaulting to requestable. Use --visibility to override it. Put only shareable files in the folder and keep output outside it. Use a static build and relative paths. Save the original sources for updates. With --out, both inputs produce an AMSAPP2 binary file. Without --out, a small single HTML page can still return legacy inline JSON.\n  allmystuff apps pack game.json --dir ./game --out game.amsapp\n  allmystuff apps pack game.json --html game.html --icon icon.png --out game.amsapp",
+        "create" | "install" | "validate" => "New originals default to requestable unless the manifest or --visibility says otherwise. Use create for your own work, install for received files and receive for Chat cards. Installation syncs to your fleet. Check issues and connections before launch.\n  allmystuff apps validate game.amsapp --json",
         "inbox" | "receive" => "Use the exact key from inbox. Preview may download the attachment. Verify the sender, destination and any replacement of edits. Receiving does not launch the app.\n  allmystuff apps receive CARD --dry-run --json",
         "resources" | "bind" => "Confirm the host and resource before binding. A Files shortcut opens a folder. A drive slot makes it available to a native client. Sender-connected installations retain their bindings.",
         "program" | "setup" | "launch" => "Choose the executable by absolute local path on the device running the client. Review local setup before saving. A service or folder still needs existing access. Check the actual program and endpoint after launching.",
@@ -81,7 +81,7 @@ fn guidance(name: &str) -> &'static str {
         "export" => "Use a fresh filename. A portable export omits device settings, connections and saves. Validate the saved file. For editable metadata use record.app from inspect.",
         "remove" => "Use hide for a layout change. Use remove only to uninstall a user app everywhere. Preview before confirming with --yes.",
         "cache" | "storage" => "Keep AMS open on a fleet device with this version for first download. Check storage before changing the limit. The limit covers total compressed storage and each expanded app. Use --yes for a storage change. Cleaning preserves installed versions and saves.",
-        "catalog" => "Browse with apps catalog --json or check for newer copies from original senders with catalog --action updates. Use catalog ID --fleet KEY --action get for public apps or request for requestable ones.\n  --action status lists all live requests and downloads, even if alerts are off. Use --request TOKEN with approve, decline, install, retry (new request) or dismiss (cancel or discard a download).\n  --action alerts lists local App Library notifications. Add --mode on|off to change this category. Use --action read --request ALERT_ID to mark one read without deciding it.\nPreview each change with --dry-run then confirm with --yes.",
+        "catalog" => "Preview your own listings locally with apps catalog --action preview --json. Browse with apps catalog --json or check for newer copies from original senders with catalog --action updates. Use catalog ID --fleet KEY --action get for public apps or request for requestable ones.\n  --action status lists all live requests and downloads, even if alerts are off. Use --request TOKEN with approve, decline, install, retry (new request) or dismiss (cancel or discard a download).\n  --action alerts lists local App Library notifications. Add --mode on|off to change this category. Use --action read --request ALERT_ID to mark one read without deciding it.\nPreview each change with --dry-run then confirm with --yes.",
         _=>"",
     }
 }

@@ -183,17 +183,7 @@ fn archive(req: &Value, mut app: Value, dest: Option<&str>, preview: bool) -> io
     )
 }
 pub(super) fn pack(req: &Value, dest: Option<&str>, preview: bool) -> Result<Value, String> {
-    let mut app: Value = serde_json::from_str(req["package"].as_str().unwrap_or_default())
-        .map_err(|e| e.to_string())?;
-    if app["format"] != "ams.app/v1"
-        || app["view"] != "page"
-        || !(app["page"].is_object() || app["page"].is_null())
-    {
-        return Err("Expected an ams.app/v1 page definition.".into());
-    }
-    if let Some(path) = req["icon"].as_str() {
-        app["icon"] = json!(super::page_icon(path)?);
-    }
+    let app = super::page_manifest(req)?;
     archive(req, app, dest, preview).map_err(|e| e.to_string())
 }
 

@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
   import { graphFleetDevices } from "../../fleet-groups";
   let { big, warning }: { big: boolean; warning: string | null } = $props();
-  type Status = { label: string; icon: string; detail: string; open: () => void };
+  type Status = { label: string; icon: string; detail: string; open: () => void; dismiss?: () => void };
 
   const rows = $derived.by(() => {
     const result: Status[] = [];
@@ -38,12 +38,13 @@
         detail: warning,
         open: () => app.openSettings("always_on"),
       });
-    if (!notifications.prefs.enabled)
+    if (!notifications.prefs.enabled && !notifications.setupDismissed)
       result.push({
         label: "Set up notifications",
         icon: "bell",
         detail: "Get alerts outside AMS",
         open: () => app.openSettings("notifications"),
+        dismiss: () => notifications.dismissSetup(),
       });
     if (!warning)
       result.push({
@@ -59,13 +60,18 @@
 <div class="status" class:big class:single={rows.length === 1}>
   <strong><Icon name="performance" size={18} />App Status</strong>
   {#each rows as row}
-    <button onclick={row.open} aria-label={row.label === "Agents" ? "Open Agents" : row.label} title={row.detail}>
-      <Icon name={row.icon} size={17} />
-      <span
-        >{row.label}{#if big || rows.length === 1}<small>{row.detail}</small>{/if}</span
-      >
-      <Icon name="next" size={13} />
-    </button>
+    <div class="action">
+      <button class="open" onclick={row.open} aria-label={row.label === "Agents" ? "Open Agents" : row.label} title={row.detail}>
+        <Icon name={row.icon} size={17} />
+        <span>{row.label}{#if big || rows.length === 1}<small>{row.detail}</small>{/if}</span>
+        {#if !row.dismiss}<Icon name="next" size={13} />{/if}
+      </button>
+      {#if row.dismiss}
+        <button class="dismiss" aria-label="Dismiss notification suggestion" title="Dismiss notification suggestion" onclick={row.dismiss}>
+          <Icon name="close" size={15} />
+        </button>
+      {/if}
+    </div>
   {/each}
 </div>
 
@@ -78,7 +84,9 @@
     gap: 0.25em;
   }
   .status.single { justify-content: center; padding-block: .4em; }
-  .single button { flex: 0 1 auto; }
+  .single .action { flex: 0 1 auto; }
+  .action { display:flex; min-height:0; flex:1; gap:.25em; }
+  .open { min-width:0; }
   strong,
   button {
     display: flex;
@@ -90,7 +98,7 @@
     letter-spacing: -0.02em;
   }
   strong :global(svg),
-  button :global(svg:first-child) {
+  .open :global(svg:first-child) {
     color: var(--accent-ink);
   }
   button {
@@ -111,7 +119,13 @@
   button:focus-visible {
     background: var(--surface-2);
   }
-  button + button {
+  .dismiss {
+    flex: 0 0 2em;
+    justify-content: center;
+    color: var(--ink-soft);
+    margin: 0 -.32em 0 0;
+  }
+  .action + .action {
     border-top: 1px solid var(--line);
   }
   button :global(svg) {
@@ -135,7 +149,7 @@
       padding: 0.55em 0.65em 0.28em;
       font-size: 0.94em;
     }
-    button :global(svg:last-child) {
+    .open :global(svg:last-child) {
       display: none;
     }
   }

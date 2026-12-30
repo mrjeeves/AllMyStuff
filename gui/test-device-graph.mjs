@@ -186,6 +186,24 @@ test("Networking previews mesh switches on hover and opens the Settings tab on c
   assert.deepEqual(errors,[]);
 });
 
+test("App Status dismisses the notification suggestion on this device without changing alert settings", async t => {
+  const {page, errors}=await desktopDemo(t,{viewport:{width:1000,height:740}});
+  page.setDefaultTimeout(6000);
+  const widget=page.getByRole("article",{name:"App Status"}).first();
+  const dismiss=widget.getByRole("button",{name:"Dismiss notification suggestion"});
+  await dismiss.waitFor();
+  if (process.env.AMS_SHOTS) await widget.screenshot({path:process.env.AMS_SHOTS+"/notification-suggestion.png"});
+  await dismiss.click();
+  await widget.getByRole("button",{name:"Open Agents"}).waitFor();
+  assert.equal(await widget.getByRole("button",{name:"Set up notifications"}).count(),0);
+  await page.reload();
+  await widget.getByRole("button",{name:"Open Agents"}).waitFor();
+  assert.equal(await dismiss.count(),0);
+  assert.equal(await widget.getByRole("button",{name:"Set up notifications"}).count(),0);
+  assert.equal(await page.evaluate(()=>localStorage.getItem("ams.notifications.v1")),null);
+  assert.deepEqual(errors,[]);
+});
+
 test("App Status invites system notification opt-in and keeps the saved choice", async t => {
   const {page,errors}=await desktopDemo(t,{viewport:{width:1000,height:740}});
   page.setDefaultTimeout(6000);

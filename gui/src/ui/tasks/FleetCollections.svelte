@@ -4,7 +4,9 @@
   import { visibleRoutes } from "../../fleet-library.svelte";
   import { libraryView as actions } from "../../library-window.svelte";
   const store = $derived(actions.current);
-  import { categories, shelves, type Listing, type Offer } from "../../app-catalog";
+  import { app } from "../../store.svelte";
+  import { fleetLabel } from "../../claim-destinations";
+  import { categories, shelves, previewListings, type Listing, type Offer } from "../../app-catalog";
   import type { Installation } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
   import { memberKey } from "../../app-layout";
@@ -19,17 +21,25 @@
   }=$props();
   let tag=$state(""),error=$state("");
   const routes=$derived(JSON.stringify(visibleRoutes()));
-  const fleet=$derived(store.fleets.find(f=>f.thread===selected));
+  // "own" is excluded from remote routes. Preview entries have no sender,
+  // request or download target. They never participate in update detection.
+  const own=$derived({thread:"own", title:fleetLabel(app.fleetName),
+    apps:previewListings(library.installed).map(item=>({item}))});
+  const preview=$derived(selected==="own");
+  const fleet=$derived(preview ? own : store.fleets.find(f=>f.thread===selected));
   const downloads=$derived(store.jobs.map(j=>({...j})));
   const matches=(a:Listing)=>[a.name,a.description,a.id,...a.tags].some(v=>v?.toLocaleLowerCase().includes(term));
   const fleets=$derived(store.fleets.filter(f=>f.title.toLocaleLowerCase().includes(term) || f.apps.some(a=>matches(a.item))));
+  const matchOwn=$derived(!term || own.title.toLocaleLowerCase().includes(term) || "yours".includes(term));
+  const cards=$derived(matchOwn || own.apps.some(a=>matches(a.item)) ? [own,...fleets] : fleets);
   const updates=$derived(fleets.flatMap(f=>f.apps.filter(a=>a.availability.state==="update" &&
     (matches(a.item) || f.title.toLocaleLowerCase().includes(term))).map(offer=>({offer,title:f.title}))));
   const sameRelease=(a:Offer,b:Offer)=>a.device===b.device && a.thread===b.thread &&
     a.item.id===b.item.id && a.item.version===b.item.version && a.item.visibility===b.item.visibility;
   const separateDownloads=$derived(!selected && showUpdates
     ? downloads.filter(j=>!updates.some(u=>sameRelease(u.offer,j))) : downloads);
-  const available=$derived(fleet?.apps.filter(a=>fleet.title.toLocaleLowerCase().includes(term)||matches(a.item))??[]);
+  type Row = Offer | {item:Listing};
+  const available=$derived<Row[]>(fleet?.apps.filter(a=>(preview ? matchOwn : fleet.title.toLocaleLowerCase().includes(term))||matches(a.item))??[]);
   const tags=$derived(categories(available,a=>a.item.tags));
   const filtered=$derived(tags.find(t=>t.label===tag)?.items);
   const groups=$derived(filtered ? [{label:tag,items:filtered}] : shelves(available,a=>a.item.tags));
@@ -70,25 +80,28 @@
   });
 </script>
 
-{#snippet appRow(a:Offer, publisher?:string)}
-  {@const job=downloads.find(j=>sameRelease(j,a))}
-  {@const ask=a.item.visibility==="requestable"}
-  {@const info=a.availability}
+{#snippet appRow(row:Row, publisher?:string)}
+  {@const a="availability" in row ? row : undefined}
+  {@const job=a && downloads.find(j=>sameRelease(j,a))}
+  {@const ask=row.item.visibility==="requestable"}
+  {@const info=a?.availability}
   <article class="row" tabindex="-1" id={publisher && job ? "library-alert-"+job.ref : undefined}>
-    <AppIcon id={a.item.icon??"code:lagoon"} size={54}/>
-    <div class="info"><strong>{a.item.name}</strong>
+    <AppIcon id={row.item.icon??"code:lagoon"} size={54}/>
+    <div class="info"><strong>{row.item.name}</strong>
       {#if publisher}<small>{publisher}</small>
-      {:else if a.item.description}<small>{a.item.description}</small>{/if}
-      {#if info.state==="update"}
-        <small>{info.replacesEdits?"Edited copy":"v"+info.from} → v{a.item.version}</small>
+      {:else if row.item.description}<small>{row.item.description}</small>{/if}
+      {#if info?.state==="update"}
+        <small>{info.replacesEdits?"Edited copy":"v"+info.from} → v{row.item.version}</small>
         {#if publisher && job && (job.error || job.state==="Declined")}
           <small role="status">{job.error || job.state}</small>
         {/if}
       {:else}
-        <small>{ask?"Approval required":"Public"} · v{a.item.version}</small>
+        <small>{ask?"Approval required":"Public"} · v{row.item.version}</small>
       {/if}
     </div>
-    {#if info.state==="conflict"}<small class="explain">ID already in use</small>
+    {#if !a || !info}
+      <span class="pill sample" class:yes={!ask}>{ask?"Request":"Get"}</span>
+    {:else if info.state==="conflict"}<small class="explain">ID already in use</small>
     {:else if info.state==="installed" || info.state==="newer"}
       {@const tile=installedTile(a)}
       {#if tile}
@@ -120,7 +133,7 @@
 {/snippet}
 
 {#if error}<p role="alert">{error}</p>{/if}
-{#if store.requests.length}
+{#if !preview && store.requests.length}
   <section aria-label="App requests">
     <h2>Requests <small>{store.requests.length}</small></h2>
     {#each store.requests as r}
@@ -137,7 +150,7 @@
     {/each}
   </section>
 {/if}
-{#if separateDownloads.length}
+{#if !preview && separateDownloads.length}
   <section aria-label="App downloads">
     <h2>Downloads</h2>
     {#each separateDownloads as j (j.nonce)}
@@ -166,6 +179,7 @@
   <section class="detail" aria-label="Fleet apps">
     <button class="back" onclick={back}>‹ All fleets</button>
     {#if fleet}
+      {#if preview}<div class="preview"><b class="yours">Yours</b> Preview for connected fleets</div>{/if}
       <div class="title"><h2>{fleet.title}</h2><small>{fleet.apps.length} {fleet.apps.length===1?"app":"apps"}</small></div>
       {#if tags.length}
         <div class="tags" aria-label="Categories">
@@ -180,35 +194,41 @@
         <div class="grid">
           {#each group.items as a}{@render appRow(a)}{/each}
         </div>
-      {:else}<p>No matching apps</p>{/each}
+      {:else}
+        <p>{preview && !own.apps.length ? "Nothing listed yet. Choose Requestable or Public when creating or editing an app." : "No matching apps"}</p>
+      {/each}
     {:else}
       <p role="status">{store.scanning?"Checking this fleet…":"This fleet’s apps are unavailable."}</p>
     {/if}
-    <small>Copies use your own connections. You review each app before installing.</small>
+    {#if !preview}<small>Copies use your own connections. You review each app before installing.</small>{/if}
   </section>
-{:else if show && (fleets.length || (routes!=="[]" && !term))}
+{:else if show && cards.length}
   <section aria-label="Fleet libraries">
     <div class="title">
       <h2>Fleet libraries</h2>
       <button class="icon" aria-label="Refresh fleet libraries" disabled={store.scanning} onclick={refresh}><Icon name="refresh" size={17}/></button>
     </div>
     <div class="cards">
-      {#each fleets as f (f.thread)}
+      {#each cards as f (f.thread)}
         {@const ask=f.apps.filter(a=>a.item.visibility==="requestable").length}
-        <button class="card" onclick={()=>choose(f.thread)}>
-          <span class="art" class:single={f.apps.length===1} class:pair={f.apps.length===2}>
+        <button class="card" class:own={f.thread==="own"} onclick={()=>choose(f.thread)}>
+          <span class="art" class:single={f.apps.length<=1} class:pair={f.apps.length===2}>
             {#each f.apps.slice(0,4) as a}
               <span><AppIcon id={a.item.icon??"code:lagoon"} size={f.apps.length===1?50:f.apps.length===2?36:26}/></span>
+            {:else}
+              <AppIcon id="library" size={48}/>
             {/each}
           </span>
-          <span class="info"><strong>{f.title}</strong>
-            <small>{[f.apps.length>ask?(f.apps.length-ask)+" public":"",ask?ask+" by request":""].filter(Boolean).join(" · ")}</small>
+          <span class="info">
+            {#if f.thread==="own"}<b class="yours">Yours</b>{/if}
+            <strong>{f.title}</strong>
+            <small>{!f.apps.length?"Preview your library":[f.apps.length>ask?(f.apps.length-ask)+" public":"",ask?ask+" by request":""].filter(Boolean).join(" · ")}</small>
           </span>
           <span class="arrow" aria-hidden="true">›</span>
         </button>
       {/each}
     </div>
-    {#if !fleets.length}<small role="status">{store.scanning?"Looking for apps…":"No apps available from connected fleets right now."}</small>{/if}
+    {#if !fleets.length && routes!=="[]" && !term}<small role="status">{store.scanning?"Looking for apps…":"No apps available from connected fleets right now."}</small>{/if}
   </section>
 {/if}
 
@@ -228,6 +248,12 @@
     border:1px solid color-mix(in srgb,var(--link) 22%,var(--line));border-radius:1.12rem;padding:.94rem;text-align:left}
   .card:nth-child(3n+2) {--link:#b699ff}
   .card:nth-child(3n) {--link:#45d8b1}
+  .card.own {--link:var(--accent-ink)}
+  .yours {display:block;width:fit-content;font-size:.76rem;font-weight:700;border-radius:2em;
+    padding:.12em .65em;color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+  .card .yours {margin-bottom:.28em}
+  .preview {display:flex;align-items:center;gap:.55em;color:var(--ink-soft);font-size:.88rem}
+  .sample {cursor:default}
   .card:hover {border-color:var(--link)}
   .art {background:#10132742;display:grid;grid-template-columns:repeat(2,26px);grid-auto-rows:26px;
     gap:4px;padding:6px;border-radius:1rem;flex:none;min-height:56px;box-sizing:content-box}

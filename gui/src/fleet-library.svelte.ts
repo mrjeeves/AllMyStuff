@@ -6,7 +6,7 @@ import { inbox } from "./chat.svelte";
 import { appRecipients } from "./app-sharing";
 import { deviceLock } from "./device-lock.svelte";
 import { isTauri } from "./tauri";
-import { combineListings, listing, published, readListing, type Route, type Listing, type Offer } from "./app-catalog";
+import { combineListings, listing, published, publishedListings, readListing, type Route, type Listing, type Offer } from "./app-catalog";
 import { parsePackage, planSharedUpdate, type Installation } from "./fleet-apps";
 import type { AppLibrary } from "./app-library.svelte";
 import { envelope, hashBlob } from "./app-bundle";
@@ -298,7 +298,7 @@ class FleetLibrary {
     const k=key(route,nonce);
     if (type==="list") {
       if (!Number.isSafeInteger(offset) || offset<0) return;
-      const items=this.library!.installed.flatMap(r=>published(r)??[]);
+      const items=publishedListings(this.library!.installed);
       const batch:Listing[]=[];
       let size=0;
       for (const item of items.slice(offset,offset+40)) {

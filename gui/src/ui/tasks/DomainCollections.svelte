@@ -297,7 +297,19 @@
     {#each links.filter(o=>origins.some(({record,r})=>record.app.id===o.item.id && r.follow && r.pin.url===o.page.pin.url && r.version!==o.item.version)) as o}
       {@render offer(o)}
     {/each}
-    <div class="row"><h2>Domain libraries</h2><button class="btn small" onclick={()=>start()}>＋ Add library</button></div>
+    <div class="row">
+      <h2>Domain libraries</h2>
+      {#if library.domains.sites.length}
+        <button class="btn small" onclick={()=>start()}>＋ Add library</button>
+      {/if}
+    </div>
+    {#if !library.domains.sites.length}
+      <button class="site entry add-library" onclick={()=>start()}>
+        <span class="glyph"><Icon name="add" size={26}/></span>
+        <span class="grow"><b>Add library</b><small>Paste a link or open an .amslib file.</small></span>
+        <span aria-hidden="true">›</span>
+      </button>
+    {/if}
     {#each library.domains.sites.filter(p=>matches(p.title+" "+host(p.url))) as p}
       <button class="site entry" onclick={()=>visit(p)}><span class="glyph"><Icon name="sites" size={23}/></span>
         <span class="grow"><b>{p.title}</b><small>{host(p.url)}</small></span><span>›</span></button>
@@ -326,6 +338,11 @@
   h2,h3,p{margin:0}h2{font-size:1.3rem}small{display:block;color:var(--ink-soft);margin-top:.2rem}
   .grow{min-width:7rem;flex:1;text-align:left}.site{width:100%;text-align:left;background:linear-gradient(115deg,#204e684f,#20194338);border:1px solid #608bd44f;color:inherit;border-radius:1rem;padding:1rem}
   .site:hover,.category:hover{border-color:var(--accent-ink)}.entry:not(.site){border-bottom:1px solid var(--line);padding:.8em 0}
+  .add-library{border-style:dashed;border-color:#74baff75;flex-wrap:nowrap;color:var(--link);font:inherit}
+  .add-library:focus-visible{outline:2px solid var(--link);outline-offset:3px}
+  .add-library .grow{min-width:0}
+  .add-library .glyph{flex:none}
+  .add-library > span:last-child{font-size:1.25rem}
   .glyph{display:grid;place-items:center;width:2.9rem;height:2.9rem;color:white;border-radius:.85rem;background:linear-gradient(135deg,#166bca,#18b2ac)}
   .pill,.link{font-weight:700;color:#82c4ff;border:none;background:none;padding:.45em 0}.link{text-align:left;justify-self:start}
   .pill{padding:.5em 1.2em;border-radius:2em;background:#7b8fc22b}.pill:hover,.link:hover{color:var(--accent-ink)}

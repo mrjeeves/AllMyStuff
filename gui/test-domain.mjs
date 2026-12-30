@@ -60,7 +60,11 @@ try {
     await p.waitForFunction(()=>window.testLibrary?.ready,null,{timeout:60000});
     await button(p.locator(".pages"),"App Library").click();
     await pane.waitFor();
-    await pane.getByText("Add library",{exact:false}).first().click();
+    const addLibrary=pane.getByRole("button",{name:/Add library/});
+    const addCard=addLibrary.filter({hasText:".amslib"});
+    await addCard.waitFor();
+    assert.equal(await addLibrary.count(),1);
+    await addCard.click();
     await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
     await button(domain,"Preview").click();
     await button(domain,"Add library").click();
@@ -76,6 +80,8 @@ try {
     await p.setViewportSize({width:390,height:844});
     await domain.getByText("‹ Featured apps").click();
     await domain.getByText("‹ App Library").click();
+    await addLibrary.waitFor();
+    assert.equal(await addCard.count(),0);
     await pane.getByText("Featured apps",{exact:true}).first().click();
     await domain.getByText("Games ›").click();
     await button(domain,"Update").waitFor();
@@ -100,6 +106,8 @@ try {
     await button(domain,"Remove library").click();
     await button(domain,"Confirm removal").click();
     await p.waitForFunction(()=>window.testLibrary.domains.sites.length===0);
+    await addCard.waitFor();
+    assert.equal(await addLibrary.count(),1);
     assert.deepEqual(await receipt(),result);
     const cli=await p.evaluate(async url=>{
       const l=window.testLibrary,id="games.sunwake";
@@ -152,7 +160,7 @@ try {
       return {instance:old.instance,receipt:lib.domains.receipts.has(old.app.id)};
     });
     assert.equal(other.receipt,false);
-    await pane.getByText("Add library",{exact:false}).first().click();
+    await addCard.click();
     await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
     await button(domain,"Preview").click();
     await domain.getByText("Games ›").click();

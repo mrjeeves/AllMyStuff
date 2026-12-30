@@ -154,6 +154,8 @@
   destinations.sort((a,b)=>pages[a].localeCompare(pages[b]));
   let selected = $state(""),
     problem = $state("");
+  import type { Release } from "../../domain-library";
+  let release=$state.raw<Release>();
   let incoming = $state.raw<Installation>(),
     busy = $state(false);
   const buildPages = $derived<BuilderPage[]>(creator?.pages() ?? ["Basics", "Setup", "Review"]);
@@ -342,7 +344,8 @@
     if (!dialog?.open) dialog?.showModal();
     if (creating || incoming) void showStep();
   }
-  function review({ link: destination, audience: _audience, ...candidate }: AppReview) {
+  function review({ link: destination, audience: _audience, ...candidate }: AppReview, origin?:Release) {
+    release=origin;
     let entry = candidate;
     const current = library.installed.find(r => r.app.id === candidate.app.id);
     replacing = undefined;
@@ -391,7 +394,7 @@
     busy = true;
     problem = "";
     try {
-      if (!installedInstance) installedInstance = await library.install(entry, companions, replacing);
+      if (!installedInstance) installedInstance = await library.install(entry, companions, replacing,release);
       await tick();
       if (!dialog?.open || incoming !== entry) return;
       const item = reviewedItem;
@@ -496,7 +499,7 @@
   <AppShareOverview bind:this={appShares} {tiles} share={shareApp} />
   {#if libraryPage}
     <HomeLibrary page bind:this={libraryView} {library} {tiles} {shareApp} {editApp} open={show} fleet={!!app.fleetNetworkId}
-      install={entry=>{void show("Install app");review(entry);}} />
+      install={(entry,origin)=>{void show("Install app");review(entry,origin);}} />
   {:else}
   <AppGrid
     {editApp}
@@ -655,6 +658,8 @@
                   ? "Separate desktop window"
                   : "Main window when open"}</small
               >
+            {:else if release}
+              <small>Signed library · {new URL(release.pin.url).hostname} · Updates from this site</small>
             {:else}
               <small
                 >{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned app"} · Only install if you trust
@@ -719,7 +724,9 @@
         <div class="revision">
           <strong>v{replacing.app.version} → v{def.version}</strong>
           <span>{app.fleetNetworkId ? "Updates this fleet’s installation." : "Updates this installation."} Home placement and saved data stay in place.</span>
-          {#if !editing && !replacing.receivedFrom}
+          {#if release}
+            <span>Same library and signing key. This update can read your app’s saved data.</span>
+          {:else if !editing && !replacing.receivedFrom}
             <span role="alert">The original sender can’t be verified. Only update if you trust this source. The new version can read the app’s saved data.</span>
           {/if}
           {#if !editing && replacing.customizedFrom}<span role="alert">This replaces your edits to the received copy.</span>{/if}

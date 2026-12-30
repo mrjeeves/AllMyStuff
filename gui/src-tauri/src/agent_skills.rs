@@ -19,6 +19,7 @@ const GUIDES: &[(&str, &[u8])] = guides![
     "files-drives-and-services.md",
     "creating-apps.md",
     "sharing-and-maintaining-apps.md",
+    "domain-libraries.md",
     "multiplayer-and-game-storage.md",
     "chat-and-support.md",
     "meshes-and-networking.md",
@@ -256,7 +257,10 @@ mod tests {
             let file = file.unwrap();
             if file.path().extension().is_some_and(|ext| ext == "md") {
                 assert_eq!(
-                    fs::read(refs.join(file.file_name())).unwrap(),
+                    fs::read(refs.join(file.file_name())).unwrap_or_else(|e| panic!(
+                        "Missing bundled guide {:?}: {e}",
+                        file.file_name()
+                    )),
                     fs::read(file.path()).unwrap()
                 );
             }

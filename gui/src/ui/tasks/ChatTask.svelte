@@ -9,6 +9,11 @@
   import MeshInvitation from "./MeshInvitation.svelte";
   import WallpaperEditor from "./WallpaperEditor.svelte";
   import AppWallpaper from "./AppWallpaper.svelte";
+  import {intent as libraryIntent,host as libraryHost} from "../../domain-library";
+  function libraryCard(text:string) {
+    if(!text.startsWith("https://allmystuff.works/app/#library?"))return;
+    try{return libraryIntent(text);}catch{return;}
+  }
   import { describe, feedTitle, readWallpaperCard, wallpaperPreview } from "../../wallpaper-feed";
   let wallpaper:ReturnType<typeof WallpaperEditor>;
   function shareWallpaper(to: Conversation) {
@@ -655,6 +660,7 @@
             {@const card = parcel ?? entry}
             {@const gameRoom = parcel ? parcel.room : entry ? invitedGameRoom(entry.app,entry.link) : undefined}
             {@const meshCard = !m.deleted && !m.attachment && !m.card && readMeshCard(m.text)}
+            {@const domainCard = !m.deleted && !m.attachment && !m.card && libraryCard(m.text)}
             {@const wallpaperCard = !m.deleted && !m.attachment && !m.card && readWallpaperCard(m.text)}
             {@const shortcut = !m.deleted && !m.attachment && readShortcut(m.text)}
             {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000}
@@ -704,6 +710,13 @@
                     </div>
                   {:else if m.card && !m.deleted}
                     <ChatResource card={m.card}/>
+                  {:else if domainCard}
+                    <div class="invitation wallpaper" role="group" aria-label="Domain library">
+                      <Icon name="sites" size={24}/>
+                      <div><strong>{libraryHost(domainCard.url)}</strong>
+                        <small>{domainCard.id||"Domain library"}</small></div>
+                      <button class="btn small" onclick={()=>app.openTask("library","domain:"+m.text)}>Preview</button>
+                    </div>
                   {:else if wallpaperCard}
                     <div class="invitation wallpaper" role="group" aria-label="Wallpaper feed">
                       {#if "items" in wallpaperCard}

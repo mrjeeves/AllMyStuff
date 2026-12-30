@@ -24,6 +24,7 @@ Read only the relevant guides, relative to this file. For an app task, `apps` be
 | Run a command, view a display, use a KVM or manage a device | Match the exact target in `amst --list` or `allmystuff devices list` | [Devices and remote control](references/devices-and-remote-control.md) |
 | Transfer files, keep a project offline, map a drive or reach a port | Identify the source and consumer account | [Files, Fleetfiles, drives and services](references/files-drives-and-services.md) |
 | Package a page, connect a program or set up Davinci | Check for an existing installation with `apps list` | [Creating apps](references/creating-apps.md) |
+| Publish a website library, follow a release or inspect a .amslib | Use `apps domain` for static files or `apps catalog --action domains` for saved sources | [Domain Libraries](references/domain-libraries.md) |
 | Browse, share, update or make an app your own | Use `apps catalog` for fleets, `apps catalog --action status` for live requests and downloads, `apps inbox` for Chat cards or `apps inspect ID` for **Make my own** | [Sharing and maintaining apps](references/sharing-and-maintaining-apps.md) |
 | Play together, use game chat or voice, relay turns or resume a save | Check the live room, audience and microphone state | [Multiplayer and game storage](references/multiplayer-and-game-storage.md) |
 | Send a message, fix notifications, call or provide temporary help | Verify the audience or consent | [Chat, calls and Support](references/chat-and-support.md) |
@@ -38,7 +39,7 @@ Use the CLI for supported operations. Use the interface for interactive steps, u
 
 Run `allmystuff --version` and the relevant command's `--help`. Check PATH, `%LOCALAPPDATA%\AllMyStuff` on Windows, or `~/.local/bin` and `/usr/local/bin` on Unix. A container, WSL shell or Windows service account may have a different identity, home folder and drives. For a read-only service check use `allmystuff service status --json`. Listing remote targets can start a node.
 
-For app work use `allmystuff apps --help --json`. Check `commands` for the installed verbs, usage and offline support. Preview builds can share a release number. Only `template` and `pack` work without an unlocked local AMS desktop. Always On alone cannot handle the others. Check the running account and CLI/desktop versions if a command is missing. Never copy credentials or edit fleet storage to bypass a lock.
+For app work use `allmystuff apps --help --json`. Check `commands` for the installed verbs, usage and offline support. Preview builds can share a release number. Use `template`, `pack` and the Domain Library publisher without an unlocked desktop. The publisher needs Node.js 22.18 or newer. Always On alone cannot handle the others. Check the running account and CLI/desktop versions if a command is missing. Never copy credentials or edit fleet storage to bypass a lock.
 
 Replace uppercase placeholders with values from this session. For app commands check exit status and JSON `ok`, then select the needed fields from `result` or `error`. Preview supported writes with `--dry-run`. Check scope before applying, particularly fleet-wide changes, sends, grants and service interruptions. A timeout can follow a successful write. Inspect state before retrying.
 

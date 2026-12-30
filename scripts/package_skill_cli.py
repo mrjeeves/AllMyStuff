@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -13,8 +14,20 @@ from package_skill import require
 
 
 def check(cli, archive, work):
+    isolated = {**os.environ, "HOME": str(work), "USERPROFILE": str(work)}
+    isolated.pop("AMS_PUBLISHER_JWK", None)
+    # The skill packaging job on Ubuntu uses the runner image directly. Its
+    # default node may be older than the installed TypeScript-capable runtime.
+    if os.environ.get("GITHUB_ACTIONS") and os.environ.get("RUNNER_TOOL_CACHE"):
+        versions = Path(os.environ["RUNNER_TOOL_CACHE"]) / "node"
+        for release in sorted(versions.glob("*/x64/bin/node"), reverse=True):
+            version = release.parents[2].name.split(".")
+            if all(p.isdigit() for p in version) and tuple(map(int, version)) >= (22, 18, 0):
+                isolated["PATH"] = str(release.parent) + os.pathsep + isolated["PATH"]
+                break
+
     def apps(*args):
-        output = subprocess.check_output([cli, "apps", *args], cwd=work, timeout=30)
+        output = subprocess.check_output([cli, "apps", *args], cwd=work, env=isolated, timeout=30)
         response = json.loads(output)
         require(response["ok"], f"CLI rejected {args}")
         return response
@@ -23,9 +36,14 @@ def check(cli, archive, work):
         base = "allmystuff/references/"
         creation = package.read(base + "creating-apps.md").decode()
         sharing = package.read(base + "sharing-and-maintaining-apps.md").decode()
+        domains = package.read(base + "domain-libraries.md").decode()
         games = package.read(base + "multiplayer-and-game-storage.md").decode()
 
     commands = apps("--help", "--json")["commands"]
+    require(commands["domain"]["offline"] and "apps domain build" in domains, "Missing publisher")
+    for action in ("domains", "get", "link", "add", "unfollow", "remove-library"):
+        require(action in commands["catalog"]["usage"] and "--action " + action in domains,
+                f"Missing domain operation {action}")
     for verb in ("template", "pack"):
         require(commands[verb]["offline"], f"{verb} now requires a desktop")
     for verb in ("template", "pack", "create", "make-mine"):
@@ -79,6 +97,25 @@ def check(cli, archive, work):
     require(bundle["files"] == 2 and bundle["sha256"] == hashlib.sha256(payload).hexdigest(),
             "Missing or corrupted assets")
 
+    # Sign an isolated public release. Exercise both halves of the portable
+    # recipe without contacting a site or loading an actual publisher key.
+    app["visibility"] = "public"
+    manifest.write_text(json.dumps(app), encoding="utf-8")
+    apps(*("cards.amsapp" if word == "game.amsapp" else word for word in pack))
+    app["visibility"] = "private"
+    url = "https://example.org/libraries/featured.amslib"
+    recipe = apps("domain", "init", "--url", url, "--json")["result"]
+    recipe["categories"] = [{"id": "games", "title": "Games", "apps": ["cards.amsapp"]}]
+    (work / "recipe.json").write_text(json.dumps(recipe), encoding="utf-8")
+    build = ["domain", "build", "recipe.json", "--key-ref", "fixture", "--out", "stage", "--json"]
+    apps(*build, "--dry-run")
+    require(not (work / "stage").exists(), "Publisher preview changed the output")
+    signed = apps(*build, "--yes")["result"]
+    verified = apps("domain", "check", "stage/featured.amslib", "--json")["result"]
+    require(signed["pin"] == verified["pin"] and verified["pages"] == 2, "Domain pin or path mismatch")
+    require(verified["listings"][0]["id"] == app["id"], "Test listing is missing")
+    require(not list((work / "stage").glob("*.jwk")), "Signing key reached published files")
+
     # Repack a single page larger than the legacy inline limit as a new version.
     app["version"] = "1.1.0"
     manifest.write_text(json.dumps(app), encoding="utf-8")
@@ -112,4 +149,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory() as temp:
         check(args.cli.resolve(strict=True), args.archive, Path(temp))
-    print("Packaged game, update and client/server recipes passed.")
+    print("Packaged game, Domain Library, update and client/server recipes passed.")

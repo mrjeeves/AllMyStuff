@@ -11,6 +11,7 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import { memberKey } from "../../app-layout";
   import type { AppTile } from "./catalog";
+  import PublishLibrary from "./PublishLibrary.svelte";
   import IconProgress from "./IconProgress.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -179,7 +180,7 @@
   <section class="detail" aria-label="Fleet apps">
     <button class="back" onclick={back}>‹ All fleets</button>
     {#if fleet}
-      {#if preview}<div class="preview"><b class="yours">Yours</b> Preview for connected fleets</div>{/if}
+      {#if preview}<div class="preview"><b class="yours">Yours</b> Preview for connected fleets</div><PublishLibrary {library}/>{/if}
       <div class="title"><h2>{fleet.title}</h2><small>{fleet.apps.length} {fleet.apps.length===1?"app":"apps"}</small></div>
       {#if tags.length}
         <div class="tags" aria-label="Categories">

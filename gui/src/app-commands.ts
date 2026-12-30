@@ -40,6 +40,7 @@ import { newerOriginal, previewListings } from "./app-catalog";
 import { fleetLabel } from "./claim-destinations";
 
 type Request = RoomRequest & MineOptions & {
+  domain?:boolean; library?:string; file?:string; url?:string; review?:string;
   path?:string; bytes?:number; inputPath?:string;
   bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
   op: string; id?: string; package?: string; "dry-run"?: boolean; yes?: boolean; before?: string;
@@ -365,6 +366,10 @@ export async function appCommand(library: AppLibrary, req: Request) {
   let download:Installation|undefined;
   if (op==="catalog") {
     const action:string=req.action??"browse";
+    if(req.domain || req.request?.startsWith("domain-")){
+      const {domainCommand}=await import("./domain-commands");
+      return domainCommand(library,req,active);
+    }
     if (action==="alerts" && req.mode!==undefined) {
       if (req.mode!=="on" && req.mode!=="off") throw Error("Choose on or off.");
       const enabled=req.mode==="on";
@@ -401,10 +406,18 @@ export async function appCommand(library: AppLibrary, req: Request) {
       const until=Date.now()+6200;
       while (store.scanning && active() && Date.now()<until) await new Promise(resolve=>setTimeout(resolve,80));
       if (!active()) throw Error("The current fleet changed.");
-      return store.fleets.filter(f=>!req.fleet || req.fleet===f.thread).map(f=>({
+      const fleets=store.fleets.filter(f=>!req.fleet || req.fleet===f.thread).map(f=>({
         fleet:f.thread,title:f.title,apps:f.apps.filter(a=>action==="browse" || a.availability.state==="update")
           .map(({item:{icon:_icon,...item},availability})=>({...item,availability}))
       })).filter(f=>f.apps.length);
+      if(action!=="updates" || req.fleet)return fleets;
+      const {updates,pinKey}=await import("./domain-library");
+      const result=await updates(library);
+      if(!active())throw Error("The current fleet changed.");
+      return [...fleets,...result.offers.map(({page,item})=>({
+        library:pinKey(page.pin.url),title:page.pin.title,url:page.pin.url,path:page.path,
+        apps:[{...item,icon:undefined,availability:{state:"update"}}]
+      }))];
     }
     if (action==="status") return {
       requests:store.requests.map(r=>({request:r.id,fleet:r.thread,title:r.title,id:r.record.app.id,version:r.record.app.version})),
@@ -563,7 +576,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
     if (!current()) throw Error("The app changed.");
     return { bundle: ref, inline: !ref, cached };
   }
-  if (op === "inspect") return {...await inspectDevice(record, library),canMakeMine:canMakeMine(record),
+  if (op === "inspect") return {...await inspectDevice(record, library),domain:(await import("./domain-library")).sourceOf(library,record),canMakeMine:canMakeMine(record),
     newerOriginal:newerOriginal(record,library.installed,store.fleets)};
   if (op === "make-mine") {
     if (!preview && !req.yes) throw Error("Preview with --dry-run, then confirm with --yes.");

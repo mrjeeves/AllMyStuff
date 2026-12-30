@@ -27,6 +27,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
+tauri-plugin-deep-link = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"

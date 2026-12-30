@@ -67,7 +67,28 @@ import { connectActivity, startActivity } from "./app-activity";
 export type Entry = { id: string; text: string; done: boolean };
 import {connectBundles,saveBundle} from "./bundle-cache";
 const localKey = "ams.apps.preview.v1";
+import { checkPin, checkReceipt, type Pin } from "./domain-format";
+import { readSources, receiptPrefix, sitePrefix, pinKey, sourceOf, trust, recoverArchive, type Release } from "./domain-library";
 export class AppLibrary {
+  domains = $state.raw(readSources([]));
+  async rememberSite(pin:Pin, remove=false,stopChecks=false) {
+    if(!remove)trust(this,checkPin(pin));
+    const edits=[change(sitePrefix+pinKey(pin.url),remove?null:pin)];
+    if(remove && stopChecks){
+      for(const record of this.installed){
+        const source=sourceOf(this,record);
+        if(source?.follow && source.pin.url===pin.url)
+          edits.push(change(receiptPrefix+record.app.id,{...source,follow:false}));
+      }
+    }
+    await this.apply(edits);
+  }
+  async followSite(record:Installation, source:Release) {
+    if(!record.instance || record.receivedFrom || record.source!=="copy" || !this.installed.includes(record))
+      throw Error("Review the installation again.");
+    trust(this,source.pin);
+    await this.write(receiptPrefix+record.app.id,checkReceipt({...source,instance:record.instance}));
+  }
   previousFleets = $state.raw<RecoveryGroup[]>([]);
   private recovery?: FleetRecovery;
   forgetPrevious(scope: string, id: string) {
@@ -295,6 +316,7 @@ export class AppLibrary {
     if (epoch === this.generation) this.releaseMovie(previous);
   }
   private read(records: CanvasRecord[]) {
+    this.domains=readSources(records);
     this.securityScope = this.scope;
     const pin = records.find((r) => r.id === policyId && !r.deleted)?.value;
     if (isPolicy(pin)) {
@@ -386,7 +408,13 @@ export class AppLibrary {
       if(!valid())return;
       const blob=await sharedBlock(scope,localId,area,id);
       return valid()?blob:undefined;
+    }, async ref=>{
+      const record=this.installed.find(r=>r.app.page?.bundle?.sha256===ref.sha256);
+      const receipt=record && sourceOf(this,record);
+      if(!this.ready || !receipt?.follow || !record) return;
+      return recoverArchive(record,receipt);
     });
+    this.domains=readSources([]);
     this.choiceKey = selectionKey(localId);
     this.source = [];
     this.saves = [];
@@ -668,7 +696,7 @@ export class AppLibrary {
     if (!saved) throw Error("The app changed. Check App Library before trying again.");
     return saved;
   }
-  async install(value: Installation, selected: string[] = [], previous?: Installation) {
+  async install(value: Installation, selected: string[] = [], previous?: Installation, release?:Release) {
     const epoch = this.generation;
     const { instance, changes } = this.planInstall(value, selected, previous);
     const jobs = changes.map(({ value }) => {
@@ -678,6 +706,20 @@ export class AppLibrary {
         : startActivity(memberKey(record), "Installing", { title: record.app.name, icon: appIcon(record.app) });
     });
     try {
+      // Separate typed preference in the same Canvas batch. Older readers can
+      // still load the copy. A mismatched instance/version cannot inherit trust.
+      const prior=previous && sourceOf(this,previous);
+      if(prior && !release && !value.customizedFrom && value.app.version!==previous?.app.version)
+        throw Error("Update this copy from its Domain Library.");
+      if(release) {
+        trust(this,release.pin);
+        if(value.source!=="copy" || value.receivedFrom || value.app.version!==release.version ||
+            previous && prior?.pin.url!==release.pin.url)
+          throw Error("The app’s source changed. Browse again.");
+        changes.push(change(receiptPrefix+value.app.id,checkReceipt({...release,instance})));
+        if(this.domains.sites.some(p=>p.url===release.pin.url))
+          changes.push(change(sitePrefix+pinKey(release.pin.url),release.pin));
+      }
       await this.apply(changes);
       // A notification can supersede the write's snapshot, and a peer
       // update can supersede that read. Follow only newly started reads.
@@ -726,6 +768,7 @@ export class AppLibrary {
       edits.push(...widgetEdits(this.widgets, keep).map(([name, value]) => change(name, value)));
     }
     if (group && group.members.length === 2) edits.push(...forgetPosition(this.layout, group.id));
+    if(this.domains.receipts.has(id))edits.push(change(receiptPrefix+id,null));
     const job = key && startActivity(key, "Removing");
     return this.apply([...edits, change(id, null)]).finally(() => { if (job) job.end(); });
   }

@@ -1,0 +1,220 @@
+import {sha256} from "@noble/hashes/sha2.js";
+import {bytesToHex} from "@noble/hashes/utils.js";
+import { readListing } from "./app-catalog";
+import {hashBlob, splitBundle} from "./app-bundle";
+import {parsePackage, compareVersions, sameInvitation, type Installation} from "./fleet-apps";
+import { checkPin, checkReceipt, continuity, encoder, libraryURL, pageLimit, verifyPage, code,
+  type Verified, type Receipt, type Pin, type ObjectRef, type DomainItem, type Category } from "./domain-format";
+import type {AppLibrary} from "./app-library.svelte";
+import type {CanvasRecord} from "./files-canvas";
+
+export type Release=Omit<Receipt,"instance">;
+export type Offer={page:Verified; item:DomainItem};
+export const pinKey=(url:string)=>bytesToHex(sha256(encoder.encode(url)));
+export const sitePrefix="domain-site:";
+export const receiptPrefix="domain-copy:";
+export const host=(url:string)=>new URL(url).hostname;
+export function readSources(records:CanvasRecord[]) {
+  const sites:Pin[]=[], receipts=new Map<string,Receipt>();
+  for(const r of records){
+    if(r.deleted || r.kind!=="preference")continue;
+    try{
+      if(r.id.startsWith(sitePrefix)){
+        const p=checkPin(r.value as Pin);
+        if(r.id===sitePrefix+pinKey(p.url))sites.push(p);
+      }else if(r.id.startsWith(receiptPrefix)){
+        const receipt=checkReceipt(r.value as Receipt);
+        receipts.set(r.id.slice(receiptPrefix.length),receipt);
+      }
+    }catch{ /* A bad row never establishes authority. */ }
+  }
+  return {sites:sites.sort((a,b)=>a.title.localeCompare(b.title)),receipts};
+}
+export function sourceOf(library:AppLibrary, record:Installation){
+  const r=library.domains.receipts.get(record.app.id);
+  return record.source==="copy" && !record.receivedFrom && r && record.instance===r.instance &&
+    r.version===(record.customizedFrom??record.app.version)?r:undefined;
+}
+function savedRevision(key:string){
+  try{return checkPin(JSON.parse(localStorage.getItem("ams-library-pin:"+key)??"null"));}catch{return undefined;}
+}
+export function trust(library:AppLibrary,pin:Pin){
+  const last=savedRevision(pinKey(JSON.stringify([library.securityScope,pin.url,pin.key])));
+  if(last)continuity(last,pin);
+  for(const p of [...library.domains.sites,...Array.from(library.domains.receipts.values(),r=>r.pin)])
+    if(p.url===pin.url)continuity(p,pin);
+}
+export function intent(value:string){
+  if(!value||value.length>2048)throw Error("Check the library link.");
+  const u=new URL(value);
+  let query:URLSearchParams;
+  if(value.startsWith("ams://library/add?") && !u.hash)query=u.searchParams;
+  else if(value.startsWith("https://allmystuff.works/app/#library?"))query=new URLSearchParams(u.hash.slice(9));
+  else query=new URLSearchParams({url:value});
+  const url=libraryURL(query.get("url")??"");
+  const path=query.get("path")?.split("/")??[],id=query.get("app")??"";
+  if(!url.endsWith(".amslib") || path.length>4 || path.some(v=>!code.test(v)) ||
+      (id && !/^[a-z][a-z0-9_.-]{0,79}$/.test(id)) ||
+      [...query.keys()].some(k=>!["url","app","path"].includes(k) || query.getAll(k).length!==1))
+    throw Error("Check the library link.");
+  return {url,path,id};
+}
+export async function download(url:string,limit:number,progress?:(percent:number)=>void,abort?:AbortSignal){
+  const controller=new AbortController(),cancel=()=>controller.abort();
+  const timeout=setTimeout(cancel,limit>pageLimit?120000:18000);
+  abort?.addEventListener("abort",cancel,{once:true});
+  try{
+    if(abort?.aborted)throw Error("Canceled.");
+    const response=await fetch(libraryURL(url),{signal:controller.signal,mode:"cors",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",cache:"no-cache"});
+    if(!response.ok || !response.body || Number(response.headers.get("content-length"))>limit)
+      throw Error("Check the public file, size and cross-origin access.");
+    const reader=response.body.getReader(), parts:Uint8Array<ArrayBuffer>[]=[];
+    let size=0;
+    try{
+      for(;;){
+        const {value,done}=await reader.read();
+        if(done)break;
+        size+=value.length;
+        if(size>limit)throw Error("The file exceeds its advertised size.");
+        parts.push(new Uint8Array(value));progress?.(Math.floor(100*size/limit));
+      }
+    }finally{await reader.cancel().catch(()=>{});}
+    return new Blob(parts);
+  }finally{clearTimeout(timeout);abort?.removeEventListener("abort",cancel);}
+}
+export async function verifiedFile(pin:Pin,f:ObjectRef,progress?:(p:number)=>void,signal?:AbortSignal) {
+  const file=await download(libraryURL(f.href,pin.url),f.bytes,progress,signal);
+  if(file.size!==f.bytes || await hashBlob(file)!==f.sha256)throw Error("This file did not match the signed library.");
+  return file;
+}
+export async function cover(pin:Pin,art:ObjectRef){
+  const b=await verifiedFile(pin,art);
+  const bytes=new Uint8Array(await b.slice(0,12).arrayBuffer());
+  const type=bytes[0]===137&&bytes[1]===80?"image/png":bytes[0]===255&&bytes[1]===216?"image/jpeg":
+    String.fromCharCode(...bytes.slice(8))==="WEBP"?"image/webp":"";
+  if(!type)throw Error("Unsupported cover.");
+  return URL.createObjectURL(b.slice(0,b.size,type));
+}
+// Only saved sites and followed releases get local browsing history. Cache
+// signed bytes, revalidate on every read, and never install from a stale page.
+async function pageBytes(key:string|undefined, fetcher:()=>Promise<Blob>, offline=false) {
+  let cache:Cache|undefined;
+  if(key && typeof caches!=="undefined"){
+    try{cache=await caches.open("ams-domain-pages-v1");}catch{/* storage disabled */}
+  }
+  const path="https://allmystuff.works/.cache/domain/"+key;
+  try{
+    if(offline)throw Error("This page is unavailable offline.");
+    const blob=await fetcher();
+    return {bytes:new Uint8Array(await blob.arrayBuffer()),async remember(){
+      if(!cache)return;
+      try{
+        await cache.put(path,new Response(blob,{headers:{"ams-checked":String(Date.now())}}));
+        const stored=await cache.keys();
+        for(const item of stored.slice(0,Math.max(0,stored.length-48)))await cache.delete(item);
+      }catch{/* Optional, bounded cache. */}
+    }};
+  }catch(e){
+    // A bad signature, size error or HTTP rejection must remain visible.
+    if(!offline && !(e instanceof TypeError) && !(e instanceof DOMException))throw e;
+    const cached=await cache?.match(path);
+    if(!cached)throw e;
+    return {bytes:new Uint8Array(await cached.arrayBuffer()),cachedAt:Number(cached.headers.get("ams-checked"))||1};
+  }
+}
+export async function fetchRoot(library:AppLibrary,url:string,expected?:Pin){
+  const address=libraryURL(url);
+  if(!address.endsWith(".amslib"))throw Error("Choose a .amslib file.");
+  const saved=library.domains.sites.find(p=>p.url===address)??
+    Array.from(library.domains.receipts.values()).find(r=>r.pin.url===address && r.follow)?.pin;
+  const key=saved?pinKey(JSON.stringify([library.securityScope,address,saved.key])):undefined;
+  const file=await pageBytes(key,()=>download(address,pageLimit));
+  const page=await verifyPage(file.bytes,address);
+  page.body.apps?.forEach(readListing);
+  if(expected)continuity(expected,page.pin);
+  trust(library,page.pin);
+  if(key){
+    const name="ams-library-pin:"+key;
+    if(!file.cachedAt)try{localStorage.setItem(name,JSON.stringify(page.pin));}catch{/* pinned fleet receipt still applies */}
+  }
+  await file.remember?.();
+  return {...page,cacheKey:key,cachedAt:file.cachedAt};
+}
+export async function childPage(parent:Verified,card:Category){
+  const key=parent.cacheKey && pinKey(parent.cacheKey+card.sha256);
+  const file=await pageBytes(key,()=>verifiedFile(parent.pin,card),!!parent.cachedAt);
+  const page=await verifyPage(file.bytes,parent.pin.url,parent,card);
+  page.body.apps?.forEach(readListing);
+  await file.remember?.();
+  return {...page,cacheKey:parent.cacheKey,cachedAt:parent.cachedAt??file.cachedAt};
+}
+export async function descend(root:Verified,path:string[]){
+  const pages=[root];
+  for(const id of path){
+    const page=pages.at(-1)!;
+    const card=page.body.categories?.find(c=>c.id===id);
+    if(!card)throw Error("This collection moved. Browse the library again.");
+    pages.push(await childPage(page,card));
+  }
+  return pages;
+}
+export function available(library:AppLibrary,{item,page}:Offer) {
+  const current=library.installed.find(r=>r.app.id===item.id);
+  if(!current)return "Get";
+  const saved=sourceOf(library,current);
+  if(!saved)return current.source==="copy" && !current.receivedFrom && !current.customizedFrom &&
+    current.app.version===item.version?"Link":"Conflict";
+  if(saved.pin.url!==page.pin.url)return "Conflict";
+  try{continuity(saved.pin,page.pin);}catch{return "Conflict";}
+  const order=compareVersions(item.version,saved.version);
+  if(!order && saved.file.sha256!==item.package.sha256)return "Conflict";
+  return order>0?"Update":"Open";
+}
+export function release({item,page}:Offer):Release{
+  return {pin:page.pin,path:page.path,version:item.version,file:item.package,follow:true};
+}
+export async function fetchEntry(offer:Offer,progress?:(percent:number)=>void,signal?:AbortSignal) {
+  const {page,item}=offer;
+  if(page.cachedAt)throw Error("Reconnect and refresh before installing.");
+  if(Date.parse(page.body.expires)<=Date.now())throw Error("Refresh this expired listing.");
+  const listing=readListing(item);
+  const file=await verifiedFile(page.pin,item.package,progress,signal);
+  const {importPackage}=await import("./bundle-cache");
+  const body=await importPackage(file,parsePackage);
+  const record=parsePackage(body),a=record.app;
+  if(JSON.parse(body).format!=="ams.app/v1" || record.source!=="copy" || a.visibility!=="public" ||
+     a.setup?.apps?.length || a.id!==listing.id || a.version!==listing.version || a.name!==listing.name ||
+     (listing.icon!==undefined && a.icon!==listing.icon) || (a.description||"")!==(listing.description||"") || JSON.stringify(a.tags??[])!==JSON.stringify(listing.tags))
+    throw Error("The app does not match the signed listing.");
+  return record;
+}
+export function mayLink(current:Installation,entry:Installation){
+  if(current.source!=="copy" || current.receivedFrom || current.customizedFrom || !sameInvitation(current,entry) ||
+    JSON.stringify(current.app)!==JSON.stringify(entry.app))throw Error("Choose the exact unmodified release to link this copy.");
+}
+export async function recoverArchive(record:Installation,receipt:Receipt){
+  const file=await verifiedFile(receipt.pin,receipt.file);
+  const data=await splitBundle(file);
+  if(!data || parsePackage(data.body).app.page?.bundle?.sha256!==record.app.page?.bundle?.sha256)
+    throw Error("The site no longer has the installed version.");
+  return data.archive;
+}
+export async function updates(library:AppLibrary){
+  const offers:Offer[]=[], failures:string[]=[];
+  const roots=new Map<string,Promise<Verified>>(),pages=new Map<string,Promise<Verified>>();
+  for(const record of library.installed){
+    const r=sourceOf(library,record);
+    if(!r?.follow)continue;
+    try{
+      if(!roots.has(r.pin.url))roots.set(r.pin.url,fetchRoot(library,r.pin.url,r.pin));
+      const root=await roots.get(r.pin.url)!;
+      const key=JSON.stringify([r.pin.url,r.path]);
+      if(!pages.has(key))pages.set(key,descend(root,r.path).then(p=>p.at(-1)!));
+      const page=await pages.get(key)!;
+      const item=page.body.apps?.find(a=>a.id===record.app.id);
+      if(page.cachedAt)throw Error("Offline. Last checked "+new Date(page.cachedAt).toLocaleString());
+      if(item && available(library,{page,item})==="Update")offers.push({page,item});
+    }catch(e){failures.push(record.app.name+" · "+String(e));}
+  }
+  return {offers,failures};
+}

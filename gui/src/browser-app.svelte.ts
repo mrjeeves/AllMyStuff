@@ -896,7 +896,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     if (!id) return;
     // Use an incoming shortcut once so it cannot override later navigation on reload.
     const target = shortcuts.find(link => link.id === id);
-    if (id === "devices" || id === "normal" || id === "advanced") app.openDevices();
+    if(id.startsWith("library?") && id.length<=2048)app.openTask("library","domain:ams://library/add?"+id.slice(8));
+    else if (id === "devices" || id === "normal" || id === "advanced") app.openDevices();
     else if (id === "chat") app.openTask("rooms");
     else if (id === "network") app.openTask("networking");
     else if (id === "fleet") app.openSettings("fleet");

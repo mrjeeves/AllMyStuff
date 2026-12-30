@@ -1,14 +1,24 @@
 <script lang="ts">
   import { importPackage } from "../../bundle-cache";
   import { parsePackage, type Installation } from "../../fleet-apps";
+  import {app} from "../../store.svelte";
+  import {verifyPage,pageLimit} from "../../domain-format";
+  import {intent} from "../../domain-library";
   import Icon from "./Icon.svelte";
 
   let { review, reviewing }: { review: (entry: Installation) => void; reviewing: boolean } = $props();
   let text = $state(""),
     problem = $state(""),
     reading = $state(false);
+  let field=$state<HTMLTextAreaElement>();
+  function domain(link:string,key=""){
+    intent(link);
+    field?.closest("dialog")?.close();
+    app.openTask("library","domain:"+link,key||undefined);
+  }
   function preview(input: string, file = false) {
     try {
+      if(/^(https:|ams:)/.test(input.trim())){domain(input.trim());return;}
       const entry = parsePackage(input);
       if(entry.app.page?.bundle && !file) throw Error("Choose the complete .amsapp file with its assets.");
       problem = "";
@@ -24,6 +34,12 @@
     input.value = "";
     reading = true;
     try {
+      if(file.name.toLowerCase().endsWith(".amslib")){
+        if(file.size>pageLimit)throw Error("Choose a smaller library file.");
+        const root=await verifyPage(new Uint8Array(await file.arrayBuffer()));
+        if(input.closest("dialog")?.open)domain(root.pin.url,JSON.stringify(root.pin));
+        return;
+      }
       const data = await importPackage(file,parsePackage);
       if (input.closest("dialog")?.open) preview(data,true);
     } catch (e) {
@@ -43,17 +59,17 @@
     <input
       type="file"
       aria-label="Open app file"
-      accept=".json,.amsapp"
+      accept=".json,.amsapp,.amslib"
       disabled={reading}
       onchange={(e) => fileSelected(e.currentTarget)}
     />
     <Icon name="download" size={26} />
     <strong>{reading ? "Reading file…" : "Open app file"}</strong>
-    <small>Choose an .amsapp or .json file</small>
+    <small>Choose an .amsapp, .amslib or .json file</small>
   </label>
   <label
-    >Or paste an invitation
-    <textarea
+    >Or paste an invitation or library link
+    <textarea bind:this={field}
       placeholder="Paste the invitation you copied"
       bind:value={text}
       oninput={() => (problem = "")}

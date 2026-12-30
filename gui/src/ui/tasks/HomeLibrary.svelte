@@ -7,6 +7,8 @@
   import { libraryView } from "../../library-window.svelte";
   import { memberKey } from "../../app-layout";
   import MakeMine from "./MakeMine.svelte";
+  import DomainCollections from "./DomainCollections.svelte";
+  import type {Release} from "../../domain-library";
   import FleetCollections from "./FleetCollections.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { AppGroup } from "../../app-layout";
@@ -18,7 +20,7 @@
 
   let { library, tiles, fleet, shareApp, editApp, open, install, page = false }: {
     library: AppLibrary; tiles: AppTile[]; fleet: boolean; page?: boolean;
-    install?:(entry:Installation)=>void;
+    install?:(entry:Installation,source?:Release)=>void;
     shareApp:(id:string) => void;
     editApp:(id:string) => void;
     open:(action:"Create app"|"Install app") => void;
@@ -38,9 +40,10 @@
   let query = $state("");
   let filter = $state("All");
   let selectedFleet=$state("");
+  let expandedDomain=$state(false), domains=$state<ReturnType<typeof DomainCollections>>();
   let collections = $state<ReturnType<typeof FleetCollections>>();
   export function back() {
-    return collections?.back() ?? false;
+    return domains?.back() || collections?.back() || false;
   }
   $effect(()=>{
     const location=app.taskLocation;
@@ -153,7 +156,7 @@
       <input type="search" aria-label="Search App Library" placeholder="Search apps, fleets and tags" bind:value={query}
         oninput={()=>{expanded=notice=error="";}}/>
     </label>
-    {#if !selectedFleet}
+    {#if !selectedFleet && !expandedDomain}
     <div class="features" class:compact={!!term || filter!=="All"}>
       <button class="feature create" aria-label="Create app" disabled={!library.ready} onclick={()=>open("Create app")}>
         <span class="art" aria-hidden="true">
@@ -174,9 +177,11 @@
     </div>
     {/if}
     {#if install}
-      <FleetCollections bind:this={collections} {library} {tiles} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>
+      {#if !expandedDomain}<FleetCollections bind:this={collections} {library} {tiles} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>{/if}
+      <DomainCollections bind:this={domains} {library} {tiles} {install} {term} bind:expanded={expandedDomain}
+        visible={!selectedFleet && filter==="All"} reset={()=>{selectedFleet=query="";filter="All";}}/>
     {/if}
-    {#if !selectedFleet}
+    {#if !selectedFleet && !expandedDomain}
     <div class="filters" role="group" aria-label="Filter apps">
       {#each ["All","Yours","Received","Built-in","Hidden"] as tab}
         <button aria-pressed={filter===tab} onclick={()=>{filter=tab; expanded=notice="";}}>{tab}</button>

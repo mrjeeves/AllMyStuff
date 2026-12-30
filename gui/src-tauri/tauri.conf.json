@@ -28,6 +28,7 @@
   },
   "bundle": {
     "active": true,
+    "fileAssociations": [{"ext":["amslib"],"name":"AMS Domain Library","mimeType":"application/vnd.allmystuff.library","role":"Viewer"}],
     "targets": "all",
     "publisher": "AllMyStuff",
     "copyright": "Copyright © 2026 AllMyStuff",
@@ -66,6 +67,7 @@
     }
   },
   "plugins": {
+    "deep-link": {"desktop":{"schemes":["ams"]}},
     "shell": {
       "open": true
     }

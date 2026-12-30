@@ -11,9 +11,10 @@ const SECTIONS: &[Section] = &[
         ("list", "Find installed app IDs, versions, origins and delivery options."),
         ("inspect ID", "Check the definition, bindings, selected program and launch issues."),
         ("library", "Find Home IDs including built-ins, hidden icons, widgets and Quick launch."),
-        ("catalog [ID] [--action browse|preview|updates|get|request|status|approve|decline|install|retry|dismiss|alerts|read] [--fleet KEY] [--request TOKEN] [--mode on|off] [--yes]", "Browse online fleets, manage App Library alerts and exchange portable apps with no resource grants."),
+        ("catalog [ID] [--action browse|preview|updates|get|request|status|approve|decline|install|retry|dismiss|alerts|read|domains|add|remove-library|unfollow|follow|link] [--library KEY | --url URL | --file FILE] [--path CATEGORY] [--review TOKEN] [--stop-checks] [--fleet KEY] [--request TOKEN] [--mode on|off] [--yes]", "Browse online fleets, manage App Library alerts and exchange portable apps with no resource grants."),
     ]),
     ("Build offline", &[
+        ("domain init|build|check|preview [FILE] [--url URL] [--out PATH] [--key-ref NAME] [--release latest.json --file APP] [--dry-run|--yes]", "Build and check a signed HTTPS library of Public apps with Node.js 22.18+."),
         ("template NAME [--visibility private|requestable|public] [--desktop window|main-if-open] [--out FILE]", "Start from page, high-tide, last-light, davinci-server or davinci-client."),
         ("pack MANIFEST (--html FILE | --dir FOLDER) [--visibility private|requestable|public] [--desktop window|main-if-open] [--icon PNG] --out FILE", "Compress a single page or a folder with index.html at its root."),
     ]),
@@ -67,6 +68,7 @@ fn guidance(name: &str) -> &'static str {
         "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
         "make-mine" => "Choose your own original or an installed public copy. Defaults to requestable. Choose private for share cards only or public for free downloads. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
         "library" | "hide" | "show" | "widget" => "Use an ID from apps library. Verify the layout there after saving. Choose Make Widget on the Home icon for interactive placement.",
+        "domain" => "Use init --url https://example.org/apps.amslib --out recipe.json. Select Public .amsapp paths under apps. Preview build recipe.json --key-ref studio --dry-run. Repeat with --out DIR --yes. Keep ~/.allmystuff-publish private. Check the root with check FILE or preview URL. See the Domain Libraries guide.",
         "template" => "Templates start requestable. Connected fleets can see the listing and ask for a copy. Set --visibility private for share cards only or public for free downloads. Choose a stable ID, name and version. Check for an existing ID first.\n  allmystuff apps template page --out game.json",
         "pack" => "Visibility follows the manifest, defaulting to requestable. Use --visibility to override it. Put only shareable files in the folder and keep output outside it. Use a static build and relative paths. Save the original sources for updates. With --out, both inputs produce an AMSAPP2 binary file. Without --out, a small single HTML page can still return legacy inline JSON.\n  allmystuff apps pack game.json --dir ./game --out game.amsapp\n  allmystuff apps pack game.json --html game.html --icon icon.png --out game.amsapp",
         "create" | "install" | "validate" => "New originals default to requestable unless the manifest or --visibility says otherwise. Use create for your own work, install for received files and receive for Chat cards. Installation syncs to your fleet. Check issues and connections before launch.\n  allmystuff apps validate game.amsapp --json",
@@ -81,7 +83,7 @@ fn guidance(name: &str) -> &'static str {
         "export" => "Use a fresh filename. A portable export omits device settings, connections and saves. Validate the saved file. For editable metadata use record.app from inspect.",
         "remove" => "Use hide for a layout change. Use remove only to uninstall a user app everywhere. Preview before confirming with --yes.",
         "cache" | "storage" => "Keep AMS open on a fleet device with this version for first download. Check storage before changing the limit. The limit covers total compressed storage and each expanded app. Use --yes for a storage change. Cleaning preserves installed versions and saves.",
-        "catalog" => "Preview your own listings locally with apps catalog --action preview --json. Browse with apps catalog --json or check for newer copies from original senders with catalog --action updates. Use catalog ID --fleet KEY --action get for public apps or request for requestable ones.\n  --action status lists all live requests and downloads, even if alerts are off. Use --request TOKEN with approve, decline, install, retry (new request) or dismiss (cancel or discard a download).\n  --action alerts lists local App Library notifications. Add --mode on|off to change this category. Use --action read --request ALERT_ID to mark one read without deciding it.\nPreview each change with --dry-run then confirm with --yes.",
+        "catalog" => "For a site use --action domains, add --url URL, browse --library KEY, get ID with --path CATEGORY, then install --request TOKEN. Preview writes with --dry-run, then --review TOKEN --yes. Use --action follow, unfollow or remove-library to manage sources. Use --stop-checks on the removal preview to stop all checks at that site.\n  Preview your own listings locally with apps catalog --action preview --json. Browse with apps catalog --json or check for newer copies from original senders with catalog --action updates. Use catalog ID --fleet KEY --action get for public apps or request for requestable ones.\n  --action status lists all live requests and downloads, even if alerts are off. Use --request TOKEN with approve, decline, install, retry (new request) or dismiss (cancel or discard a download).\n  --action alerts lists local App Library notifications. Add --mode on|off to change this category. Use --action read --request ALERT_ID to mark one read without deciding it.\nPreview each change with --dry-run then confirm with --yes.",
         _=>"",
     }
 }
@@ -101,7 +103,7 @@ pub(super) fn render(topic: Option<&str>) -> Result<Value, String> {
             if topic.is_some_and(|target| target != name) {
                 continue;
             }
-            let offline = matches!(name, "template" | "pack");
+            let offline = matches!(name, "template" | "pack" | "domain");
             commands[name] = json!({"usage":usage,"summary":summary,"offline":offline});
             if topic.is_some() {
                 let preview = if usage.contains("--dry-run") {
@@ -148,9 +150,9 @@ pub(super) fn render(topic: Option<&str>) -> Result<Value, String> {
     ) {
         text.push_str("\nUse a new filename for --out. Use - for JSON input. Supply binary packages by path.\n");
     }
-    if !matches!(topic, Some("template" | "pack")) {
+    if !matches!(topic, Some("template" | "pack" | "domain")) {
         text.push_str(
-            "\nTemplate and pack run without AMS. Other commands use the unlocked local desktop.\n",
+            "\nTemplate, pack and domain run without AMS. Other commands use the unlocked local desktop.\n",
         );
     }
     text.push_str("Preview changes with --dry-run. Where --yes is required, use it in place of --dry-run to apply.\nUse --json for one response. Check ok before reading result or error.");
@@ -207,7 +209,7 @@ mod tests {
     fn focused_help_and_discovery_agree() {
         let index = render(None).unwrap();
         let entries = index["commands"].as_object().unwrap();
-        assert_eq!(entries.len(), 31);
+        assert_eq!(entries.len(), 32);
         for (name, detail) in entries {
             let one = render(Some(name)).unwrap();
             assert_eq!(one["commands"][name], *detail);

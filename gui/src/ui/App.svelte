@@ -171,6 +171,28 @@
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
+  $effect(()=>{
+    if(!mainWindow || !isTauri() || !library.ready || deviceLock.locked)return;
+    let closed=false,stop:(()=>void)|undefined;
+    void Promise.all([import("@tauri-apps/api/event"),import("@tauri-apps/api/core"),import("../domain-format")])
+      .then(async ([events,core,reader])=>{
+        const drain=async()=>{
+          if(closed||deviceLock.locked)return;
+          try{
+            const raw=await core.invoke<string|null>("take_library_intent");
+            if(!raw||closed||deviceLock.locked)return;
+            if(raw.startsWith("ams://library/add?"))app.openTask("library","domain:"+raw);
+            else {
+              const {pin}=await reader.verifyPage(reader.encoder.encode(raw));
+              if(!closed&&!deviceLock.locked)app.openTask("library","domain:"+pin.url,JSON.stringify(pin));
+            }
+          }catch{app.toast("warn","Couldn’t open this library. Check the signed .amslib file.");}
+        };
+        stop=await events.listen("allmystuff://library-intent",drain);
+        if(closed)stop();else await drain();
+      });
+    return ()=>{closed=true;stop?.();};
+  });
   onMount(() => {
     if (!isTauri() || isMobile() || (!mainWindow && appTarget !== "library")) return;
     const bridge = import("../library-window.svelte").then(m => m.connectLibraryWindow(library))

@@ -1,33 +1,11 @@
 {
-  "version": "0.6.24",
+  "version": "0.6.25",
   "date": "2026-12-30",
   "items": [
     {
       "icon": "apps",
-      "title": "Switch where an app comes from",
-      "detail": "Choose Switch in a fleet or Domain Library to install its version of an app you already have. Keep your saves and documents or start fresh. The new source supplies future updates."
-    },
-    {
-      "icon": "apps",
-      "title": "Recognize your Domain Libraries",
-      "detail": "Find each library by its website and icon. Publishers can supply artwork, or AMS builds the icon from the apps inside. Choose Add library to save your first one."
-    },
-    {
-      "icon": "apps",
-      "title": "Install shared apps in a separate window",
-      "detail": "App Library now receives the full download from Home. If the download has expired, choose Retry to fetch another copy.",
-      "platform": "desktop"
-    },
-    {
-      "icon": "apps",
-      "title": "Open saved library links offline",
-      "detail": "A saved Domain Library link can open the cached web app while you’re offline. Reconnect to download new apps and updates.",
-      "platform": "web"
-    },
-    {
-      "icon": "rooms",
-      "title": "Go straight to the conversation after sharing",
-      "detail": "When a share or forward opens Chat, you’ll see the person or group you sent it to and the latest message, even if Chat was open to someone else."
+      "title": "Open apps and games faster",
+      "detail": "AMS spends half as long checking your other devices for a running game. Reopen a recently used app to reuse its verified files while AMS is running."
     }
   ]
 }

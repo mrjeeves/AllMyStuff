@@ -1259,18 +1259,52 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const loaded=await client.evaluate(async ref=>{
       const {activities}=await import("/src/app-activity.ts");
       const samples=[];
-      const result=await window.cache.openBundle(ref,done=>{
+      const watch=done=>{
         const job=activities.get("user:cards:phone");
         samples.push(job?.phase==="Downloading" && job.percent===Math.floor(done*100/ref.bytes));
-      });
+      };
+      const [result,second]=await Promise.all([window.cache.openBundle(ref,watch),window.cache.openBundle(ref,watch)]);
+      if (second.html!==result.html || second.assets===result.assets) throw Error("Invalid concurrent launch");
       if (samples.length<8 || samples.includes(false) || activities.size) throw Error("Incorrect package progress");
       window.transport.reconcile("our-fleet",[]);
       const cached=await window.cache.openBundle(ref,()=>{throw Error("Unexpected download");});
       return [result.assets.get("data.bin").size,cached.html];
     },ref);
     assert.deepEqual(loaded,[390000,"<h1>Ready</h1>"]);
-    assert.ok(chunks>8);
+    assert.equal(chunks,Math.ceil(ref.bytes/32768),"concurrent opens only fetch a single archive");
     await owner.close();await client.close();
+  });
+  await t.test("Two windows recover a missing standalone package once and reopen it offline",async()=>{
+    const context=await browser.newContext();
+    try {
+      let requests=0;
+      await context.exposeFunction("countRecovery",()=>{requests++;});
+      async function openWindow(){
+        const tab=await context.newPage();
+        await tab.route("**/test-window",route=>route.fulfill({contentType:"text/html",body:"<!doctype html>"}));
+        await tab.goto(server.resolvedUrls.local[0]+"test-window");
+        await tab.evaluate(async()=>{
+          const {packAssets,MiB}=await import("/src/app-bundle.ts");
+          const {connectBundles,openBundle}=await import("/src/bundle-cache.ts");
+          const {ref,archive}=await packAssets([{path:"index.html",file:new Blob(["Hi"])}],MiB);
+          const record={app:{id:"local.cards",page:{bundle:ref}},instance:"test"};
+          connectBundles("","desktop",()=>[record],false,undefined,async()=>{
+            await window.countRecovery();
+            await new Promise(resolve=>setTimeout(resolve,150));
+            return archive;
+          });
+          window.launch=async()=> (await openBundle(ref)).html;
+        });
+        return tab;
+      }
+      const tabs=await Promise.all([openWindow(),openWindow()]);
+      assert.deepEqual(await Promise.all(tabs.map(tab=>tab.evaluate(()=>window.launch()))),["Hi","Hi"]);
+      assert.equal(requests,1);
+      await Promise.all(tabs.map(tab=>tab.close()));
+      const cold=await openWindow();
+      assert.equal(await cold.evaluate(()=>window.launch()),"Hi");
+      assert.equal(requests,1);
+    } finally { await context.close(); }
   });
   await t.test("Folder package, app widget, encrypted Chat attachment and offline phone launch",async()=>{
     const owner=await device(),phone=await device(true),id="test.bundle";

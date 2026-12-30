@@ -40,7 +40,7 @@
   import {openBundle} from "../../bundle-cache";
   import {bytesLabel} from "../../app-bundle";
   import loader from "../../bundle-loader.js?raw";
-  let received = $state(0), retry = $state(0);
+  let received = $state<number>(), retry = $state(0);
   const contents = $derived.by(() => {
     void retry;
     return page.bundle && canEmbedWebApp() ? openBundle(page.bundle, n => received=n) : undefined;
@@ -219,7 +219,7 @@
   onAmsRefresh(async () => {
     if (blocked || moving || app.settingsOpen || saving || !choices || choices.length || conflicts.length) return;
     if (!currentFrame) {
-      if (page.bundle) { received = 0; retry++; }
+      if (page.bundle) { received = undefined; retry++; }
       return;
     }
     social?.mute();
@@ -797,7 +797,7 @@
           // Keep the short check for ordinary pages without a synced save.
           const extended=!!page.multiplayer || !!(data?.enabled && data.files.length) ||
             (progress.enabled && progress.choices.length>0);
-          if(extended)slow=setTimeout(()=>canSkipCheck=true,1300);
+          if(extended)slow=setTimeout(()=>canSkipCheck=true,650);
           offers=await transfer.find(extended);
           if(blocked){retryMove=true;return;}
         }
@@ -818,6 +818,10 @@
     // Chat games start in an isolated frame with only their shared position.
     if (turns) choices=[];
     else if (canEmbedWebApp()) void (async()=>{
+      // Prepare the immutable package during discovery. Only the gated frame
+      // below can run it, after the save and takeover decisions are settled.
+      // The await block (or takeover) still owns reporting any failure.
+      void contents?.catch(()=>{});
       try {await volume.sync();} catch(e){error="Couldn’t sync app files. "+String(e);}
       try {conflicts=await volume.pin();filesReady=true;} catch(e){error="Storage unavailable. "+String(e);}
       if(!closed)await discover();
@@ -1070,7 +1074,11 @@
     </section>
   {:else if canEmbedWebApp() && choices}
     {#await contents}
-      <p>Opening package… {received ? bytesLabel(received) : ""}</p>
+      <p role="status">
+        {#if received === undefined || !page.bundle}Opening {record.app.name}…
+        {:else if received === page.bundle.bytes}Verifying {record.app.name}…
+        {:else}Downloading {record.app.name}… {bytesLabel(received)} of {bytesLabel(page.bundle.bytes)}{/if}
+      </p>
     {:then files}
       {#key frameVersion}
         <iframe bind:this={currentFrame} use:watchWidget={{record,library}} title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
@@ -1079,7 +1087,7 @@
       {/key}
     {:catch reason}
       <p role="alert">{String(reason)}</p>
-      <button class="btn" onclick={()=>{received=0;retry++;}}>Retry download</button>
+      <button class="btn" onclick={()=>{received=undefined;retry++;}}>Retry</button>
     {/await}
   {:else if !canEmbedWebApp()}
     <p>Open this app in the AMS web app on this device.</p>

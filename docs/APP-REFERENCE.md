@@ -196,8 +196,17 @@ expanded. Available browser or disk space can be smaller. Keep enough
 room for both versions during an update. Use `apps storage --json`,
 `apps storage --limit-mib 2048 --yes` or `apps storage --clean --yes`.
 Cleaning discards unused versions for this fleet on this device and keeps saves.
-First open or `apps cache ID` fetches the content from another fleet device
-with AMS open. Keep a copy of your .amsapp in case the browser clears site data.
+
+An app can appear on Home before its package reaches this device. Open it once
+or run `apps cache ID` while another fleet device with a copy is online. A
+followed Domain Library can also supply the exact installed version. AMS keeps
+the compressed package locally for offline use. Keep a copy of your .amsapp in
+case the browser clears site data.
+
+While AMS is running, it can reuse up to three recently unpacked apps within
+a 32 MiB budget. Apps with more than 2,048 files skip this memory cache.
+Closing AMS or making room for another app can mean unpacking the local copy
+again. Only **Downloading** indicates a package transfer.
 
 The binary AMSAPP2 format stores a UTF-8 definition or Chat invitation
 on one line after `AMSAPP2\n`. Its archive starts with a big-endian 32-bit

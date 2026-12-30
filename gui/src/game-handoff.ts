@@ -163,7 +163,8 @@ export function gameHandoff(host:Host){
     });
     // Roster, transport and authenticated Chat can each come up after the
     // game window. Keep the same request ID so delayed replies still count.
-    const delays=extended ? [450,850,1000,1500,1400,800] : [650,650];
+    // Three seconds for games/synced saves, 650 ms for ordinary pages.
+    const delays=extended ? [225,425,500,750,700,400] : [325,325];
     for(const ms of delays){
       const response=wait(ms);
       for(const device of host.peers())send(device,{scope:host.scope,id,op:"find"});
@@ -171,7 +172,7 @@ export function gameHandoff(host:Host){
       if(query!==id)return [];
       if(found.size){
         // Allow simultaneous players to answer without waiting on offline peers.
-        if(host.peers().some(device=>!found.has(device)))await wait(250);
+        if(host.peers().some(device=>!found.has(device)))await wait(125);
         if(query!==id)return [];
         break;
       }

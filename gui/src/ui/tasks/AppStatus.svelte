@@ -24,11 +24,13 @@
         detail: "Review the AllMyStuff update",
         open: () => app.openSettings("updates"),
       });
-    if (graphFleetDevices().some(node => app.fleetUpdateTarget(node)))
+    // A cached version on an offline device isn't an action the user can take.
+    const pending = graphFleetDevices().filter(node => node.online && app.fleetUpdateTarget(node)).length;
+    if (pending)
       result.push({
         label: "Fleet updates",
         icon: "monitorPhone",
-        detail: "Review updates in Devices",
+        detail: pending === 1 ? "1 computer ready to update" : pending + " computers ready to update",
         open: () => app.openTask("devices", "fleet-updates"),
       });
     if (warning)

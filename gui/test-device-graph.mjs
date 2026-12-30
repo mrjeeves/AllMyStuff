@@ -2997,6 +2997,62 @@ test("desktop Chat lists Mesh with AMS resources and shares a name-only card by 
   assert.deepEqual(errors, []);
 });
 
+test("App Status only signals actionable fleet updates and explains a stale click", async t => {
+  const {page,errors}=await desktopDemo(t,{viewport:{width:980,height:680}});
+  page.setDefaultTimeout(6000);
+  const fleet=page.getByRole("button",{name:"Fleet updates",exact:true});
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    registerBrowserBackend({app_bundle_send:()=>{}});
+    app.backendConnected=true;
+    for (const node of app.catalog.nodes) node.claimable=false;
+    const desk=app.node("desk");
+    Object.assign(desk,{online:false,version:"0.6.19",summary:{os:"Windows 11"}});
+    app.catalog.nodes.push(...[
+      ["web","Browser","0.6.19"], ["phone","iOS 18","0.6.20"], ["blank","Linux","unknown"],
+      ["current","macOS 15","v0.6.21"], ["visitor","Windows 11","0.6.19"],
+    ].map(([id,os,version])=>({...desk,id,label:id,online:true,version,summary:{os}})));
+    app.ownedFleet={name:"Studio",network_id:"home",is_owner:true,in_fleet:true,
+      members:[app.localId,"desk","web","phone","blank","current"].map(device=>({device,role:"owner"}))};
+    app.updateInfo={current_version:"0.6.21"};
+    app.latestRelease="0.6.21";
+  });
+  await page.getByRole("button",{name:"Set up notifications"}).first().waitFor();
+  assert.equal(await fleet.count(),0);
+  const change=patch=>page.evaluate(async patch=>{
+    const {app}=await import("/src/store.svelte.ts");
+    Object.assign(app.node("desk"),patch);
+  },patch);
+  await change({online:true});
+  await fleet.waitFor();
+  await change({online:false});
+  await fleet.waitFor({state:"detached"});
+  await change({online:true});
+  await fleet.waitFor();
+  await change({version:"0.6.21"});
+  await fleet.waitFor({state:"detached"});
+  // A delayed window delivery can arrive after the last computer updates.
+  await page.evaluate(async()=> (await import("/src/store.svelte.ts")).app.openTask("devices","fleet-updates"));
+  const empty=page.getByText("No fleet updates available",{exact:true});
+  await empty.waitFor();
+  assert.equal(await page.locator(".update-target").count(),0);
+  if (process.env.AMS_WINDOW_SHOT) await page.screenshot({path:process.env.AMS_WINDOW_SHOT+"-current.png"});
+  await change({version:"0.6.20"});
+  await page.locator(".update-target").waitFor();
+  await change({online:false});
+  await page.getByText(/No updates available right now. This computer is offline/).waitFor();
+  assert.equal(await page.locator(".update-target").count(),0);
+  await change({online:true,version:"0.6.21"});
+  await empty.waitFor();
+  await page.evaluate(async()=> (await import("/src/store.svelte.ts")).app.latestRelease=null);
+  await page.getByText("Couldn’t check for fleet updates").waitFor();
+  assert.equal(await empty.count(),0);
+  await page.locator(".update-guide").getByRole("button",{name:"Done"}).click();
+  await page.locator(".update-guide").waitFor({state:"detached"});
+  assert.deepEqual(errors,[]);
+});
+
 test("App Status opens just the fleet update actions, then restores Devices", async t => {
   const {page, errors} = await desktopDemo(t, {viewport:{width:980,height:680}});
   page.setDefaultTimeout(6000);

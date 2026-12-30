@@ -196,10 +196,12 @@ Large for more detail. Add **Performance** for a resource preview or **Recent**
 to reopen the last two items on this device, up to six with Large. **Clear**
 empties the local history and keeps the widget in place.
 
-Choose **Fleet updates** in **App Status** to see the computers that need
-an update in **Devices**. Select a highlighted button to ask that computer
-to update and restart. Offline computers stay listed while you wait.
-Choose **Done** to return to your previous Devices view and filters.
+**Fleet updates** appears in **App Status** when an online fleet computer
+has an available AMS update. Select it to open **Devices**, then choose a
+highlighted button to ask that computer to update and restart. Offline
+computers can stay listed here without triggering a reminder on Home.
+When no updates remain, Devices says so. Choose **Done** to return to
+your previous view and filters.
 
 1. Open the Home menu and choose **Add widget**. Search
    for an app, device, folder, drive, service, share or action.

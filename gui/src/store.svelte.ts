@@ -282,6 +282,7 @@ import {
   FEATURE_SITES,
   FEATURE_TERMINAL,
   isAppNode,
+  amsVersion,
   isOlderVersion,
   LOCAL_CLAIM_NETWORK_ID,
   networkDisplayName,
@@ -11347,14 +11348,20 @@ class AppStore {
     }
   }
 
+  get fleetRelease() {
+    return amsVersion(this.latestRelease) ?? amsVersion(this.updateOutcome?.latest) ?? amsVersion(this.updateOutcome?.version);
+  }
+
   /** Whether `node` is a remote AllMyStuff machine running a version older
    *  than the channel's latest release — i.e. we can offer to upgrade it.
    *  Needs both the remote's advertised version and the latest release known;
    *  the drawer additionally gates on the machine being yours (owner/fleet),
    *  the same rule the far side enforces before acting. */
   upgradeAvailable(node: MeshNode | null | undefined): boolean {
-    if (!node || node.kind === "this" || !isAppNode(node) || this.isKvm(node)) return false;
-    return isOlderVersion(node.version, this.latestRelease ?? undefined);
+    if (!node || node.kind === "this" || this.isMe(node.id) || !isAppNode(node) || this.isKvm(node)) return false;
+    // A PWA or phone can report an older AMS build but cannot run a desktop upgrade.
+    if (/^(browser|ios|ipados|android)\b/i.test(node.summary?.os ?? "")) return false;
+    return isOlderVersion(amsVersion(node.version), this.fleetRelease);
   }
 
   // Always On can still be advertising an older build after a desktop restart.
@@ -11383,7 +11390,7 @@ class AppStore {
   }
   updateTip(node: MeshNode) {
     const current = this.deviceVersion(node);
-    const next = this.isMe(node.id) ? this.localUpdate : this.latestRelease || this.updateOutcome?.latest || this.updateOutcome?.version;
+    const next = this.isMe(node.id) ? this.localUpdate : this.fleetRelease;
     const available = this.canUpdateAllMyStuff(node);
     const label = available ? "Update available" : this.isKvm(node) ? "Update KVM" : "Check for updates";
     return label + (current ? " · " + current : "") + (available && next && next !== current ? " → " + next : "");
@@ -11395,23 +11402,21 @@ class AppStore {
    *  honest before a request is sent. */
   canUpdateAllMyStuff(node: MeshNode | null | undefined): boolean {
     if (!node || !isAppNode(node) || this.isKvm(node)) return false;
-    const standing = this.standingOf(node);
-    if (standing.self) return !!this.localUpdate;
-    if (!standing.mine) return false;
-    const current = node.version;
-    const latest = this.latestRelease ?? this.updateOutcome?.latest ?? this.updateOutcome?.version;
-    return isOlderVersion(current, latest);
+    if (node.kind === "this" || this.isMe(node.id)) return !!this.localUpdate;
+    return this.standingOf(node).mine && this.upgradeAvailable(node);
   }
 
   fleetUpdateTarget(node: MeshNode) {
-    return !this.isMe(node.id) && this.canUpdateAllMyStuff(node);
+    // Only current roster members belong in the fleet review. An older owner
+    // advert can outlive the fleet itself.
+    return this.isFleetMember(node.id) && this.upgradeAvailable(node);
   }
 
   async checkDeviceRelease(node: MeshNode) {
     await this.loadLatestRelease(true);
-    const latest = this.latestRelease;
-    if (!latest || !node.version) this.toast("info", "Version check unavailable. Open Updates for details.");
-    else this.toast("info", isOlderVersion(node.version,latest)
+    const latest = this.fleetRelease, current = amsVersion(node.version);
+    if (!latest || !current) this.toast("info", "Version check unavailable. Open Updates for details.");
+    else this.toast("info", isOlderVersion(current,latest)
       ? "Update available · " + node.version + " → " + latest
       : "AllMyStuff " + node.version + " is up to date.");
   }

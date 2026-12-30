@@ -255,7 +255,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const {prepareFolder}=await import("/src/bundle-cache.ts");
       const {parsePackage}=await import("/src/fleet-apps.ts");
       const bundle=await prepareFolder([{path:"index.html",file:new Blob(["<h1>Storyboard</h1>"])},
-        {path:"scene.bin",file:new Blob([crypto.getRandomValues(new Uint8Array(60000))])}]);
+        {path:"scene.bin",file:new Blob(Array.from({length:4},()=>crypto.getRandomValues(new Uint8Array(60000))))}]);
       const app={format:"ams.app/v1",id:"example.board",name:"Storyboard",visibility:"public",tags:["Creative"],
         icon:"book:sunset",view:"page",page:{html:"",bundle,multiplayer:false}};
       await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
@@ -454,7 +454,82 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await guest.evaluate(id=>window.alerts.openById(Number(id)),installAlert.alert);
     await guest.locator('[id^="library-alert-"]:focus').getByText("Storyboard").waitFor();
     assert.equal((await run(guest,"list")).length,2);
-    await catalog(guest,"install",{request:folder.request,yes:true});
+    // Home owns the real encrypted download. Give the library its own JS heap
+    // and storage, and substitute only the native window event transport.
+    const popup=await device();
+    const label="ams-app-library-"+"d".repeat(32);
+    const parts=[];
+    let damage=true;
+    for(const [page,from,dest,to] of [[guest,"main",label,popup],[popup,label,"main",guest]]){
+      await page.exposeFunction("sendLibraryEvent",async(target,event,payload)=>{
+        assert.equal(target,dest);
+        if(payload.action?.type==="review-part")parts.push(payload.action.offset);
+        if(damage && typeof payload.value==="string") {
+          damage=false;
+          payload.value=(payload.value.startsWith("A")?"B":"A")+payload.value.slice(1);
+        }
+        if(payload.view)assert.doesNotMatch(JSON.stringify(payload.view),/"parts"|"archive"/);
+        await to.evaluate(([event,payload])=>{void window.listeners[event]?.({payload});},[event,payload]);
+      });
+      await page.evaluate(async label=>{
+        const {bindLibraryWindow}=await import("/src/library-window.svelte.ts");
+        if(label!=="main")window.demo.appWindow="library";
+        window.listeners={};
+        window.stopLibrary=await bindLibraryWindow(window.testLibrary,{
+          label,listen:async(event,fn)=>{
+            window.listeners[event]=fn;
+            return ()=>delete window.listeners[event];
+          }
+        },window.sendLibraryEvent);
+      },from);
+    }
+    await open(popup);
+    const review=popup.getByRole("region",{name:"App downloads"}).getByRole("button",{name:"Review",exact:true}).first();
+    await review.click();
+    await popup.getByRole("alert").filter({hasText:"checksum mismatch"}).waitFor();
+    assert.equal((await run(popup,"storage")).used,0);
+    parts.length=0;
+    await review.click();
+    const modal=popup.getByRole("dialog",{name:"Install app",exact:true});
+    await modal.waitFor();
+    assert.equal((await run(popup,"storage")).used,0);
+    assert.ok(parts.length>1);
+    await modal.getByRole("button",{name:"Close",exact:true}).click();
+    assert.equal((await run(popup,"storage")).used,0);
+    await review.click();
+    await modal.waitFor();
+    await modal.getByRole("button",{name:"Install",exact:true}).click();
+    await modal.getByRole("button",{name:"Open",exact:true}).waitFor();
+    const installed=await popup.evaluate(async id=>{
+      const {openBundle}=await import("/src/bundle-cache.ts");
+      const record=window.testLibrary.installed.find(r=>r.app.id===id);
+      const content=await openBundle(record.app.page.bundle);
+      return {version:record.app.version,hash:record.app.page.bundle.sha256,size:content.html.length};
+    },get.id);
+    assert.equal(installed.hash,(await run(studio,"inspect",{id:get.id})).record.app.page.bundle.sha256);
+    assert.ok(installed.size>0);
+    await cleared(guest,"ready"); // Installing in the popout dismisses the Home download.
+    await popup.evaluate(()=>window.stopLibrary());
+    await guest.evaluate(()=>window.stopLibrary());
+    await popup.close();
+    // The test profiles have separate stores. Download again for the CLI
+    // install, and evict the draft before reviewing it on Home.
+    const cooldown=()=>pollUntil(()=>studio.evaluate(()=>window.store.requested.size),
+      size=>size===0,"publisher request cooldown");
+    await cooldown();
+    await catalog(guest,"get",{...get,yes:true});
+    const evicted=await ready(get.id);
+    await guest.evaluate(async()=>{
+      const {prepareFolder}=await import("/src/bundle-cache.ts");
+      for(let i=0;i<3;i++)
+        await prepareFolder([{path:"index.html",file:new Blob(["<p>Draft "+i+"</p>"])}]);
+    });
+    await assert.rejects(catalog(guest,"install",{request:evicted.request,yes:true}),/downloaded package expired/);
+    await cooldown();
+    await catalog(guest,"retry",{request:evicted.request,yes:true});
+    const redownload=await ready(get.id);
+    assert.notEqual(redownload.request,evicted.request);
+    await catalog(guest,"install",{request:redownload.request,yes:true});
     await cleared(guest,"ready");
     await run(guest,"launch",{id:"example.flight"});
     await catalog(guest,"alerts",{mode:"off",yes:true});

@@ -106,9 +106,38 @@ async function stage(s: Session, data: Content) {
   await unpack(data, quotaMiB() * MiB, false);
   check(s);
   const id = key(s, data.ref);
+  drafts.delete(id); // Reviewing the same package again makes it the most recent draft.
   drafts.set(id, data.archive);
   for (const [k] of drafts) if (drafts.size > 3) drafts.delete(k);
   return data.ref;
+}
+// Home and the App Library popout have separate in-memory drafts. The
+// installation cache is shared, but must stay untouched until confirmation.
+export function reviewArchive(ref: BundleRef) {
+  return drafts.get(key(session, ref));
+}
+export async function stageReview(record: Installation, read: (offset: number) => Promise<Uint8Array<ArrayBuffer>>) {
+  const ref = record.app.page?.bundle;
+  if (!ref) return;
+  const s = session;
+  const job = startActivity(memberKey(record), "Transferring");
+  try {
+    await checkSpace(ref.bytes);
+    check(s);
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    for (let offset = 0; offset < ref.bytes;) {
+      const part = await read(offset);
+      check(s);
+      if (!part.length || offset + part.length > ref.bytes) throw Error("Invalid app transfer. Retry the download.");
+      parts.push(part);
+      offset += part.length;
+      job.update("Transferring", offset, ref.bytes);
+    }
+    job.update("Verifying");
+    await stage(s, { ref, archive: new Blob(parts) });
+  } finally {
+    job.end();
+  }
 }
 export async function prepareFolder(files: SourceFile[]) {
   const s = session;

@@ -10,7 +10,7 @@ import { combineListings, listing, published, publishedListings, readListing, ty
 import { parsePackage, planSharedUpdate, type Installation } from "./fleet-apps";
 import type { AppLibrary } from "./app-library.svelte";
 import { envelope, hashBlob } from "./app-bundle";
-import { checkSpace, getBundle, importPackage } from "./bundle-cache";
+import { checkSpace, getBundle, importPackage, reviewArchive } from "./bundle-cache";
 
 type Frame = Route & {data:string};
 type Page = Route & {items:Listing[]; previous?:Listing[]; title:string; nonce:string; complete:boolean};
@@ -264,6 +264,13 @@ class FleetLibrary {
     if (!this.unlocked() || this.scope!==this.identity() ||
         this.library!.installed.find(r=>r.app.id===job.item.id)!==job.previous)
       throw Error("The installation changed. Dismiss this download and check for updates again.");
+    const ref=job.entry.app.page?.bundle;
+    if(ref && !reviewArchive(ref)){
+      // A newer download can evict one of the three drafts before review.
+      const error="The downloaded package expired. Retry the download.";
+      this.jobs=this.jobs.map(j=>j===job?{...j,state:"Failed",error,entry:undefined,expires:Date.now()+ttl}:j);
+      throw Error(error);
+    }
     return job.entry;
   }
   dismiss(id:string) {

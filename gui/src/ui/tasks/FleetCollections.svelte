@@ -61,22 +61,30 @@
     choose("");
     return true;
   }
-  function run(fn:()=>unknown) {
-    error="";
-    void Promise.resolve().then(fn).catch(e=>error=e instanceof Error?e.message:String(e));
+  function run(fn:()=>unknown, background=false) {
+    if(!background)error="";
+    return Promise.resolve().then(fn).catch(e=>{
+      if(!background || !error)error=e instanceof Error?e.message:String(e);
+    });
   }
   function refresh() { run(actions.scan); }
+  // An automatic scan must not erase a failed install review.
+  function rescan() { run(actions.scan,true); }
+  let reviewing=false, active=true;
   function review(nonce:string) {
+    if(reviewing)return;
+    reviewing=true;
     run(async()=>{
       const job=downloads.find(j=>j.nonce===nonce);
       if(!job)throw Error("Refresh App Library to review this download.");
       const current=library.installed.find(r=>r.app.id===job.item.id);
       const entry=await actions.review(nonce);
+      if(!active || !store.jobs.some(j=>j.nonce===nonce && j.entry))return;
       if(job.availability.state!=="conflict")return install(entry);
       if(!current || !library.installed.includes(current) || entry.receivedFrom!==job.device)
         throw Error("This app changed. Review the listing again.");
       install(entry,undefined,reviewSwitch(library,current,job.title));
-    });
+    }).finally(()=>{reviewing=false;});
   }
   async function requestSwitch(offer: Offer) {
     error="";
@@ -101,19 +109,19 @@
   $effect(()=>{
     void routes;
     if (library.ready) {
-      const timer=setTimeout(refresh,200);
+      const timer=setTimeout(rescan,200);
       return ()=>clearTimeout(timer);
     }
     return;
   });
   onMount(()=>{
-    const timer=setInterval(()=>{if (!document.hidden && !store.scanning) refresh();},60_000);
-    return ()=>clearInterval(timer);
+    const timer=setInterval(()=>{if (!document.hidden && !store.scanning) rescan();},60_000);
+    return ()=>{active=false;clearInterval(timer);};
   });
   onAmsRefresh(refresh);
   $effect(()=>{
     const complete=store.jobs.filter(j=>j.state==="Ready" && installed(j));
-    untrack(()=>complete.forEach(j=>run(()=>actions.dismiss(j.nonce))));
+    untrack(()=>complete.forEach(j=>run(()=>actions.dismiss(j.nonce),true)));
   });
 </script>
 
@@ -203,13 +211,15 @@
   <section aria-label="App downloads">
     <h2>Downloads</h2>
     {#each separateDownloads as j (j.nonce)}
+      {@const progress=libraryActivity(j.item.id)}
       <div class="row box" id={"library-alert-"+j.ref} tabindex="-1">
         <AppIcon id={j.item.icon??"code:lagoon"} size={42}/>
         <div class="info"><strong>{j.item.name}</strong>
           <small role="status">{j.title} · v{j.item.version} · {j.error || (j.state==="Requested" ? "Waiting for approval" : j.state)}
             {j.state==="Downloading" && j.size ? Math.floor(j.done*100/j.size)+"%" : ""}</small>
         </div>
-        {#if j.entry}<button class="pill yes" onclick={()=>review(j.nonce)}>Review</button>{/if}
+        {#if j.entry && progress}<LibraryProgress job={progress}/>
+        {:else if j.entry}<button class="pill yes" onclick={()=>review(j.nonce)}>Review</button>{/if}
         {#if j.state==="Failed"}<button class="pill" onclick={()=>run(()=>actions.retry(j.nonce))}>Retry</button>{/if}
         <button class="icon" aria-label={"Dismiss "+j.item.name} onclick={()=>run(()=>actions.dismiss(j.nonce))}><Icon name="close" size={16}/></button>
       </div>

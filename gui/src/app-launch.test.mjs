@@ -303,6 +303,10 @@ test("library windows can review current downloads and cannot approve stale requ
   await handleLibraryAction(get,queue);
   await assert.rejects(handleLibraryAction({...get,version:"1.0.0"},queue),/listing changed/);
   assert.equal(await handleLibraryAction({type:"review",nonce:"one"},queue),entry);
+  await assert.rejects(handleLibraryAction({type:"review-part",nonce:"one",offset:0},queue),/Invalid package/);
+  const bundled={...entry,app:{...item,page:{bundle:{bytes:5000}}}};
+  for(const offset of [-1,1,5000,NaN])await assert.rejects(
+    handleLibraryAction({type:"review-part",nonce:"one",offset},{review:()=>bundled}),/Invalid package/);
   await handleLibraryAction({type:"decide",ref:"current",approve:true},queue);
   queue.requests=[];
   await assert.rejects(handleLibraryAction({type:"decide",ref:"current",approve:true},queue),/no longer/);

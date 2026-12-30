@@ -95,6 +95,22 @@ different replica with the same ID cannot take over an installation.
 Files without a verified sender, hosted connections and your own originals
 stay out of Updates. Private revisions still need a direct invitation.
 
+### Switch to another library’s copy
+
+Open the other fleet or website in **App Library**. Choose **Switch** for
+a public copy. If approval is required, choose **Request**, then **Review**
+when the download is ready. Check the source and version. You can switch
+to an older version, which may read saves differently.
+
+- **Switch & keep** lets the new copy read and change the app’s existing
+  saves and documents. Only do this with a source you trust.
+- **Clear & switch** starts fresh across your fleet. Old saves from offline
+  devices cannot sync back into this copy.
+
+The selected library becomes the update source. The app keeps its spot
+on Home. Set up connections again if the app needs them. Switching replaces
+your original or local edits. Use **Make my own** first if you want both.
+
 ### Make my own
 
 In App Library open **••• → Make my own** on one of your original apps

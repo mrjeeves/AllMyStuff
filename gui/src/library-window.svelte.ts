@@ -13,7 +13,7 @@ const scope = () => JSON.stringify([app.localId, app.fleetNetworkId]);
 
 type Action =
   | { type: "watch" | "scan" }
-  | { type: "request"; device: string; thread: string; id: string; version: string; visibility: string }
+  | { type: "request"; switching?:boolean; device: string; thread: string; id: string; version: string; visibility: string }
   | { type: "dismiss" | "retry" | "review"; nonce: string }
   | { type: "decide"; ref: string; approve: boolean };
 type Request = { sender: string; scope: string; id: string; action: Action };
@@ -23,7 +23,7 @@ type Result = { scope: string; id?: string; view?: View; entry?: Installation; e
 // Send a verified definition only on an explicit Review.
 export function librarySnapshot(source: typeof owner) {
   return {
-    fleets: source.fleets, scanning: source.scanning,
+    fleets: source.fleets, scanning: source.scanning, checking: source.checking ?? [],
     jobs: source.jobs.map(({item, thread, device, availability, title, nonce, ref, state, size, done, entry, error}) =>
       ({item, thread, device, availability, title, nonce, ref, state, size, done, entry: !!entry, error})),
     requests: source.requests.map(({title, ref, record: { app: { name, version, icon } }}) =>
@@ -31,7 +31,7 @@ export function librarySnapshot(source: typeof owner) {
   };
 }
 type View = ReturnType<typeof librarySnapshot>;
-const empty: View = { fleets: [], jobs: [], requests: [], scanning: false };
+const empty: View = { fleets: [], jobs: [], requests: [], scanning: false, checking: [] };
 let mirror = $state.raw<View>(empty);
 let send: ((action: Action) => Promise<Installation | undefined>) | undefined;
 
@@ -45,12 +45,16 @@ export async function handleLibraryAction(action: Action, source = owner) {
         a.device === action.device && a.item.id === action.id && a.item.version === action.version &&
         a.item.visibility === action.visibility);
       if (!offer) throw Error("The listing changed. Refresh App Library.");
-      source.request(offer);
+      source.request(offer,action.switching === true);
       break;
     }
-    case "retry": source.request(source.retryOffer(action.nonce)); break;
+    case "retry": {
+      const offer=source.retryOffer(action.nonce);
+      source.request(offer,offer.availability.state==="conflict");
+      break;
+    }
     case "dismiss": source.dismiss(action.nonce); break;
-    case "review": return source.review(action.nonce);
+    case "review": return source.review(action.nonce,true);
     case "decide": {
       const request = source.requests.find(r => r.ref === action.ref);
       if (!request || typeof action.approve !== "boolean") throw Error("This request is no longer available.");
@@ -70,7 +74,7 @@ const local = $derived.by(() => librarySnapshot(owner));
 export const libraryView = {
   get current() { return app.appWindow === "library" ? mirror : local; },
   scan: () => dispatch({type:"scan"}),
-  request: ({device, thread, item}: Offer) => dispatch({type:"request", device, thread, id:item.id,
+  request: ({device, thread, item, availability}: Offer) => dispatch({type:"request", switching:availability.state==="conflict", device, thread, id:item.id,
     version:item.version, visibility:item.visibility}),
   retry: (nonce:string) => dispatch({type:"retry", nonce}),
   dismiss: (nonce:string) => dispatch({type:"dismiss", nonce}),

@@ -626,6 +626,78 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(newNight.app.page.html,"<h1>Night sky</h1>");
     assert.deepEqual(newNight.app.basedOn,mine.app.basedOn);
     assert.equal((await run(host,"inspect",{id:"example.flight"})).record.app.version,"1.11.0");
+    // A matching ID from another fleet is neither an automatic update nor a dead end.
+    // Try both storage choices, including going back to an older, different source.
+    await guest.bringToFront();
+    const changeSource = guest.getByRole("dialog",{name:"Switch app source"});
+    const currentFlight = () => guest.evaluate(async()=>{
+      const lib=window.testLibrary;
+      const record=lib.installed.find(r=>r.app.id==="example.flight");
+      const device=window.demo.localId;
+      const storage=lib.progress(record,lib.securityScope,device);
+      const files=await lib.data(record,lib.securityScope,device).request({action:"list"});
+      return {instance:record.instance,source:record.receivedFrom,save:storage.read(),files:files.map(f=>f.path)};
+    });
+    await guest.evaluate(async()=>{
+      const lib=window.testLibrary, device=window.demo.localId;
+      const record=lib.installed.find(r=>r.app.id==="example.flight");
+      lib.progress(record,lib.securityScope,device).write(JSON.stringify([["checkpoint","island"]]));
+      await lib.data(record,lib.securityScope,device).request({action:"write",path:"world.txt",data:new Blob(["island"])});
+    });
+    const initialFlight=await currentFlight();
+    assert.equal(initialFlight.save,'[["checkpoint","island"]]');
+    assert.deepEqual(initialFlight.files,["world.txt"]);
+    await panel.getByRole("button",{name:/North Studio/}).click();
+    const otherFlight=panel.locator("article").filter({hasText:"Another Daybreak"});
+    await otherFlight.getByRole("button",{name:"Switch",exact:true}).waitFor();
+    await guest.evaluate(device=>{
+      const send=window.peerInbox.catalog;
+      window.peerInbox.catalog=(thread,peer,value)=>{
+        if(peer!==device || JSON.parse(value).type!=="list")return send(thread,peer,value);
+        return new Promise(resolve=>window.resumeScan=()=>{
+          window.peerInbox.catalog=send;
+          resolve(send(thread,peer,value));
+        });
+      };
+      window.store.scan();
+    },ids[2]);
+    await otherFlight.getByText("Checking…",{exact:true}).waitFor();
+    await guest.evaluate(()=>window.resumeScan());
+    await otherFlight.getByRole("button",{name:"Switch",exact:true}).waitFor();
+    await guest.evaluate(async()=>{
+      const {startActivity}=await import("/src/app-activity.ts");
+      const {memberKey}=await import("/src/app-layout.ts");
+      window.installing=startActivity(memberKey(window.testLibrary.installed.find(r=>r.app.id==="example.flight")),"Updating");
+    });
+    await otherFlight.locator('[data-activity="Updating"]').waitFor();
+    if(process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-busy.png"});
+    assert.equal(await otherFlight.getByRole("button",{name:"Switch"}).count(),0);
+    await guest.evaluate(()=>window.installing.end());
+    await otherFlight.getByRole("button",{name:"Switch",exact:true}).click();
+    await changeSource.getByText(/North Studio · v9.0.0/).waitFor();
+    await changeSource.getByText(/Cloud Harbor · v1.10.0/).waitFor();
+    assert.ok(await changeSource.getByRole("radio",{name:/Keep data/}).isChecked());
+    assert.ok(await changeSource.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if(process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-switch.png"});
+    await changeSource.getByRole("button",{name:"Cancel",exact:true}).click();
+    assert.deepEqual(await currentFlight(),initialFlight);
+    const pendingSwitch=(await catalog(guest,"status")).downloads.find(j=>j.id==="example.flight" && j.state==="Ready");
+    await assert.rejects(catalog(guest,"install",{request:pendingSwitch.request,yes:true}),/Keep data or Clear data/);
+    await otherFlight.getByRole("button",{name:"Review",exact:true}).click();
+    await changeSource.getByRole("button",{name:"Switch & keep"}).click();
+    await changeSource.getByRole("button",{name:"Done"}).click();
+    assert.deepEqual(await currentFlight(),{...initialFlight,source:ids[2]});
+    await otherFlight.getByRole("button",{name:"Open",exact:true}).waitFor();
+    await panel.getByRole("button",{name:/All fleets/}).click();
+    await fleetCard.click();
+    await installedFlight.getByRole("button",{name:"Switch",exact:true}).click();
+    await changeSource.getByRole("radio",{name:/Clear data/}).check();
+    await changeSource.getByRole("button",{name:"Clear & switch"}).click();
+    await changeSource.getByRole("button",{name:"Done"}).click();
+    const fresh=await currentFlight();
+    assert.notEqual(fresh.instance,initialFlight.instance);
+    assert.deepEqual(fresh,{instance:fresh.instance,source:ids[0],save:"[]",files:[]});
+    await installedFlight.getByRole("button",{name:"Open",exact:true}).waitFor();
     await guest.evaluate(()=>{window.demo.direct={...window.demo.direct,links:[]};});
     assert.equal(await guest.evaluate(()=>window.store.fleets.length),0);
     // Only the host remembers the old solo connection. Both devices now

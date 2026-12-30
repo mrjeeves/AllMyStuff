@@ -134,6 +134,28 @@ try {
         after.copies[0].follow,rejected,manual===linked.copies[0].instance];
     },url);
     assert.deepEqual(cli,[result.version,true,false,0,true,3,true]);
+    // Leave the site for an independently supplied copy with the same ID, then
+    // return through a signed listing. No new source can inherit a receipt.
+    const other=await p.evaluate(async()=>{
+      const {reviewSwitch}=await import("/src/library-switch.ts");
+      const lib=window.testLibrary, old=lib.installed.find(r=>r.app.id==="games.sunwake");
+      const review=reviewSwitch(lib,old,"Studio");
+      const next={app:old.app,source:"copy",mode:old.mode,receivedFrom:"studio"};
+      await lib.install(next,[],old,undefined,{...review,data:"keep"});
+      return {instance:old.instance,receipt:lib.domains.receipts.has(old.app.id)};
+    });
+    assert.equal(other.receipt,false);
+    await pane.getByText("Add library",{exact:false}).first().click();
+    await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
+    await button(domain,"Preview").click();
+    await domain.getByText("Games ›").click();
+    await button(domain,"Switch").click();
+    const change=p.getByRole("dialog",{name:"Switch app source"});
+    await change.getByText(/allmystuff.works · v/).waitFor();
+    await button(change,"Switch & keep").click();
+    await button(change,"Done").click();
+    assert.deepEqual(await receipt(),{ids:[other.instance],version:result.version,site:url});
+    await button(domain,"Open").waitFor();
     assert.deepEqual(errors,[]);
     console.log("Passed: signed root, Games category, install, Back, phone-width update, offline cache, matching receipt, removal, CLI bridge, manual linking and conflicts",first.version,result.version);
   }catch(e){console.error((await p.locator("body").innerText()).slice(-1100));throw e;}

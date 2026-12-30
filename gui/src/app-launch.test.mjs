@@ -307,3 +307,42 @@ test("library windows can review current downloads and cannot approve stale requ
   queue.requests=[];
   await assert.rejects(handleLibraryAction({type:"decide",ref:"current",approve:true},queue),/no longer/);
 });
+
+test("switching requires an unchanged installation, distinct source and unbound copy",async t=>{
+  const {server}=await renderer(t);
+  const {reviewSwitch,checkSwitch,movePlacements}=await server.ssrLoadModule("/src/library-switch.ts");
+  const {memberKey}=await server.ssrLoadModule("/src/app-layout.ts");
+  const app={id:"games.cards",version:"1.2.0"};
+  const old={app,source:"own",instance:crypto.randomUUID()};
+  const next={app,source:"copy",receivedFrom:"studio"};
+  const lib={installed:[old],domains:{receipts:new Map()}};
+  const review=reviewSwitch(lib,old,"Studio");
+  checkSwitch(lib,review,next);
+  for(const bad of [{binding:{}},{attachments:{}},{folder:{}},{instance:old.instance},
+    {source:"hosted"},{receivedFrom:undefined}])
+    assert.throws(()=>checkSwitch(lib,review,{...next,...bad}),/independent/);
+  lib.domains.receipts.set(app.id,{});
+  assert.throws(()=>checkSwitch(lib,review,next),/changed/);
+  lib.domains.receipts.clear();
+  const replaced={...next,instance:crypto.randomUUID()};
+  lib.installed=[replaced];
+  assert.throws(()=>checkSwitch(lib,review,next),/changed/);
+  assert.throws(()=>checkSwitch(lib,reviewSwitch(lib,replaced,"Studio"),next),/normal update/);
+  const prefix=":layouts/"+crypto.randomUUID()+"/:launcher/";
+  const before=memberKey(old), after=memberKey(replaced);
+  const row=(id,value)=>({kind:"preference",id,value});
+  const edits=movePlacements([
+    row(prefix+"position/"+before,{order:3}),row(":launcher/dock/0",{key:before}),
+    row(":launcher/quick-launch",{slots:[before,"files"]}),row(prefix+"member/"+before,{group:"games"}),
+    row(":launcher/frame-app/"+before,{id:"frame"}),row(":launcher/dock/1",{key:"files"}),
+    row("other/"+before,{key:before})
+  ],old,replaced);
+  assert.equal(edits.length,8);
+  const map=new Map(edits.map(e=>[e.id,e.value]));
+  assert.deepEqual(map.get(prefix+"position/"+after),{order:3});
+  assert.equal(map.get(prefix+"position/"+before),null);
+  assert.deepEqual(map.get(":launcher/dock/0"),{key:after});
+  assert.deepEqual(map.get(":launcher/quick-launch"),{slots:[after,"files"]});
+  assert.deepEqual(map.get(prefix+"member/"+after),{group:"games"});
+  assert.deepEqual(map.get(":launcher/frame-app/"+after),{id:"frame"});
+});

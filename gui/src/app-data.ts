@@ -45,6 +45,13 @@ async function transaction<T>(write:boolean,work:(tx:IDBTransaction,done:(v:T)=>
     work(tx,value=>result=value);
   });
 }
+export async function discardVolume(fleet:string, device:string, record:Installation) {
+  const key=local(fleet,device,dataArea(record));
+  await transaction<void>(true,tx=>{
+    tx.objectStore("volumes").delete(key);
+    tx.objectStore("blocks").delete(IDBKeyRange.bound([key,""],[key,"\uffff"]));
+  });
+}
 function loadVolume(key:string, defaultEnabled:boolean){
   return transaction<Volume>(false,(tx,done)=>{
     const r=tx.objectStore("volumes").get(key);

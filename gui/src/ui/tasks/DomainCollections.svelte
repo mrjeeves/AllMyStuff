@@ -6,11 +6,15 @@
   import type {AppLibrary} from "../../app-library.svelte";
   import type {Installation} from "../../fleet-apps";
   import type {AppTile} from "./catalog";
+  import {libraryActivity} from "../../app-activity";
+  import LibraryProgress from "./LibraryProgress.svelte";
+  import IconProgress from "./IconProgress.svelte";
+  import {reviewSwitch,type LibraryInstaller} from "../../library-switch";
   import {memberKey} from "../../app-layout";
   import {shelves} from "../../app-catalog";
   import {type Verified,type Pin,type Category,verifyPage,pageLimit,checkPin} from "../../domain-format";
   import {available,childPage,cover,fetchRoot,host,intent,fetchEntry,mayLink,release,sourceOf,updates,
-    type Offer,type Release} from "../../domain-library";
+    type Offer} from "../../domain-library";
   import {releaseLinks} from "../../domain-publisher";
   import {bytesLabel} from "../../app-bundle";
   import Icon from "./Icon.svelte";
@@ -18,7 +22,7 @@
   import {readListing} from "../../app-catalog";
 
   let {library,tiles,install,term,visible,expanded=$bindable(false),reset}:{
-    library:AppLibrary;tiles:AppTile[];install:(entry:Installation,source?:Release)=>void;
+    library:AppLibrary;tiles:AppTile[];install:LibraryInstaller;
     term:string;visible:boolean;expanded:boolean;reset:()=>void;
   }=$props();
   let stack=$state.raw<Verified[]>([]), page=$derived(stack.at(-1)), address=$state("");
@@ -114,16 +118,24 @@
   function visit(p:Pin){start(p.url,p);void load();}
   async function choose(o:Offer){
     const state=available(library,o);
+    const previous=library.installed.find(r=>r.app.id===o.item.id);
+    if(state==="Conflict" && previous && sourceOf(library,previous)?.pin.url===o.page.pin.url)
+      throw Error("The signed release changed. Refresh the library.");
     if(state==="Open"){const record=library.installed.find(r=>r.app.id===o.item.id);if(record)tiles.find(t=>t.key===memberKey(record))?.run();return;}
     await work(o.item.id,async ok=>{
       controller=new AbortController();
       const entry=await fetchEntry(o,n=>{if(ok())progress=n;},controller.signal);
       if(!ok()||controller.signal.aborted)return;
-      if(available(library,o)!==state)throw Error("The installation changed. Review it again.");
-      if(state==="Link"){
-        const existing=library.installed.find(i=>i.app.id===entry.app.id)!;
-        mayLink(existing,entry);
-        pending={entry,offer:o,existing};return;
+      if(library.installed.find(r=>r.app.id===o.item.id)!==previous || available(library,o)!==state)throw Error("The installation changed. Review it again.");
+      if(previous && (state==="Link" || state==="Conflict")){
+        if(state==="Link"){
+          try {
+            mayLink(previous,entry);
+            pending={entry,offer:o,existing:previous};return;
+          } catch { /* A different local build needs a switch, never a new receipt alone. */ }
+        }
+        install(entry,release(o),reviewSwitch(library,previous,host(o.page.pin.url)));
+        return;
       }
       install(entry,release(o));
     });
@@ -171,19 +183,28 @@
 
 {#snippet offer(o:Offer)}
   {@const state=available(library,o)}
+  {@const currentApp=library.installed.find(r=>r.app.id===o.item.id)}
+  {@const blocked=state==="Conflict" && currentApp && sourceOf(library,currentApp)?.pin.url===o.page.pin.url}
+  {@const activity=libraryActivity(o.item.id)}
   <div class="entry">
     <AppIcon id={readListing(o.item).icon??"code:lagoon"} size={50}/>
     <div class="grow"><b>{o.item.name}</b>
       <small>v{o.item.version} · {bytesLabel(o.item.package.bytes)} · {host(o.page.pin.url)}</small>
       {#if o.item.description}<small>{o.item.description}</small>{/if}
-      {#if state==="Conflict"}<small>Already installed from another source or with different contents.</small>
+      {#if blocked}<small>The signed release changed. Refresh this library before updating.</small>
+      {:else if state==="Conflict" && currentApp}<small>Installed · v{currentApp.app.version}</small>
       {:else if state==="Link"}<small>Check this copy before linking it for updates.</small>{/if}
       <button class="link" onclick={()=>copy(releaseLinks(o.page.pin.url,o.page.path,o.item.id).web)}>Copy app link</button>
     </div>
     {#if busy===o.item.id}
-      <button class="pill" onclick={()=>controller?.abort()}>{progress}% · Cancel</button>
-    {:else if state!=="Conflict"}
-      <button class="pill" disabled={!!busy || !!o.page.cachedAt && state!=="Open"} onclick={()=>choose(o)}>{state}</button>
+      <button class="pill progress" aria-busy="true" onclick={()=>controller?.abort()}>
+        <IconProgress inline job={progress===100?{phase:"Verifying"}:{phase:"Downloading",percent:progress||undefined}}/>
+        {progress===100?"Verifying":progress+"%"} · Cancel
+      </button>
+    {:else if activity}<LibraryProgress job={activity}/>
+    {:else if busy==="Checking" || !library.ready}<LibraryProgress/>
+    {:else if !blocked}
+      <button class="pill" disabled={!!busy || !!o.page.cachedAt && state!=="Open"} onclick={()=>choose(o)}>{state==="Conflict"?"Switch":state}</button>
     {/if}
   </div>
 {/snippet}
@@ -288,6 +309,7 @@
 {#if message}<p role="status">{message}</p>{/if}
 {#if error}<p role="alert">{error}</p>{/if}
 <style>
+  .pill.progress{display:inline-flex;align-items:center;gap:.35em;font-variant-numeric:tabular-nums}
   .domain{display:grid;gap:.85rem;margin:1.2rem 0;overflow-wrap:anywhere;min-width:0}
   .row,.entry{display:flex;align-items:center;gap:.8rem;justify-content:space-between;flex-wrap:wrap}
   h2,h3,p{margin:0}h2{font-size:1.3rem}small{display:block;color:var(--ink-soft);margin-top:.2rem}

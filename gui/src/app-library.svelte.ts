@@ -3,8 +3,10 @@ import { policyId, failurePrefix, isPolicy, readIncident, type Policy, type Fail
 import { canPreview, clearSnapshot, snapshotKey } from "./widget-snapshot";
 import { windowRefresh } from "./window-refresh";
 import { canonicalNodeId } from "./device-presence";
-import { pageStorage, savePrefix } from "./page-saves";
-import { appData, dataArea, sharedBlock } from "./app-data";
+import { discardPageSave, pageStorage, savePrefix } from "./page-saves";
+import { checkSwitch, movePlacements, type SwitchReview, type SwitchData } from "./library-switch";
+import { matchesReview } from "./app-setup";
+import { appData, dataArea, discardVolume, sharedBlock } from "./app-data";
 import {
   savedLayouts,
   projectHome,
@@ -227,6 +229,7 @@ export class AppLibrary {
   private revision = 0;
   private refreshing?: Promise<void>;
   private scope = "";
+  private localDevice = "";
   private local = false;
   policy = $state.raw<Policy | null>(null);
   incidents = $state.raw<Failure[]>([]);
@@ -415,6 +418,7 @@ export class AppLibrary {
       return recoverArchive(record,receipt);
     });
     this.domains=readSources([]);
+    this.localDevice = localId;
     this.choiceKey = selectionKey(localId);
     this.source = [];
     this.saves = [];
@@ -520,7 +524,7 @@ export class AppLibrary {
   private write(id: string, value: object | null) {
     return this.apply([change(id, value)]);
   }
-  private async apply(mutations: CanvasMutation[]) {
+  private async apply(mutations: CanvasMutation[], beforeCommit?: () => CanvasMutation[]) {
     if (!this.ready) throw Error("The app library is still loading.");
     if (!mutations.length) return;
     const generation=this.generation;
@@ -530,7 +534,10 @@ export class AppLibrary {
     }
     if(generation!==this.generation) throw Error("Fleet changed. Try again.");
     const edits = artworkEdits(mutations, this.installed, this.layout);
-    return this.commit(withFrameEdits(this.source, this.activeLayout, this.layout, this.keys, edits));
+    const batch = withFrameEdits(this.source, this.activeLayout, this.layout, this.keys, edits);
+    // Placement replacements already contain the right namespace for each saved layout.
+    if (beforeCommit) batch.push(...beforeCommit());
+    return this.commit(batch);
   }
   private async commit(mutations: CanvasMutation[]) {
     if (!this.ready) throw Error("The app library is still loading.");
@@ -645,13 +652,16 @@ export class AppLibrary {
   }
   // Build the same validated batch for previews and commits. No state changes
   // until install() applies it.
-  planInstall(value: Installation, selected: string[] = [], previous?: Installation) {
+  planInstall(value: Installation, selected: string[] = [], previous?: Installation, switching?: SwitchData) {
     const current = this.installed.find(item => item.app.id === value.app.id);
     if (current !== previous)
       throw Error(previous ? "This app changed. Review it again." : "App already installed.");
-    if (previous && (previous.source !== value.source || previous.instance !== value.instance))
+    if (previous && !switching && (previous.source !== value.source || previous.instance !== value.instance))
       throw Error("The installation changed. Review it again.");
-    const instance = previous?.instance ?? crypto.randomUUID();
+    // Only a page needs its old storage identity. A new program or service must
+    // never inherit the previous publisher's device-specific setup choices.
+    const fresh = switching && (switching === "clear" || !previous?.app.page || !value.app.page);
+    const instance = fresh ? crypto.randomUUID() : previous?.instance ?? crypto.randomUUID();
     const changes = [change(value.app.id, readInstallation({ ...value, instance }))];
     for (const { app, optional } of value.app.setup?.apps ?? []) {
       if (value.source === "own") {
@@ -696,9 +706,17 @@ export class AppLibrary {
     if (!saved) throw Error("The app changed. Check App Library before trying again.");
     return saved;
   }
-  async install(value: Installation, selected: string[] = [], previous?: Installation, release?:Release) {
+  async install(value: Installation, selected: string[] = [], previous?: Installation, release?:Release,
+                switching?: SwitchReview & {data: SwitchData}) {
     const epoch = this.generation;
-    const { instance, changes } = this.planInstall(value, selected, previous);
+    if (switching) {
+      if (previous !== switching.previous || !["keep","clear"].includes(switching.data))
+        throw Error("Review your data choice again.");
+      checkSwitch(this, switching, value, release);
+      if (switching.data === "keep" && previous.app.view !== value.app.view)
+        throw Error("These apps use different types of data. Choose Clear data to switch.");
+    }
+    const { instance, changes } = this.planInstall(value, selected, previous, switching?.data);
     const jobs = changes.map(({ value }) => {
       const record = value as Installation;
       return previous && previous.app.id === record.app.id
@@ -709,18 +727,30 @@ export class AppLibrary {
       // Separate typed preference in the same Canvas batch. Older readers can
       // still load the copy. A mismatched instance/version cannot inherit trust.
       const prior=previous && sourceOf(this,previous);
-      if(prior && !release && !value.customizedFrom && value.app.version!==previous?.app.version)
+      if(!switching && prior && !release && !value.customizedFrom && value.app.version!==previous?.app.version)
         throw Error("Update this copy from its Domain Library.");
       if(release) {
         trust(this,release.pin);
         if(value.source!=="copy" || value.receivedFrom || value.app.version!==release.version ||
-            previous && prior?.pin.url!==release.pin.url)
+            previous && !switching && prior?.pin.url!==release.pin.url)
           throw Error("The app’s source changed. Browse again.");
         changes.push(change(receiptPrefix+value.app.id,checkReceipt({...release,instance})));
         if(this.domains.sites.some(p=>p.url===release.pin.url))
           changes.push(change(sitePrefix+pinKey(release.pin.url),release.pin));
+      } else if (switching && this.domains.receipts.has(value.app.id)) {
+        changes.push(change(receiptPrefix+value.app.id,null));
       }
-      await this.apply(changes);
+      await this.apply(changes, switching ? () => {
+        // Staging a bundle may have yielded to an install or source change in another window.
+        checkSwitch(this, switching, value, release);
+        if (release) trust(this,release.pin);
+        const old = switching.previous;
+        const edits = movePlacements(this.source, old, {...value,instance});
+        if (switching.data === "clear") {
+          for (const row of this.lists.get(old.app.id) ?? []) edits.push(change(old.app.id + ":" + row.id, null));
+        }
+        return edits;
+      } : undefined);
       // A notification can supersede the write's snapshot, and a peer
       // update can supersede that read. Follow only newly started reads.
       let pending: Promise<void> | undefined;
@@ -734,9 +764,33 @@ export class AppLibrary {
       }
       if (epoch !== this.generation || !this.installed.some(r => r.instance === instance && r.app.id === value.app.id &&
           r.app.version === value.app.version)) throw Error("The installation changed. Review it again.");
+      if (switching) {
+        const saved = this.installed.find(r => r.app.id === value.app.id)!;
+        if (!matchesReview(value,saved,instance) || (release && sourceOf(this,saved)?.pin.url !== release.pin.url))
+          throw Error("The installation changed. Check App Library.");
+        if (switching.data === "clear" && switching.previous.app.page)
+          await this.discardSaves(switching.previous,epoch);
+      }
       return instance;
     } finally {
       jobs.forEach(job => job.end());
+    }
+  }
+  // A fresh ID already prevents access. Reclaim the retired instance after a
+  // successful switch, including file indexes larger than one Canvas batch.
+  private async discardSaves(old: Installation, epoch: number) {
+    const prefix = savePrefix + old.app.id + "/" + old.instance + "/";
+    const rows = this.saves.filter(r => r.id.startsWith(prefix)).map(r => change(r.id,null));
+    const retired = () => epoch === this.generation && !this.installed.some(r =>
+      r.app.id === old.app.id && r.instance === old.instance);
+    if (!retired()) return;
+    try {
+      discardPageSave(this.scope,this.localDevice,old);
+      await discardVolume(this.scope,this.localDevice,old);
+    } catch { /* Storage may be unavailable in private browsing. */ }
+    while (rows.length && retired()) {
+      try { await this.commit(rows.splice(0,512)); }
+      catch { break; } // Do not turn a committed switch into an installation retry.
     }
   }
   save(value: Installation) {

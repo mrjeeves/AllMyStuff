@@ -18,6 +18,8 @@ Use `apps catalog --json` to browse live fleet libraries. Only reachable fleets 
 
 ### Handle a notification
 
+A catalog `conflict` means the installed ID belongs to another source. Leave the installation intact. For an intentional switch, open the listing in App Library and choose **Switch** or **Request**. Check both versions and the source. **Switch & keep** exposes saves and documents to the new copy. **Clear & switch** starts fresh across the fleet. The CLI’s normal update command cannot authorize a source switch.
+
 Start with `apps catalog --action alerts --json` for this device's App Library notifications. Use `apps catalog --action status --json` for the live work, including items already visible in App Library and requests with alerts turned off. Check the current fleet, app ID and version before acting. The bell and CLI resolve the same request.
 
 - **Request or ready download** — use the item's `request` token with the decision or install step above. Approval sends a copy. Installation is a separate decision.

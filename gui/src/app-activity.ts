@@ -114,6 +114,15 @@ export function startActivity(key: string, phase: Phase, preview?: Activity["pre
   };
 }
 
+// The first install may already be busy before its new instance appears in Home.
+export function libraryActivity(id: string) {
+  const prefix = "user:" + id + ":";
+  for (const job of activities.values()) {
+    if (job.key.startsWith(prefix) && job.phase !== "Opening" && job.phase !== "Connecting") return job;
+  }
+  return undefined;
+}
+
 export function activityLabel(job: Activity) {
   return job.percent === undefined ? job.phase + "…" : job.phase + " " + job.percent + "%";
 }

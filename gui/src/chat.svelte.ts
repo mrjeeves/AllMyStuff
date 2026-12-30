@@ -69,7 +69,6 @@ class Inbox {
   attentive() { return this.activeSince!==0 && this.activity.current(); }
   readWindow = false;
   private committing = new Set<string>();
-  jumpTo = $state("");
   private changed = new Map<string, number>();
   private arrivals = new Set<string>();
   private changeSeq = 0;
@@ -78,7 +77,7 @@ class Inbox {
   // request for older messages. A conversation change invalidates both.
   private view = 0;
   private earlier = 0;
-  private account = "";
+  private account = $state("");
   private reads:Record<string,number> = {};
   // Earlier builds advanced local cursors before signing and skipped older
   // pages. Repair those gaps only when the person next views that chat.
@@ -146,12 +145,14 @@ class Inbox {
     return ()=>{stopActivity();stop=true; unlisten?.();clearTimeout(this.refreshTimer);};
   }
 
+  private get accountKey() { return "ams.chat.read.v1."+this.me+"."+(app.fleetNetworkId??"solo"); }
+  get readyForNavigation() { return this.account===this.accountKey; }
+
   async refresh() {
     if(isTauri() && (!app.backendConnected || this.me==="this")) return;
-    const account="ams.chat.read.v1."+this.me+"."+(app.fleetNetworkId??"solo");
+    const account=this.accountKey;
     if (this.account!==account) {
       if (this.account) {this.changed.clear();this.arrivals.clear();}
-      this.jumpTo="";
       this.account=account;
       this.reveal=false;
       this.version++;

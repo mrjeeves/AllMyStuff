@@ -5,6 +5,7 @@
   import { watchChatViewport } from "../../chat-viewport";
   import { clipboardWrite } from "../../tauri";
   import { inbox } from "../../chat.svelte";
+  import { app } from "../../store.svelte";
   import type { ChatLine, Conversation } from "../../chat";
   let {conversation, message, anchor, close, compose, find}:{
     conversation:Conversation;message?:ChatLine;anchor:DOMRect;
@@ -41,7 +42,10 @@
   function set(kind:string,value:string,id?:string){void run(()=>inbox.change(key,kind,value,id));}
   function forward(m:ChatLine,destination:Conversation){
     if(privateCard(m.text))return;
-    void run(async()=>{await inbox.send({thread:destination.key},m.text);await inbox.select(destination);});
+    void run(async()=>{
+      const delivered=await inbox.send({thread:destination.key},m.text);
+      app.openTask("rooms",undefined,delivered || destination.key);
+    });
   }
 </script>
 

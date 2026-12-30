@@ -66,6 +66,84 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("Sharing opens the recipient in Chat, including a separate Chat window",async()=>{
+    const sender=await device(), chat=await device();
+    for(const page of [sender,chat])await page.evaluate(async()=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      window.box=inbox;
+      const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+      window.demo.direct={...window.demo.direct,links:["Alex","Taylor"].map(name=>({
+        id:name,local:side(inbox.me,"Studio"),remote:side(name.toLowerCase(),name)
+      }))};
+      await inbox.refresh();
+    });
+    await chat.evaluate(()=>{
+      window.demo.appWindow="rooms";
+      window.demo.showTask({page:"rooms",selected:"fleet:Alex"});
+      window.box.supportsChanges=true;
+    });
+    const heading=(page,name)=>page.locator(".chat section header h2").filter({hasText:name});
+    await heading(chat,"Alex").waitFor();
+    await chat.locator(".chat .filters").getByText("Unread",{exact:true}).click();
+    await sender.locator(".pages").getByRole("button",{name:"Devices",exact:true}).first().click({button:"right"});
+    await sender.getByRole("menuitem",{name:"Share shortcut",exact:true}).click();
+    const dialog=sender.getByRole("dialog",{name:"Share app",exact:true});
+    await dialog.getByLabel("Choose a chat").selectOption("fleet:Taylor");
+    await dialog.getByRole("button",{name:"Send to Chat",exact:true}).click();
+    await heading(sender,"Taylor").waitFor();
+    const line=await sender.evaluate(()=>window.box.demo.at(-1));
+    assert.equal(line.thread,"fleet:Taylor");
+    // Separate renderers can receive navigation before the Chat update event.
+    await chat.evaluate(line=>{
+      window.box.demo.push(line);
+      window.demo.showTask({page:"rooms",selected:line.thread});
+    },line);
+    await heading(chat,"Taylor").waitFor();
+    await chat.locator('.person[aria-pressed="true"]').filter({hasText:"Taylor"}).waitFor();
+    await chat.getByRole("log").getByRole("button",{name:"Open Devices"}).waitFor();
+    // Reopening the same conversation should show the new message, even
+    // when the window has not received its background update yet.
+    await chat.evaluate(line=>{
+      window.box.demo.push({...line,id:"again",seq:2,text:"Shared again"});
+      window.demo.showTask({page:"rooms",selected:line.thread});
+    },line);
+    await chat.getByRole("log").getByText("Shared again").waitFor();
+    // A newly created group isn't in the popout's cached directory.
+    await chat.setViewportSize({width:390,height:844});
+    await chat.getByRole("button",{name:"Back to conversations"}).click();
+    await chat.evaluate(line=>{
+      const thread="group:friends";
+      window.box.demo.push({...line,thread,id:"group-share",seq:3,
+        group:{title:"Friends",members:[window.box.me,"alex","taylor"],host:window.box.me}});
+      window.demo.showTask({page:"rooms",selected:thread});
+    },line);
+    await heading(chat,"Friends").waitFor();
+    await chat.getByRole("log").getByRole("button",{name:"Open Devices"}).waitFor();
+    // If the directory is visible before the account initializes, keep the
+    // explicit navigation through the first refresh that clears local state.
+    await chat.evaluate(async()=>{
+      window.box.account="";
+      window.demo.showTask({page:"rooms",selected:"fleet:Alex"});
+      await new Promise(requestAnimationFrame);
+      await window.box.refresh();
+    });
+    await heading(chat,"Alex").waitFor();
+    // Never leave the previous recipient's composer live while waiting.
+    await chat.evaluate(()=>window.demo.showTask({page:"rooms",selected:"fleet:missing"}));
+    await chat.getByText("Opening conversation…").waitFor();
+    assert.equal(await chat.getByLabel("Message",{exact:true}).count(),0);
+    await chat.getByRole("button",{name:"Back to conversations"}).click();
+    await chat.locator(".person").filter({hasText:"Taylor"}).click();
+    await heading(chat,"Taylor").waitFor();
+    await sender.evaluate(()=>window.box.supportsChanges=true);
+    await sender.getByRole("button",{name:"Message options",exact:true}).first().click();
+    await sender.getByRole("button",{name:"Forward",exact:true}).click();
+    await sender.getByRole("dialog",{name:"Message options"}).getByRole("button",{name:/^Alex/}).click();
+    await heading(sender,"Alex").waitFor();
+    await sender.getByRole("log").getByRole("button",{name:"Open Devices"}).waitFor();
+    await sender.close();
+    await chat.close();
+  });
   await t.test("Game chat, private messages, team and proximity voice across three live devices",async t=>{
     const pages=await Promise.all([device(),device(true),device()]);
     t.after(()=>Promise.all(pages.map(p=>p.close())));

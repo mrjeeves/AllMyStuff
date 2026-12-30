@@ -62,9 +62,10 @@ export async function deliverAppMessage(
     const staged=await stageNativePackage(file.blob);
     try{
       if(!check())throw Error("The app or chat changed. Review again.");
-      await inbox.send(params,text,{name:file.name,path:staged.path});
+      return await inbox.send(params,text,{name:file.name,path:staged.path});
     }finally{await discardPackage(staged.token);}
-  }else await inbox.send(params, text, file);
+  }
+  return inbox.send(params, text, file);
 }
 
 // No automatic downloads on rendering a card. Both Review and CLI receive

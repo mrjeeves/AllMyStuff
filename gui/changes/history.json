@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.6.23",
+    "date": "2026-12-30",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Follow apps from a website",
+        "detail": "Open a signed .amslib or a website link in App Library. Save a collection, share it in Chat, or install one public app and review updates from the same site."
+      },
+      {
+        "icon": "apps",
+        "title": "Preview your fleet’s app library",
+        "detail": "Choose Yours in Fleet libraries to see what others can browse. New apps start as Requestable and open in their own desktop window. You can also dismiss the notification suggestion in App Status."
+      }
+    ]
+  },
+  {
     "version": "0.6.22",
     "date": "2026-12-30",
     "items": [

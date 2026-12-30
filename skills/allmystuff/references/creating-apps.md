@@ -2,6 +2,8 @@
 
 Use `allmystuff apps` under the desktop user's account. Use `apps help pack` or the verb's `--help` for installed options. A minimized desktop works. To revise an installed app, use the maintenance guide before creating another copy.
 
+To list an app on a website, choose Public deliberately and follow [Domain Libraries](domain-libraries.md). Keep Requestable and Private releases in the existing fleet and Chat flows.
+
 ## Choose the app and the audience
 
 An icon can launch software with the right connections or run a self-contained page such as a game. Start with `apps list` and `apps inspect ID` before creating anything. Check `record.source`, `record.app.id`, `record.instance`, `delivery` and `issues`. Use `apps library` for built-ins and hidden icons.

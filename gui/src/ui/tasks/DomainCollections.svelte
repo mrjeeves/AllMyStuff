@@ -1,0 +1,307 @@
+<script lang="ts">
+  import {onMount,untrack} from "svelte";
+  import {app} from "../../store.svelte";
+  import {deviceLock} from "../../device-lock.svelte";
+  import {onAmsRefresh} from "../../window-refresh";
+  import type {AppLibrary} from "../../app-library.svelte";
+  import type {Installation} from "../../fleet-apps";
+  import type {AppTile} from "./catalog";
+  import {memberKey} from "../../app-layout";
+  import {shelves} from "../../app-catalog";
+  import {type Verified,type Pin,type Category,verifyPage,pageLimit,checkPin} from "../../domain-format";
+  import {available,childPage,cover,fetchRoot,host,intent,fetchEntry,mayLink,release,sourceOf,updates,
+    type Offer,type Release} from "../../domain-library";
+  import {releaseLinks} from "../../domain-publisher";
+  import {bytesLabel} from "../../app-bundle";
+  import Icon from "./Icon.svelte";
+  import AppIcon from "./AppIcon.svelte";
+  import {readListing} from "../../app-catalog";
+
+  let {library,tiles,install,term,visible,expanded=$bindable(false),reset}:{
+    library:AppLibrary;tiles:AppTile[];install:(entry:Installation,source?:Release)=>void;
+    term:string;visible:boolean;expanded:boolean;reset:()=>void;
+  }=$props();
+  let stack=$state.raw<Verified[]>([]), page=$derived(stack.at(-1)), address=$state("");
+  let expected=$state.raw<Pin>(), target=$state(""), busy=$state(""), message=$state(""), error=$state("");
+  let links=$state.raw<Offer[]>([]),progress=$state(0), controller:AbortController|undefined;
+  let pending=$state.raw<{entry:Installation;offer:Offer;existing:Installation}>();
+  let stopChecks=$state(false), problems=$state.raw<string[]>([]);
+  let remove=$state.raw<Pin>(), searching=$state.raw<Offer[]>(), alive=true, seq=0;
+  const saved=$derived(library.domains.sites.find(p=>p.url===page?.pin.url));
+  const origins=$derived(library.installed.flatMap(record=>{
+    const r=sourceOf(library,record);
+    return r?[{record,r}]:[];
+  }));
+  const matches=(s:string)=>!term||s.toLocaleLowerCase().includes(term);
+  const groups=$derived(shelves((searching??page?.body.apps?.map(item=>({item,page:page!}))??[])
+    .filter(({item})=>(!target||item.id===target)&&matches([item.name,item.description,...item.tags].join(" "))),o=>o.item.tags));
+  const current=(scope:string,n:number)=>alive&&seq===n&&!deviceLock.locked&&library.ready&&scope===library.securityScope;
+  function clear(){
+    seq++;controller?.abort();busy=error=message=target="";stack=[];pending=remove=expected=searching=undefined;
+  }
+  export function back(){
+    if(!expanded)return false;
+    if(busy){controller?.abort();seq++;busy="";}
+    error=message="";
+    if(pending||remove){pending=remove=undefined;return true;}
+    if(searching){searching=undefined;return true;}
+    if(target){target="";return true;}
+    if(stack.length>1){stack=stack.slice(0,-1);return true;}
+    clear();expanded=false;address="";return true;
+  }
+  export function start(value="",pin?:Pin){
+    clear();reset();expanded=true;address=value;expected=pin;
+    if(value)try{intent(value);}catch(e){error=String(e);}
+  }
+  function safeDestination(link:string){
+    try{return intent(link);}catch{return undefined;}
+  }
+  let last:typeof app.taskLocation|undefined;
+  $effect(()=>{
+    const t=app.taskLocation;
+    if(library.ready && !deviceLock.locked && t.page==="library" && t!==last && t.filter?.startsWith("domain:")){
+      last=t;untrack(()=>{
+        try{start(t.filter!.slice(7),t.selected?checkPin(JSON.parse(t.selected)):undefined);}
+        catch{error="Open the library file again.";}
+      });
+    }
+  });
+  $effect(()=>{
+    void library.securityScope;
+    if(!library.ready || deviceLock.locked)untrack(()=>{clear();expanded=false;links=[];problems=[];first=true;last=undefined;});
+  });
+  let first=$state(true);
+  $effect(()=>{
+    if(library.ready && !deviceLock.locked && first){
+      first=false;
+      untrack(()=>void refresh());
+    }
+  });
+  async function work(name:string,fn:(ok:()=>boolean)=>Promise<void>){
+    if(busy)return;
+    const n=++seq,scope=library.securityScope;
+    busy=name;error=message="";progress=0;
+    const ok=()=>current(scope,n);
+    try{await fn(ok);}catch(e){if(ok())error=e instanceof Error?e.message:String(e);}
+    finally{if(seq===n)busy="";}
+  }
+  async function load(){
+    await work("Checking",async ok=>{
+      const link=intent(address);
+      const root=await fetchRoot(library,link.url,expected);
+      if(!ok())return;
+      stack=[root];address=link.url;
+      for(const id of link.path){
+        const parent=stack.at(-1)!,card=parent.body.categories?.find(c=>c.id===id);
+        if(!card)throw Error("This collection moved. Choose a category.");
+        const next=await childPage(parent,card);
+        if(!ok())return;
+        stack=[...stack,next];
+      }
+      if(link.id && !stack.at(-1)?.body.apps?.some(a=>a.id===link.id))throw Error("This app is no longer listed.");
+      target=link.id;
+    });
+  }
+  async function pick(f?:File){
+    if(!f)return;
+    await work("Reading",async ok=>{
+      if(f.size>pageLimit)throw Error("Choose an .amslib under 256 KiB.");
+      const root=await verifyPage(new Uint8Array(await f.arrayBuffer()));
+      if(!ok())return;
+      expected=root.pin;address=root.pin.url;message=root.pin.title+" · Compare this file with the site before adding.";
+    });
+  }
+  function visit(p:Pin){start(p.url,p);void load();}
+  async function choose(o:Offer){
+    const state=available(library,o);
+    if(state==="Open"){const record=library.installed.find(r=>r.app.id===o.item.id);if(record)tiles.find(t=>t.key===memberKey(record))?.run();return;}
+    await work(o.item.id,async ok=>{
+      controller=new AbortController();
+      const entry=await fetchEntry(o,n=>{if(ok())progress=n;},controller.signal);
+      if(!ok()||controller.signal.aborted)return;
+      if(available(library,o)!==state)throw Error("The installation changed. Review it again.");
+      if(state==="Link"){
+        const existing=library.installed.find(i=>i.app.id===entry.app.id)!;
+        mayLink(existing,entry);
+        pending={entry,offer:o,existing};return;
+      }
+      install(entry,release(o));
+    });
+  }
+  async function refresh(){
+    const scope=library.securityScope;
+    const result=await updates(library);
+    if(alive && scope===library.securityScope && !deviceLock.locked){links=result.offers;problems=result.failures;}
+    if(page && !busy)visit(page.pin);
+  }
+  onAmsRefresh(refresh);
+  onMount(()=>{return()=>{alive=false;controller?.abort();};});
+  function artwork(el:HTMLElement,args:{card:Category;pin:Pin}){
+    let src="",active=true;
+    if(args.card.art && !page?.cachedAt)void cover(args.pin,args.card.art).then(url=>{
+      if(!active){URL.revokeObjectURL(url);return;}
+      src=url;el.style.backgroundImage="linear-gradient(0deg,#08091bef,transparent),url("+url+")";
+    }).catch(()=>{});
+    return {destroy(){active=false;if(src)URL.revokeObjectURL(src);}};
+  }
+  async function copy(url:string){
+    try{await navigator.clipboard.writeText(url);message="Link copied. Paste it in Chat to share a card.";}
+    catch{message=url;}
+  }
+  async function searchAll(){
+    const root=stack[0];
+    await work("Searching",async ok=>{
+      const found=new Map<string,Offer>(),seen=new Set<string>();
+      async function walk(p:Verified){
+        if(!ok())return;
+        if(seen.has(p.body.page)||seen.size>=32)throw Error("Repeated page or too many categories.");
+        seen.add(p.body.page);
+        for(const item of p.body.apps??[]){
+          const prev=found.get(item.id);
+          if(prev&&prev.item.package.sha256!==item.package.sha256)throw Error("Conflicting app versions.");
+          found.set(item.id,{page:p,item});
+        }
+        for(const c of p.body.categories??[])await walk(await childPage(p,c));
+      }
+      await walk(root);
+      if(ok()){searching=[...found.values()];target="";}
+    });
+  }
+</script>
+
+{#snippet offer(o:Offer)}
+  {@const state=available(library,o)}
+  <div class="entry">
+    <AppIcon id={readListing(o.item).icon??"code:lagoon"} size={50}/>
+    <div class="grow"><b>{o.item.name}</b>
+      <small>v{o.item.version} · {bytesLabel(o.item.package.bytes)} · {host(o.page.pin.url)}</small>
+      {#if o.item.description}<small>{o.item.description}</small>{/if}
+      {#if state==="Conflict"}<small>Already installed from another source or with different contents.</small>
+      {:else if state==="Link"}<small>Check this copy before linking it for updates.</small>{/if}
+      <button class="link" onclick={()=>copy(releaseLinks(o.page.pin.url,o.page.path,o.item.id).web)}>Copy app link</button>
+    </div>
+    {#if busy===o.item.id}
+      <button class="pill" onclick={()=>controller?.abort()}>{progress}% · Cancel</button>
+    {:else if state!=="Conflict"}
+      <button class="pill" disabled={!!busy || !!o.page.cachedAt && state!=="Open"} onclick={()=>choose(o)}>{state}</button>
+    {/if}
+  </div>
+{/snippet}
+{#if expanded}
+  <section class="domain" aria-label="Domain library">
+    <button class="link" onclick={back}>‹ {stack.length>1?stack[stack.length-2].body.title:"App Library"}</button>
+    {#if !page}
+      {@const destination=address.startsWith("ams://")||address.startsWith("https://allmystuff.works/app/#library?")?safeDestination(address):undefined}
+      <h2>{destination?"Preview a library":"Add a library"}</h2>
+      <form onsubmit={e=>{e.preventDefault();void load();}}>
+        {#if destination}
+          <div class="entry site"><span class="glyph"><Icon name="sites" size={23}/></span>
+            <div class="grow"><b>{host(destination.url)}</b><small>{destination.id||"Domain library"}</small></div>
+          </div>
+        {:else}
+          <label>Library link<input placeholder="https://example.org/apps.amslib" bind:value={address} oninput={()=>expected=undefined}/></label>
+        {/if}
+        <div class="row">
+          <label class="btn">Open .amslib<input type="file" class="file" accept=".amslib" onchange={e=>pick(e.currentTarget.files?.[0])}/></label>
+          <button class="btn primary" disabled={!address.trim()||!!busy}>{busy||"Preview"}</button>
+        </div>
+      </form>
+      <small>Preview contacts the site. You choose what to add.</small>
+    {:else}
+      <div class="row">
+        <div class="grow"><h2>{searching?"Search all":page.body.title}</h2><small>{host(page.pin.url)} · {saved?"In your library":"Preview"}</small></div>
+        {#if saved}
+          <button class="btn small" onclick={()=>{stopChecks=false;remove=saved}}>Remove library</button>
+        {:else}
+          <button class="btn primary" disabled={!!busy||!!page.cachedAt} onclick={()=>work("Adding",async()=>{await library.rememberSite(page!.pin);message="Library added. No apps installed.";})}>Add library</button>
+        {/if}
+      </div>
+      {#if page.cachedAt}<small>Offline · Last checked {new Date(page.cachedAt).toLocaleString()}. Refresh to install.</small>{/if}
+      {#if remove}
+        {@const followed=origins.filter(({r})=>r.follow && r.pin.url===remove?.url)}
+        <div class="box"><p>Remove this library from your fleet? Installed apps stay on Home.</p>
+          {#if followed.length}
+            <p>{followed.map(o=>o.record.app.name).join(", ")} will keep checking this site for updates.</p>
+            <label><input type="checkbox" bind:checked={stopChecks}/> Stop all checks for this site</label>
+          {/if}
+          <button class="btn" onclick={()=>remove=undefined}>Cancel</button>
+          <button class="btn danger" disabled={!!busy} onclick={()=>work("Removing",async()=>{await library.rememberSite(remove!,true,stopChecks);clear();expanded=false;})}>Confirm removal</button></div>
+      {/if}
+      {#if pending}
+        {@const match=pending}
+        <div class="box"><p>Use {host(match.offer.page.pin.url)} for future updates to {match.entry.app.name}? The existing version matches. Updates can read your saved data.</p>
+          <button class="btn" onclick={()=>pending=undefined}>Cancel</button>
+          <button class="btn primary" disabled={!!busy} onclick={()=>work("Linking",async()=>{
+            await library.followSite(match.existing,release(match.offer));pending=undefined;message="Updates linked.";
+          })}>Link updates</button></div>
+      {/if}
+      {#if !saved}<small>Save this collection for your fleet or get just one app. The site sees requests for files and updates.</small>{/if}
+      <div class="row">
+        <button class="link" onclick={()=>copy(releaseLinks(page!.pin.url,page!.path).web)}>Copy library link</button>
+        {#if !searching && stack[0].body.categories?.length}<button class="link" disabled={!!busy} onclick={searchAll}>Search all categories</button>{/if}
+      </div>
+      {#if !searching && !target}
+        <div class="cards">
+          {#each page.body.categories??[] as card (card.sha256)}
+            {@const parent=page}
+            <button class="category" data-accent={card.accent} use:artwork={{card,pin:parent.pin}} disabled={!!busy}
+              onclick={()=>work("Opening",async ok=>{const next=await childPage(parent,card);if(ok())stack=[...stack,next];})}>
+              <Icon name="apps" size={30}/><span>{card.title} ›</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#each groups as group}
+        {#if group.tagged}<h3>{group.label}</h3>{/if}
+        {#each group.items as o (o.item.id)}{@render offer(o)}{/each}
+      {:else}
+        {#if term || searching}<small>No matching apps here.</small>{/if}
+      {/each}
+      <details><summary>Source details</summary><small>{page.pin.url}<br/>Revision {page.pin.revision} · Expires {new Date(page.body.expires).toLocaleDateString()}<br/>Signing key {page.pin.key}</small></details>
+    {/if}
+  </section>
+{:else if visible}
+  <section class="domain">
+    {#each links.filter(o=>origins.some(({record,r})=>record.app.id===o.item.id && r.follow && r.pin.url===o.page.pin.url && r.version!==o.item.version)) as o}
+      {@render offer(o)}
+    {/each}
+    <div class="row"><h2>Domain libraries</h2><button class="btn small" onclick={()=>start()}>＋ Add library</button></div>
+    {#each library.domains.sites.filter(p=>matches(p.title+" "+host(p.url))) as p}
+      <button class="site entry" onclick={()=>visit(p)}><span class="glyph"><Icon name="sites" size={23}/></span>
+        <span class="grow"><b>{p.title}</b><small>{host(p.url)}</small></span><span>›</span></button>
+    {/each}
+    {#if origins.length}
+      <details><summary>Website updates · {origins.length}</summary>
+        {#each problems as problem}<small>{problem}</small>{/each}
+        {#each origins as {record,r}}
+          <div class="entry"><div class="grow"><b>{record.app.name}</b>
+            <button class="link" onclick={()=>visit(r.pin)}>{host(r.pin.url)}</button></div>
+            <button class="pill" disabled={!!busy} onclick={()=>work("Saving",async()=>{
+              await library.followSite(record,{...r,follow:!r.follow});
+              if(!r.follow)await refresh();
+            })}>{r.follow?"Stop updates":"Follow updates"}</button></div>
+        {/each}
+      </details>
+    {/if}
+  </section>
+{/if}
+{#if message}<p role="status">{message}</p>{/if}
+{#if error}<p role="alert">{error}</p>{/if}
+<style>
+  .domain{display:grid;gap:.85rem;margin:1.2rem 0;overflow-wrap:anywhere;min-width:0}
+  .row,.entry{display:flex;align-items:center;gap:.8rem;justify-content:space-between;flex-wrap:wrap}
+  h2,h3,p{margin:0}h2{font-size:1.3rem}small{display:block;color:var(--ink-soft);margin-top:.2rem}
+  .grow{min-width:7rem;flex:1;text-align:left}.site{width:100%;text-align:left;background:linear-gradient(115deg,#204e684f,#20194338);border:1px solid #608bd44f;color:inherit;border-radius:1rem;padding:1rem}
+  .site:hover,.category:hover{border-color:var(--accent-ink)}.entry:not(.site){border-bottom:1px solid var(--line);padding:.8em 0}
+  .glyph{display:grid;place-items:center;width:2.9rem;height:2.9rem;color:white;border-radius:.85rem;background:linear-gradient(135deg,#166bca,#18b2ac)}
+  .pill,.link{font-weight:700;color:#82c4ff;border:none;background:none;padding:.45em 0}.link{text-align:left;justify-self:start}
+  .pill{padding:.5em 1.2em;border-radius:2em;background:#7b8fc22b}.pill:hover,.link:hover{color:var(--accent-ink)}
+  .cards{display:grid;gap:.85rem;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr))}
+  .category{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:2rem;min-height:10rem;border:1px solid #ffffff25;text-shadow:0 1px 6px #121023;
+    border-radius:1.1rem;padding:1.25rem;color:white;font-size:1.4rem;font-weight:750;background:linear-gradient(125deg,#723cbe,#262065) center/cover}
+  .category[data-accent=rose]{background-color:#743050;background-image:linear-gradient(125deg,#c14583,#501044)}
+  .category[data-accent=lagoon]{background-color:#134456;background-image:linear-gradient(125deg,#1665b8,#10494d)}
+  form{display:grid;gap:1rem}input:not(.file,[type=checkbox]){margin-top:.4rem;width:100%;box-sizing:border-box}
+  .file{position:absolute;width:1px;height:1px;opacity:0}.box{padding:1rem;border-radius:1rem;background:#6b77b322}
+  summary{cursor:pointer;font-size:.9rem;color:var(--ink-soft)}[role=alert]{color:#ffad85}[role=status]{overflow-wrap:anywhere}
+</style>

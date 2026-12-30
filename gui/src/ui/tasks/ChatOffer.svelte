@@ -15,12 +15,15 @@
   let playing=$state(false);
   onMount(() => { playing = startPlaying; });
   const games=$derived(library.installed.filter(r=>r.app.page?.multiplayer));
+  import {releaseLinks} from "../../domain-publisher";
+  let site=$state("");
   let mesh = $state(false), includeVenues = $state(false), includeLogin = $state(false);
   const adminKinds = ["control","drive","site","terminal"] as const;
   const standard = $derived(app.browserWorkspace ? ["screen","support"] as const : ["folder","screen","support"] as const);
   let admin = $state(false), chosen = $state(false);
   let adminButton = $state<HTMLButtonElement>(), adminBack = $state<HTMLButtonElement>();
   function reset() {
+    site="";
     mesh = chosen = includeVenues = includeLogin = false;
     item = recipient = error = "";
   }
@@ -57,6 +60,14 @@
   const title=$derived(kind==="support"?support.formatted:selection?.label??local);
   const ready=$derived(kind==="support"?!!support.raw:kind==="site"||kind==="folder"?!!selection:true);
   async function send(){
+    if(site && !busy){
+      const saved=library.domains.sites.find(p=>p.url===site);
+      if(!saved)return;
+      busy=true;
+      try{await inbox.send(address(conversation),releaseLinks(saved.url).web);close();}
+      catch(e){error=String(e);}finally{busy=false;}
+      return;
+    }
     if((!mesh && (simple || (admin && app.browserWorkspace))) || (mesh ? !selected || !venues.length : !chosen || !ready) || busy)return;
     busy=true;
     try{
@@ -100,6 +111,9 @@
     {#if conversation.key!=="own" && !conversation.inactive}
       <button onclick={()=>{reset();admin=false;playing=true;}}><Icon name="game"/>Play a game</button>
     {/if}
+    {#if library.domains.sites.length}
+      <button aria-pressed={!!site} onclick={()=>{reset();admin=false;site=library.domains.sites[0].url;}}><Icon name="sites"/>Library</button>
+    {/if}
     <button aria-pressed={mesh} onclick={()=>{reset();admin=false;mesh=true;}}><Icon name="mesh"/>Mesh</button>
     {#if !simple}
       {#each standard as id}
@@ -123,7 +137,11 @@
     </div>
   {/if}
   </div>
-  {#if !mesh && !chosen}
+  {#if site}
+    <label>Share library<select bind:value={site}>{#each library.domains.sites as p}
+      <option value={p.url}>{p.title} · {new URL(p.url).hostname}</option>
+    {/each}</select></label>
+  {:else if !mesh && !chosen}
     <p class="hint">Choose a card to preview. You confirm before sending.</p>
   {:else}
   <p>From {local}</p>
@@ -172,7 +190,7 @@
         choice:selection ? (kind==="site"?"site:":"folder:")+selection.id : spec.cap ?? undefined})}>Review sharing</button>
     {/if}
     <p class="reminder">Preview only until you send.</p>
-    <button class="btn primary" disabled={busy || (mesh ? !selected || !venues.length : !ready)} onclick={send}>Send card ↑</button>
+    <button class="btn primary" disabled={busy || (!site && (mesh ? !selected || !venues.length : !ready))} onclick={send}>Send card ↑</button>
   </div>
   {/if}
   {/if}

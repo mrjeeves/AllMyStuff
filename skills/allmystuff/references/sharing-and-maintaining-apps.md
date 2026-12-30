@@ -2,6 +2,10 @@
 
 Run `allmystuff apps` on the unlocked desktop. Check `apps list --json` and `apps inspect ID --json` for origin, instance, version, delivery and issues. An original (`own`) and independent copy (`copy`) are editable. A sender-connected installation (`hosted` or `client`) keeps the sender's connections and receives their updates. On another device in the same fleet find the synced icon and complete local setup instead of installing again.
 
+## Choose a source
+
+For a public website, a signed .amslib or a copied library URL, follow [Domain Libraries](domain-libraries.md). Check `apps inspect ID --json` for `domain` before updating. A website copy remains independent of any Chat sender.
+
 ## Browse connected fleets
 
 Use `apps catalog --action preview --json` to check the **Yours** card in Fleet libraries. This reads your local Public and Requestable originals without contacting anyone. Private apps and installed copies stay out. Use `apps library` for all local icons.

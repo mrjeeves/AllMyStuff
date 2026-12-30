@@ -71,6 +71,8 @@ class FleetLibrary {
     return combineListings(pages.map(p=>this.scanning && !p.complete && p.previous ?
       {...p,items:p.previous} : p),this.library?.installed??[]);
   });
+  private siteOffers=$state.raw<import("./domain-library").Offer[]>([]);
+  private siteCheck=0;
   private updates=$derived(this.fleets.flatMap(f=>f.apps.filter(a=>a.availability.state==="update")));
 
   // Keep just the current actions in the ordinary notification history. Dismissing
@@ -90,6 +92,14 @@ class FleetLibrary {
       // the same releases every minute while App Library is open.
       if (!this.scanning) {
         const releases=new Set(this.updates.map(releaseKey));
+        for(const {item,page} of this.siteOffers){
+          const installed=this.library?.installed.find(r=>r.app.id===item.id);
+          const source=this.library?.domains.receipts.get(item.id);
+          if(installed && source?.follow && source.instance===installed.instance &&
+            source.pin.url===page.pin.url && source.version!==(item.version) &&
+            source.version===(installed.customizedFrom??installed.app.version))
+            releases.add(JSON.stringify([page.pin.url,item.id,item.version]));
+        }
         this.updateCount=releases.size;
         const added=[...releases].some(id=>!this.releases.has(id));
         if (!releases.size) this.updateAlert=undefined;
@@ -133,6 +143,7 @@ class FleetLibrary {
       throw Error("This fleet is no longer available.");
   }
   private clear() {
+    this.siteCheck=0;this.siteOffers=[];
     this.scope=this.identity();
     this.jobs=[]; this.requests=[]; this.pages=[]; this.scanning=false;
     this.checkAfter=0;
@@ -175,7 +186,7 @@ class FleetLibrary {
     }
     const observe=$effect.root(()=>{
       $effect(()=>{
-        void this.requests; void this.jobs; void this.scanning; void this.updates;
+        void this.requests; void this.jobs; void this.scanning; void this.updates; void this.siteOffers; void this.library?.domains; void this.library?.installed;
         void notifications.prefs.apps; void deviceLock.locked;
         // Let the row render first, including when the user is already reviewing it.
         untrack(()=>void tick().then(()=>{if (!closed) this.syncAlerts();}));
@@ -183,6 +194,13 @@ class FleetLibrary {
     });
     const interval=setInterval(()=>{
       this.maintain();
+      if(this.unlocked() && notifications.prefs.apps && this.siteCheck<Date.now()){
+        const scope=this.scope;
+        this.siteCheck=Date.now()+5*60_000;
+        void import("./domain-library").then(m=>m.updates(library)).then(result=>{
+          if(!closed && this.unlocked() && scope===this.scope)this.siteOffers=result.offers;
+        }).catch(()=>{});
+      }
       if (!this.scanning && Date.now()>=this.checkAfter && this.unlocked() &&
           notifications.prefs.apps && app.taskLocation.page!=="library") this.scan(true);
     },1000);

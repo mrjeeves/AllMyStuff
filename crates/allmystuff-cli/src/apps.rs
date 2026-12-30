@@ -49,6 +49,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
             return Err(format!("Duplicate --{flag}"));
         }
         match flag {
+            "stop-checks" if op == "catalog" => req[flag] = json!(true),
             "clean" if op == "storage" => req[flag] = json!(true),
             "dry-run" => req[flag] = json!(true),
             "yes"
@@ -86,7 +87,11 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("data", "action" | "limit-mib" | "mode" | "use" | "path" | "out" | "file")
                     | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
-                    | ("catalog", "action" | "fleet" | "request" | "mode")
+                    | (
+                        "catalog",
+                        "action" | "fleet" | "request" | "mode" | "url" | "library" | "path"
+                        | "review" | "file",
+                    )
                     | ("make-mine", "name" | "publisher" | "tags" | "icon")
                     | ("template" | "pack" | "create" | "make-mine", "visibility" | "desktop")
                     | (
@@ -117,6 +122,55 @@ fn parse(args: &[String]) -> Result<Value, String> {
     match op {
         "catalog" => {
             let action = req["action"].as_str().unwrap_or("browse");
+            if req["stop-checks"] == true && action != "remove-library" {
+                return Err("Use --stop-checks when removing a library.".into());
+            }
+            if ["url", "library", "path", "review", "file"]
+                .iter()
+                .any(|f| req[*f].is_string())
+                || matches!(
+                    action,
+                    "domains" | "add" | "remove-library" | "unfollow" | "follow" | "link"
+                )
+            {
+                let sources = ["url", "library", "file"]
+                    .iter()
+                    .filter(|k| req[**k].is_string())
+                    .count();
+                if sources > 1
+                    || req["request"].is_string()
+                    || req["review"].is_string()
+                        && (sources != 0
+                            || positional.is_some()
+                            || req["yes"] != true
+                            || req["path"].is_string()
+                            || req["stop-checks"] == true)
+                    || req["fleet"].is_string()
+                    || req["mode"].is_string()
+                    || req["yes"] == true && req["dry-run"] == true
+                {
+                    return Err(
+                        "Choose a domain library or a fleet, and only one confirmation mode."
+                            .into(),
+                    );
+                }
+                if let Some(id) = positional {
+                    req["id"] = json!(id);
+                }
+                if let Some(path) = req["file"].as_str() {
+                    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+                    let mut body = String::new();
+                    file.take(262145)
+                        .read_to_string(&mut body)
+                        .map_err(|e| e.to_string())?;
+                    if body.len() > 262144 {
+                        return Err("Choose an .amslib under 256 KiB.".into());
+                    }
+                    req["file"] = json!(body);
+                }
+                req["domain"] = json!(true);
+                return Ok(req);
+            }
             let fleet = req["fleet"].is_string();
             let ticket = req["request"].is_string();
             if action != "alerts" && !req["mode"].is_null() {
@@ -561,7 +615,41 @@ fn bundled(req: &Value) -> Result<Value, String> {
     Ok(result)
 }
 
+// Keep the offline publisher and the reader in lockstep. Run only sources
+// embedded at compile time. Catalog text and paths are never executable code.
+fn domain(args: &[String]) -> Result<Value, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let format = include_str!("../../../gui/src/domain-format.ts");
+    let publisher = include_str!("../../../gui/src/domain-publisher.ts");
+    let (_, publisher) = publisher
+        .split_once("from \"./domain-format\";")
+        .ok_or("Publisher is missing the shared format import.")?;
+    let script = include_str!("domain-publisher.mjs");
+    let mut child = Command::new("node")
+        .args([
+            "--experimental-strip-types",
+            "--input-type=module-typescript",
+            "-",
+        ])
+        .args(args)
+        .env_remove("NODE_OPTIONS")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| "Install Node.js 22.18+ to publish a domain library.")?;
+    let mut input = child.stdin.take().ok_or("Publisher input unavailable.")?;
+    writeln!(input, "{format}\n{publisher}\n{script}").map_err(|e| e.to_string())?;
+    drop(input);
+    let result = child.wait_with_output().map_err(|e| e.to_string())?;
+    serde_json::from_slice(&result.stdout)
+        .map_err(|_| "Publisher failed. Check Node.js 22.18+ and publisher arguments.".into())
+}
+
 fn execute(args: &[String]) -> Result<Value, String> {
+    if args.first().is_some_and(|v| v == "domain") {
+        return domain(&args[1..]);
+    }
     let mut request = parse(args)?;
     let out = request.as_object_mut().unwrap().remove("out");
     let preview = request["dry-run"] == true;
@@ -802,6 +890,26 @@ mod tests {
         assert!(command("make-mine example.app --desktop main-if-open --dry-run").is_ok());
         assert!(command("template page --visibility typo").is_err());
         assert!(command("install example --visibility public").is_err());
+    }
+
+    #[test]
+    fn domain_review_and_install_use_the_catalog_bridge() {
+        for line in [
+            "catalog --action domains",
+            "catalog --action add --url https://example.org/apps.amslib --dry-run",
+            "catalog --action add --review ticket --yes",
+            "catalog --library studio --path games/cards",
+            "catalog games.sunwake --action get --library studio --path games --dry-run",
+            "catalog --action get --review ticket --yes",
+            "catalog --action updates --library studio",
+            "catalog games.sunwake --action unfollow --dry-run",
+            "catalog --action remove-library --library studio --dry-run",
+        ] {
+            assert_eq!(command(line).unwrap()["domain"], true, "{line}");
+        }
+        assert!(command("catalog --action install --request domain-test --yes").is_ok());
+        assert!(command("catalog --library studio --fleet team").is_err());
+        assert!(command("catalog --library studio --yes --dry-run").is_err());
     }
 
     #[test]

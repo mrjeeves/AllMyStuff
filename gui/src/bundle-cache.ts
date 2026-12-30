@@ -14,7 +14,8 @@ function db() {
     request.onerror = () => reject(request.error);
   }));
 }
-type Session = { scope: string; prefix: string; installed: () => Installation[] };
+type Fallback = (ref: BundleRef) => Promise<Blob|undefined>;
+type Session = { fallback?:Fallback; scope: string; prefix: string; installed: () => Installation[] };
 let session: Session = { scope: "", prefix: "local/", installed: () => [] };
 const key = (s: Session, ref: BundleRef) => s.prefix + ref.sha256;
 const drafts = new Map<string, Blob>();
@@ -178,6 +179,11 @@ export async function getBundle(ref: BundleRef, progress?: (done: number) => voi
     const downloaded = await download(s, ref, done => {
       jobs.forEach(job => job.update("Downloading", done, ref.bytes));
       progress?.(done);
+    }).catch(async error=>{
+      check(s);
+      const backup=await s.fallback?.(ref);
+      if(!backup)throw error;
+      return {ref,archive:backup};
     });
     jobs.forEach(job => job.update("Verifying"));
     await unpack(downloaded, quotaMiB() * MiB, false);
@@ -283,8 +289,8 @@ function download(s: Session, ref: BundleRef, progress?: (n: number) => void, ar
 }
 
 export function connectBundles(scope: string, device: string, installed: () => Installation[], serve = true,
-  savedBlock?:(area:string,hash:string)=>Promise<Blob|undefined>) {
-  const s = (session = { scope, prefix: JSON.stringify([device, scope]) + "/", installed });
+  savedBlock?:(area:string,hash:string)=>Promise<Blob|undefined>, fallback?:Fallback) {
+  const s = (session = { scope, prefix: JSON.stringify([device, scope]) + "/", installed, fallback });
   drafts.clear();
   let stop: (() => void) | undefined;
   let serving = 0;

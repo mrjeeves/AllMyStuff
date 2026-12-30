@@ -411,6 +411,57 @@ fn set_app_window_icon(
         .map_err(|error| error.to_string())
 }
 
+// OS launches are inert review intents. Only the trusted main window may drain
+// the queue, after unlock. Never interpret URLs as paths or command names.
+#[derive(Default)]
+struct LibraryIntent(std::sync::Mutex<Option<String>>);
+
+fn queue_library(app: &tauri::AppHandle, input: &str) {
+    let intent = if input.starts_with("ams://library/add?") && input.len() <= 2048 {
+        input.to_owned()
+    } else {
+        let path = std::path::Path::new(input);
+        if !path.is_absolute()
+            || input.starts_with(r"\\")
+            || input.starts_with("//")
+            || !input.to_ascii_lowercase().ends_with(".amslib")
+            || !path
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= 262144)
+        {
+            return;
+        }
+        let mut raw = String::new();
+        use std::io::Read;
+        if let Ok(file) = std::fs::File::open(path) {
+            if file.take(262145).read_to_string(&mut raw).is_err()
+                || raw.len() > 262144
+                || !raw.starts_with("{\"format\":\"ams.library/v1\"")
+            {
+                return;
+            }
+        } else {
+            return;
+        }
+        raw
+    };
+    if let Ok(mut slot) = app.state::<LibraryIntent>().0.lock() {
+        *slot = Some(intent);
+    }
+    let _ = app.emit_to("main", "allmystuff://library-intent", ());
+}
+
+#[tauri::command]
+fn take_library_intent(
+    window: tauri::WebviewWindow,
+    state: State<'_, LibraryIntent>,
+) -> Option<String> {
+    if window.label() != "main" {
+        return None;
+    }
+    state.0.lock().ok()?.take()
+}
+
 // App webviews load only bundled AMS code. No manifest controls the URL,
 // native window label prefix, privileged commands or taskbar namespace.
 #[tauri::command]
@@ -6537,10 +6588,15 @@ fn main() {
         // since a second launch may be `amst` opening the app to get one (this
         // heals a node that died under a still-running app). Must be registered
         // before any other plugin for the guard to take effect.
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        .manage(LibraryIntent::default())
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(input) = argv.get(1) {
+                queue_library(app, input);
+            }
             reveal_main_window(app);
             heal_node(app);
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         // Terminal copy/paste: the async clipboard API is unreliable in
@@ -6613,6 +6669,7 @@ fn main() {
             performance_pawnio,
             traffic_capture,
             open_performance_window,
+            take_library_intent,
             launch_app_view,
             set_app_window_icon,
             app_client::local_client,
@@ -6807,6 +6864,19 @@ fn main() {
             autostart_set,
         ])
         .setup(move |app| {
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                // Portable installations may not have run the platform installer.
+                if !cfg!(debug_assertions) {
+                    if let Err(error) = app.deep_link().register_all() {
+                        tracing::warn!("library URL registration failed: {error}");
+                    }
+                }
+                if let Some(input) = std::env::args_os().nth(1).and_then(|s| s.into_string().ok()) {
+                    queue_library(app.handle(), &input);
+                }
+            }
             // The tray icon is what keeps AllMyStuff reachable once "Always On"
             // hides its window to the notification area / menu bar.
             if let Err(e) = build_tray(app.handle()) {
@@ -7021,6 +7091,16 @@ fn main() {
             RunEvent::Ready | RunEvent::Resumed => restore_performance_window(app),
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => restore_performance_window(app),
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => {
+                for url in urls {
+                    if let Ok(file) = url.to_file_path() {
+                        queue_library(app, &file.to_string_lossy());
+                    } else {
+                        queue_library(app, url.as_str());
+                    }
+                }
+            }
             RunEvent::ExitRequested { .. } => {
                 app.state::<main_window::MainWindow>().begin_exit(app);
                 app.state::<performance_window::PerformanceWindow>().begin_exit();

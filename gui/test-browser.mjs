@@ -465,6 +465,24 @@ test("a separate security wake keeps lock screen copy generic and opens Security
   assert.deepEqual(opened,["https://example.org/app/#push-security"]);
 });
 
+test("offline library links load the cached shell without caching the destination", async () => {
+  const seen = [];
+  const {events} = worker([], false, "", {match:async key=>{seen.push(key);return new Response("cached");}});
+  const root = "https://example.org/app/";
+  const hash = "#library?url=https%3A%2F%2Fexample.org%2Flibraries%2Ffeatured.amslib&path=games&app=games.sunwake";
+  const navigate = url => ({url, method:"GET", mode:"navigate", headers:new Headers()});
+  for (const path of ["", "index.html"]) {
+    let reply;
+    events.get("fetch")({request:navigate(root + path + hash), respondWith:r=>reply=r});
+    assert.ok(reply, "handle " + path + hash);
+    assert.equal(await (await reply).text(), "cached");
+    assert.equal(seen.at(-1), root);
+  }
+  for (const url of [root + "private" + hash, "https://other.invalid/app/" + hash, "https://example.org/libraries/featured.amslib"]) {
+    events.get("fetch")({request:navigate(url), respondWith:()=>assert.fail("unexpected response for " + url)});
+  }
+});
+
 test("offline fallback is limited to the current app shell and skips update checks", async () => {
   const seen=[];
   const {events}=worker([],false,"",{match:async key=>{seen.push(key);return new Response("cached");}});

@@ -43,6 +43,8 @@ if (self.registration.scope === appRoot.href) {
     const req = event.request;
     if (req.method !== "GET" || req.cache === "no-store" || req.headers.has("Range")) return;
     const url = new URL(req.url);
+    // Fragments such as #library?url=… route inside AMS. Match only the shell URL.
+    if (req.mode === "navigate") url.hash = "";
     const page = req.mode === "navigate" && (url.href.split("?")[0] === appRoot.href ||
       url.href.split("?")[0] === new URL("index.html",appRoot).href);
     if (!page && url.search && url.search !== "?build=" + build) return;

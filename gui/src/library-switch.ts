@@ -14,13 +14,17 @@ export type SwitchReview = {
 export type SwitchData = "keep" | "clear";
 export type LibraryInstaller = (entry: Installation, release?: Release, review?: SwitchReview) => void;
 
-export function reviewSwitch(library: AppLibrary, previous: Installation, to: string): SwitchReview {
+export function installedSource(library: AppLibrary, previous: Installation) {
   const prior = sourceOf(library, previous);
+  return prior ? host(prior.pin.url) : previous.source === "own" ? "Your original"
+    : previous.receivedFrom ? "Received copy" : "Installed copy";
+}
+
+export function reviewSwitch(library: AppLibrary, previous: Installation, to: string): SwitchReview {
   return {
     previous, to,
     receipt: JSON.stringify(library.domains.receipts.get(previous.app.id)),
-    from: prior ? host(prior.pin.url) : previous.source === "own" ? "Your original"
-      : previous.receivedFrom ? "Received copy" : "Installed copy",
+    from: installedSource(library, previous),
   };
 }
 

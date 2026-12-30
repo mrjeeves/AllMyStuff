@@ -20,6 +20,12 @@ try {
     releases.push(files);
   }
   let index=0,offline=false;
+  let hold;
+  async function whilePaused(suffix,run){
+    let resume;
+    hold={suffix,wait:new Promise(done=>{resume=done;})};
+    try{await run();}finally{hold=undefined;resume();}
+  }
   const errors=[];
   const p=await browser.newPage({viewport:{width:990,height:850},reducedMotion:"reduce"});
   p.setDefaultTimeout(9000);
@@ -28,6 +34,7 @@ try {
     const href=route.request().url();
     if(href.startsWith("https://allmystuff.works/libraries/")){
       if(offline)return route.abort();
+      if(hold && href.endsWith(hold.suffix))await hold.wait;
       const file=releases[index].get(href.split("/").pop());
       return route.fulfill({status:file?200:404,headers:{"access-control-allow-origin":"*"},body:file?Buffer.from(await file.arrayBuffer()):""});
     }
@@ -149,14 +156,56 @@ try {
     await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
     await button(domain,"Preview").click();
     await domain.getByText("Games ›").click();
-    await button(domain,"Switch").click();
+    await button(domain,"Add library").click();
+    await button(domain,"Remove library").waitFor();
+    await domain.getByText("Installed · Received copy",{exact:true}).waitFor();
+    await whilePaused(".amsapp",async()=>{
+      await button(domain,"Switch").click();
+      await domain.locator('[aria-busy="true"] [data-activity="Downloading"]').waitFor();
+    });
     const change=p.getByRole("dialog",{name:"Switch app source"});
     await change.getByText(/allmystuff.works · v/).waitFor();
     await button(change,"Switch & keep").click();
     await button(change,"Done").click();
     assert.deepEqual(await receipt(),{ids:[other.instance],version:result.version,site:url});
     await button(domain,"Open").waitFor();
+    await whilePaused("featured.amslib",async()=>{
+      await p.evaluate(async()=>{
+        const {windowRefresh}=await import("/src/window-refresh.ts");
+        window.refreshDone=windowRefresh.run();
+      });
+      await domain.locator('[data-activity="Checking"]').waitFor();
+    });
+    await p.evaluate(()=>window.refreshDone);
+    await domain.getByRole("heading",{name:"Games",exact:true}).waitFor();
+    await button(domain,"Open").waitFor();
+
+    // A manually installed build with the same version but different contents
+    // needs a switch review. Linking it as if the packages matched would be unsafe.
+    const manual=await p.evaluate(async url=>{
+      const lib=window.testLibrary;
+      await lib.remove("games.sunwake");
+      const {fetchRoot,descend,fetchEntry}=await import("/src/domain-library.ts");
+      const page=(await descend(await fetchRoot(lib,url),["games"])).at(-1);
+      const entry=await fetchEntry({page,item:page.body.apps[0]});
+      return lib.install({...entry,app:{...entry.app,description:"Local draft"}});
+    },url);
+    await button(domain,"Review").click();
+    assert(await change.getByRole("radio",{name:/Keep data/}).isChecked());
+    await button(change,"Cancel").click();
+    assert.deepEqual((await receipt()).ids,[manual]);
+    assert.equal((await receipt()).site,undefined);
+    await button(domain,"Review").click();
+    await change.getByRole("radio",{name:/Clear data/}).check();
+    await button(change,"Clear & switch").click();
+    await button(change,"Done").click();
+    const cleared=await receipt();
+    assert.equal(cleared.site,url);
+    assert.equal(cleared.version,result.version);
+    assert.equal(cleared.ids.length,1);
+    assert.notEqual(cleared.ids[0],manual);
+    await button(domain,"Open").waitFor();
     assert.deepEqual(errors,[]);
-    console.log("Passed: signed root, Games category, install, Back, phone-width update, offline cache, matching receipt, removal, CLI bridge, manual linking and conflicts",first.version,result.version);
+    console.log("Passed: signed root, Games category, install, Back, phone-width update, offline cache, matching receipt, removal, CLI bridge, manual linking, conflicts, progress and fresh storage",first.version,result.version);
   }catch(e){console.error((await p.locator("body").innerText()).slice(-1100));throw e;}
 }finally{await browser.close();await server.close();}

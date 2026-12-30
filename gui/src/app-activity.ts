@@ -1,7 +1,7 @@
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 
-const phases = ["Installing", "Updating", "Downloading", "Uploading", "Transferring", "Verifying", "Removing", "Opening", "Connecting"] as const;
+const phases = ["Checking", "Installing", "Updating", "Downloading", "Uploading", "Transferring", "Verifying", "Removing", "Opening", "Connecting"] as const;
 export type Phase = typeof phases[number];
 export type Activity = {
   key: string;

@@ -6,14 +6,14 @@
   import type {AppLibrary} from "../../app-library.svelte";
   import type {Installation} from "../../fleet-apps";
   import type {AppTile} from "./catalog";
-  import {libraryActivity} from "../../app-activity";
+  import {activities,libraryActivity} from "../../app-activity";
   import LibraryProgress from "./LibraryProgress.svelte";
   import IconProgress from "./IconProgress.svelte";
-  import {reviewSwitch,type LibraryInstaller} from "../../library-switch";
+  import {installedSource,reviewSwitch,type LibraryInstaller} from "../../library-switch";
   import {memberKey} from "../../app-layout";
   import {shelves} from "../../app-catalog";
   import {type Verified,type Pin,type Category,verifyPage,pageLimit,checkPin} from "../../domain-format";
-  import {available,childPage,cover,fetchRoot,host,intent,fetchEntry,mayLink,release,sourceOf,updates,
+  import {available,childPage,cover,descend,domainCheckKey,fetchRoot,host,intent,fetchEntry,mayLink,release,sourceOf,updates,
     type Offer} from "../../domain-library";
   import {releaseLinks} from "../../domain-publisher";
   import {bytesLabel} from "../../app-bundle";
@@ -144,9 +144,19 @@
     const scope=library.securityScope;
     const result=await updates(library);
     if(alive && scope===library.securityScope && !deviceLock.locked){links=result.offers;problems=result.failures;}
-    if(page && !busy)visit(page.pin);
   }
-  onAmsRefresh(refresh);
+  onAmsRefresh(async()=>{
+    const here=page, revision=seq;
+    await refresh();
+    // Keep the current listing visible while checking it. A background check
+    // must never pull someone out of a category or an active review.
+    if(!here || page!==here || seq!==revision || busy || pending || remove || searching || !alive)return;
+    await work("Checking",async ok=>{
+      const root=await fetchRoot(library,here.pin.url,here.pin);
+      const pages=await descend(root,here.path);
+      if(ok())stack=pages;
+    });
+  });
   onMount(()=>{return()=>{alive=false;controller?.abort();};});
   function artwork(el:HTMLElement,args:{card:Category;pin:Pin}){
     let src="",active=true;
@@ -185,15 +195,16 @@
   {@const state=available(library,o)}
   {@const currentApp=library.installed.find(r=>r.app.id===o.item.id)}
   {@const blocked=state==="Conflict" && currentApp && sourceOf(library,currentApp)?.pin.url===o.page.pin.url}
-  {@const activity=libraryActivity(o.item.id)}
+  {@const activity=libraryActivity(o.item.id) ?? activities.get(domainCheckKey(o.item.id))}
   <div class="entry">
     <AppIcon id={readListing(o.item).icon??"code:lagoon"} size={50}/>
     <div class="grow"><b>{o.item.name}</b>
       <small>v{o.item.version} · {bytesLabel(o.item.package.bytes)} · {host(o.page.pin.url)}</small>
       {#if o.item.description}<small>{o.item.description}</small>{/if}
       {#if blocked}<small>The signed release changed. Refresh this library before updating.</small>
-      {:else if state==="Conflict" && currentApp}<small>Installed · v{currentApp.app.version}</small>
-      {:else if state==="Link"}<small>Check this copy before linking it for updates.</small>{/if}
+      {:else if state==="Conflict" && currentApp}
+        <small>Installed · {installedSource(library,currentApp)}{currentApp.app.version!==o.item.version?" · v"+currentApp.app.version:""}</small>
+      {:else if state==="Link"}<small>Compare this copy before linking or switching.</small>{/if}
       <button class="link" onclick={()=>copy(releaseLinks(o.page.pin.url,o.page.path,o.item.id).web)}>Copy app link</button>
     </div>
     {#if busy===o.item.id}
@@ -204,7 +215,7 @@
     {:else if activity}<LibraryProgress job={activity}/>
     {:else if busy==="Checking" || !library.ready}<LibraryProgress/>
     {:else if !blocked}
-      <button class="pill" disabled={!!busy || !!o.page.cachedAt && state!=="Open"} onclick={()=>choose(o)}>{state==="Conflict"?"Switch":state}</button>
+      <button class="pill" disabled={!!busy || !!o.page.cachedAt && state!=="Open"} onclick={()=>choose(o)}>{state==="Conflict"?"Switch":state==="Link"?"Review":state}</button>
     {/if}
   </div>
 {/snippet}
@@ -234,7 +245,7 @@
         {#if saved}
           <button class="btn small" onclick={()=>{stopChecks=false;remove=saved}}>Remove library</button>
         {:else}
-          <button class="btn primary" disabled={!!busy||!!page.cachedAt} onclick={()=>work("Adding",async()=>{await library.rememberSite(page!.pin);message="Library added. No apps installed.";})}>Add library</button>
+          <button class="btn primary" disabled={!!busy||!!page.cachedAt} onclick={()=>work("Adding",async()=>{await library.rememberSite(page!.pin);message="Library added.";})}>Add library</button>
         {/if}
       </div>
       {#if page.cachedAt}<small>Offline · Last checked {new Date(page.cachedAt).toLocaleString()}. Refresh to install.</small>{/if}

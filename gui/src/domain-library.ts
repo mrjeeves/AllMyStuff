@@ -1,5 +1,6 @@
 import {sha256} from "@noble/hashes/sha2.js";
 import {bytesToHex} from "@noble/hashes/utils.js";
+import {startActivity} from "./app-activity";
 import { readListing } from "./app-catalog";
 import {hashBlob, splitBundle} from "./app-bundle";
 import {parsePackage, compareVersions, sameInvitation, type Installation} from "./fleet-apps";
@@ -199,12 +200,15 @@ export async function recoverArchive(record:Installation,receipt:Receipt){
     throw Error("The site no longer has the installed version.");
   return data.archive;
 }
+// Keep background checks visible in the library without covering the Home icon.
+export const domainCheckKey=(id:string)=>"domain-check:"+id;
 export async function updates(library:AppLibrary){
   const offers:Offer[]=[], failures:string[]=[];
   const roots=new Map<string,Promise<Verified>>(),pages=new Map<string,Promise<Verified>>();
   for(const record of library.installed){
     const r=sourceOf(library,record);
     if(!r?.follow)continue;
+    const check=startActivity(domainCheckKey(record.app.id),"Checking");
     try{
       if(!roots.has(r.pin.url))roots.set(r.pin.url,fetchRoot(library,r.pin.url,r.pin));
       const root=await roots.get(r.pin.url)!;
@@ -215,6 +219,7 @@ export async function updates(library:AppLibrary){
       if(page.cachedAt)throw Error("Offline. Last checked "+new Date(page.cachedAt).toLocaleString());
       if(item && available(library,{page,item})==="Update")offers.push({page,item});
     }catch(e){failures.push(record.app.name+" · "+String(e));}
+    finally{check.end();}
   }
   return {offers,failures};
 }

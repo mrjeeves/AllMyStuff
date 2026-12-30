@@ -3,7 +3,7 @@
   "id": "studio.resolve",
   "name": "Resolve Studio",
   "description": "Connect the studio project library, render queue and media drives before opening DaVinci Resolve.",
-  "desktop": "main-if-open",
+  "desktop": "window",
   "view": "connection",
   "client": {
     "kind": "binary",

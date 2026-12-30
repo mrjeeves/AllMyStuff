@@ -130,12 +130,15 @@ function bind(entry: Installation, request: Request) {
   });
 }
 
-function original(text: string, previous?: Installation, creation?: Pick<MineOptions,"visibility">) {
+function original(text: string, previous?: Installation, creation?: Pick<MineOptions,"visibility"|"desktop">) {
   if (JSON.parse(text)?.format !== "ams.app/v1") throw Error("Expected an original ams.app/v1 definition.");
   const { app: def, mode } = parsePackage(text);
   if (!previous) {
     // Edits also parse an original. Apply the default only on apps create.
-    const app = creation ? {...def, visibility:creation.visibility ?? def.visibility ?? newAppVisibility} : def;
+    const app = creation ? {
+      ...def, visibility:creation.visibility ?? def.visibility ?? newAppVisibility,
+      desktop:creation.desktop ?? def.desktop,
+    } : def;
     return readInstallation({ app, mode, source: "own" });
   }
   if (previous.app.id !== def.id || previous.source !== "own")

@@ -10,8 +10,8 @@ layouts for a workstation, a phone and a shared screen.
 
 ## The main view
 
-Use the AllMyStuff logo to return Home. On desktop, built-in apps open
-in their own windows by default. Open an app again to bring its window
+Use the AllMyStuff logo to return Home. On desktop, built-in apps and new
+custom apps open in their own windows by default. Open an app again to bring its window
 forward. On a phone or in the web app, use **Back** to return.
 
 In the header, hover over **Networking** for mesh switches or click to manage

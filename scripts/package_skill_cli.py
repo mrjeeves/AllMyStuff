@@ -28,6 +28,10 @@ def check(cli, archive, work):
     commands = apps("--help", "--json")["commands"]
     for verb in ("template", "pack"):
         require(commands[verb]["offline"], f"{verb} now requires a desktop")
+    for verb in ("template", "pack", "create", "make-mine"):
+        guide = sharing if verb == "make-mine" else creation
+        require("--desktop window|main-if-open" in commands[verb]["usage"]
+                and "--desktop main-if-open" in guide, f"Desktop option missing for {verb}")
     for verb in ("make-mine", "catalog"):
         require(not commands[verb]["offline"] and f"apps {verb}" in sharing,
                 f"Missing desktop app workflow for {verb}")
@@ -51,7 +55,10 @@ def check(cli, archive, work):
     apps(*example("template"))
     app = json.loads(manifest.read_bytes())
     require(app["visibility"] == "requestable", "New page should default to requestable")
-    app.update(id="studio.cards", name="Cards", version="1.0.0", visibility="private")
+    require(app["desktop"] == "window", "New page should open in a separate window")
+    opted_in = apps("template", "page", "--desktop", "main-if-open", "--json")["result"]
+    require(opted_in["desktop"] == "main-if-open", "Main window opt-in was ignored")
+    app.update(id="studio.cards", name="Cards", version="1.0.0", visibility="private", desktop="main-if-open")
     manifest.write_text(json.dumps(app), encoding="utf-8")
     folder = work / "game"
     folder.mkdir()
@@ -66,6 +73,7 @@ def check(cli, archive, work):
     require(magic == b"AMSAPP2" and json.loads(header) == packed["result"], "Bad package header")
     page = packed["result"]
     require(page["visibility"] == "private", "Pack lost the explicit private choice")
+    require(page["desktop"] == "main-if-open", "Pack lost the explicit window choice")
     require(page == preview["result"] and page["id"] == app["id"], "Preview drift")
     bundle = page["page"]["bundle"]
     require(bundle["files"] == 2 and bundle["sha256"] == hashlib.sha256(payload).hexdigest(),
@@ -84,6 +92,7 @@ def check(cli, archive, work):
                         ("high-tide", games), ("last-light", games)):
         template = apps("template", name, "--json")["result"]
         require(template["visibility"] == "requestable", f"Unexpected visibility on {name}")
+        require(template["desktop"] == "window", f"Unexpected window choice on {name}")
         require(f"apps template {name}" in guide, f"Missing recipe for {name}")
         if name.startswith("davinci"):
             client = name == "davinci-client"

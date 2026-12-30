@@ -6,7 +6,7 @@
   "visibility": "private",
   "icon": "server:lagoon",
   "description": "Check or start the existing PostgreSQL service with the local Davinci helper. Provision a cluster only on a new host.",
-  "desktop": "main-if-open",
+  "desktop": "window",
   "view": "connection",
   "client": {
     "kind": "binary",

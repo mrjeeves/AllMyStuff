@@ -546,6 +546,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await panel.getByRole("button",{name:"Make my own"}).click();
     const make=guest.getByRole("dialog",{name:"Make my own"});
     assert.equal(await make.getByLabel("Requestable",{exact:true}).isChecked(),true);
+    const mainWindow=make.getByRole("checkbox",{name:/Use the main window/});
+    assert.equal(await mainWindow.isChecked(),false);
+    await mainWindow.check();
     await make.getByLabel("App name").fill("Night Flight");
     await make.getByLabel("Created by").fill("Sky Club");
     await make.getByLabel("Tags",{exact:true}).fill("Flight, Night");
@@ -565,6 +568,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.notEqual(mine.instance,after.instance);
     assert.equal(mine.app.version,"1.0.0");
     assert.equal(mine.app.publisher,"Sky Club");
+    assert.equal(mine.app.desktop,"main-if-open");
     assert.equal(mine.app.icon,"game:indigo");
     assert.deepEqual(mine.app.tags,["Flight","Night"]);
     assert.deepEqual(mine.app.basedOn,{id:"example.flight",name:"Daybreak",publisher:"Aviator",version:"1.10.0"});
@@ -583,6 +587,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal((await run(guest,"list")).length,4);
     const boards=(await run(guest,"make-mine",{...personal,yes:true})).record;
     assert.equal(boards.app.visibility,"private");
+    assert.equal(boards.app.desktop,"window");
     assert.equal(boards.app.page.bundle.sha256,(await run(guest,"inspect",{id:"example.board"})).record.app.page.bundle.sha256);
     assert.equal((await run(guest,"cache",{id:boards.app.id})).cached,true);
     const published=(await catalog(host,"browse")).find(f=>f.title==="Sky Club");
@@ -1269,6 +1274,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const changed=(await run(p,"inspect",{id})).record;
     assert.equal(changed.instance,instance);
     assert.equal(changed.app.name,"My table");
+    assert.equal(changed.app.desktop,"main-if-open");
     assert.equal(changed.app.page.html,"<h1>Custom</h1>");
     assert.equal(changed.source,"copy");
     await panel.getByRole("button",{name:"Add My table to Home"}).waitFor();
@@ -1305,6 +1311,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await dialog.getByLabel("App name").fill("Pocket score");
     await dialog.getByRole("radio",{name:"Self-contained app"}).check();
     await click(dialog,"Next");
+    assert.equal(await dialog.getByLabel("Use the main window when open").isChecked(),false);
     await dialog.getByLabel("Page source").fill("<h1>Five points</h1>");
     await dialog.getByLabel("Enable multiplayer rooms").check();
     await click(dialog,"Go to Review");
@@ -1315,6 +1322,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const made=(await run(a,"list")).find(item=>item.name==="Pocket score");
     assert.equal(made.view,"page");
     assert.equal(made.visibility,"requestable");
+    assert.equal((await run(a,"inspect",{id:made.id})).record.app.desktop,"window");
     await run(a,"remove",{id:made.id,yes:true});
   });
   await t.test("Server launches without a database, client requires both database and media",async()=>{

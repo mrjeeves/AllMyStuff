@@ -321,7 +321,7 @@
                 ? "Chat room"
                 : kind === "page" ? "Self-contained app" : "Fleet service"),
           requests: {},
-          desktop: primary || (!original && kind === "page") ? "main-if-open" : "window",
+          desktop: primary ? "main-if-open" : "window",
           signal: online && signal.trim() ? signal.trim() : undefined,
           stun: online && signal.trim() && stun.trim() ? stun.trim() : undefined,
         },

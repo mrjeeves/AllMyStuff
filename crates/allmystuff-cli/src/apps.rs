@@ -88,7 +88,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("widget", "size" | "snapshot")
                     | ("catalog", "action" | "fleet" | "request" | "mode")
                     | ("make-mine", "name" | "publisher" | "tags" | "icon")
-                    | ("template" | "pack" | "create" | "make-mine", "visibility")
+                    | ("template" | "pack" | "create" | "make-mine", "visibility" | "desktop")
                     | (
                         "room",
                         "action" | "request" | "code" | "data" | "fleet" | "group" | "mode",
@@ -398,6 +398,12 @@ fn parse(args: &[String]) -> Result<Value, String> {
     ) {
         return Err("Choose private, requestable or public.".into());
     }
+    if !matches!(
+        req["desktop"].as_str(),
+        None | Some("window" | "main-if-open")
+    ) {
+        return Err("Choose window or main-if-open for --desktop.".into());
+    }
     if (matches!(op, "remove" | "program" | "setup" | "receive" | "make-mine")
         || req["grant"] == true
         || storage_change
@@ -473,6 +479,12 @@ fn page_manifest(req: &Value) -> Result<Value, String> {
     if req["visibility"].is_string() || app.get("visibility").is_none() {
         app["visibility"] = json!(req["visibility"].as_str().unwrap_or(NEW_APP_VISIBILITY));
     }
+    if req["desktop"].is_string() || app.get("desktop").is_none() {
+        app["desktop"] = json!(req["desktop"].as_str().unwrap_or("window"));
+    }
+    if !matches!(app["desktop"].as_str(), Some("window" | "main-if-open")) {
+        return Err("Expected window or main-if-open for desktop.".into());
+    }
     if let Some(path) = req["icon"].as_str() {
         app["icon"] = json!(page_icon(path)?);
     }
@@ -492,7 +504,7 @@ fn bundled(req: &Value) -> Result<Value, String> {
             "last-light" => include_str!("../../../gui/examples/ecosystem/last-light.json"),
             "page" => {
                 return Ok(
-                    json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","version":"1.0.0","desktop":"main-if-open","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
+                    json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","version":"1.0.0","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
                 )
             }
             _ => return Err("Unknown template. See apps --help.".into()),
@@ -514,6 +526,7 @@ fn bundled(req: &Value) -> Result<Value, String> {
     };
     let result = if req["op"] == "template" {
         let mut app = examples(req["id"].as_str().unwrap_or_default())?;
+        app["desktop"] = json!(req["desktop"].as_str().unwrap_or("window"));
         app["visibility"] = json!(req["visibility"].as_str().unwrap_or(NEW_APP_VISIBILITY));
         app
     } else {
@@ -776,6 +789,17 @@ mod tests {
         let mut req = manifest(&app);
         req["visibility"] = json!("public");
         assert_eq!(page_manifest(&req).unwrap()["visibility"], "public");
+        assert_eq!(page_manifest(&req).unwrap()["desktop"], "window");
+        app["desktop"] = json!("main-if-open");
+        let mut req = manifest(&app);
+        assert_eq!(page_manifest(&req).unwrap()["desktop"], "main-if-open");
+        req["desktop"] = json!("window");
+        assert_eq!(page_manifest(&req).unwrap()["desktop"], "window");
+        app["desktop"] = json!("tab");
+        assert!(page_manifest(&manifest(&app)).is_err());
+        assert!(command("template page --desktop tab").is_err());
+        assert!(command("install example --desktop window").is_err());
+        assert!(command("make-mine example.app --desktop main-if-open --dry-run").is_ok());
         assert!(command("template page --visibility typo").is_err());
         assert!(command("install example --visibility public").is_err());
     }
@@ -820,6 +844,11 @@ mod tests {
             let app = bundled(&command(&format!("template {name}")).unwrap()).unwrap();
             assert_eq!(app["format"], "ams.app/v1");
             assert_eq!(app["visibility"], "requestable");
+            assert_eq!(app["desktop"], "window");
+            let inline =
+                bundled(&command(&format!("template {name} --desktop main-if-open")).unwrap())
+                    .unwrap();
+            assert_eq!(inline["desktop"], "main-if-open");
             let private =
                 bundled(&command(&format!("template {name} --visibility private")).unwrap())
                     .unwrap();

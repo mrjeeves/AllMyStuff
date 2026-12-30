@@ -14,12 +14,12 @@ const SECTIONS: &[Section] = &[
         ("catalog [ID] [--action browse|preview|updates|get|request|status|approve|decline|install|retry|dismiss|alerts|read] [--fleet KEY] [--request TOKEN] [--mode on|off] [--yes]", "Browse online fleets, manage App Library alerts and exchange portable apps with no resource grants."),
     ]),
     ("Build offline", &[
-        ("template NAME [--visibility private|requestable|public] [--out FILE]", "Start from page, high-tide, last-light, davinci-server or davinci-client."),
-        ("pack MANIFEST (--html FILE | --dir FOLDER) [--visibility private|requestable|public] [--icon PNG] --out FILE", "Compress a single page or a folder with index.html at its root."),
+        ("template NAME [--visibility private|requestable|public] [--desktop window|main-if-open] [--out FILE]", "Start from page, high-tide, last-light, davinci-server or davinci-client."),
+        ("pack MANIFEST (--html FILE | --dir FOLDER) [--visibility private|requestable|public] [--desktop window|main-if-open] [--icon PNG] --out FILE", "Compress a single page or a folder with index.html at its root."),
     ]),
     ("Install or receive", &[
         ("validate FILE", "Check a complete package or portable invitation without installing."),
-        ("create FILE [--visibility private|requestable|public] [connections]", "Add your original to your fleet."),
+        ("create FILE [--visibility private|requestable|public] [--desktop window|main-if-open] [connections]", "Add your original to your fleet."),
         ("install FILE [connections] [--yes]", "Install a received file. Confirm a replacement with --yes."),
         ("inbox [--before SEQ]", "Find original Chat cards and their keys."),
         ("receive CARD --yes", "Install or update from the original Chat card."),
@@ -38,7 +38,7 @@ const SECTIONS: &[Section] = &[
     ]),
     ("Maintain an installation", &[
         ("edit ID --file FILE [connections]", "Revise an original or independent copy at a newer version."),
-        ("make-mine ID [--name NAME] [--publisher NAME] [--tags LIST] [--icon KEY] [--visibility private|requestable|public] [--dry-run|--yes]", "Make my own. Start a separate app at version 1.0.0 with credit to the original."),
+        ("make-mine ID [--name NAME] [--publisher NAME] [--tags LIST] [--icon KEY] [--visibility private|requestable|public] [--desktop window|main-if-open] [--dry-run|--yes]", "Make my own. Start a separate app at version 1.0.0 with credit to the original."),
         ("update ID --file FILE [connections]", "Replace an owned original in place."),
         ("export ID [--out FILE]", "Save a portable copy when allowed. Packages with assets need --out."),
         ("remove ID --yes", "Uninstall across the fleet. Data and resource grants remain."),
@@ -104,12 +104,24 @@ pub(super) fn render(topic: Option<&str>) -> Result<Value, String> {
             let offline = matches!(name, "template" | "pack");
             commands[name] = json!({"usage":usage,"summary":summary,"offline":offline});
             if topic.is_some() {
+                let preview = if usage.contains("--dry-run") {
+                    ""
+                } else {
+                    " [--dry-run]"
+                };
                 writeln!(
                     text,
-                    "allmystuff apps {usage} [--dry-run] [--json] [--help]\n\n{summary}\n{}",
+                    "allmystuff apps {usage}{preview} [--json] [--help]\n\n{summary}\n{}",
                     guidance(name)
                 )
                 .unwrap();
+                if matches!(name, "template" | "pack" | "create" | "make-mine") {
+                    writeln!(text, "\nDesktop apps open in their own window by default. Use --desktop main-if-open to open inside AMS when its main window is visible.").unwrap();
+                    if matches!(name, "pack" | "create") {
+                        writeln!(text, "An explicit --desktop choice overrides the manifest.")
+                            .unwrap();
+                    }
+                }
             } else {
                 writeln!(text, "  {usage}\n      {summary}").unwrap();
             }

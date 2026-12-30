@@ -1581,6 +1581,12 @@ async function checkAppCommands() {
         const draft = await run("create", { ...input, ...dry });
         if (draft.record.app.visibility !== expected) throw Error("Wrong authoring visibility");
       }
+      const inline = { package: JSON.stringify({...def,desktop:"main-if-open"}) };
+      for (const [input, expected] of [[file,"window"],[inline,"main-if-open"],
+        [{...file,desktop:"main-if-open"},"main-if-open"],[{...inline,desktop:"window"},"window"]]) {
+        const draft = await run("create", { ...input, ...dry });
+        if (draft.record.app.desktop !== expected) throw Error("Wrong desktop placement");
+      }
       if ((await run("validate", unmarked)).record.app.visibility !== undefined)
         throw Error("Reading a legacy file changed its visibility");
       await run("create", { ...file, ...dry });

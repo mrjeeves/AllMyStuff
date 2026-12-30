@@ -10,7 +10,7 @@
     "device.name": "Show which device you’re using."
   },
   "view": "checklist",
-  "desktop": "main-if-open",
+  "desktop": "window",
   "overview": {
     "recent": true,
     "attention": true,

@@ -169,6 +169,11 @@ and optional `"tags":["Games","Flying"]`. Creating a new original without a
 visibility sets it to Requestable. Older unmarked installations and imported
 copies keep their private sharing rules.
 
+**Create app** and **Make my own** start with a separate desktop window.
+Choose **Use the main window when open** to open inside AMS instead.
+To change only this computer, go to **Settings → Apps**, select the app
+and change **Open in the main window when visible** under **When opening**.
+
 Open a new private invitation from its original Chat. AMS checks the sender
 and intended recipient before offering review. The audience stays out of the
 installed app. Importing a definition from a file gives the recipient a copy

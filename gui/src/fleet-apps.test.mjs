@@ -253,13 +253,17 @@ const clock = readInstallation({ app: connection(dual), source: "own", mode: "hu
 
 test("Make my own creates an independent original and keeps source credit across revisions",()=>{
   const source=readInstallation({...clock,instance:crypto.randomUUID(),app:{...clock.app,
-    publisher:"Clock Co",version:"3.7.0",tags:["Time"],visibility:"private"}});
+    publisher:"Clock Co",version:"3.7.0",tags:["Time"],visibility:"private",desktop:"main-if-open"}});
   const first=makeMine(source);
   const second=makeMine(source,{visibility:"requestable",name:"My watch",publisher:"Studio",tags:"Blue,Blue,Tools"});
   assert.notEqual(first.app.id,source.app.id);
   assert.notEqual(first.app.id,second.app.id);
   assert.equal(first.app.version,"1.0.0");
   assert.equal(first.app.visibility,"requestable");
+  assert.equal(first.app.desktop,"window");
+  assert.equal(source.app.desktop,"main-if-open");
+  assert.equal(makeMine(source,{desktop:"main-if-open"}).app.desktop,"main-if-open");
+  assert.throws(()=>makeMine(source,{desktop:"tab"}));
   assert.equal(makeMine(source,{visibility:"private"}).app.visibility,"private");
   assert.equal(first.app.publisher,"");
   assert.deepEqual(first.app.tags,["Time"]);

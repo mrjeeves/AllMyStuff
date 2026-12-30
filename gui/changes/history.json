@@ -1,5 +1,36 @@
 [
   {
+    "version": "0.6.22",
+    "date": "2026-12-30",
+    "items": [
+      {
+        "icon": "performance",
+        "title": "See which connections are busy",
+        "detail": "This Device shows live traffic for each active connection. System notifications start off on new devices. Turn them on from App Status or Settings. The bell still works in AMS."
+      },
+      {
+        "icon": "apps",
+        "title": "Pick up an app on your other devices",
+        "detail": "Self-contained apps sync progress, files and databases with your fleet by default. Your existing off switches stay off. Taking control of a game that has no files no longer requires file sync."
+      },
+      {
+        "icon": "apps",
+        "title": "Keep your apps side by side",
+        "detail": "Desktop apps open in their own windows. Find Fleet Authenticator in Security, see which computers are online in Terminal, or choose Fleet updates in App Status to see which buttons to use in Devices."
+      },
+      {
+        "icon": "apps",
+        "title": "Install now, open when you’re ready",
+        "detail": "App installs and updates show progress on the button. Choose Open to launch or Done to stay where you are. Game invitations and shared links keep their destination."
+      },
+      {
+        "icon": "rooms",
+        "title": "Rejoin a game after closing it on another device",
+        "detail": "In supported games, use Back to save. Open the same game on another fleet device within an hour and choose Rejoin room if a friend is still there. Choose Play solo to dismiss the offer."
+      }
+    ]
+  },
+  {
     "version": "0.6.21",
     "date": "2026-12-29",
     "items": [

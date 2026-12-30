@@ -16,6 +16,7 @@
     clientTitle,
     readInstallation,
     type Visibility,
+    newAppVisibility,
     type Client,
     type FolderRef,
     type Binding,
@@ -109,7 +110,7 @@
   );
   let tags = $state(def?.tags?.join(", ") ?? "");
   let publisher = $state(def?.publisher ?? "");
-  let visibility = $state<Visibility>(def?.visibility ?? "private"),
+  let visibility = $state<Visibility>(def ? def.visibility ?? "private" : newAppVisibility),
     icon = $state<string | undefined>(def?.icon);
   let program = $state(def?.client?.program ?? ""),
     url = $state(def?.client?.url ?? ""),
@@ -320,7 +321,7 @@
                 ? "Chat room"
                 : kind === "page" ? "Self-contained app" : "Fleet service"),
           requests: {},
-          desktop: primary || (!original && kind === "page") ? "main-if-open" : "window",
+          desktop: primary ? "main-if-open" : "window",
           signal: online && signal.trim() ? signal.trim() : undefined,
           stun: online && signal.trim() && stun.trim() ? stun.trim() : undefined,
         },

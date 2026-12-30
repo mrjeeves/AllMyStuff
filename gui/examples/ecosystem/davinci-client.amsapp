@@ -6,7 +6,7 @@
   "visibility": "private",
   "icon": "film:indigo",
   "description": "Connect the project library and media before opening Resolve on an editing computer.",
-  "desktop": "main-if-open",
+  "desktop": "window",
   "view": "connection",
   "client": {
     "kind": "binary",

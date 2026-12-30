@@ -66,8 +66,8 @@ to organize it and choose who can get a copy.
 
 | Visibility | What a friend can do |
 | --- | --- |
-| **Private** (default) | Open a card you send directly in Chat. The app stays out of their browse results. |
-| **Requestable** | Choose **Request**. You can approve or decline in the bell or App Library. Approval sends one copy of that version. |
+| **Private** | Open a card you send directly in Chat. The app stays out of their browse results. |
+| **Requestable** (default) | Choose **Request**. You can approve or decline in the bell or App Library. Approval sends one copy of that version. |
 | **Public** | Choose **Get** while connected to your fleet. They can share the app again. |
 
 Friends review the download before installing. A library copy leaves out

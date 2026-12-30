@@ -3,7 +3,8 @@ import { canonicalNodeId, CONNECTED_STATUSES } from "./device-presence";
 import type { PeerInfo } from "./types";
 import type { Link } from "./claim-destinations";
 import type { ManagedPage } from "./managed-controls.svelte";
-import { isOlderVersion } from "./types";
+import { amsVersion as bridgeVersion, isOlderVersion } from "./types";
+export { bridgeVersion };
 
 export const MOVE_VERSION = "0.5.9";
 
@@ -13,12 +14,6 @@ export interface BridgeHost {
   online: boolean;
   role?: string | null;
   version?: string;
-}
-
-export function bridgeVersion(raw: unknown) {
-  if (typeof raw !== "string") return undefined;
-  const v = raw.trim().replace(/^v/i, "");
-  return v && /^\d+\.\d+\.\d+(?:[-+][0-9a-z.+-]+)?$/i.test(v) ? v : undefined;
 }
 
 // Only a verified, one-hop roster can identify the other end of a link.

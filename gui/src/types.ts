@@ -962,6 +962,13 @@ export function flowWord(flow: Flow): string {
   return flow === "source" ? "sends" : flow === "sink" ? "receives" : "both ways";
 }
 
+/** Only compare reported AMS releases. Unknown labels aren't version zero. */
+export function amsVersion(raw: unknown) {
+  if (typeof raw !== "string") return undefined;
+  const v = raw.trim().replace(/^v/i, "");
+  return v && /^\d+\.\d+\.\d+(?:[-+][0-9a-z.+-]+)?$/i.test(v) ? v : undefined;
+}
+
 /** Compare two semver-ish versions the way the Rust `compare_semver` does:
  *  a numeric MAJOR.MINOR.PATCH compare, with a bare version outranking a
  *  pre-release of the same core and pre-releases ordered lexicographically.

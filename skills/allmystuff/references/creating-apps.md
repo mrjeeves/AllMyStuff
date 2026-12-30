@@ -16,7 +16,11 @@ An icon can launch software with the right connections or run a self-contained p
 | Sender-connected app (`hosted` or `client`) | Keep the sender's connections. Receive updates from the sender |
 | A different computer in the same fleet | Find the synced icon, then cache or configure it locally |
 
-Choose `visibility` before creating an original. **Private** (default) stays out of other fleets’ libraries. Send a share card to invite someone. **Requestable** lists the app and requires the creator fleet to approve each download. **Public** allows any connected fleet to get a copy and recipients can share it again. Use `private`, `requestable` or `public` in the manifest. Confirm the intended audience before increasing visibility. The catalog distributes independent copies. Keep secrets out of the package and use explicit sharing for hosted resources.
+New originals default to **Requestable**. Connected fleets can see the listing and ask for a copy. The creating fleet approves each download. Choose **Private** for direct invitations only, or **Public** for free downloads and onward sharing. Neither choice grants service or drive access. Keep secrets out of the package.
+
+Set `visibility` in the manifest or use `--visibility private|requestable|public` on `template`, `pack` or `create`. The flag takes precedence. Check installed help for support on older clients. Preserve visibility on updates and confirm the intended audience before widening it. Inspect the resulting listing with `apps catalog --action preview --json`.
+
+New apps open in a separate window on desktop. Leave `desktop` at `window` unless the user asks to open inside AMS. For that option set `"desktop":"main-if-open"` in the manifest or pass `--desktop main-if-open` to `template`, `pack` or `create`. The flag overrides the manifest. Preserve the author’s choice when editing. A device preference in **Settings → Apps → When opening** takes priority. Phones and the web app stay in one view.
 
 Give the app up to 12 short tags such as `"tags":["Games","Flying","Multiplayer"]`. App Library groups and searches these labels automatically. Tags and visibility travel with the versioned definition. To change them, edit the original with a newer version and validate it before saving. See [Sharing and maintaining apps](sharing-and-maintaining-apps.md) for the receiving side.
 
@@ -28,7 +32,7 @@ Keep the source and editable manifest outside the bundle. Start with an unused o
 allmystuff apps template page --out game.json
 ```
 
-Set a stable lowercase ID, name, version and visibility in `game.json`. Put the static build in `game/`. Pack it locally with the CLI.
+Set a stable lowercase ID, name and version in `game.json`. Check the visibility. Put the static build in `game/`. Pack it locally with the CLI.
 
 ```sh
 allmystuff apps pack game.json --dir ./game --out game.amsapp --json
@@ -59,7 +63,7 @@ For a new connection app, use an `ams.app/v1` definition such as this private na
 {
   "format": "ams.app/v1", "id": "studio.review", "name": "Review",
   "version": "1.0.0", "visibility": "private", "view": "connection",
-  "desktop": "main-if-open",
+  "desktop": "window",
   "client": {"kind": "binary", "program": "Review", "server": true, "routes": ["cut"]},
   "setup": {
     "launch": "client", "services": [{"name": "Render queue", "optional": true}],

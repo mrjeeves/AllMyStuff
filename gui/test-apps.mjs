@@ -1575,6 +1575,20 @@ async function checkAppCommands() {
       const file = { package: JSON.stringify(def) };
       const before = (await run("list")).length;
       const validated = await run("validate", file);
+      const unmarked = { package: JSON.stringify({...def, visibility:undefined}) };
+      for (const [input, expected] of [[file,"private"],[unmarked,"requestable"],
+        [{...unmarked,visibility:"private"},"private"],[{...file,visibility:"public"},"public"]]) {
+        const draft = await run("create", { ...input, ...dry });
+        if (draft.record.app.visibility !== expected) throw Error("Wrong authoring visibility");
+      }
+      const inline = { package: JSON.stringify({...def,desktop:"main-if-open"}) };
+      for (const [input, expected] of [[file,"window"],[inline,"main-if-open"],
+        [{...file,desktop:"main-if-open"},"main-if-open"],[{...inline,desktop:"window"},"window"]]) {
+        const draft = await run("create", { ...input, ...dry });
+        if (draft.record.app.desktop !== expected) throw Error("Wrong desktop placement");
+      }
+      if ((await run("validate", unmarked)).record.app.visibility !== undefined)
+        throw Error("Reading a legacy file changed its visibility");
       await run("create", { ...file, ...dry });
       if ((await run("list")).length !== before) throw Error("Preview wrote an app");
       await run("create", file);
@@ -1628,7 +1642,8 @@ async function checkAppDelivery() {
   assert.ok(await d.getByRole("radio", { name: "Browser app", exact: true }).isChecked());
   await click(d, "Go to Review");
   await d.getByRole("alert").filter({ hasText: "name" }).waitFor();
-  assert.ok(await d.getByRole("radio", { name: "Private", exact: true }).isChecked());
+  assert.ok(await d.getByRole("radio", { name: "Requestable", exact: true }).isChecked());
+  await d.getByRole("radio", { name: "Private", exact: true }).check();
   await click(d, "Choose app icon");
   await click(d, "Film icon");
   await click(d, "Color ocean");
@@ -2532,6 +2547,8 @@ async function checkSeparateFlows(mobile) {
   assert.equal(await create.locator('input[name="template"]').count(), 6);
   assert.deepEqual(await create.locator('input[name="visibility"]').evaluateAll(rows=>rows.map(r=>r.ariaLabel)),
     ["Private", "Requestable", "Public"]);
+  assert.ok(await create.getByRole("radio",{name:"Requestable",exact:true}).isChecked());
+  await create.getByRole("radio",{name:"Private",exact:true}).check();
   assert.ok(await create.getByRole("radio", {name:"Self-contained app",exact:true}).isVisible());
   await click(create, "Choose app icon");
   await click(create, "Music icon");

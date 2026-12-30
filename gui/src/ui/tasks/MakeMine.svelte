@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { appIcon, myAppName, type Installation, type Visibility } from "../../fleet-apps";
+  import { appIcon, myAppName, newAppVisibility, type Installation, type Visibility } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
   import AppIconPicker from "./AppIconPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -11,7 +11,8 @@
   const base=untrack(()=>source.app);
   let dialog:HTMLDialogElement;
   let name=$state(myAppName(base.name)),publisher=$state(""),tags=$state(base.tags?.join(", ")??"");
-  let icon=$state(base.icon),visibility=$state<Visibility>("private");
+  let icon=$state(base.icon),visibility=$state<Visibility>(newAppVisibility);
+  let useMainWindow=$state(false);
   let working=$state(false),error=$state("");
   onMount(()=>dialog.showModal());
   async function create() {
@@ -19,7 +20,8 @@
     working=true;
     error="";
     try {
-      const saved=await library.createMine(source,{name,publisher,tags,icon:icon??"",visibility});
+      const saved=await library.createMine(source,{name,publisher,tags,icon:icon??"",visibility,
+        desktop:useMainWindow ? "main-if-open" : "window"});
       close(saved);
     } catch (e) {
       error=e instanceof Error ? e.message : String(e);
@@ -54,6 +56,9 @@
       </div>
       <small>{visibility==="private"?"Share by card only.":visibility==="public"?
         "Connected fleets can download and share your app.":"Connected fleets can ask you for a copy."}</small>
+      <label class="placement">
+        <input type="checkbox" bind:checked={useMainWindow}/>Use the main window when open on desktop
+      </label>
     </fieldset>
     <div class="credit">
       <Icon name="copy" size={17}/>
@@ -83,7 +88,9 @@
   .identity {grid-template-columns:auto minmax(0,1fr);align-items:center;gap:1rem}
   .identity label {grid-column:2;grid-row:1}
   label {gap:.32rem;font-weight:660;font-size:.88rem}
-  input:not([type=radio]) {background:var(--fill);border:1px solid var(--line);border-radius:.65rem;
+  .placement {display:flex;align-items:center;gap:.55rem;cursor:pointer}
+  .placement input {margin:0;accent-color:var(--link)}
+  input:not([type]) {background:var(--fill);border:1px solid var(--line);border-radius:.65rem;
     min-width:0;font-size:max(1rem,16px);font-weight:400;color:inherit;padding:.67rem}
   .modes {display:flex;align-items:stretch;padding:.22rem;background:var(--fill);border-radius:.9rem}
   .modes label {position:relative;flex:1 1 auto;display:grid;place-items:center;cursor:pointer;

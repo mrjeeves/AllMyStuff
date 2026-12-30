@@ -10,8 +10,8 @@ layouts for a workstation, a phone and a shared screen.
 
 ## The main view
 
-Use the AllMyStuff logo to return Home. On desktop, built-in apps open
-in their own windows by default. Open an app again to bring its window
+Use the AllMyStuff logo to return Home. On desktop, built-in apps and new
+custom apps open in their own windows by default. Open an app again to bring its window
 forward. On a phone or in the web app, use **Back** to return.
 
 In the header, hover over **Networking** for mesh switches or click to manage
@@ -189,15 +189,19 @@ again, open that copy and choose **Frame → Return to regular pages**.
 New layouts start with **Get help** and **App Status**, both Small. The
 status card offers device claims, updates and setup for Always On, or
 **Agents** once setup is complete. Choose **Set up notifications** to
-turn on optional system alerts in Settings. Small shows up to two actions. Choose
+turn on optional system alerts in Settings. Choose **×** beside the suggestion
+to dismiss it on this device. You can still turn alerts on under
+**Settings → Notifications**. Small shows up to two actions. Choose
 Large for more detail. Add **Performance** for a resource preview or **Recent**
 to reopen the last two items on this device, up to six with Large. **Clear**
 empties the local history and keeps the widget in place.
 
-Choose **Fleet updates** in **App Status** to see the computers that need
-an update in **Devices**. Select a highlighted button to ask that computer
-to update and restart. Offline computers stay listed while you wait.
-Choose **Done** to return to your previous Devices view and filters.
+**Fleet updates** appears in **App Status** when an online fleet computer
+has an available AMS update. Select it to open **Devices**, then choose a
+highlighted button to ask that computer to update and restart. Offline
+computers can stay listed here without triggering a reminder on Home.
+When no updates remain, Devices says so. Choose **Done** to return to
+your previous view and filters.
 
 1. Open the Home menu and choose **Add widget**. Search
    for an app, device, folder, drive, service, share or action.

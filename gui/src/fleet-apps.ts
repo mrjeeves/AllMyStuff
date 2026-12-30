@@ -27,6 +27,8 @@ export type Setup = {
 };
 export type Attachments = { services: Binding[]; drives: FolderRef[] };
 export type Visibility = "private" | "requestable" | "public";
+// Only use when authoring. Missing visibility in saved or received apps stays private.
+export const newAppVisibility: Visibility = "requestable";
 
 export function appTags(value:unknown):string[] {
   if (value===undefined) return [];
@@ -975,7 +977,7 @@ export function nextVersion(version: string) {
 }
 
 export type MineOptions = {
-  name?:string; publisher?:string; visibility?:string; tags?:string; icon?:string;
+  name?:string; publisher?:string; visibility?:string; desktop?:string; tags?:string; icon?:string;
 };
 
 export function myAppName(name:string) {
@@ -993,7 +995,8 @@ export function makeMine(source:Installation, options:MineOptions={}) {
     app:{
       ...app, id:"local."+crypto.randomUUID(),version:"1.0.0",
       name:options.name??myAppName(app.name),publisher:options.publisher??"",
-      visibility:options.visibility??"private",
+      visibility:options.visibility??newAppVisibility,
+      desktop:options.desktop??"window",
       tags:options.tags===undefined ? app.tags : options.tags.split(",").map(t=>t.trim()).filter(Boolean),
       icon:options.icon===undefined ? app.icon : options.icon||undefined,
       basedOn:{id:app.id,name:app.name,version:source.customizedFrom??app.version,publisher:app.publisher}

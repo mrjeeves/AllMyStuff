@@ -57,12 +57,17 @@ AMS uses the same direct encrypted connections as Chat, including visible
 mesh peers. Both sides need compatible versions open and unlocked. Offline,
 blocked and disconnected fleets drop out of the browser.
 
+Open **App Library → Fleet libraries** and choose the card marked **Yours**.
+It previews the listings on this device, including the tags and shelves a
+visitor sees. **Request** and **Get** are examples in the preview. You can
+check it even when no other fleet is connected.
+
 Choose **App Library visibility** when creating or editing an original.
 
 | Visibility | What other fleets see | How to get a copy |
 | --- | --- | --- |
-| **Private** (default) | No listing | The creator sends a share card directly. |
-| **Requestable** | A listing with **Request** | The publisher chooses **Approve** or **Decline** in App Library. Approval sends one copy. |
+| **Private** | No listing | The creator sends a share card directly. |
+| **Requestable** (default) | A listing with **Request** | The publisher chooses **Approve** or **Decline** in App Library. Approval sends one copy. |
 | **Public** | A listing with **Get** | Download immediately. Recipients may share the app again. |
 
 This applies to existing public originals too. Only originals appear in
@@ -95,7 +100,7 @@ stay out of Updates. Private revisions still need a direct invitation.
 In App Library open **••• → Make my own** on one of your original apps
 or an installed public copy. Choose a name, icon, tags, optional public
 byline and visibility. **Create my app** adds a separate original at
-v1.0.0. It defaults to Private. You can keep both icons side by side.
+v1.0.0. The new original starts as Requestable. You can keep both icons side by side.
 To keep the same saves and installation instead, use **Edit app**.
 
 The new app includes the software and credits its source by name, app ID,
@@ -160,8 +165,14 @@ and IEND chunks. The picker removes metadata. AMS rejects remote URLs,
 animation and SVG. The fleet stores identical image content once. Chat
 automatically makes a compact copy when necessary. Definitions use
 `"visibility":"private"`, `"visibility":"requestable"` or `"visibility":"public"`
-and optional `"tags":["Games","Flying"]`. Unmarked apps keep their existing installation
-and device setup and follow the private sharing rules.
+and optional `"tags":["Games","Flying"]`. Creating a new original without a
+visibility sets it to Requestable. Older unmarked installations and imported
+copies keep their private sharing rules.
+
+**Create app** and **Make my own** start with a separate desktop window.
+Choose **Use the main window when open** to open inside AMS instead.
+To change only this computer, go to **Settings → Apps**, select the app
+and change **Open in the main window when visible** under **When opening**.
 
 Open a new private invitation from its original Chat. AMS checks the sender
 and intended recipient before offering review. The audience stays out of the

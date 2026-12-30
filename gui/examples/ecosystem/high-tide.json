@@ -7,7 +7,7 @@
   "icon": "game:lagoon",
   "description": "Five cards, five rounds. Practice solo or challenge a friend.",
   "view": "page",
-  "desktop": "main-if-open",
+  "desktop": "window",
   "page": {
     "multiplayer": true,
     "players": 2

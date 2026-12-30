@@ -249,7 +249,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       page:{multiplayer:false,html:"<h1>Test flight</h1>"+"z".repeat(160000)}
     })});
     await add(host,"example.flight","Daybreak","public",["Games","Flying","games"]);
-    await add(host,"example.crew","Crew Planner","requestable",["Planning","Flying"],"calendar:indigo");
+    await add(host,"example.crew","Crew Planner",undefined,["Planning","Flying"],"calendar:indigo");
     await add(host,"example.private","Secret notebook","private",["Secret"]);
     await studio.evaluate(async()=>{
       const {prepareFolder}=await import("/src/bundle-cache.ts");
@@ -271,18 +271,45 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(first[0].apps.map(a=>a.name),["Crew Planner","Daybreak"]);
     assert.deepEqual(first[0].apps[1].tags,["Games","Flying"]);
     assert.ok(!JSON.stringify(first).includes("Test flight"));
+    const ownPreview=await catalog(host,"preview");
+    assert.equal(ownPreview.own,true);
+    assert.deepEqual(ownPreview.apps,first[0].apps.map(({availability,...item})=>item));
+    assert.deepEqual(ownPreview.apps.map(a=>a.visibility),["requestable","public"]);
+    assert.deepEqual((await catalog(guest,"preview")).apps,[]);
     await guest.evaluate(({thread,host})=>window.peerInbox.catalog(thread,host,JSON.stringify({
       type:"get",nonce:crypto.randomUUID(),id:"example.private",visibility:"public",version:"1.0.0"
     })),{thread:thread(0,1),host:ids[0]});
     await pollUntil(()=>host.evaluate(()=>traffic.some(m=>m.type==="unavailable")),Boolean,"an unavailable reply");
     assert.ok(!await host.evaluate(()=>traffic.some(m=>m.type==="offer"||m.type==="chunk"||JSON.stringify(m).includes("Secret"))));
     const open=p=>p.evaluate(()=>window.demo.showTask({page:"library"}));
+    await open(host);
+    const hostLibrary=host.getByRole("region",{name:"App Library"});
+    const yours=hostLibrary.getByRole("button",{name:/Yours/}).filter({hasText:"1 public"});
+    await yours.waitFor();
+    if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-own-card.png"});
+    await yours.click();
+    const ownPanel=hostLibrary.getByRole("region",{name:"Fleet apps"});
+    await ownPanel.getByText("Yours",{exact:true}).waitFor();
+    assert.deepEqual(await ownPanel.locator("article strong").allTextContents(),["Crew Planner","Daybreak"]);
+    assert.equal(await ownPanel.getByText("Secret notebook").count(),0);
+    for (const label of ["Request","Get"]) {
+      await ownPanel.getByText(label,{exact:true}).waitFor();
+      assert.equal(await ownPanel.getByRole("button",{name:label,exact:true}).count(),0);
+    }
+    if (process.env.AMS_FLEET_SHOT) await host.screenshot({path:process.env.AMS_FLEET_SHOT+"-own-preview.png"});
+    await ownPanel.getByRole("button",{name:/Planning 1/}).click();
+    assert.equal(await ownPanel.locator("article").count(),1);
+    await ownPanel.getByRole("button",{name:/All fleets/}).click();
+    await host.getByRole("button",{name:"Back",exact:true}).click();
     await open(guest);
     const panel=guest.getByRole("region",{name:"App Library"});
     const fleetCard=panel.getByRole("button",{name:/Cloud Harbor/});
     const back=guest.getByRole("button",{name:"Back",exact:true});
     const search=panel.getByRole("searchbox",{name:"Search App Library"});
     await fleetCard.waitFor();
+    await panel.getByRole("button",{name:/Yours/}).filter({hasText:"Preview your library"}).click();
+    await panel.getByText(/Nothing listed yet/).waitFor();
+    await back.click();
     if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-phone.png"});
     await search.fill("Flying");
     await fleetCard.click();
@@ -518,7 +545,10 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await panel.getByRole("button",{name:"Manage Daybreak",exact:true}).click();
     await panel.getByRole("button",{name:"Make my own"}).click();
     const make=guest.getByRole("dialog",{name:"Make my own"});
-    assert.equal(await make.getByLabel("Private",{exact:true}).isChecked(),true);
+    assert.equal(await make.getByLabel("Requestable",{exact:true}).isChecked(),true);
+    const mainWindow=make.getByRole("checkbox",{name:/Use the main window/});
+    assert.equal(await mainWindow.isChecked(),false);
+    await mainWindow.check();
     await make.getByLabel("App name").fill("Night Flight");
     await make.getByLabel("Created by").fill("Sky Club");
     await make.getByLabel("Tags",{exact:true}).fill("Flight, Night");
@@ -538,6 +568,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.notEqual(mine.instance,after.instance);
     assert.equal(mine.app.version,"1.0.0");
     assert.equal(mine.app.publisher,"Sky Club");
+    assert.equal(mine.app.desktop,"main-if-open");
     assert.equal(mine.app.icon,"game:indigo");
     assert.deepEqual(mine.app.tags,["Flight","Night"]);
     assert.deepEqual(mine.app.basedOn,{id:"example.flight",name:"Daybreak",publisher:"Aviator",version:"1.10.0"});
@@ -550,14 +581,18 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(await flight.evaluate(()=>localStorage.getItem("checkpoint")),"harbor");
     await open(guest);
     const personal={id:"example.board",name:"My boards",tags:"Art,Scenes",icon:"game:lagoon"};
+    assert.equal((await run(guest,"make-mine",{...personal,...dry})).record.app.visibility,"requestable");
+    personal.visibility="private";
     assert.equal((await run(guest,"make-mine",{...personal,...dry})).installed,false);
     assert.equal((await run(guest,"list")).length,4);
     const boards=(await run(guest,"make-mine",{...personal,yes:true})).record;
     assert.equal(boards.app.visibility,"private");
+    assert.equal(boards.app.desktop,"window");
     assert.equal(boards.app.page.bundle.sha256,(await run(guest,"inspect",{id:"example.board"})).record.app.page.bundle.sha256);
     assert.equal((await run(guest,"cache",{id:boards.app.id})).cached,true);
     const published=(await catalog(host,"browse")).find(f=>f.title==="Sky Club");
     assert.deepEqual(published.apps.map(a=>a.id),[mineId]);
+    assert.deepEqual((await catalog(guest,"preview")).apps.map(a=>a.id),[mineId]);
     async function takeVersion(version) {
       const download=await catalog(host,"get",{fleet:published.fleet,id:mineId,yes:true});
       await pollUntil(()=>catalog(host,"status"),s=>s.downloads.some(j=>j.request===download.request && j.state==="Ready"),"new app "+version);
@@ -1239,6 +1274,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const changed=(await run(p,"inspect",{id})).record;
     assert.equal(changed.instance,instance);
     assert.equal(changed.app.name,"My table");
+    assert.equal(changed.app.desktop,"main-if-open");
     assert.equal(changed.app.page.html,"<h1>Custom</h1>");
     assert.equal(changed.source,"copy");
     await panel.getByRole("button",{name:"Add My table to Home"}).waitFor();
@@ -1275,6 +1311,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await dialog.getByLabel("App name").fill("Pocket score");
     await dialog.getByRole("radio",{name:"Self-contained app"}).check();
     await click(dialog,"Next");
+    assert.equal(await dialog.getByLabel("Use the main window when open").isChecked(),false);
     await dialog.getByLabel("Page source").fill("<h1>Five points</h1>");
     await dialog.getByLabel("Enable multiplayer rooms").check();
     await click(dialog,"Go to Review");
@@ -1284,6 +1321,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await dialog.waitFor({state:"hidden"});
     const made=(await run(a,"list")).find(item=>item.name==="Pocket score");
     assert.equal(made.view,"page");
+    assert.equal(made.visibility,"requestable");
+    assert.equal((await run(a,"inspect",{id:made.id})).record.app.desktop,"window");
     await run(a,"remove",{id:made.id,yes:true});
   });
   await t.test("Server launches without a database, client requires both database and media",async()=>{

@@ -29,14 +29,15 @@ import { tick } from "svelte";
 import {
   allRefs, appAccess, contentSize, audienceMatches, canBundle, readParcel, companionState, deliveryOptions, maxPackage,
   appKey, readChatInvitation, sameInvitation, invitedGameRoom, planSharedUpdate, replaceDefinition, compareVersions,
-  offersBinary, parsePackage, readInstallation, readLink, sharePackage, usesServer, canMakeMine, type Installation, type MineOptions,
+  offersBinary, newAppVisibility, parsePackage, readInstallation, readLink, sharePackage, usesServer, canMakeMine, type Installation, type MineOptions,
 } from "./fleet-apps";
 import { localManagers } from "./sharing-management.svelte";
 import { prepareAppMessage } from "./app-parcel";
 import { appRecipients, deliverAppMessage, planAppShare, privateAudience, reviewParcel } from "./app-sharing";
 import { fleetLibrary as store } from "./fleet-library.svelte";
 import { notifications } from "./notifications.svelte";
-import { newerOriginal } from "./app-catalog";
+import { newerOriginal, previewListings } from "./app-catalog";
+import { fleetLabel } from "./claim-destinations";
 
 type Request = RoomRequest & MineOptions & {
   path?:string; bytes?:number; inputPath?:string;
@@ -129,10 +130,17 @@ function bind(entry: Installation, request: Request) {
   });
 }
 
-function original(text: string, previous?: Installation) {
+function original(text: string, previous?: Installation, creation?: Pick<MineOptions,"visibility"|"desktop">) {
   if (JSON.parse(text)?.format !== "ams.app/v1") throw Error("Expected an original ams.app/v1 definition.");
   const { app: def, mode } = parsePackage(text);
-  if (!previous) return readInstallation({ app: def, mode, source: "own" });
+  if (!previous) {
+    // Edits also parse an original. Apply the default only on apps create.
+    const app = creation ? {
+      ...def, visibility:creation.visibility ?? def.visibility ?? newAppVisibility,
+      desktop:creation.desktop ?? def.desktop,
+    } : def;
+    return readInstallation({ app, mode, source: "own" });
+  }
   if (previous.app.id !== def.id || previous.source !== "own")
     throw Error("Update requires your own original with the same ID.");
   return replaceDefinition(previous,def);
@@ -384,6 +392,10 @@ export async function appCommand(library: AppLibrary, req: Request) {
         items:rows.map(i=>({alert:String(i.id),event:i.appEvent,at:i.at,read:!!i.read,title:i.title,body:i.body,
           request:store.requests.find(r=>r.ref===i.appRef)?.id??store.jobs.find(j=>j.ref===i.appRef)?.nonce}))};
     }
+    if (action==="preview") {
+      return {title:fleetLabel(app.fleetName), own:true,
+        apps:previewListings(library.installed).map(({icon:_icon,...item})=>item)};
+    }
     if (action==="browse" || action==="updates") {
       store.scan();
       const until=Date.now()+6200;
@@ -437,7 +449,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
     if (!download && op !== "receive" && !req.package) throw Error("Missing package.");
     const { audience: _audience, link, ...parsed } = download ? {...download,link:undefined,audience:undefined} :
       op === "receive" ? (await receivedCard(req.id ?? "")).entry :
-      op === "create" ? { ...original(req.package!), link: undefined, audience: undefined } : parsePackage(req.package!);
+      op === "create" ? { ...original(req.package!, undefined, req), link: undefined, audience: undefined } : parsePackage(req.package!);
     if (!active()) throw Error("The current fleet changed.");
     let entry = bind(parsed, req);
     const id = entry.app.id;

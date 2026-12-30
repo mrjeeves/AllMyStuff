@@ -87,7 +87,8 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("sync", "mode" | "use")
                     | ("widget", "size" | "snapshot")
                     | ("catalog", "action" | "fleet" | "request" | "mode")
-                    | ("make-mine", "name" | "publisher" | "tags" | "icon" | "visibility")
+                    | ("make-mine", "name" | "publisher" | "tags" | "icon")
+                    | ("template" | "pack" | "create" | "make-mine", "visibility" | "desktop")
                     | (
                         "room",
                         "action" | "request" | "code" | "data" | "fleet" | "group" | "mode",
@@ -132,6 +133,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                             _ => false,
                         }
                 }
+                "preview" => positional.is_none() && !ticket && !fleet && req["yes"].is_null(),
                 "browse" | "updates" | "status" => {
                     positional.is_none()
                         && !ticket
@@ -390,13 +392,17 @@ fn parse(args: &[String]) -> Result<Value, String> {
             _ => return Err("Check --action, --code or --request. See apps --help.".into()),
         }
     }
-    if op == "make-mine"
-        && !matches!(
-            req["visibility"].as_str(),
-            None | Some("private" | "requestable" | "public")
-        )
-    {
+    if !matches!(
+        req["visibility"].as_str(),
+        None | Some("private" | "requestable" | "public")
+    ) {
         return Err("Choose private, requestable or public.".into());
+    }
+    if !matches!(
+        req["desktop"].as_str(),
+        None | Some("window" | "main-if-open")
+    ) {
+        return Err("Choose window or main-if-open for --desktop.".into());
     }
     if (matches!(op, "remove" | "program" | "setup" | "receive" | "make-mine")
         || req["grant"] == true
@@ -457,6 +463,34 @@ fn page_icon(path: &str) -> Result<String, String> {
     Err("Choose a simpler PNG icon.".into())
 }
 
+const NEW_APP_VISIBILITY: &str = "requestable";
+
+// Inline pages and portable archives use exactly the same authoring defaults.
+// Receiving or inspecting an existing package never comes through here.
+fn page_manifest(req: &Value) -> Result<Value, String> {
+    let mut app: Value = serde_json::from_str(req["package"].as_str().unwrap_or_default())
+        .map_err(|e| e.to_string())?;
+    if app["format"] != "ams.app/v1"
+        || app["view"] != "page"
+        || !(app["page"].is_object() || app["page"].is_null())
+    {
+        return Err("Expected an ams.app/v1 page definition.".into());
+    }
+    if req["visibility"].is_string() || app.get("visibility").is_none() {
+        app["visibility"] = json!(req["visibility"].as_str().unwrap_or(NEW_APP_VISIBILITY));
+    }
+    if req["desktop"].is_string() || app.get("desktop").is_none() {
+        app["desktop"] = json!(req["desktop"].as_str().unwrap_or("window"));
+    }
+    if !matches!(app["desktop"].as_str(), Some("window" | "main-if-open")) {
+        return Err("Expected window or main-if-open for desktop.".into());
+    }
+    if let Some(path) = req["icon"].as_str() {
+        app["icon"] = json!(page_icon(path)?);
+    }
+    Ok(app)
+}
+
 fn bundled(req: &Value) -> Result<Value, String> {
     let examples = |name: &str| -> Result<Value, String> {
         let source = match name {
@@ -470,7 +504,7 @@ fn bundled(req: &Value) -> Result<Value, String> {
             "last-light" => include_str!("../../../gui/examples/ecosystem/last-light.json"),
             "page" => {
                 return Ok(
-                    json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","version":"1.0.0","visibility":"private","desktop":"main-if-open","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
+                    json!({"format":"ams.app/v1","view":"page","id":"my.page","name":"My page","version":"1.0.0","page":{"html":"<h1>Hello!</h1>","multiplayer":false}}),
                 )
             }
             _ => return Err("Unknown template. See apps --help.".into()),
@@ -491,25 +525,18 @@ fn bundled(req: &Value) -> Result<Value, String> {
         Ok(app)
     };
     let result = if req["op"] == "template" {
-        examples(req["id"].as_str().unwrap_or_default())?
+        let mut app = examples(req["id"].as_str().unwrap_or_default())?;
+        app["desktop"] = json!(req["desktop"].as_str().unwrap_or("window"));
+        app["visibility"] = json!(req["visibility"].as_str().unwrap_or(NEW_APP_VISIBILITY));
+        app
     } else {
-        let mut app: Value = serde_json::from_str(req["package"].as_str().unwrap_or_default())
-            .map_err(|e| e.to_string())?;
-        if app["format"] != "ams.app/v1"
-            || app["view"] != "page"
-            || !(app["page"].is_null() || app["page"].is_object())
-        {
-            return Err("Expected an ams.app/v1 page definition.".into());
-        }
+        let mut app = page_manifest(req)?;
         let html = package(req["html"].as_str().ok_or("Supply --html FILE.")?)?;
         if html.trim().is_empty() {
             return Err("The page is empty.".into());
         }
         if html.len() > 1024 * 1024 {
             return Err("Inline JSON holds up to 1 MiB of HTML. Use --out FILE.amsapp for a compressed package.".into());
-        }
-        if let Some(path) = req["icon"].as_str() {
-            app["icon"] = json!(page_icon(path)?);
         }
         if let Some(page) = app["page"].as_object_mut() {
             page.remove("bundle");
@@ -745,8 +772,44 @@ mod tests {
         }
     }
     #[test]
+    fn pack_defaults_only_new_definitions_and_accepts_explicit_choices() {
+        let mut app = json!({"format":"ams.app/v1","view":"page"});
+        let manifest = |app: &Value| json!({"package": app.to_string()});
+        assert_eq!(
+            page_manifest(&manifest(&app)).unwrap()["visibility"],
+            "requestable"
+        );
+        for choice in ["private", "public", "requestable"] {
+            app["visibility"] = json!(choice);
+            assert_eq!(
+                page_manifest(&manifest(&app)).unwrap()["visibility"],
+                choice
+            );
+        }
+        let mut req = manifest(&app);
+        req["visibility"] = json!("public");
+        assert_eq!(page_manifest(&req).unwrap()["visibility"], "public");
+        assert_eq!(page_manifest(&req).unwrap()["desktop"], "window");
+        app["desktop"] = json!("main-if-open");
+        let mut req = manifest(&app);
+        assert_eq!(page_manifest(&req).unwrap()["desktop"], "main-if-open");
+        req["desktop"] = json!("window");
+        assert_eq!(page_manifest(&req).unwrap()["desktop"], "window");
+        app["desktop"] = json!("tab");
+        assert!(page_manifest(&manifest(&app)).is_err());
+        assert!(command("template page --desktop tab").is_err());
+        assert!(command("install example --desktop window").is_err());
+        assert!(command("make-mine example.app --desktop main-if-open --dry-run").is_ok());
+        assert!(command("template page --visibility typo").is_err());
+        assert!(command("install example --visibility public").is_err());
+    }
+
+    #[test]
     fn catalog_requires_the_right_fleet_or_ticket() {
         assert!(command("catalog").is_ok());
+        assert!(command("catalog --action preview").is_ok());
+        assert!(command("catalog --action preview --fleet team").is_err());
+        assert!(command("catalog --action preview --yes").is_err());
         assert!(command("catalog --action status").is_ok());
         assert!(command("catalog --action updates --fleet team").is_ok());
         assert!(command("catalog --action updates --yes").is_err());
@@ -780,6 +843,16 @@ mod tests {
         ] {
             let app = bundled(&command(&format!("template {name}")).unwrap()).unwrap();
             assert_eq!(app["format"], "ams.app/v1");
+            assert_eq!(app["visibility"], "requestable");
+            assert_eq!(app["desktop"], "window");
+            let inline =
+                bundled(&command(&format!("template {name} --desktop main-if-open")).unwrap())
+                    .unwrap();
+            assert_eq!(inline["desktop"], "main-if-open");
+            let private =
+                bundled(&command(&format!("template {name} --visibility private")).unwrap())
+                    .unwrap();
+            assert_eq!(private["visibility"], "private");
             assert!(app["binding"].is_null());
             if matches!(name, "high-tide" | "last-light") {
                 assert!(app["page"]["html"].as_str().unwrap().contains("ams.send"));

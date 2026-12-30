@@ -103,6 +103,28 @@ test("an existing Settings window consumes focused destinations without opening 
   assert.ok(!calls.some(c=>c.name==="launch_app_view"));
 });
 
+test("custom desktop apps launch separately unless the author or this device opts in", async t=>{
+  const {app,calls,server,flush}=await renderer(t);
+  const {readInstallation,appKey}=await server.ssrLoadModule("/src/fleet-apps.ts");
+  const {launchUserApp}=await server.ssrLoadModule("/src/user-app-launch.ts");
+  const {appOptions}=await server.ssrLoadModule("/src/app-options.svelte.ts");
+  const launch=async (desktop,override)=>{
+    const record=readInstallation({source:"own",mode:"hubs",app:{
+      format:"ams.app/v1",id:"studio.cards",name:"Cards",view:"page",desktop,
+      page:{html:"<p>Cards</p>",multiplayer:false}
+    }});
+    if (override!==undefined) appOptions.set(appKey(record.app.id),"inline",override);
+    await launchUserApp({ready:true,installed:[record]},record,()=>[]);
+  };
+  await launch();
+  await launch("main-if-open");
+  await launch("window",true);
+  await launch("main-if-open",false);
+  await flush(4);
+  assert.deepEqual(calls.filter(c=>c.name==="launch_app_view").map(c=>c.args.inline),[false,true,true,false]);
+  assert.equal(app.taskLocation.page,"home");
+});
+
 test("desktop dispatch keeps the caller on Home and preserves deep-link arguments", async (t) => {
   const { app, calls, flush } = await renderer(t);
   app.openTask("apps");

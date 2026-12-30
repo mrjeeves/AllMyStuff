@@ -470,7 +470,7 @@
     {#if !app.isKvm(node) && isRemoteApp && inMyFleet && app.upgradeAvailable(node)}
       <button
         class="btn console-open upgrade-open"
-        title="Update {displayName(node)} to {app.latestRelease} and restart it"
+        title="Update {displayName(node)} to {app.fleetRelease} and restart it"
         onclick={() => app.upgradeRemote(node.id)}
       >
         ⬆ Upgrade AllMyStuff

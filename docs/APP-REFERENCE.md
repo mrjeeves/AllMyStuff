@@ -30,6 +30,13 @@ allmystuff apps validate ./editor.amsapp --json
 allmystuff apps create ./editor.amsapp --service "Studio database" --drive "Media" --dry-run --json
 ```
 
+New originals default to **Requestable**. Use `--visibility private` for
+share cards only or `--visibility public` for free downloads. **template**,
+**pack**, **create** and **make-mine** accept this option. An explicit flag
+overrides the manifest. Keep the original visibility when preparing updates.
+Use `allmystuff apps catalog --action preview --json` to see your own
+listings locally without contacting other fleets.
+
 Use **create** for your own definition. Use **install** for a received
 file or public invitation. For a private invitation use **inbox** to locate
 the original Chat card and **receive CARD --dry-run** to review it. Confirm
@@ -364,7 +371,7 @@ The following checklist uses the original AMS-rendered view.
   "version": "1.0.0",
   "description": "Before recording",
   "view": "checklist",
-  "desktop": "main-if-open",
+  "desktop": "window",
   "overview": {
     "recent": true,
     "attention": true,
@@ -378,8 +385,10 @@ Keep an ID stable across releases. Open a newer invitation from the original
 sender to update an installation in place. Review any edits it would replace.
 The ID, name, format and view are required. The default
 desktop placement is `window`. Native desktop refocuses an existing window.
-The `main-if-open` preference uses the visible main window or opens a separate
-one when hidden. Services also follows this rule from the tray. Performance
+Use `--desktop main-if-open` on `template`, `pack`, `create` or `make-mine`
+to open inside AMS when the main window is visible. When hidden, AMS opens a
+separate window. `pack` and `create` honor an explicit manifest value unless
+overridden by the flag. `--desktop window` selects a separate window. Services also follows this rule from the tray. Performance
 uses its own native window. Browsers and phones keep a single main view.
 
 Apps appear in the optional Recent widget and can report Needs attention in Notifications by default. A checklist reports

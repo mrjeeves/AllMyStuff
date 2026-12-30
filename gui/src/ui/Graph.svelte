@@ -68,7 +68,10 @@
   let height = $state(700);
   let canvas = $state<HTMLDivElement | null>(null);
 
-  onAmsRefresh(measureViewport);
+  onAmsRefresh(async () => {
+    measureViewport();
+    if (reviewUpdates) await app.loadLatestRelease(true);
+  });
   function measureViewport() {
     // In list mode the scroll viewport is display:none, so its client box reads
     // 0 and would collapse the measurement to the floor — measure the canvas
@@ -302,6 +305,7 @@
   // that ranks right behind Your Fleet (claiming is the first thing you do with
   // a new box), ahead of the named fleets, with the unknowns last.
   const updates = $derived(sortedDevices.filter(n => app.fleetUpdateTarget(n)));
+  const readyUpdates = $derived(updates.filter(n => n.online).length);
   const listGroups = $derived.by((): DeviceFleet[] =>
     groupFleetRows(
       reviewUpdates ? updates : orderedDevices,
@@ -1225,12 +1229,12 @@
     <div class="update-guide">
       <Icon name="download" size={22} />
       <div role="status">
-        <strong>Fleet updates{updates.length ? " · " + updates.length : ""}</strong>
-        <span>{#if !updates.length}
-          {app.latestReleaseLoading ? "Checking versions…" : !app.latestRelease && !app.updateOutcome ? "Version check unavailable. Refresh to try again." : "No pending updates found."}
-        {:else if updates.some(n => n.online)}
-          Use the highlighted buttons to update and restart each computer.
-        {:else}Waiting for devices to come online.{/if}</span>
+        <strong>Fleet updates{readyUpdates ? " · " + readyUpdates : ""}</strong>
+        {#if readyUpdates}
+          <span>Use the highlighted buttons to update and restart each computer.</span>
+        {:else if updates.length}
+          <span>No updates available right now. {updates.length === 1 ? "This computer is offline." : "These computers are offline."}</span>
+        {/if}
       </div>
       <button class="btn small" onclick={() => app.showTask({page:"devices"})}>Done</button>
     </div>
@@ -1431,7 +1435,21 @@
     <div class="list-view">
       <div class="list-scroll" bind:this={listScroll}>
         {#if reviewUpdates && !updates.length}
-          <!-- The guide reports completion and keeps Done available. -->
+          <div class="list-noresults update-empty" role="status">
+            {#if app.latestReleaseLoading}
+              <Icon name="refresh" size={28} />
+              <div class="list-noresults-title">Checking versions…</div>
+            {:else if !app.fleetRelease}
+              <Icon name="info" size={28} />
+              <div class="list-noresults-title">Couldn’t check for fleet updates</div>
+              <div class="list-noresults-sub">Refresh to try again.</div>
+            {:else}
+              <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9.5"/><path d="m7.7 12 3 3 5.6-6"/>
+              </svg>
+              <div class="list-noresults-title">No fleet updates available</div>
+            {/if}
+          </div>
         {:else if filteredListGroups.length === 0}
           <div class="list-noresults" aria-live="polite">
             {#if !graphNodes.length && filtered}
@@ -1968,6 +1986,7 @@
     display:flex; align-items:center; gap:.85em; margin:.75em; padding:.9em 1em;
     background:var(--surface); border:1px solid var(--line); border-radius:1em;
   }
+  .list-noresults.update-empty { min-height: 80%; gap: .7rem; }
   .update-guide :global(svg) { color:var(--accent-ink); flex:none; }
   .update-guide div { flex:1; }
   .update-guide span { display:block; margin-top:.2em; color:var(--ink-soft); font-size:.9em; }

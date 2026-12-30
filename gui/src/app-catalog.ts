@@ -15,6 +15,16 @@ export function published(record:Installation) {
   return record.source==="own" ? listing(record.app) : undefined;
 }
 
+// Use the outgoing listing rules for the local preview too. No bindings,
+// package contents or received copies belong in this view.
+export function publishedListings(installed: Installation[]) {
+  return installed.flatMap(record => published(record) ?? []);
+}
+
+export function previewListings(installed: Installation[]) {
+  return publishedListings(installed).sort((a,b) => a.name.localeCompare(b.name));
+}
+
 export function readListing(raw:unknown):Listing {
   if (!raw || typeof raw!=="object") throw Error("Invalid app listing.");
   const {id,name,version,visibility,icon,description,tags}=raw as Listing;

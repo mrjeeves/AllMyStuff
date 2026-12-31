@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.6.27",
+    "date": "2026-12-31",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Keep large apps ready offline",
+        "detail": "Open an installed app without unpacking it again. Retry interrupted downloads to pick up where they stopped. Updates can reuse unchanged files."
+      }
+    ]
+  },
+  {
     "version": "0.6.26",
     "date": "2026-12-31",
     "items": [

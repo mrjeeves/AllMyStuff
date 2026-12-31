@@ -510,7 +510,16 @@ async function checkPages(mobile) {
     for (const x of [0.7, 0.5, 0.32, 0.1]) await touch("touchMove", x);
     await touch("touchEnd");
     await client.detach();
-  } else await button(shown, "Tools group").press("ArrowRight");
+  } else {
+    await button(shown, "Tools group").hover();
+    await p.mouse.wheel(0, 100);
+    await button(shown, last).waitFor();
+    await p.mouse.wheel(0, -100);
+    await button(shown, "Tools group").waitFor();
+    await strip.dispatchEvent("wheel", { deltaY: 100, ctrlKey: true, bubbles: true });
+    assert.ok(await button(p, "Previous page").isDisabled());
+    await button(shown, "Tools group").press("ArrowRight");
+  }
   await button(shown, last).waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
   const position = () => button(shown, last).evaluate((el) => Math.round(el.getBoundingClientRect().top));

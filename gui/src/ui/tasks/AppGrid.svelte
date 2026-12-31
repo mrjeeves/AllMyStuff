@@ -531,6 +531,35 @@
     goTo(index < 0 ? packed.length - 1 : index, index >= 0);
     library.launcherFrame = packed[index]?.frame ?? "";
   });
+  // Keep native horizontal swipes and zoom. Coalesce vertical trackpad
+  // momentum into one page turn, but allow an immediate change of direction.
+  let wheelAt = -Infinity, wheelDistance = 0, wheelTurned = false;
+  function pageWheel(e: WheelEvent) {
+    if (isMobile() || count < 2 || drag || opened || menuOpen || dialog?.open || e.defaultPrevented ||
+        e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX) ||
+        !(e.target instanceof Element) || e.target.closest("input,textarea,select,dialog,[contenteditable]")) return;
+    const direction = Math.sign(e.deltaY);
+    if (e.timeStamp - wheelAt > 160 || Math.sign(wheelDistance) !== direction) {
+      wheelDistance = 0;
+      wheelTurned = false;
+    }
+    wheelAt = e.timeStamp;
+    // A tall frame or widget should scroll to its own edge first.
+    for (let el: Element | null = e.target; el && el !== e.currentTarget; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight + 1 && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY) &&
+          (direction < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1)) {
+        wheelDistance = direction;
+        wheelTurned = true;
+        return;
+      }
+    }
+    e.preventDefault();
+    if (wheelTurned) return;
+    wheelDistance += e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? e.deltaY : direction * 32;
+    if (Math.abs(wheelDistance) < 32) return;
+    wheelTurned = true;
+    goTo(page + direction);
+  }
   function pageKey(e: KeyboardEvent) {
     if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && itemMenu(e)) return;
     if (
@@ -842,7 +871,7 @@
 <AppBackground bind:this={background} {library} {fleet} trigger={false} />
 <HomeLibrary bind:this={appLibrary} {library} {tiles} {fleet} {shareApp} {editApp} open={show} />
 <HomeActions bind:this={homeActions} />
-<div class="canvas" class:custom role="region" aria-label="Home workspace" bind:contentRect={area} oncontextmenu={backgroundMenu}
+<div class="canvas" class:custom role="region" aria-label="Home workspace" bind:contentRect={area} oncontextmenu={backgroundMenu} onwheel={pageWheel}
   data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
   <div
     class="launcher"

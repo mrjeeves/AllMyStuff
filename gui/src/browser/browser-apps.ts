@@ -245,7 +245,10 @@ export function createBrowserApps(
       if(!p)return;
       if(current==="owner"&&p.keys[target]&&action!=="owner"&&action!=="dissolve")
         throw Error("Revoke this owner key in Security before changing this role.");
+      if(p.manager_keys?.[target]&&action!=="admit")throw Error("Ask an owner to revoke this Manager PIN in Security first.");
       const mode=approvalMode(p,current,action);
+      const manager=mode==="manager"&&!owners.has(device);
+      if(manager&&!p.manager_keys?.[device])throw Error("Register a Manager PIN in Security first.");
       if(mode==="allow")return;
       if(!managers.has(device)||mode==="owner"&&!owners.has(device))throw Error("Review this change on an owner device.");
       const nonce=crypto.randomUUID(),expires=Date.now()+120000;
@@ -255,9 +258,10 @@ export function createBrowserApps(
         approvals.set(nonce,(reply)=>{clearTimeout(timeout);approvals.delete(nonce);resolve(reply)});
         window.dispatchEvent(new CustomEvent("ams-owner-request",{detail:{body}}));
       });
-      const key=p.keys[proof.signer];
-      if(!key||mode==="code"&&!key.code||!await checkProof(key.key,"approval",body,proof.signature)||
-         (await rules())?.revision!==p.revision||scope!==network||Date.now()>=expires||!owners.has(proof.signer)||!managers.has(device)||mode==="owner"&&!owners.has(device))
+      const key=manager?p.manager_keys?.[device]:p.keys[proof.signer]?.key;
+      const wrongSigner=manager?proof.signer!==device||owners.has(device):!owners.has(proof.signer);
+      if(!key||wrongSigner||mode==="code"&&!p.keys[proof.signer]?.code||!await checkProof(key,"approval",body,proof.signature)||
+         (await rules())?.revision!==p.revision||scope!==network||Date.now()>=expires||!managers.has(device)||mode==="owner"&&!owners.has(device))
         throw Error("Cancelled or expired owner approval.");
     },
     reconcile(scope: string, online: string[], authorities: string[] = [], directOwners:string[] = []) {

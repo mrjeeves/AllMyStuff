@@ -23,12 +23,20 @@ import {
   type Proof,
 } from "./owner-security";
 
-type Request = { body: string; c: Challenge; peer: string; local: boolean; enroll?: string };
+type Request = {
+  body: string;
+  c: Challenge;
+  peer: string;
+  local: boolean;
+  manager?: boolean;
+  enroll?: string;
+};
 type Packet = {
   kind:
     | "owner/request"
     | "owner/reply"
     | "owner/enroll"
+    | "owner/manager-enroll"
     | "owner/decline"
     | "owner/invalid"
     | "owner/pending"
@@ -53,7 +61,7 @@ export const label = (device: string) =>
 const eligible = (p: Rules, device: string) => isOwner(device) && Object.hasOwn(p.keys, device);
 export const title = (r: Request) =>
   r.enroll
-    ? "Enroll owner device " + label(r.peer)
+    ? (r.manager ? "Register Manager PIN for " : "Enroll owner device ") + label(r.peer)
     : {
         dissolve: "Dissolve the fleet from " + label(r.peer),
         admit: "Add " + label(r.c.target) + " as a member",
@@ -86,14 +94,14 @@ class OwnerDesk {
   private completed?: BroadcastChannel;
   private seen = new Map<string, number>();
   private active = $state.raw<{ scope: string; device: string; revision: string }>();
-  private ready = (p?: Rules | null) => {
+  private ready = (p?: Rules | null, manager = false) => {
     const lib = this.library;
     if (
       !lib?.ready ||
       lib.error ||
       !lib.securityScope ||
       lib.securityScope !== app.fleetNetworkId ||
-      !isOwner() ||
+      (manager ? app.fleetRoleOf(me()) !== "manager" : !isOwner()) ||
       deviceLock.locked ||
       lib.policy !== deviceLock.policy ||
       this.rules === null ||
@@ -124,14 +132,22 @@ class OwnerDesk {
     const device = me();
     this.ready(p);
     const wrap = await this.current(p);
-    const name = localKey(p.scope, device) + ".attempts";
+    const key = await this.checked(localKey(p.scope, device), file, () =>
+      openPin(p.scope, wrap, pin, file, rotate),
+    );
+    this.ready(p);
+    if (me() !== device) throw Error(blocked);
+    return key;
+  }
+  private async checked(id: string, file: boolean, open: () => Promise<CryptoKey>) {
+    const name = id + ".attempts";
     const check = async () => {
       const s = JSON.parse(localStorage.getItem(name) ?? "null") ?? { tries: 0, until: 0 };
       if (!file && s.until > Date.now()) throw Error("Too many attempts. Try again in five minutes.");
       localStorage.setItem(name, JSON.stringify(s));
       let key: CryptoKey;
       try {
-        key = await openPin(p.scope, wrap, pin, file, rotate);
+        key = await open();
       } catch (e) {
         if (++s.tries >= 5) {
           s.tries = 0;
@@ -141,8 +157,6 @@ class OwnerDesk {
         throw e;
       }
       localStorage.removeItem(name);
-      this.ready(p);
-      if (me() !== device) throw Error(blocked);
       return key;
     };
     return navigator.locks ? navigator.locks.request(name, check) : check();
@@ -228,19 +242,23 @@ class OwnerDesk {
       },
     };
   }
-  async enroll(pin: string) {
+  async enroll(pin: string, manager = false) {
     const p = this.rules,
       device = me();
-    if (!p || p.keys[device]) throw Error(blocked);
+    if (!p || p.keys[device] || p.manager_keys?.[device]) throw Error(blocked);
+    this.ready(p, manager);
     const scope = p.scope;
-    const key = await this.master(p, pin);
-    const v = await createOwner(scope, device, key);
-    this.ready(p);
+    if (manager && (![p.add, p.remove, p.managers].includes("manager") || !/^\d{6,16}$/.test(pin)))
+      throw Error("Use 6 to 16 digits for the Manager PIN.");
+    const key = manager ? pin : await this.master(p, pin);
+    const v = await createOwner(scope, manager ? "manager:" + device : device, key);
+    this.ready(p, manager);
     if (device !== me()) throw Error(blocked);
     const pending = localKey(scope, device) + ".requested";
-    if (Number(localStorage.getItem(pending)) > Date.now())
+    const prior = JSON.parse(localStorage.getItem(pending) ?? "null");
+    if (prior?.revision === p.revision && prior.expires > Date.now())
       throw Error("An enrollment request is already pending.");
-    localStorage.setItem(localKey(scope, device), JSON.stringify(v));
+    localStorage.setItem(localKey(scope, device) + (manager ? ".manager" : ""), JSON.stringify(v));
     const body = JSON.stringify({
       scope,
       requester: device,
@@ -250,13 +268,19 @@ class OwnerDesk {
       revision: p.revision,
       key: v.key,
     });
-    await this.sendOwners(p, { kind: "owner/enroll", body });
+    const packet: Packet = { kind: manager ? "owner/manager-enroll" : "owner/enroll", body };
     this.offered.set(body, {
-      packet: { kind: "owner/enroll", body },
+      packet,
       expires: JSON.parse(body).expires,
       revision: p.revision,
     });
-    localStorage.setItem(pending, String(Date.now() + 120000));
+    try {
+      await this.sendOwners(p, packet);
+    } catch (e) {
+      this.offered.delete(body);
+      throw e;
+    }
+    localStorage.setItem(pending, JSON.stringify({ expires: Date.now() + 120000, revision: p.revision }));
     return "Approve this device in Security on another owner device within two minutes.";
   }
   private async save(p: Rules, key: CryptoKey) {
@@ -316,14 +340,50 @@ class OwnerDesk {
     if (r.local) await answerOwner({ nonce: r.c.nonce }).catch(() => {});
     else await sendBundle(r.c.scope, r.peer, { kind: "owner/decline", body: r.body }).catch(() => {});
   }
+  async confirmManager(r: Request, pin: string) {
+    const p = this.rules,
+      device = me();
+    if (!p || !r.local || r.peer !== device || r.c.mode !== "manager" || !p.manager_keys?.[device])
+      throw Error(blocked);
+    this.ready(p, true);
+    parseChallenge(r.body, p.scope, p, device);
+    const name = localKey(p.scope, device) + ".manager";
+    const v: Vault | null = JSON.parse(localStorage.getItem(name) ?? "null");
+    if (!v || v.key !== p.manager_keys[device])
+      throw Error("Ask an owner to revoke this registration, then register again.");
+    const key = await this.checked(name, false, async () => {
+      try {
+        return await unlockOwner(p.scope, "manager:" + device, v, pin);
+      } catch {
+        throw Error("Check the Manager PIN.");
+      }
+    });
+    const proof = await prove(key, device, "approval", r.body);
+    this.ready(p, true);
+    if (device !== me() || r.c.expires <= Date.now() || !this.queue.includes(r)) throw Error(blocked);
+    await answerOwner({ ...proof, nonce: r.c.nonce });
+    this.remove(r);
+  }
   async approve(r: Request, pin: string) {
     const p = this.rules;
     if (!p || !eligible(p, me()) || r.c.mode === "code") throw Error(blocked);
     const key = await this.key(pin);
     if (r.enroll) {
-      if (!isOwner(r.peer) || p.keys[r.peer] || p.revision !== r.c.revision || r.c.expires <= Date.now())
+      if (
+        p.keys[r.peer] ||
+        p.manager_keys?.[r.peer] ||
+        p.revision !== r.c.revision ||
+        r.c.expires <= Date.now()
+      )
         throw Error(blocked);
-      await this.save({ ...p, keys: { ...p.keys, [r.peer]: { key: r.enroll, code: false } } }, key);
+      if (r.manager) {
+        if (app.fleetRoleOf(r.peer) !== "manager" || ![p.add, p.remove, p.managers].includes("manager"))
+          throw Error(blocked);
+        await this.save({ ...p, manager_keys: { ...p.manager_keys, [r.peer]: r.enroll } }, key);
+      } else {
+        if (!isOwner(r.peer)) throw Error(blocked);
+        await this.save({ ...p, keys: { ...p.keys, [r.peer]: { key: r.enroll, code: false } } }, key);
+      }
       this.remove(r);
     } else await this.sign(r, key);
   }
@@ -409,7 +469,7 @@ class OwnerDesk {
       if (
         kind === "owner/decline" &&
         eligible(p, peer) &&
-        this.offered.get(body)?.packet.kind === "owner/enroll"
+        ["owner/enroll", "owner/manager-enroll"].includes(this.offered.get(body)?.packet.kind ?? "")
       ) {
         this.offered.delete(body);
         localStorage.removeItem(localKey(scope, me()) + ".requested");
@@ -440,11 +500,15 @@ class OwnerDesk {
     }
     if (!local && (!eligible(p, me()) || !["owner", "manager"].includes(app.fleetRoleOf(peer) ?? ""))) return;
     let r: Request;
-    if (kind === "owner/enroll") {
+    if (kind === "owner/enroll" || kind === "owner/manager-enroll") {
+      const manager = kind === "owner/manager-enroll";
       const c = JSON.parse(body);
       if (
         local ||
-        !isOwner(peer) ||
+        (manager
+          ? app.fleetRoleOf(peer) !== "manager" || ![p.add, p.remove, p.managers].includes("manager")
+          : !isOwner(peer)) ||
+        p.manager_keys?.[peer] ||
         p.keys[peer] ||
         c.scope !== scope ||
         c.revision !== p.revision ||
@@ -459,10 +523,10 @@ class OwnerDesk {
         atob(c.key).length !== 65
       )
         return;
-      r = { c, peer, local, body, enroll: c.key };
+      r = { c, peer, local, body, enroll: c.key, manager };
     } else if (kind === "owner/request") {
       const c = parseChallenge(body, scope, p, peer);
-      if (c.mode === "owner" && !isOwner(peer)) return;
+      if ((c.mode === "owner" || (!local && c.mode === "manager")) && !isOwner(peer)) return;
       r = { c, peer, local, body };
       if (!local && c.mode === "code") {
         if (
@@ -488,6 +552,10 @@ class OwnerDesk {
     this.seen.set(r.c.nonce, r.c.expires);
     this.queue = [...this.queue, r];
     if (local) {
+      if (r.c.mode === "manager" && !isOwner()) {
+        if (this.main || document.hasFocus()) this.prompt = r;
+        return;
+      }
       if (r.c.mode !== "code" && !p.keys[me()] && !this.main) return;
       this.prompt = r;
       if (r.c.mode !== "code" && !p.keys[me()]) await this.sendRequest(r);

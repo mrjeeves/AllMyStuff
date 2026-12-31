@@ -1,7 +1,7 @@
 // Public policy and one-use approvals shared by the browser and native UI.
 // Only the encrypted owner key stays on the authorizing device.
 export const ownerPolicyId = ":security/owners";
-export type Mode = "allow" | "approval" | "code";
+export type Mode = "allow" | "approval" | "code" | "manager";
 export type Access = { key: string; code: boolean };
 export type Rules = {
   pin: string;
@@ -10,6 +10,7 @@ export type Rules = {
   revision: string;
   previous: string;
   keys: Record<string, Access>;
+  manager_keys?: Record<string, string>;
   managers: Mode;
   add: Mode;
   remove: Mode;
@@ -187,9 +188,28 @@ export function readRules(value: unknown, scope: string): Rules {
           bytes(k.key).length === 65 &&
           bytes(k.key)[0] === 4,
       ) &&
+      (p.manager_keys === undefined ||
+        (!!p.manager_keys &&
+          typeof p.manager_keys === "object" &&
+          !Array.isArray(p.manager_keys) &&
+          Object.keys(p.manager_keys).length <= 32 &&
+          Object.entries(p.manager_keys).every(
+            ([id, key]) =>
+              id.length > 0 &&
+              id.length <= 128 &&
+              !Object.hasOwn(p.keys, id) &&
+              typeof key === "string" &&
+              bytes(key).length === 65 &&
+              bytes(key)[0] === 4,
+          ))) &&
+      new Set([...Object.values(p.keys).map((k) => k.key), ...Object.values(p.manager_keys ?? {})]).size ===
+        Object.keys(p.keys).length + Object.keys(p.manager_keys ?? {}).length &&
       [p.add, p.remove, p.managers].every(
         (v) =>
-          v === "allow" || v === "approval" || (v === "code" && Object.values(p.keys).some((k) => k.code)),
+          v === "allow" ||
+          v === "manager" ||
+          v === "approval" ||
+          (v === "code" && Object.values(p.keys).some((k) => k.code)),
       )
     )
       return p;

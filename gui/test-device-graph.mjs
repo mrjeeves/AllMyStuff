@@ -3325,6 +3325,55 @@ test("A manager can add a member but needs an online owner to approve manager ch
   await request.waitFor({state:"detached"});
   assert.equal(await m.evaluate(()=>window.outcome),"allowed");
   assert.equal(await o.evaluate(()=>window.desk.view.digits),"");
+  // A registered manager can self-confirm only the action selected by an owner.
+  const publishRules=async()=>{
+    const value=await o.evaluate(()=>window.desk.library.ownerEnvelope);
+    await m.evaluate(async value=>{
+      const record={id:":security/owners",kind:"preference",value,deleted:false,stamp:{actor:"studio",counter:JSON.parse(value.body).version}};
+      window.receiver.receive("studio","allmystuff/apps/v1",{kind:"patch",records:[record]});
+      await window.desk.library.saveOwners(value);
+    },value);
+    await m.waitForFunction(async body=>(await window.receiver.commands.app_library_snapshot({scope:"approval-test"}))[0].value.body===body,value.body);
+  };
+  await o.evaluate(async()=>{
+    const p=window.desk.rules;
+    await window.desk.change(p,{...p,add:"manager"},"234567");
+  });
+  await publishRules();
+  const attempt=()=>m.evaluate(()=>window.receiver.authorize("new-peer","admit","new").then(()=>"allowed",e=>String(e)));
+  assert.match(await attempt(),/Register a Manager PIN/);
+  const managerPanel=m.locator(".security .mfa-block");
+  await managerPanel.getByRole("button",{name:"Register Manager PIN"}).click();
+  await managerPanel.getByLabel("New Manager PIN").fill("824963");
+  await managerPanel.getByLabel("Confirm Manager PIN").fill("824963");
+  await managerPanel.getByRole("button",{name:"Request registration"}).click();
+  await o.waitForFunction(()=>window.desk.queue.some(r=>r.manager));
+  await o.evaluate(()=>window.desk.unlock("234567"));
+  await panel.getByText("Register Manager PIN for Work").waitFor();
+  await panel.getByRole("button",{name:"Approve",exact:true}).click();
+  await o.waitForFunction(()=>!!window.desk.rules.manager_keys?.work);
+  await publishRules();
+  await managerPanel.getByText(/Registered on this device/).waitFor();
+  for(let i=0;i<2;i++){
+    const pending=attempt();
+    if(!i){
+      await request.getByLabel("Manager PIN").fill("333333");
+      await request.getByRole("button",{name:"Approve",exact:true}).click();
+      await request.getByText("Check the Manager PIN.").waitFor();
+    }
+    await request.getByLabel("Manager PIN").fill("824963");
+    await request.getByRole("button",{name:"Approve",exact:true}).click();
+    assert.equal(await pending,"allowed");
+    await request.waitFor({state:"detached"});
+  }
+  assert.equal(await o.evaluate(()=>window.desk.queue.length),0);
+  assert.match(await m.evaluate(()=>window.receiver.authorize("guest","owner","member").then(()=>"allowed",e=>String(e))),/owner device/);
+  await o.evaluate(async()=>{
+    const p=window.desk.rules;
+    await window.desk.change(p,{...p,manager_keys:{}},"234567");
+  });
+  await publishRules();
+  assert.match(await attempt(),/Register a Manager PIN/);
   // Only after the test roster makes the second device an owner can it
   // use the shared PIN and request enrollment.
   assert.ok(await m.evaluate(()=>window.desk.enroll("234567").then(()=>false,()=>true)));
@@ -3338,6 +3387,7 @@ test("A manager can add a member but needs an online owner to approve manager ch
     await m.waitForFunction(()=>window.desk.current(window.desk.rules).then(()=>true,()=>false));
   };
   await pull();
+  await o.evaluate(()=>window.desk.unlock("234567"));
   await m.evaluate(()=>window.desk.enroll("234567"));
   await panel.getByText("Enroll owner device Work").waitFor();
   assert.equal(await o.evaluate(()=>!!window.desk.rules.keys.work),false);

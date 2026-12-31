@@ -32,6 +32,8 @@ struct Rules {
     revision: String,
     previous: String,
     keys: BTreeMap<String, Key>,
+    #[serde(default)]
+    manager_keys: BTreeMap<String, String>,
     add: String,
     remove: String,
     managers: String,
@@ -55,6 +57,22 @@ fn decode(scope: &str, value: &Value) -> Result<Rules, String> {
         || p.revision.len() != 36
         || p.keys.is_empty()
         || p.keys.len() > 32
+        || p.manager_keys.len() > 32
+        || p.manager_keys.iter().any(|(id, k)| {
+            id.is_empty()
+                || id.len() > 128
+                || p.keys.contains_key(id)
+                || STANDARD
+                    .decode(k)
+                    .map_or(true, |b| b.len() != 65 || b[0] != 4)
+        })
+        || p.keys
+            .values()
+            .map(|k| &k.key)
+            .chain(p.manager_keys.values())
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != p.keys.len() + p.manager_keys.len()
         || p.keys.iter().any(|(id, k)| {
             id.is_empty()
                 || id.len() > 128
@@ -64,7 +82,7 @@ fn decode(scope: &str, value: &Value) -> Result<Rules, String> {
         })
         || [&p.add, &p.remove, &p.managers]
             .iter()
-            .any(|v| !matches!(v.as_str(), "allow" | "code" | "approval"))
+            .any(|v| !matches!(v.as_str(), "allow" | "code" | "approval" | "manager"))
         || (!p.keys.values().any(|k| k.code)
             && [&p.add, &p.remove, &p.managers]
                 .iter()
@@ -226,6 +244,9 @@ impl Mesh {
                 "Remove this owner’s approval key in Security before changing their role.".into(),
             );
         }
+        if p.manager_keys.contains_key(target) && action != "admit" {
+            return Err("Ask an owner to revoke this Manager PIN in Security before changing this device's role.".into());
+        }
         let mode = p.mode(current, action);
         if mode == "allow" {
             return Ok(());
@@ -236,6 +257,11 @@ impl Mesh {
             || (mode == "owner" && !self.is_fleet_owner_signed(scope).await)
         {
             return Err(DENIED.into());
+        }
+        let manager = mode == "manager"
+            && self.fleet_role_for(scope, requester).await.as_deref() == Some("controller");
+        if manager && !p.manager_keys.contains_key(requester) {
+            return Err("Register this device's Manager PIN in Security first.".into());
         }
         let nonce = {
             let mut bytes = [0u8; 24];
@@ -275,15 +301,24 @@ impl Mesh {
         let signer = answer["signer"]
             .as_str()
             .ok_or("Owner approval cancelled.")?;
-        let key = p.keys.get(signer).ok_or(DENIED)?;
-        if (mode == "code" && !key.code)
-            || !verify(
-                &key.key,
-                "approval",
-                &body,
-                answer["signature"].as_str().ok_or(DENIED)?,
-            )
-            || self.fleet_role_for(scope, signer).await.as_deref() != Some("owner")
+        let (key, role_needed) = if manager {
+            if signer != requester {
+                return Err(DENIED.into());
+            }
+            (p.manager_keys.get(signer).ok_or(DENIED)?, "controller")
+        } else {
+            let key = p.keys.get(signer).ok_or(DENIED)?;
+            if mode == "code" && !key.code {
+                return Err(DENIED.into());
+            }
+            (&key.key, "owner")
+        };
+        if !verify(
+            key,
+            "approval",
+            &body,
+            answer["signature"].as_str().ok_or(DENIED)?,
+        ) || self.fleet_role_for(scope, signer).await.as_deref() != Some(role_needed)
             || self.fleet_role_for(scope, target).await != role
             || !self.fleet_peer_may_manage(scope, requester).await
             || (mode == "owner" && !self.is_fleet_owner_signed(scope).await)
@@ -339,6 +374,12 @@ mod tests {
         assert_eq!(p.mode("member", "controller"), "approval");
         assert_eq!(p.mode("controller", "remove"), "approval");
         assert_eq!(p.mode("member", "remove"), "code");
+        let mut delegated = p.clone();
+        delegated.managers = "manager".into();
+        assert_eq!(delegated.mode("member", "controller"), "manager");
+        assert_eq!(delegated.mode("controller", "owner"), "owner");
+        assert_eq!(delegated.mode("owner", "remove"), "owner");
+        assert_eq!(delegated.mode("controller", "dissolve"), "owner");
         assert_eq!(p.mode("member", "limited"), "approval");
         assert_eq!(p.mode("limited", "member"), "approval");
         assert_eq!(p.mode("limited", "remove"), "code");

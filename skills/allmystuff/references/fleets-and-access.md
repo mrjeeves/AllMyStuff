@@ -10,6 +10,8 @@ In **Settings → Fleet**, members can see the roster and leave. Managers can cl
 
 The **Fleet PIN** gates Security even when window locking is off. The separate **Owner PIN** is shared across owners. Ask the user to unlock Fleet Authenticator, inspect **Pending changes** and use **Manage devices** for either side. An Owner PIN backup resets the PIN only on an enrolled owner with its original local key. A current owner must be reachable for returning owners to sync a change.
 
+**Manager PIN.** An owner can enable this requirement separately for each roster action in Security. Have the manager register a PIN on each manager device and an owner approve the registration. Each eligible action prompts that manager on that device. An owner must revoke that registration before removing the manager or changing their role. The Manager PIN cannot authorize ownership or policy edits. Keep all PIN entry in AMS.
+
 **Limited devices.** Verify the signed role in `allmystuff devices list` and check for a compatible daemon on every receiver. With explicit permission, use `allmystuff devices role ID limited --yes` for an existing member and `allmystuff devices role ID member --yes` to restore ordinary access. A Limited endpoint can receive sessions and use explicit shares or Support grants. A device-specific share survives eviction. Review remaining shares separately and ask before revoking them.
 
 For remote capabilities, check these sources in the order AMS evaluates them. Stop at the first that actually covers the operation.

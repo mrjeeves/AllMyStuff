@@ -48,6 +48,7 @@
   {@const req = r}
   {@const code = req.c.mode === "code"}
   {@const localKey = desk.rules?.keys[me()]}
+  {@const manager = req.local && req.c.mode === "manager" && !isOwner()}
   <dialog
     bind:this={modal}
     aria-label="Fleet approval"
@@ -59,7 +60,13 @@
     <form
       onsubmit={(e) => {
         e.preventDefault();
-        void run(() => (code ? desk.sendCode(req, device, digits) : desk.approve(req, pin)));
+        void run(() =>
+          code
+            ? desk.sendCode(req, device, digits)
+            : manager
+              ? desk.confirmManager(req, pin)
+              : desk.approve(req, pin),
+        );
       }}
     >
       <h2>{title(req)}?</h2>
@@ -103,9 +110,9 @@
             >
           {/if}
         {:else}<p>No active owner authenticator. Review the rules in Security.</p>{/if}
-      {:else if localKey}
+      {:else if localKey || manager}
         <label
-          >Owner PIN<input
+          >{manager ? "Manager PIN" : "Owner PIN"}<input
             type="password"
             inputmode="numeric"
             autocomplete="off"
@@ -120,12 +127,12 @@
         <button type="button" class="btn" disabled={busy} onclick={() => desk.dismiss(req)}
           >{req.local ? "Cancel" : "Decline"}</button
         >
-        {#if !code && req.local && Object.keys(desk.rules?.keys ?? {}).some((k) => k !== me() && isOwner(k))}
+        {#if !code && !manager && req.local && Object.keys(desk.rules?.keys ?? {}).some((k) => k !== me() && isOwner(k))}
           <button type="button" disabled={busy} class="btn" onclick={() => run(() => desk.sendRequest(req))}
             >Ask another owner</button
           >
         {/if}
-        {#if code || localKey}<button
+        {#if code || localKey || manager}<button
             type="submit"
             class="btn primary"
             disabled={busy || (code ? digits.length !== 6 : !pin)}>{busy ? "Checking…" : "Approve"}</button

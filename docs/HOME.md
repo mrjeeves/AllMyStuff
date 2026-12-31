@@ -283,11 +283,20 @@ approve changes. A Fleet PIN recovery file cannot unlock an owner key.
 
 Under **Roster approvals** choose how to handle adding members, removing
 members and changing managers. Each can follow existing roles, require a
-fresh code or send the proposed change to enrolled owners. By default a
+Manager PIN, require a fresh code or send the change to enrolled owners. By default a
 manager can add a member directly. Removals and manager changes go to
 owners. Ownership and adding another owner key always need an Owner PIN
 once set up. Approval never grants the requester a new role.
 
+- **Manager PIN** is off by default. An owner chooses the actions that
+  qualify. The manager opens **Security > Register Manager PIN** on that
+  device and sets a personal PIN. An owner reviews the device and confirms
+  registration once in **Pending changes**. The manager enters their PIN
+  for each eligible action, even when an owner is offline. Each device has
+  its own PIN. It cannot approve another manager's request, ownership
+  changes or security settings. Owners keep using their Owner PIN.
+  In **Registered managers**, revoke a registration before changing that
+  manager's role, removing the device or replacing a forgotten Manager PIN.
 - **Owner approval** — Review the requesting device, target and action
   in **Pending changes** after unlocking the authenticator. Use **Manage devices**
   to inspect either side, then **Approve** or **Decline**. Requests expire

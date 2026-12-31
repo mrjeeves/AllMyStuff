@@ -30,11 +30,14 @@
     status = $state(""),
     busy = $state(false),
     removeLegacy = $state(false);
+  let registering = $state(false);
+  const usesManager = $derived(p && [p.add, p.remove, p.managers].includes("manager"));
   let pending = $state.raw<Awaited<ReturnType<typeof desk.prepare>>>();
   let recovery = $state(""),
     downloaded = $state(false);
   function reset() {
     pending = undefined;
+    registering = false;
     recovery = "";
     downloaded = false;
     step = "";
@@ -159,10 +162,64 @@
 <section class="mfa-block">
   <div class="heading">
     <Icon name="shield" size={21} />
-    <h3>Fleet Authenticator</h3>
+    <h3>{!direct && usesManager ? "Manager PIN" : "Fleet Authenticator"}</h3>
     {#if p}<span class="count">{count} active</span>{/if}
   </div>
   {#if p === null}<p role="alert">Update AMS to read this fleet’s security policy.</p>
+  {:else if !direct && p && usesManager}
+    <p>
+      {p.manager_keys?.[self]
+        ? "Registered on this device. Enter your Manager PIN each time."
+        : "Set a PIN for this manager device. An owner must approve registration."}
+    </p>
+    <small
+      >Allowed with this PIN · {choices
+        .filter(([field]) => p?.[field] === "manager")
+        .map(([, name]) => name)
+        .join(", ")}</small
+    >
+    {#if p.manager_keys?.[self]}
+      <p>To reset a lost PIN, ask an owner to revoke this registration.</p>
+    {:else if registering}
+      <form
+        onsubmit={(e) => {
+          e.preventDefault();
+          void run(async () => {
+            if (next !== repeat) throw Error("Manager PINs must match.");
+            status = await desk.enroll(next, true);
+            reset();
+          });
+        }}
+      >
+        <label
+          >New Manager PIN<input
+            type="password"
+            inputmode="numeric"
+            autocomplete="new-password"
+            placeholder="6 to 16 digits"
+            maxlength="16"
+            required
+            bind:value={next}
+          /></label
+        >
+        <label
+          >Confirm Manager PIN<input
+            type="password"
+            inputmode="numeric"
+            autocomplete="new-password"
+            maxlength="16"
+            required
+            bind:value={repeat}
+          /></label
+        >
+        <div class="buttons">
+          <button type="submit" class="btn primary" disabled={busy}>Request registration</button>
+          <button type="button" class="btn" disabled={busy} onclick={reset}>Cancel</button>
+        </div>
+      </form>
+    {:else}
+      <button class="btn primary" onclick={() => (registering = true)}>Register Manager PIN</button>
+    {/if}
   {:else if !direct}
     <p>{p ? "Owners review protected changes in Security." : "Only owners can set up an authenticator."}</p>
   {:else}
@@ -199,6 +256,12 @@
       {#each desk.queue as r (r.c.nonce)}
         <article>
           <b>{title(r)}</b>
+          {#if r.manager}<p>
+              This device can use its PIN for {choices
+                .filter(([field]) => p?.[field] === "manager")
+                .map(([, name]) => name.toLowerCase())
+                .join(", ")}.
+            </p>{/if}
           <small>Requested by {label(r.peer)} · {r.peer.slice(-9)}</small>
           <div class="buttons">
             {#if r.c.mode === "code"}<button class="btn primary small" onclick={() => (desk.prompt = r)}
@@ -257,15 +320,37 @@
             >
               <option value="allow">No extra check</option>
               <option value="approval">Owner approval</option>
+              <option value="manager">Manager PIN</option>
               <option value="code" disabled={!count}>6-digit code</option>
             </select>
           </div>
         {/each}
         <p>
-          Fleet roles still apply. Codes require an online authenticator. Update all fleet devices for
-          consistent checks.
+          Manager PIN lets a registered manager confirm this action with their own PIN. Changing a device to
+          or from Limited follows Change managers. Codes require an online authenticator. Update all fleet
+          devices for consistent checks.
         </p>
       </details>
+      {#if usesManager || Object.keys(p.manager_keys ?? {}).length}
+        <details>
+          <summary>Registered managers · {Object.keys(p.manager_keys ?? {}).length}</summary>
+          {#each Object.keys(p.manager_keys ?? {}) as device (device)}
+            <div class="line">
+              <span>{label(device)}<small>{device}</small></span>
+              <button
+                class="btn small"
+                disabled={!!step}
+                onclick={() => {
+                  if (!p) return;
+                  const manager_keys = { ...p.manager_keys };
+                  delete manager_keys[device];
+                  edit({ ...p, manager_keys });
+                }}>Revoke Manager PIN</button
+              >
+            </div>
+          {:else}<p>Managers can request registration in Security on their device.</p>{/each}
+        </details>
+      {/if}
       <details>
         <summary>Owner devices · {holders.length}</summary>
         {#each Object.entries(p.keys) as [device, k] (device)}
@@ -344,10 +429,16 @@
         {#if step === "save" && p && draft}
           {#each choices as [field, name]}
             {#if p[field] !== draft[field]}<b
-                >{name} · {{ approval: "Owner approval", code: "6-digit code", allow: "No extra check" }[
-                  draft[field]
-                ]}</b
+                >{name} · {{
+                  manager: "Manager PIN",
+                  approval: "Owner approval",
+                  code: "6-digit code",
+                  allow: "No extra check",
+                }[draft[field]]}</b
               >{/if}
+          {/each}
+          {#each Object.keys(p.manager_keys ?? {}) as device}
+            {#if !draft.manager_keys?.[device]}<b>Revoke the Manager PIN on {label(device)}?</b>{/if}
           {/each}
           {#each Object.keys(p.keys) as device}
             {#if !draft.keys[device]}<b>Revoke the owner key on {label(device)}?</b>

@@ -2,7 +2,7 @@ import {sha256} from "@noble/hashes/sha2.js";
 import {bytesToHex} from "@noble/hashes/utils.js";
 import {startActivity} from "./app-activity";
 import { readListing } from "./app-catalog";
-import {hashBlob, splitBundle} from "./app-bundle";
+import {copyArchive, hashBlob, MiB, splitBundle} from "./app-bundle";
 import {parsePackage, compareVersions, sameInvitation, type Installation} from "./fleet-apps";
 import { checkPin, checkReceipt, continuity, encoder, libraryURL, pageLimit, verifyPage, code,
   type Verified, type Receipt, type Pin, type ObjectRef, type DomainItem, type Category } from "./domain-format";
@@ -83,8 +83,76 @@ export async function download(url:string,limit:number,progress?:(percent:number
     return new Blob(parts);
   }finally{clearTimeout(timeout);abort?.removeEventListener("abort",cancel);}
 }
+// A host that ignores Range may return the entire object on the first
+// request. Consume that response once. Never append a 200 to a saved prefix.
+async function downloadPackage(url:string, f:ObjectRef, progress?: (percent:number)=>void, signal?:AbortSignal) {
+  const {checkSpace,transferScope}=await import("./bundle-cache");
+  const {assemble,checkpoint,checkedBlocks}=await import("./bundle-transfer");
+  const {prefix,check}=transferScope();
+  const current=()=>{
+    check();
+    if(signal?.aborted)throw Error("Canceled.");
+  };
+  await checkSpace(f.bytes,f.sha256);
+  let plan;
+  const index=/\/([0-9a-f]{64})\.([0-9a-f]{64})\.amsapp$/.exec(url);
+  if(index && index[1]===f.sha256) {
+    try {
+      const map=await download(libraryURL(index[2]+".blocks.json",url),16*MiB,undefined,signal);
+      if(await hashBlob(map)===index[2])plan=checkedBlocks(JSON.parse(await map.text()),f.bytes);
+    } catch { current(); } // A missing optimization cannot break the signed download.
+  }
+  let full:Blob|undefined, reported=0;
+  const report=(done:number)=>{
+    const percent=Math.floor(100*done/f.bytes);
+    if(percent>reported){reported=percent;progress?.(percent);}
+  };
+  const read=async(start:number,length:number)=>{
+    if(full)return copyArchive(full.slice(start,start+length));
+    const controller=new AbortController(),cancel=()=>controller.abort();
+    signal?.addEventListener("abort",cancel,{once:true});
+    let timer=setTimeout(cancel,30000);
+    try {
+      current();
+      const end=start+length-1;
+      const response=await fetch(url,{signal:controller.signal,headers:{Range:"bytes="+start+"-"+end},
+        mode:"cors",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",cache:"no-store"});
+      const whole=response.status===200, expected=whole?f.bytes:length;
+      const range=response.headers.get("content-range");
+      if(!response.body || (!whole && (response.status!==206 || (range && range!=="bytes "+start+"-"+end+"/"+f.bytes))) ||
+        Number(response.headers.get("content-length"))>expected) {
+        controller.abort();
+        throw Error("Invalid library download range.");
+      }
+      let seen=0;
+      const body=await new Response(response.body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
+        transform(chunk,out){
+          current();
+          clearTimeout(timer);
+          timer=setTimeout(cancel,30000);
+          if((seen+=chunk.length)>expected)throw Error("Download exceeds advertised size.");
+          if(whole)report(seen);
+          out.enqueue(chunk);
+        }
+      }))).blob();
+      if(seen!==expected)throw Error("Download interrupted. Retry to resume.");
+      if(!whole)return body;
+      full=body;
+      return copyArchive(body.slice(start,start+length));
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort",cancel);
+    }
+  };
+  const file=await assemble(prefix,f.sha256,f.bytes,current,read,report,plan);
+  await checkpoint(prefix,f.sha256,f.bytes,check).clear();
+  current();
+  return file;
+}
 export async function verifiedFile(pin:Pin,f:ObjectRef,progress?:(p:number)=>void,signal?:AbortSignal) {
-  const file=await download(libraryURL(f.href,pin.url),f.bytes,progress,signal);
+  const url=libraryURL(f.href,pin.url);
+  if(f.bytes>=MiB)return downloadPackage(url,f,progress,signal);
+  const file=await download(url,f.bytes,progress,signal);
   if(file.size!==f.bytes || await hashBlob(file)!==f.sha256)throw Error("This file did not match the signed library.");
   return file;
 }

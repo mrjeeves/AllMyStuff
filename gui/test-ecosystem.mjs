@@ -333,7 +333,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const {prepareFolder}=await import("/src/bundle-cache.ts");
       const {parsePackage}=await import("/src/fleet-apps.ts");
       const bundle=await prepareFolder([{path:"index.html",file:new Blob(["<h1>Storyboard</h1>"])},
-        {path:"scene.bin",file:new Blob(Array.from({length:4},()=>crypto.getRandomValues(new Uint8Array(60000))))}]);
+        {path:"scene.bin",file:new Blob(Array.from({length:18},()=>crypto.getRandomValues(new Uint8Array(60000))))}]);
       const app={format:"ams.app/v1",id:"example.board",name:"Storyboard",visibility:"public",tags:["Creative"],
         icon:"book:sunset",view:"page",page:{html:"",bundle,multiplayer:false}};
       await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
@@ -1256,9 +1256,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       await new Promise((resolve,reject)=>{
         request.onsuccess=()=>{
           const db=request.result,tx=db.transaction("packages","readwrite");
-          const store=tx.objectStore("packages"),first=store.openCursor();
+          const store=tx.objectStore("packages"),first=store.get(JSON.stringify(["desktop","our-fleet"])+"/"+ref.sha256);
           first.onsuccess=()=>{
-            const {key,bytes,archive}=first.result.value;
+            const {key,bytes,archive}=first.result;
             const wire=envelope(" ".repeat(40533),archive);
             store.put({key,bytes,archive:wire.slice(40542)});
           };
@@ -1272,7 +1272,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         const req=get.call(this,key);
         if(this.name==="packages")req.addEventListener("success",()=>{
           const row=req.result;
-          if(row && !row.standalone){
+          if(row?.archive && !row.standalone){
             const wire=envelope(" ".repeat(40533),row.archive);
             row.archive.slice=wire.slice.bind(wire);
           }
@@ -1492,6 +1492,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await cold.close();
     await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
     assert.equal((await run(phone,"cache",{id,...dry})).cached,true);
+    assert.equal((await run(phone,"cache",{id,...dry})).ready,true);
     assert.equal((await run(phone,"cache",{id})).cached,true);
     await run(phone,"launch",{id});
     const deal=phone.frameLocator('iframe[title="Packaged Cards"]').getByText("Deal",{exact:true});
@@ -1552,6 +1553,149 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     },id);
     assert.deepEqual(update,[true,"1.1.0",ref.bytes,true]);
     await owner.close();await phone.close();
+  });
+  await t.test("Install once above the memory budget, resume across windows and patch only changed assets",async()=>{
+    const owner=await device(), client=await device(true);
+    let cut=true;
+    const reads=[];
+    for (const [p,target,name,peer] of [[owner,client,"desktop","phone"],[client,owner,"phone","desktop"]]) {
+      await p.exposeFunction("wire",async packet=>{
+        if (name==="phone" && packet.index>=0) {
+          reads.push(packet.index);
+          if (cut && packet.index>=40) throw Error("Simulated interruption");
+        }
+        await target.evaluate(([packet,peer])=>window.dispatchEvent(new CustomEvent("ams-app-bundle",
+          {detail:{packet,peer,scope:"test-fleet"}})),[packet,name]);
+      });
+      await p.evaluate(async ([name,peer])=>{
+        const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+        const cache=window.cache=await import("/src/bundle-cache.ts");
+        registerBrowserBackend({app_bundle_send:({packet,peer:to})=>{
+          if(to && to!==peer)throw Error("Wrong recipient");
+          return window.wire(packet);
+        }});
+        window.records=[];
+        window.record=ref=>({app:{id:"games.fixture",page:{bundle:ref}},instance:"fixture"});
+        window.stopBundles=cache.connectBundles("test-fleet",name,()=>window.records);
+      },[name,peer]);
+    }
+    const [first,next]=await owner.evaluate(async()=>{
+      const bytes=new Uint8Array(3*1048576);
+      for(let i=0;i<bytes.length;i+=65536)crypto.getRandomValues(bytes.subarray(i,i+65536));
+      const assets=[{path:"level.bin",file:new Blob([bytes])},
+        {path:"large.bin",file:new Blob([new Uint8Array(33*1048576)])}];
+      const refs=[];
+      for(const text of ["v1","v2 with a different length"]){
+        const ref=await window.cache.prepareFolder([{path:"index.html",file:new Blob([text])},...assets]);
+        await window.cache.saveBundle(ref);
+        window.records.push(window.record(ref));
+        refs.push(ref);
+      }
+      return refs;
+    });
+    await client.evaluate(ref=>window.records.push(window.record(ref)),first);
+    await assert.rejects(client.evaluate(ref=>window.cache.openBundle(ref),first),/Simulated interruption|interrupt|unavailable|failed/i);
+    const partial=await client.evaluate(()=>window.cache.storageReport());
+    assert.equal(partial.used,0);
+    assert.ok(partial.partial>=1048576);
+    // Lose JS state between attempts. Neither a second profile nor a
+    // different fleet can pick up the abandoned prefix.
+    await client.evaluate(async ref=>{
+      const c=window.cache;
+      window.stopBundles();
+      const other=c.connectBundles("unrelated","phone",()=>window.records,false);
+      if((await c.bundleStatus(ref)).partialBytes)throw Error("Cross-fleet partial");
+      other();
+      window.stopBundles=c.connectBundles("test-fleet","phone",()=>window.records);
+      if(!(await c.bundleStatus(ref)).partialBytes)throw Error("Missing saved prefix");
+    },first);
+    cut=false;
+    reads.length=0;
+    assert.equal(await client.evaluate(async ref=>(await window.cache.openBundle(ref)).html,first),"v1");
+    assert.ok(reads.length && Math.min(...reads)>=32,"previously saved prefix was downloaded again");
+    reads.length=0;
+    const update=await client.evaluate(async ref=>{
+      const c=window.cache;
+      window.records.push(window.record(ref));
+      let inflations=0;
+      const Real=window.DecompressionStream;
+      window.DecompressionStream=class extends Real { constructor(format){super(format);inflations++;} };
+      try {
+        const files=await c.openBundle(ref);
+        const report=await c.storageReport();
+        window.records.shift();
+        const clean=await c.storageReport(true);
+        return {html:files.html,inflations,report,clean};
+      } finally { window.DecompressionStream=Real; }
+    },next);
+    assert.equal(update.html,"v2 with a different length");
+    assert.equal(update.inflations,1);
+    assert.equal(update.report.partial,0);
+    assert.ok(update.report.expanded<first.unpacked+1024);
+    assert.equal(update.clean.used,next.bytes);
+    assert.equal(update.clean.expanded,next.unpacked);
+    assert.ok(reads.length && reads.length<=5,"unchanged level should not cross the network");
+    await owner.close();
+    await client.evaluate(()=>window.stopBundles());
+    const cold=client;
+    await cold.route("**/offline-window",route=>route.fulfill({contentType:"text/html",body:"<!doctype html>"}));
+    await cold.goto(server.resolvedUrls.local[0]+"offline-window");
+    await cold.evaluate(async ref=>{
+      const cache=window.cache=await import("/src/bundle-cache.ts");
+      cache.connectBundles("test-fleet","phone",()=>[{app:{page:{bundle:ref}}}],false);
+      window.DecompressionStream=class { constructor(){throw Error("Unexpected extraction");} };
+    },next);
+    await client.context().setOffline(true);
+    const local=await cold.evaluate(async ref=>{
+      const files=await window.cache.openBundle(ref,()=>{throw Error("Unexpected network request");});
+      return [files.html,files.assets.get("large.bin").size,files.assets.get("level.bin").size];
+    },next);
+    assert.deepEqual(local,[update.html,33*1048576,3*1048576]);
+    await cold.close();
+  });
+  // Opt in locally. Uses a disposable browser profile and several GiB of
+  // disk space. Crosses 2^31 for both archive offsets and installed files.
+  if(process.env.AMS_TEST_LARGE_APPS==="1")await t.test("Cold offline launch above 2 GiB",async()=>{
+    // Incognito Blob storage is RAM-only. Use an isolated disk-backed
+    // profile, as an installed PWA does. Playwright deletes it at close.
+    const context=await chromium.launchPersistentContext("",{channel:process.env.AMS_TEST_BROWSER||"chrome"});
+    t.after(()=>context.close());
+    const p=await context.newPage();
+    await p.route("**/cold-launch",route=>route.fulfill({contentType:"text/html",body:"<!doctype html>"}));
+    await p.goto(server.resolvedUrls.local[0]+"cold-launch");
+    const ref=await p.evaluate(async()=>{
+      const {MiB}=await import("/src/app-bundle.ts");
+      const c=await import("/src/bundle-cache.ts");
+      const records=[];
+      c.connectBundles("large","test",()=>records,false);
+      const input=new Uint8Array(16*MiB);
+      for(let i=0;i<input.length;i+=65536)crypto.getRandomValues(input.subarray(i,i+65536));
+      const parts=[{path:"index.html",file:new Blob(["ready"])}];
+      // Immutable views over one source, unique tail in each real gzip stream.
+      const source=new Blob([input]);
+      for(let i=0;i<128;i++)parts.push({path:"levels/"+i,file:new Blob([source,new Uint8Array([i])])});
+      const ref=await c.prepareFolder(parts);
+      await c.saveBundle(ref);
+      records.push({app:{page:{bundle:ref}}});
+      return ref;
+    });
+    assert.ok(ref.bytes>2**31 && ref.unpacked>2**31);
+    await p.goto(server.resolvedUrls.local[0]+"cold-launch");
+    await p.evaluate(async ref=>{
+      const c=window.c=await import("/src/bundle-cache.ts");
+      c.connectBundles("large","test",()=>[{app:{page:{bundle:ref}}}],false);
+      window.DecompressionStream=class {constructor(){throw Error("Unpacked twice");}};
+    },ref);
+    await p.context().setOffline(true);
+    const result=await p.evaluate(async ref=>{
+      const start=performance.now();
+      const {assets,html}=await window.c.openBundle(ref,()=>{throw Error("Transferred twice");});
+      const last=await assets.get("levels/127").slice(-1).arrayBuffer();
+      return {ms:Math.round(performance.now()-start),html,files:assets.size,last:new Uint8Array(last)[0]};
+    },ref);
+    console.log("Offline package",ref.bytes,"bytes in",result.ms,"ms");
+    assert.deepEqual([result.html,result.files,result.last],["ready",128,127]);
+    await p.close();
   });
   if (process.env.AMS_TEST_SPIDER_HTML) await t.test("Choose the original game and artwork in Create app",async()=>{
     const p=await device();

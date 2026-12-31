@@ -4,7 +4,7 @@ import { customIcon, iconStyle } from "./app-icon-format.ts";
 // the signed JSON; the version is included in the signed prefix.
 export const format = "ams.library/v1";
 export const pageLimit = 256 * 1024;
-export const packageLimit = 256 * 1024 * 1024;
+export const packageLimit = 8 * 1024 * 1024 * 1024;
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder("utf-8", { fatal: true });
 export type ObjectRef = { href: string; bytes: number; sha256: string };

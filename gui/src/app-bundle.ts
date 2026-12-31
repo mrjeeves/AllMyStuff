@@ -52,7 +52,8 @@ export async function packAssets(files: SourceFile[], limit: number): Promise<Co
   const rows: Row[] = [],
     parts: Blob[] = [];
   for (const { path, file } of files) {
-    const compressed = await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+    const compressed = await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).blob()
+      .catch(() => { throw Error("Couldn’t pack the file. Check free space or try a regular browser window."); });
     rows.push([path, file.size, compressed.size]);
     parts.push(compressed);
   }
@@ -109,7 +110,8 @@ const mime: Record<string, string> = {
 };
 // Never extract to a filesystem. Enforce both declared and actual expanded
 // byte counts while streaming, before allocating the next asset.
-export async function unpack({ archive, ref }: Content, limit: number, retain = true) {
+export type ReuseAsset = (start: number, length: number, path: string, size: number) => Promise<Blob | undefined>;
+export async function unpack({ archive, ref }: Content, limit: number, retain = true, reuse?: ReuseAsset) {
   if (Math.max(ref.unpacked, ref.bytes) > limit) throw Error("Increase App storage on this device first.");
   if (archive.size !== ref.bytes || (await hashBlob(archive)) !== ref.sha256)
     throw Error("App package checksum mismatch.");
@@ -138,30 +140,30 @@ export async function unpack({ archive, ref }: Content, limit: number, retain = 
     )
       throw Error("Invalid or duplicate file entry.");
     seen.add(key);
-    const reader = archive
-      .slice(offset, offset + compressed)
-      .stream()
-      .pipeThrough(new DecompressionStream("gzip"))
-      .getReader();
+    const saved = await reuse?.(offset, compressed, path, size);
+    const source = archive.slice(offset, offset + compressed);
     offset += compressed;
-    const chunks: BlobPart[] = [];
-    let actual = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if ((actual += value.byteLength) > size) {
-        await reader.cancel();
-        throw Error("Invalid expanded file size.");
-      }
-      if (retain || path === "index.html") chunks.push(value);
+    let body = saved;
+    if (!body) {
+      let actual = 0;
+      const stream = source.stream().pipeThrough(new DecompressionStream("gzip"))
+        .pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+          transform(value, controller) {
+            if ((actual += value.byteLength) > size) throw Error("Invalid expanded file size.");
+            if (retain || path === "index.html") controller.enqueue(value);
+          },
+        }));
+      // Let the browser spool large assets instead of retaining every expanded
+      // Uint8Array on the JS heap until the last byte arrives.
+      body = await new Response(stream).blob();
+      if (actual !== size) throw Error("Incomplete file.");
     }
-    if (actual !== size) throw Error("Incomplete file.");
     if (path === "index.html") {
-      html = decode(await new Blob(chunks).arrayBuffer());
+      html = decode(await body.arrayBuffer());
       if (html.includes("\0")) throw Error("Invalid UTF-8 page.");
     } else if (retain) {
       const ext = key.split(".").pop()!;
-      assets.set(path, new Blob(chunks, { type: mime[ext] || "application/octet-stream" }));
+      assets.set(path, new Blob([body], { type: mime[ext] || "application/octet-stream" }));
     }
   }
   if (total !== ref.unpacked || offset !== archive.size || !html.trim())

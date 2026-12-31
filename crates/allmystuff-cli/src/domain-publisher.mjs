@@ -1,5 +1,13 @@
 // Embedded in the CLI with the same TypeScript reader and builder as the PWA.
 import fs from "node:fs/promises";
+import {openAsBlob} from "node:fs";
+import {createHash} from "node:crypto";
+const MiB=1024*1024;
+async function hashBlob(blob){
+  const hash=createHash("sha256");
+  for await(const part of blob.stream())hash.update(part);
+  return hash.digest("hex");
+}
 import path from "node:path";
 import {homedir} from "node:os";
 import {lookup} from "node:dns";
@@ -56,7 +64,7 @@ async function run() {
   const read=async name=>{
     const stat=await fs.stat(name);
     if(!stat.isFile()||stat.size>packageLimit)throw Error("Choose a regular file within the package limit.");
-    return new Blob([new Uint8Array(await fs.readFile(name))]);
+    return openAsBlob(name);
   };
   if(verb==="init"){
     const url=libraryURL(flag("url"));
@@ -73,21 +81,22 @@ async function run() {
       if(!live){
         const blob=await read(name);
         if(blob.size>limit)throw Error("File exceeds declared size.");
-        return new Uint8Array(await blob.arrayBuffer());
+        return blob;
       }
       const response=await publicFile(name);
       const parts=[];let total=0;
-      for await(const part of response){total+=part.length;if(total>limit)throw Error("File exceeds declared size.");parts.push(part)}
-      return new Uint8Array(Buffer.concat(parts));
+      for await(const part of response){total+=part.length;if(total>limit)throw Error("File exceeds declared size.");parts.push(new Blob([part]))}
+      return new Blob(parts);
     }
-    const root=await verifyPage(await file(input,pageLimit),live?base:undefined);
+    const asPage=async blob=>new Uint8Array(await blob.arrayBuffer());
+    const root=await verifyPage(await asPage(await file(input,pageLimit)),live?base:undefined);
     const listings=[],pages=new Set(),apps=new Map();
     async function ref(f){
       const url=libraryURL(f.href,root.pin.url);
       const dir=new URL(".",root.pin.url).href;
       if(!live && !url.startsWith(dir))throw Error("Local checks require a portable folder.");
       const bytes=await file(live?url:path.join(base,url.slice(dir.length)),f.bytes);
-      if(bytes.length!==f.bytes || await digest(bytes)!==f.sha256)throw Error("Mismatched file "+f.href);
+      if(bytes.size!==f.bytes || await hashBlob(bytes)!==f.sha256)throw Error("Mismatched file "+f.href);
       return bytes;
     }
     async function visit(v){
@@ -96,14 +105,20 @@ async function run() {
       for(const a of v.body.apps??[]){
         if(apps.has(a.id)&&apps.get(a.id)!==a.package.sha256)throw Error("Conflicting releases.");
         apps.set(a.id,a.package.sha256);
-        const parsed=await packageItem(new Blob([await ref(a.package)]));
+        const parsed=await packageItem(await ref(a.package));
+        const index=/\/([a-f0-9]{64})\.([a-f0-9]{64})\.amsapp$/.exec(a.package.href);
+        if(index && index[1]===a.package.sha256){
+          const name=index[2]+".blocks.json";
+          const data=await file(live?libraryURL(name,libraryURL(a.package.href,root.pin.url)):path.join(base,name),16*MiB);
+          if(await hashBlob(data)!==index[2])throw Error("Mismatched block map "+name);
+        }
         for(const k of ["id","version","name","tags","description",...(a.icon===undefined?[]:["icon"])])
           if(JSON.stringify(parsed[k])!==JSON.stringify(a[k]))throw Error("Listing does not match the package.");
         listings.push({...a,path:v.path,...releaseLinks(root.pin.url,v.path,a.id)});
       }
       for(const c of v.body.categories??[]){
         if(c.art)await ref(c.art);
-        await visit(await verifyPage(await ref(c),root.pin.url,v,c));
+        await visit(await verifyPage(await asPage(await ref(c)),root.pin.url,v,c));
       }
     }
     await visit(root);
@@ -119,7 +134,7 @@ async function run() {
     const m=JSON.parse(await fs.readFile(flag("release"),"utf8")),pkg=await read(flag("file"));
     const a=await packageItem(pkg);
     if(a.version!==m.version || a.id!==m.id || a.name!==m.name || pkg.size!==m.bytes ||
-      await digest(new Uint8Array(await pkg.arrayBuffer()))!==m.sha256)throw Error("The release metadata and selected package differ.");
+      await hashBlob(pkg)!==m.sha256)throw Error("The release metadata and selected package differ.");
   }
   if(!preview&&(!output||!flag("yes")))throw Error("Preview with --dry-run. To sign, choose --out DIR and --yes.");
   const dir=path.join(homedir(),".allmystuff-publish");
@@ -138,9 +153,9 @@ async function run() {
     }
     await fs.mkdir(output,{recursive:true});
     for(const [name,blob]of files){
-      const dest=path.join(output,name), bytes=new Uint8Array(await blob.arrayBuffer());
-      try{await fs.writeFile(dest,bytes,{flag:"wx"})}
-      catch(e){if(e.code!=="EEXIST" || await digest(new Uint8Array(await fs.readFile(dest)))!==await digest(bytes))
+      const dest=path.join(output,name);
+      try{await fs.writeFile(dest,blob.stream(),{flag:"wx"})}
+      catch(e){if(e.code!=="EEXIST" || await hashBlob(await openAsBlob(dest))!==await hashBlob(blob))
         throw Error("Build into a fresh staging directory. Existing files are never replaced.");}
     }
   }

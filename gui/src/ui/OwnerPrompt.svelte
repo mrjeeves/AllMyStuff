@@ -1,4 +1,5 @@
 <script lang="ts">
+  import OwnerDevicesMenu from "./OwnerDevicesMenu.svelte";
   import { untrack } from "svelte";
   import { desk, me, label, title, isOwner } from "../owner-desk.svelte";
   import { deviceLock } from "../device-lock.svelte";
@@ -65,6 +66,7 @@
       <p>
         Requested by {label(req.peer)} · {req.peer.slice(-9)}<br />Device ending in {req.c.target.slice(-9)}
       </p>
+      <OwnerDevicesMenu request={req} />
       {#if code}
         {#if codes.length}
           <label

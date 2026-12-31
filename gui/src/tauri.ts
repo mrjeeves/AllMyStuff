@@ -2634,7 +2634,7 @@ export function fleetManagement<T>(input: Record<string, unknown>): Promise<T> {
  *  when fleet MFA is enrolled. */
 export async function fleetGrantRole(
   device: string,
-  role: "manager" | "owner",
+  role: "manager" | "owner" | "limited",
   code?: string,
 ): Promise<void> {
   if (!isTauri()) return;

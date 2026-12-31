@@ -14,7 +14,7 @@ allmystuff devices list
 allmystuff devices managed GATEWAY [LINK[,LINK...]]
 allmystuff devices refresh ID
 allmystuff devices forget|remove ID --yes
-allmystuff devices role ID owner|manager|member --yes
+allmystuff devices role ID owner|manager|member|limited --yes
 
 All results are JSON. Optional --json is accepted. Use the running AMS node.
 Add joins here and saves the mesh switched off elsewhere. Delete affects the fleet.
@@ -117,7 +117,7 @@ fn parse(args: &[&str]) -> Result<Call, String> {
         ["devices", "role", id, "member", "--yes"] => {
             Ok(("fleet_revoke_role", json!({"device":id})))
         }
-        ["devices", "role", id, role @ ("manager" | "owner"), "--yes"] => {
+        ["devices", "role", id, role @ ("manager" | "owner" | "limited"), "--yes"] => {
             Ok(("fleet_grant_role", json!({"device":id,"role":role})))
         }
         _ => Err(HELP.into()),

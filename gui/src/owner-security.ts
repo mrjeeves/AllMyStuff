@@ -4,6 +4,7 @@ export const ownerPolicyId = ":security/owners";
 export type Mode = "allow" | "approval" | "code";
 export type Access = { key: string; code: boolean };
 export type Rules = {
+  pin: string;
   scope: string;
   version: number;
   revision: string;
@@ -13,7 +14,7 @@ export type Rules = {
   add: Mode;
   remove: Mode;
 };
-export type Operation = "dissolve" | "admit" | "remove" | "owner" | "member" | "controller";
+export type Operation = "dissolve" | "admit" | "remove" | "owner" | "member" | "controller" | "limited";
 export type Challenge = {
   scope: string;
   requester: string;
@@ -49,14 +50,14 @@ async function wrapping(pin: string, salt: string) {
 export async function createOwner(
   scope: string,
   device: string,
-  pin: string,
+  pin: string | CryptoKey,
   prior?: CryptoKey,
   publicKey?: string,
 ) {
   if (!scope || !device) throw Error("Wait for your fleet to connect.");
   const salt = b64(random(24)),
     iv = b64(random(12));
-  const kek = await wrapping(pin, salt);
+  const kek = typeof pin !== "string" ? pin : await wrapping(pin, salt);
   const pair = prior && publicKey ? null : await crypto.subtle.generateKey(curve, true, ["sign", "verify"]);
   const key = pair ? b64(await crypto.subtle.exportKey("raw", pair.publicKey)) : publicKey!;
   const sealed = b64(
@@ -68,8 +69,14 @@ export async function createOwner(
   );
   return { salt, iv, sealed, key };
 }
-export async function unlockOwner(scope: string, device: string, vault: Vault, pin: string, rewrap = false) {
-  const kek = await wrapping(pin, vault.salt);
+export async function unlockOwner(
+  scope: string,
+  device: string,
+  vault: Vault,
+  pin: string | CryptoKey,
+  rewrap = false,
+) {
+  const kek = typeof pin !== "string" ? pin : await wrapping(pin, vault.salt);
   try {
     return await crypto.subtle.unwrapKey(
       "pkcs8",
@@ -84,12 +91,82 @@ export async function unlockOwner(scope: string, device: string, vault: Vault, p
     throw Error("Couldn’t unlock this owner key. Check the Owner PIN.");
   }
 }
+// The public policy contains only the digest. The PIN envelope is sent
+// directly between verified owners. Each owner wraps a unique signing key.
+export type OwnerWrap = { salt: string; iv: string; sealed: string; recoveryIV: string; recovery: string };
+function rawKey(raw: Uint8Array<ArrayBuffer>) {
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["wrapKey", "unwrapKey"]);
+}
+const params = (scope: string, iv: string, usage: string) => ({
+  name: "AES-GCM",
+  iv: bytes(iv),
+  additionalData: text(JSON.stringify(["ams-owner-v2", scope, usage])),
+});
+export async function wrapId(w: OwnerWrap) {
+  return b64(
+    await crypto.subtle.digest(
+      "SHA-256",
+      text(JSON.stringify([w.salt, w.iv, w.sealed, w.recoveryIV, w.recovery])),
+    ),
+  );
+}
+export async function preparePin(scope: string, pin: string, master?: CryptoKey) {
+  const salt = b64(random(24)),
+    iv = b64(random(12)),
+    recoveryIV = b64(random(12)),
+    secret = random(32);
+  const key =
+    master ??
+    (await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["wrapKey", "unwrapKey"]));
+  const sealed = b64(
+    await crypto.subtle.wrapKey("raw", key, await wrapping(pin, salt), params(scope, iv, "pin")),
+  );
+  const recovery = b64(
+    await crypto.subtle.wrapKey("raw", key, await rawKey(secret), params(scope, recoveryIV, "file")),
+  );
+  const wrap = { salt, iv, sealed, recoveryIV, recovery };
+  const id = await wrapId(wrap);
+  return {
+    id,
+    wrap,
+    file: JSON.stringify({ format: "ams.owner-recovery/v1", scope, id, secret: b64(secret) }),
+  };
+}
+export async function openPin(scope: string, wrap: OwnerWrap, input: string, file = false, rotate = false) {
+  try {
+    let key: CryptoKey;
+    if (file) {
+      if (input.length > 2048) throw Error();
+      const record = JSON.parse(input);
+      if (
+        record.format !== "ams.owner-recovery/v1" ||
+        record.scope !== scope ||
+        record.id !== (await wrapId(wrap))
+      )
+        throw Error();
+      key = await rawKey(bytes(record.secret));
+    } else key = await wrapping(input, wrap.salt);
+    return await crypto.subtle.unwrapKey(
+      "raw",
+      bytes(file ? wrap.recovery : wrap.sealed),
+      key,
+      params(scope, file ? wrap.recoveryIV : wrap.iv, file ? "file" : "pin"),
+      { name: "AES-GCM" },
+      rotate,
+      ["wrapKey", "unwrapKey"],
+    );
+  } catch {
+    throw Error(file ? "Choose the current Owner PIN recovery file for this fleet." : "Check the Owner PIN.");
+  }
+}
 export function readRules(value: unknown, scope: string): Rules {
   const body = (value as Envelope)?.body;
   if (typeof body === "string" && body.length <= 7900) {
     const p: Rules = JSON.parse(body);
     if (
       p?.scope === scope &&
+      typeof p.pin === "string" &&
+      bytes(p.pin).length === 32 &&
       Number.isInteger(p.version) &&
       p.version > 0 &&
       p.version <= 4294967295 &&
@@ -121,7 +198,13 @@ export function readRules(value: unknown, scope: string): Rules {
 }
 export function approvalMode(p: Rules, role: string, action: Operation): Mode | "owner" {
   if (role === "owner" || action === "owner" || action === "dissolve") return "owner";
-  if (role === "controller" || action === "controller") return p.managers;
+  if (
+    role === "controller" ||
+    action === "controller" ||
+    action === "limited" ||
+    (role === "limited" && action === "member")
+  )
+    return p.managers;
   return action === "admit" ? p.add : p.remove;
 }
 export function needsWarning(p: Rules, device: string) {
@@ -239,8 +322,8 @@ export function parseChallenge(
     typeof c.nonce !== "string" ||
     c.nonce.length < 22 ||
     c.nonce.length > 64 ||
-    !["member", "controller", "owner", "new"].includes(c.current) ||
-    !["controller", "member", "owner", "remove", "admit", "dissolve"].includes(c.action) ||
+    !["limited", "member", "controller", "owner", "new"].includes(c.current) ||
+    !["limited", "controller", "member", "owner", "remove", "admit", "dissolve"].includes(c.action) ||
     (c.action === "dissolve" && (c.requester !== c.target || c.current !== "owner")) ||
     !Number.isSafeInteger(c.expires) ||
     c.expires <= now ||

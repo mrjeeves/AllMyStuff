@@ -26,6 +26,7 @@ struct Key {
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Rules {
+    pin: String,
     scope: String,
     version: u32,
     revision: String,
@@ -49,6 +50,7 @@ fn decode(scope: &str, value: &Value) -> Result<Rules, String> {
     if scope.is_empty()
         || body.len() > 7900
         || p.scope != scope
+        || STANDARD.decode(&p.pin).map_or(true, |v| v.len() != 32)
         || p.version == 0
         || p.revision.len() != 36
         || p.keys.is_empty()
@@ -76,7 +78,10 @@ impl Rules {
     fn mode(&self, role: &str, action: &str) -> &str {
         if role == "owner" || matches!(action, "owner" | "dissolve") {
             "owner"
-        } else if action == "controller" || role == "controller" {
+        } else if matches!(action, "controller" | "limited")
+            || role == "controller"
+            || (role == "limited" && action == "member")
+        {
             &self.managers
         } else if action == "admit" {
             &self.add
@@ -296,10 +301,10 @@ mod tests {
     use super::*;
     // Public fixtures signed in Web Crypto by owner-security.ts. No private keys.
     fn first() -> Value {
-        json!({"body": r#"{"scope":"studio","version":1,"revision":"3de4cdf2-5ffa-4a1d-b302-2bb68b3f492f","previous":"","keys":{"alice":{"key":"BIjnR2Nfjb6B4j1pgyiBxypM7L2B+Hk2QmDzShb9rRLSmFO1YlD7GdeQY5k8YJNvVS7sQr0pk4KALFesgmSQGzI=","code":true}},"add":"allow","remove":"code","managers":"approval"}"#,"signature":"nyge0k+bHc3B8DpW7Or1tYXApEDXxuZwWDzLsMy9/GSdLIDwTynmFjoYnxcr6LENP757zeDL0bLKIPzen4wdFg==", "signer":"alice"})
+        json!({"body": r#"{"scope":"studio","pin":"eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=","version":1,"revision":"3de4cdf2-5ffa-4a1d-b302-2bb68b3f492f","previous":"","keys":{"alice":{"key":"BHOsXbYe/RT/ip8QhTkwo5T+UZ9Dlv4iczPpvuOmG91sw54LaCO+BrXi5XLGLWeHgEogBJJt3zCyXfSI2+Ar4lE=","code":true}},"add":"allow","remove":"code","managers":"approval"}"#,"signature":"WHJXYZb+V/Hys4wYn8LR5tnDmhXwMkwrEgAGvB4q7vx8g6fqfHDPQstpQzvYA6yLXlYUCxbORCb8fHloMqNGjg==", "signer":"alice"})
     }
     fn next() -> Value {
-        json!({"body": r#"{"scope":"studio","version":2,"revision":"7a5f1b53-af54-4f72-bfdf-502477d8840a","previous":"3de4cdf2-5ffa-4a1d-b302-2bb68b3f492f","keys":{"alice":{"key":"BIjnR2Nfjb6B4j1pgyiBxypM7L2B+Hk2QmDzShb9rRLSmFO1YlD7GdeQY5k8YJNvVS7sQr0pk4KALFesgmSQGzI=","code":true}},"add":"code","remove":"code","managers":"approval"}"#,"signature":"XiU1HIiTKb0Ql9Ra+lnjhZIwcdPlDiAnn6+WgvgoqLHysGPijgHyBSYIcoyxD3F0RFFTi3UmTB7T8Hlj0FWlmw==", "signer":"alice"})
+        json!({"body": r#"{"scope":"studio","pin":"eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=","version":2,"revision":"8b6200c7-9de0-46f0-82f5-c5d655a819aa","previous":"3de4cdf2-5ffa-4a1d-b302-2bb68b3f492f","keys":{"alice":{"key":"BHOsXbYe/RT/ip8QhTkwo5T+UZ9Dlv4iczPpvuOmG91sw54LaCO+BrXi5XLGLWeHgEogBJJt3zCyXfSI2+Ar4lE=","code":true}},"add":"code","remove":"code","managers":"approval"}"#,"signature":"pGFoEgfe8HkAZW94w6jmfqphc6IE48/aekDwGiu87hmawjD0jNbZvKBxE6jrDVtLYpw06HXkKFdKYHqKDC2N6A==", "signer":"alice"})
     }
     #[test]
     fn browser_policy_and_revision() {
@@ -334,6 +339,9 @@ mod tests {
         assert_eq!(p.mode("member", "controller"), "approval");
         assert_eq!(p.mode("controller", "remove"), "approval");
         assert_eq!(p.mode("member", "remove"), "code");
+        assert_eq!(p.mode("member", "limited"), "approval");
+        assert_eq!(p.mode("limited", "member"), "approval");
+        assert_eq!(p.mode("limited", "remove"), "code");
         assert_eq!(p.mode("new", "admit"), "allow");
     }
     #[test]

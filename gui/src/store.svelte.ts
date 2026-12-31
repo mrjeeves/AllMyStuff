@@ -945,6 +945,7 @@ class AppStore {
   private recipientKey(receiver: string | null) {
     const node = receiver && this.node(receiver);
     if (!node) return "";
+    if (this.isLimitedRecipient(receiver)) return "limited:"+canonicalNodeId(node.id);
     return node.relationship.kind === "shared" ? node.relationship.person.id : this.personFor(node).id;
   }
 
@@ -1393,10 +1394,11 @@ class AppStore {
   /** A fleet member's governance role ("member" | "manager" | "owner"), for
    *  the drawer's grant/withdraw controls. "controller" is surfaced as the
    *  friendlier "manager". Null when the device isn't a fleet member. */
-  fleetRoleOf(deviceId: string): "member" | "manager" | "owner" | null {
+  fleetRoleOf(deviceId: string): "limited" | "member" | "manager" | "owner" | null {
     const m = this.ownedFleet?.members.find((x) => sameMachine(x.device, deviceId));
     if (!m) return null;
     if (m.role === "owner") return "owner";
+    if (m.role === "limited") return "limited";
     if (m.role === "controller") return "manager";
     // The founding owner's member entry often isn't stamped with a role — the
     // roster only carries `is_owner` for *this* device. Honour it so the owner
@@ -1549,19 +1551,19 @@ class AppStore {
   }
 
   /** Direct owners may grant either role. Managers may grant manager. */
-  async grantFleetRole(device: string, role: "manager" | "owner") {
-    if (this.isKvm(this.machineByAnyId(device))) {
+  async grantFleetRole(device: string, role: "manager" | "owner" | "limited") {
+    if (role !== "limited" && this.isKvm(this.machineByAnyId(device))) {
       this.toast("warn", "KVMs are fixed-role fleet members and cannot be promoted");
       return;
     }
-    await this.runFleetGov(role === "owner" ? "Make owner" : "Make manager", (code) =>
+    await this.runFleetGov(role === "limited" ? "Limit access" : role === "owner" ? "Make owner" : "Make manager", (code) =>
       fleetGrantRole(device, role, code),
     );
   }
 
   /** Withdraw a role. Only direct owners can step down another owner. */
   async withdrawFleetRole(device: string) {
-    if (this.isKvm(this.machineByAnyId(device))) {
+    if (this.fleetRoleOf(device)!=="limited" && this.isKvm(this.machineByAnyId(device))) {
       this.toast("warn", "KVMs are fixed-role fleet members and cannot be demoted");
       return;
     }
@@ -3263,8 +3265,12 @@ class AppStore {
     return st.mine || st.self;
   }
 
-  /** KVM appliances are headless passthroughs, never share recipients. */
+  isLimitedRecipient(id:string|null):boolean {
+    return !!id && !this.isMe(id) && this.fleetRoleOf(id)==="limited";
+  }
+
   canReceiveShare(id: string | null): boolean {
+    if(this.isLimitedRecipient(id))return true;
     if (!id || this.isMyDevice(id)) return false;
     const node = this.node(id);
     return !!node && isAppNode(node) && !this.isKvm(node);
@@ -3278,7 +3284,7 @@ class AppStore {
    *  switches are live the moment the builder opens — otherwise they'd all be
    *  greyed and there'd be nothing to add. */
   openShareFlow(sender?: string | null, receiver?: string | null, caps?: ShareCap[]) {
-    if (receiver && this.isMyDevice(receiver)) {
+    if (receiver && this.isMyDevice(receiver) && !this.isLimitedRecipient(receiver)) {
       this.toast("info", "This device is already in your fleet. Choose another fleet to share with.");
       return;
     }
@@ -3317,6 +3323,7 @@ class AppStore {
   receiverFleet(nodeId: string | null) {
     const node = nodeId && this.machineByAnyId(nodeId);
     if (!node) return null;
+    if(this.isLimitedRecipient(nodeId))return {key:"limited:"+canonicalNodeId(node.id),label:friendlyDeviceLabel(node.id,node.label)+" (Limited)"};
     const group = this.deviceFleets.get(canonicalNodeId(node.id));
     if (group) return group;
     const person = this.personFor(node);
@@ -3326,7 +3333,12 @@ class AppStore {
   shareFleetOptions() {
     const options = new Map<string, { key: string; name: string; nodeId: string; devices: number; labels: string[] }>();
     for (const n of this.catalog.nodes) {
-      if (!isAppNode(n) || this.isKvm(n) || this.isMyDevice(n.id)) continue;
+      if (!this.canReceiveShare(n.id)) continue;
+      if(this.isLimitedRecipient(n.id)){
+        const group=this.receiverFleet(n.id);
+        if(group)options.set(group.key,{key:group.key,name:group.label,nodeId:n.id,devices:1,labels:[n.label]});
+        continue;
+      }
       const link = this.directConnection(n.id);
       if (!link && !n.owner && !n.fleetId && n.relationship.kind !== "shared") continue;
       const group = this.receiverFleet(n.id);
@@ -3386,7 +3398,7 @@ class AppStore {
   shareSourceReady(senderId: string | null, receiverId: string | null) {
     if (!senderId || !this.isMyDevice(senderId)) return false;
     if (!receiverId) return true;
-    if (this.isMyDevice(receiverId)) return false;
+    if (sameMachine(senderId,receiverId) || (this.isMyDevice(receiverId) && !this.isLimitedRecipient(receiverId))) return false;
     if (this.isMe(senderId)) return true;
     const link = this.directConnection(receiverId);
     const key = canonicalNodeId(senderId);
@@ -3718,21 +3730,21 @@ class AppStore {
       return 0;
     }
     // You can only share your *own* devices' stuff — never someone else's.
-    if (!this.isMyDevice(sender)) {
-      this.toast("warn", "You can only share your own devices");
+    if (!this.isMyDevice(sender) || (receiver && sameMachine(sender,receiver))) {
+      this.toast("warn", "Choose a different device in your fleet to share from");
       return 0;
     }
     // The receiver is another fleet — not one of your own machines.
-    if (this.isMyDevice(receiver)) {
+    if (this.isMyDevice(receiver) && !this.isLimitedRecipient(receiver)) {
       this.toast("warn", "Share with another fleet: the receiver can't be your own device");
       return 0;
     }
     const recv = this.node(receiver);
-    if (!recv || !isAppNode(recv)) {
+    if (!recv || (!isAppNode(recv) && !this.isLimitedRecipient(receiver))) {
       this.toast("warn", "That device can't receive a share");
       return 0;
     }
-    if (this.isKvm(recv)) {
+    if (this.isKvm(recv) && !this.isLimitedRecipient(receiver)) {
       this.toast("warn", "KVMs are passthrough devices and can't receive shares");
       return 0;
     }

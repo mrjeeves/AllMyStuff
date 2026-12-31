@@ -359,7 +359,7 @@ class Notifications {
         // would have an empty queue and no trusted copy of the request.
         void import("./owner-desk.svelte").then(({desk}) => {
           const request = desk.queue.find(r => "owner-" + r.c.nonce === item.messageId);
-          if (request && request.c.expires > Date.now()) desk.prompt = request;
+          if (request && request.c.expires > Date.now()) app.showTask({page:"security"});
           else app.toast("info", "Check pending requests in the original AMS window. Requests expire after two minutes.");
         });
       } else app.openTask("security", undefined, item.messageId);

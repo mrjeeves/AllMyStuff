@@ -4,6 +4,9 @@ import {
   approvalMode,
   CodeWindow,
   createOwner,
+  preparePin,
+  openPin,
+  wrapId,
   unlockOwner,
   needsWarning,
   parseChallenge,
@@ -18,6 +21,7 @@ const scope = "studio",
   pin = "223344";
 const base = {
   scope,
+  pin: btoa("x".repeat(32)),
   version: 1,
   revision: crypto.randomUUID(),
   previous: "",
@@ -150,4 +154,28 @@ test("display rotates every 30 seconds, is single-use and closes after 90 second
   window.start(key, 1000);
   for (let i = 0; i < 5; i++) assert.equal(window.use("wrong", 1002), undefined);
   assert.equal(window.tick(1003).digits, "");
+});
+
+test("One Owner PIN and recovery file unlock independent owner keys across rotations", async () => {
+  const first = await preparePin(scope, pin);
+  const a = await createOwner(scope, device, await openPin(scope, first.wrap, pin));
+  const b = await createOwner(scope, "phone", await openPin(scope, first.wrap, pin));
+  assert.notEqual(a.key, b.key);
+  await assert.rejects(openPin("other", first.wrap, first.file, true));
+  await assert.rejects(openPin(scope, first.wrap, '{"format":"ams.recovery/v1"}', true));
+  const master = await openPin(scope, first.wrap, first.file, true, true);
+  const next = await preparePin(scope, "314159", master);
+  assert.equal(next.id, await wrapId(next.wrap));
+  assert.notEqual(next.id, first.id);
+  await assert.rejects(openPin(scope, next.wrap, first.file, true));
+  await assert.rejects(openPin(scope, next.wrap, pin));
+  for (const [id, v] of [
+    [device, a],
+    ["phone", b],
+  ]) {
+    const k = await unlockOwner(scope, id, v, await openPin(scope, next.wrap, "314159"));
+    const proof = await prove(k, id, "approval", "specific action");
+    assert.ok(await checkProof(v.key, "approval", "specific action", proof.signature));
+    await assert.rejects(unlockOwner(scope, "stranger", v, master));
+  }
 });

@@ -414,7 +414,7 @@
                       {memberName(m)}
                       {#if isSelf}<span class="self-tag">This device</span>{/if}
                       {#if isOwner}<span class="owner-tag">Owner</span>
-                      {:else if isManager}<span class="mgr-tag">Manager</span>{/if}
+                      {:else if isManager}<span class="mgr-tag">Manager</span>{:else if role==="limited"}<span class="mgr-tag">Limited</span>{/if}
                       {#if isHubLive(m.device)}<span class="hub-tag">Hub</span>{/if}
                     </div>
                     <div class="m-sub" title={m.device}>
@@ -437,6 +437,16 @@
                       <button class="role-btn" title="Keep member management rights and give up ownership"
                         onclick={() => demoteToManager(m.device)}>Make manager</button>
                     {:else}
+                      {#if !browser && app.ownedFleet?.supports_limited && (role==="member" || role==="limited")}
+                        <button class="role-btn" class:armed={armed===m.device+":limited"}
+                          onclick={()=>confirmThen(m.device+":limited",()=>role==="limited" ? void app.withdrawFleetRole(m.device) : void app.grantFleetRole(m.device,"limited"))}>
+                          {armed===m.device+":limited" ? role==="limited" ? "Allow fleet control?" : "Limit to explicit grants?" : role==="limited" ? "Make member" : "Make Limited"}
+                        </button>
+                        {#if role==="limited"}
+                          <button class="role-btn" onclick={()=>app.openShareFlow(app.localId,m.device)}>Share with device</button>
+                          <small>Explicit shares remain after removal. Revoke them in Sharing.</small>
+                        {/if}
+                      {/if}
                       {#if !isKvm}
                         {#if app.isFleetOwner && !browser}
                           <button class="role-btn" class:armed={armed === m.device + ":owner"}

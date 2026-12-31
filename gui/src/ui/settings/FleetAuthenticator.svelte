@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { desk, me, isOwner, label } from "../../owner-desk.svelte";
+  import { desk, me, isOwner, label, title } from "../../owner-desk.svelte";
   import { needsWarning, type Rules, type Mode } from "../../owner-security";
   import { app } from "../../store.svelte";
   import { deviceLock } from "../../device-lock.svelte";
   import { fleetMfaDisable } from "../../tauri";
+  import OwnerDevicesMenu from "../OwnerDevicesMenu.svelte";
   import Icon from "../tasks/Icon.svelte";
 
   const p = $derived(desk.rules);
@@ -20,7 +21,7 @@
   ] as const;
   let draft = $state<Rules>();
   let warning = $state("");
-  let step = $state<"setup" | "change" | "reveal" | "save" | "">("");
+  let step = $state<"setup" | "change" | "enroll" | "unlock" | "recover" | "backup" | "save" | "">("");
   let pin = $state(""),
     next = $state(""),
     repeat = $state(""),
@@ -29,7 +30,13 @@
     status = $state(""),
     busy = $state(false),
     removeLegacy = $state(false);
+  let pending = $state.raw<Awaited<ReturnType<typeof desk.prepare>>>();
+  let recovery = $state(""),
+    downloaded = $state(false);
   function reset() {
+    pending = undefined;
+    recovery = "";
+    downloaded = false;
     step = "";
     pin = next = repeat = legacy = warning = error = "";
     draft = undefined;
@@ -41,9 +48,54 @@
     void self;
     void deviceLock.locked;
     reset();
-    desk.hide();
+    desk.lock();
   });
-  onDestroy(() => desk.hide());
+  onDestroy(() => desk.lock());
+  $effect(() => {
+    if (!desk.unlocked && (step === "save" || step === "change")) reset();
+  });
+  function download() {
+    if (!pending) return;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([pending.file], { type: "application/json" }));
+    link.download = "AMS-owner-recovery-" + pending.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10) + ".json";
+    link.click();
+    downloaded = true;
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  }
+  async function readFile(file?: File) {
+    if (!file) return;
+    error = "";
+    recovery = "";
+    const setup = pending;
+    const action = step;
+    try {
+      if (file.size > 2048) throw Error("Choose an Owner PIN recovery file.");
+      const data = await file.text();
+      if (action !== step || pending !== setup) return;
+      if (setup) {
+        busy = true;
+        status = await setup.apply(data);
+        reset();
+      } else recovery = data;
+    } catch (e) {
+      error = String(e).replace(/^Error: /, "");
+    } finally {
+      busy = false;
+    }
+  }
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    busy = true;
+    error = status = "";
+    try {
+      await action();
+    } catch (e) {
+      error = String(e).replace(/^Error: /, "");
+    } finally {
+      busy = false;
+    }
+  }
   function edit(rules: Rules, device?: string) {
     reset();
     status = "";
@@ -59,8 +111,21 @@
     error = status = "";
     busy = true;
     try {
-      if (step === "setup" || step === "change") status = await desk.setup(next, repeat, pin);
-      else if (step === "reveal") await desk.show(pin);
+      if (step === "setup" || step === "change" || step === "recover") {
+        const action = step;
+        const prepared = await desk.prepare(
+          next,
+          repeat,
+          action === "recover" ? recovery : pin,
+          action === "recover",
+        );
+        if (step !== action) return;
+        pending = prepared;
+        step = "backup";
+        next = pin = repeat = recovery = "";
+        return;
+      } else if (step === "unlock") await desk.unlock(pin);
+      else if (step === "enroll") status = await desk.enroll(pin);
       else if (step === "save" && draft && p) {
         if (draft.revision !== p.revision) throw Error("Review the updated rules.");
         await desk.change(p, draft, pin, !!warning);
@@ -104,17 +169,53 @@
     {#if !own}
       <p>
         {p
-          ? "An enrolled owner must approve this device."
-          : "Use a separate Owner PIN to protect fleet changes. This device will be your first authenticator."}
+          ? "Enter the shared Owner PIN and ask an enrolled owner to approve this device."
+          : "Set one Owner PIN for your owners. It unlocks fleet approvals and codes. This device will be your first authenticator."}
       </p>
-      {#if step !== "setup"}<button
-          class="btn primary"
+      {#if !step}<button class="btn primary" onclick={() => (step = p ? "enroll" : "setup")}
+          >{p ? "Enroll this owner" : "Set Owner PIN"}</button
+        >{/if}
+    {:else if p && !desk.unlocked}
+      <p>
+        {desk.queue.length ? desk.queue.length + " pending · " : ""}Unlock with your Owner PIN to review fleet
+        changes and manage authenticators.
+      </p>
+      {#if !step}
+        <div class="buttons">
+          <button class="btn primary" onclick={() => (step = "unlock")}>Unlock authenticator</button>
+          <button class="btn small" onclick={() => (step = "recover")}>Use Owner PIN recovery file</button>
+        </div>
+      {/if}
+    {:else if p}
+      <div class="line">
+        <b>Pending changes · {desk.queue.length}</b><button
+          class="btn small"
           onclick={() => {
             reset();
-            step = "setup";
-          }}>Set Owner PIN</button
-        >{/if}
-    {:else if p}
+            desk.lock();
+          }}>Lock</button
+        >
+      </div>
+      {#each desk.queue as r (r.c.nonce)}
+        <article>
+          <b>{title(r)}</b>
+          <small>Requested by {label(r.peer)} · {r.peer.slice(-9)}</small>
+          <div class="buttons">
+            {#if r.c.mode === "code"}<button class="btn primary small" onclick={() => (desk.prompt = r)}
+                >Enter code</button
+              >
+            {:else}<button
+                class="btn primary small"
+                disabled={busy}
+                onclick={() => run(() => desk.approve(r, ""))}>Approve</button
+              >{/if}
+            <button class="btn small" disabled={busy} onclick={() => run(() => desk.dismiss(r))}
+              >{r.local ? "Cancel" : "Decline"}</button
+            >
+          </div>
+          <OwnerDevicesMenu request={r} />
+        </article>
+      {:else}<p>No changes waiting for review.</p>{/each}
       {#if own.code}
         <div class="pass">
           {#if desk.view.digits}
@@ -127,18 +228,14 @@
             <button class="btn small" onclick={() => desk.hide()}>Hide</button>
           {:else}
             <strong aria-label="Code locked">••• •••</strong>
-            <button
-              class="btn small primary"
-              onclick={() => {
-                reset();
-                step = "reveal";
-              }}>Show code</button
+            <button class="btn small primary" disabled={busy} onclick={() => run(() => desk.show(""))}
+              >Show code</button
             >
           {/if}
         </div>
       {/if}
       <div class="line">
-        <span>Owner PIN<small>Only on this owner device</small></span>
+        <span>Owner PIN<small>Shared across owner devices</small></span>
         <button
           class="btn small"
           onclick={() => {
@@ -149,7 +246,7 @@
       </div>
       <details open={!!draft}>
         <summary>Roster approvals</summary>
-        <div class="line"><span>Ownership &amp; Owner PINs</span><b>Owner PIN required</b></div>
+        <div class="line"><span>Ownership &amp; Owner PIN</span><b>Owner PIN required</b></div>
         {#each choices as [field, name]}
           <div class="line">
             <label for={"policy-" + field}>{name}</label>
@@ -202,10 +299,36 @@
             </div>
           </div>
         {/each}
-        <p>To add another owner device, open Security on it and set its Owner PIN.</p>
+        <p>To add another owner device, open Security on it and enter the same Owner PIN.</p>
       </details>
     {/if}
-    {#if step}
+    {#if step === "backup" && pending}
+      <div class="backup">
+        <b>Save your Owner PIN recovery file</b>
+        <p>
+          This file can reset the PIN on an enrolled owner device. Store it privately. It replaces any
+          previous Owner PIN backup.
+        </p>
+        <button class="btn primary" disabled={busy} onclick={download}
+          >Download Owner PIN recovery file</button
+        >
+        {#if downloaded}
+          <label
+            >Choose the saved file to activate your Owner PIN
+            <input
+              type="file"
+              disabled={busy}
+              accept=".json,application/json"
+              onchange={(e) => {
+                void readFile(e.currentTarget.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+          </label>
+        {/if}
+        <button class="btn" disabled={busy} onclick={reset}>Cancel</button>
+      </div>
+    {:else if step}
       <form
         onsubmit={(e) => {
           e.preventDefault();
@@ -233,7 +356,16 @@
             {/if}
           {/each}
         {/if}
-        {#if step !== "setup"}<label
+        {#if step === "recover"}
+          <label
+            >Current Owner PIN recovery file<input
+              type="file"
+              required
+              accept=".json,application/json"
+              onchange={(e) => void readFile(e.currentTarget.files?.[0])}
+            /></label
+          >
+        {:else if step !== "setup"}<label
             >Owner PIN<input
               type="password"
               autocomplete="off"
@@ -243,7 +375,7 @@
               required
             /></label
           >{/if}
-        {#if step === "change" || step === "setup"}
+        {#if step === "change" || step === "setup" || step === "recover"}
           <label
             >New Owner PIN<input
               type="password"
@@ -265,22 +397,23 @@
               required
             /></label
           >
-          <p>
-            Keep this PIN safe. Your Fleet PIN recovery file cannot restore an owner key. Set up a second
-            owner before losing access to this one.
-          </p>
+          <p>Owners will use this PIN when they reconnect. The Fleet PIN stays the same.</p>
         {/if}
         <div class="buttons">
-          <button type="submit" class="btn primary" disabled={busy}
+          <button type="submit" class="btn primary" disabled={busy || (step === "recover" && !recovery)}
             >{busy
               ? "Checking…"
-              : step === "reveal"
-                ? "Unlock code"
-                : step === "setup"
-                  ? "Set Owner PIN"
-                  : warning
-                    ? "Add authenticator"
-                    : "Confirm"}</button
+              : step === "unlock"
+                ? "Unlock"
+                : step === "recover"
+                  ? "Reset Owner PIN"
+                  : step === "enroll"
+                    ? "Request enrollment"
+                    : step === "setup"
+                      ? "Set Owner PIN"
+                      : warning
+                        ? "Add authenticator"
+                        : "Confirm"}</button
           >
           <button class="btn" disabled={busy} type="button" onclick={reset}>Cancel</button>
         </div>
@@ -389,6 +522,8 @@
     cursor: pointer;
     font-weight: 650;
   }
+  article,
+  .backup,
   form,
   aside {
     display: grid;

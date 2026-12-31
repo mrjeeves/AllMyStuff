@@ -261,11 +261,20 @@ settings on desktop. Open **Sharing** or **Support** from Home.
 On an **owner device**, open **Security → Fleet Authenticator → Set Owner PIN**.
 The first device becomes an authenticator. Use 6 to 16 digits, different
 from your Fleet PIN. Each owner device keeps its own encrypted signing key.
-Its PIN stays local. Change it with **Change PIN** and the current Owner PIN.
+Save the **Owner PIN recovery file**, then select the saved file to finish.
+Keep it private. It can reset the shared Owner PIN on an enrolled owner
+device that still holds its key. It cannot make another device an owner,
+replace a lost owner key or reset the Fleet PIN. Keep the new backup after
+each change. Previous backups no longer work on updated devices.
 
-Set up a second owner while the first is available. Open Security on the
-second owner, set its PIN, then approve the request on an enrolled owner
-within two minutes. Under **Owner devices**, choose **Make authenticator**
+Pair another owner while an enrolled owner is online. Open Security on
+the new owner, choose **Enroll this owner**, enter the same Owner PIN and
+approve the request on the enrolled owner within two minutes. The encrypted
+PIN settings sync directly between owners. When you change the PIN, keep
+an updated owner online so reconnecting owners can pick up the change.
+Devices that are offline can still use their previous local copy until sync.
+
+Under **Owner devices**, choose **Make authenticator**
 to let the new device show codes too. AMS warns each time you enable a third
 or subsequent authenticator. Revoke a device's approval key before demoting
 or removing it. Keep a second enrolled owner for recovery. Losing every
@@ -280,9 +289,11 @@ owners. Ownership and adding another owner key always need an Owner PIN
 once set up. Approval never grants the requester a new role.
 
 - **Owner approval** — Review the requesting device, target and action
-  before entering your Owner PIN. Requests expire after two minutes.
+  in **Pending changes** after unlocking the authenticator. Use **Manage devices**
+  to inspect either side, then **Approve** or **Decline**. Requests expire
+  after two minutes.
 - **6-digit code** — Choose the authenticator on the requesting device.
-  On that authenticator, use **Show code** and enter its Owner PIN. Keep
+  On that authenticator, unlock with your Owner PIN and choose **Show code**. Keep
   Security open. Each code lasts up to 30 seconds and works once. The
   display locks after 90 seconds, five wrong codes or hiding the page.
 
@@ -295,6 +306,17 @@ If you already enabled a separate authenticator with MyOwnMesh, its checks
 remain active until you deliberately remove it using its existing code or
 recovery code. AMS no longer offers new external enrollment.
 
+### Limited devices
+
+With a compatible MyOwnMesh daemon on every host, choose **Settings > Fleet >
+Manage > Make Limited** for an existing member such as a KVM. Update all
+receiving devices before relying on the restriction. A Limited device can
+respond to incoming sessions. It needs a specific share or Support grant to
+control another device. Choose **Share with device** to give just that
+device access. Removing it from the fleet keeps those device shares.
+Revoke them in Sharing to end access. A grant does not provide connectivity
+after removal or add capabilities that appliance firmware lacks.
+
 ### Fleet PIN and lock screen
 
 Open **Security → Set up PIN**. Owners and managers can set a fleet PIN of
@@ -303,7 +325,7 @@ confirm it before the PIN takes effect. Keep it somewhere private. Anyone
 with it can unlock AMS. A replacement PIN creates a new recovery file.
 
 We recommend a Fleet PIN even with the lock screen off. AMS asks for it
-when changing PIN settings or revealing or copying the shared key in Fleet
+when opening Security, changing PIN settings or revealing or copying the shared key in Fleet
 settings. Turn on **Use the AMS lock screen** to also protect AMS windows.
 Existing PINs keep their lock screen on until you change this option.
 

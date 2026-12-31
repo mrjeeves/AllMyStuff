@@ -41,6 +41,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct PersistedShare {
     person: Person,
+    /// Direct grant to one Limited device. Keep the binding after eviction
+    /// and never let a future fleet inherit this device's resources.
+    #[serde(default)]
+    device_only: bool,
     /// The peer nodes this person brings, in canonical-pubkey form, so a
     /// device of theirs that reconnects (or appears in display form) re-binds
     /// to the same share.
@@ -289,7 +293,9 @@ impl Shares {
     pub(crate) fn remove_self_shares(&self, own: &HashSet<String>) -> Result<bool, String> {
         let mut current = self.inner.lock();
         let mut rows = current.shares.clone();
-        rows.retain_mut(|row| external_audience(&row.person, &mut row.nodes, own));
+        rows.retain_mut(|row| {
+            row.device_only || external_audience(&row.person, &mut row.nodes, own)
+        });
         if rows == current.shares {
             return Ok(false);
         }
@@ -390,6 +396,9 @@ impl Shares {
         let mut outgoing = Vec::new();
         let mut incoming = Vec::new();
         for row in &mut rows {
+            if row.device_only {
+                continue;
+            }
             let old = row.person.id.as_str().strip_prefix("direct:");
             let Some(key) = row.nodes.first().map(|n| pubkey_part(n.as_str())) else {
                 continue;
@@ -561,12 +570,32 @@ impl Shares {
 
     /// The same compare-and-swap for a shared mesh and a direct channel.
     /// Existing resources keep their wire IDs for revocation by older peers.
+    pub(crate) fn device_only(&self, peer: &str) -> bool {
+        self.inner.lock().shares.iter().any(|r| {
+            r.device_only
+                && r.nodes
+                    .first()
+                    .is_some_and(|n| pubkey_part(n.as_str()) == pubkey_part(peer))
+        })
+    }
+
     pub(crate) fn set_selection(
+        &self,
+        person: &Person,
+        nodes: &[NodeId],
+        expected: Vec<String>,
+        grants: Vec<Grant>,
+    ) -> Result<(), String> {
+        self.save_selection(person, nodes, expected, grants, false)
+    }
+
+    pub(crate) fn save_selection(
         &self,
         person: &Person,
         nodes: &[NodeId],
         mut expected: Vec<String>,
         grants: Vec<Grant>,
+        device_only: bool,
     ) -> Result<(), String> {
         let mut current = self.inner.lock();
         if !grants.is_empty() {
@@ -582,6 +611,14 @@ impl Shares {
         }
         if !row.out_grants.is_empty() && row.nodes != nodes {
             return Err("The recipient fleet changed. Review this selection.".into());
+        }
+        if device_only || row.device_only {
+            if nodes.len() != 1
+                || person.id.as_str() != format!("person:{}", pubkey_part(nodes[0].as_str()))
+            {
+                return Err("Choose one device for this share.".into());
+            }
+            row.device_only = true;
         }
         row.nodes = nodes.to_vec();
         row.out_grants = grants;
@@ -632,15 +669,36 @@ impl Shares {
         node: &NodeId,
         grant: Grant,
     ) -> Result<bool, String> {
+        self.grant_to(person, node, grant, false)
+    }
+
+    pub(crate) fn grant_to(
+        &self,
+        person: &Person,
+        node: &NodeId,
+        grant: Grant,
+        device_only: bool,
+    ) -> Result<bool, String> {
         // Preserve wire IDs from older clients for reliable revocation.
         // Grant::permits interprets their screen:<monitor> scope as Screens;
         // current clients and Grant::scoped create one synthetic screen grant.
         let mut i = self.inner.lock();
         i.check_recipient(person, std::slice::from_ref(node))?;
         let s = ensure_share(&mut i.shares, person);
+        let narrow = device_only && !s.device_only;
+        if device_only || s.device_only {
+            if person.id.as_str() != format!("person:{}", pubkey_part(node.as_str()))
+                || s.nodes
+                    .iter()
+                    .any(|n| pubkey_part(n.as_str()) != pubkey_part(node.as_str()))
+            {
+                return Err("Review the device share before continuing.".into());
+            }
+            s.device_only = true;
+        }
         add_node(s, node);
         s.published = true;
-        let changed = upsert_grant(&mut s.out_grants, grant);
+        let changed = upsert_grant(&mut s.out_grants, grant) || narrow;
         if changed {
             i.version += 1;
             persist(&self.path, &i);
@@ -653,6 +711,15 @@ impl Shares {
     /// peer (it only widens what I may pull from them). Returns whether the
     /// stored set changed.
     pub fn record_inbound(&self, person: &Person, node: &NodeId, grants: Vec<Grant>) -> bool {
+        self.record_invitation(person, node, grants, false)
+    }
+    pub(crate) fn record_invitation(
+        &self,
+        person: &Person,
+        node: &NodeId,
+        grants: Vec<Grant>,
+        device_only: bool,
+    ) -> bool {
         let mut i = self.inner.lock();
         if grants.is_empty() && !i.shares.iter().any(|r| r.person.id == person.id) {
             return false;
@@ -661,7 +728,11 @@ impl Shares {
         if s.nodes.is_empty() {
             add_node(s, node);
         }
-        if s.in_grants == grants {
+        let changed = device_only && !s.device_only;
+        if changed && s.nodes.len() == 1 {
+            s.device_only = true;
+        }
+        if !changed && s.in_grants == grants {
             return false;
         }
         s.in_grants = grants;
@@ -679,7 +750,8 @@ impl Shares {
         let mut current = self.inner.lock();
         let mut rows = current.shares.clone();
         let Some(idx) = rows.iter().position(|r| {
-            !r.person.id.as_str().starts_with("direct:")
+            !r.device_only
+                && !r.person.id.as_str().starts_with("direct:")
                 && !r.out_grants.is_empty()
                 && r.nodes
                     .first()
@@ -816,6 +888,7 @@ fn ensure_share<'a>(
         None => {
             shares.push(PersistedShare {
                 person: person.clone(),
+                device_only: false,
                 nodes: Vec::new(),
                 published: false,
                 out_grants: Vec::new(),
@@ -1204,6 +1277,7 @@ mod tests {
             management: Vec::new(),
             shares: vec![PersistedShare {
                 person: alex(),
+                device_only: false,
                 nodes: vec!["alex".into()],
                 published: false,
                 out_grants: vec![
@@ -1429,6 +1503,31 @@ mod tests {
         // Unknown person → empty, never a panic.
         assert!(sh.out_grants_for(&"person:nobody".into()).is_empty());
         assert!(sh.nodes_for(&"person:nobody".into()).is_empty());
+    }
+
+    #[test]
+    fn limited_grant_survives_eviction_and_restart_without_expanding_to_a_fleet() {
+        let path = std::env::temp_dir().join(format!("limited-share-{}.json", std::process::id()));
+        let person = Person {
+            id: "person:kvm".into(),
+            name: "Rack KVM".into(),
+        };
+        let nodes = vec![NodeId::from("kvm")];
+        let sh = Shares::load_at(Some(path.clone()));
+        sh.save_selection(&person, &nodes, vec![], vec![screen_to_alex()], true)
+            .unwrap();
+        sh.remove_self_shares(&["kvm".into()].into()).unwrap();
+        assert!(!sh.vouch_siblings("kvm", &["other".into()]));
+        sh.remove_self_shares(&HashSet::new()).unwrap();
+        let sh = Shares::load_at(Some(path.clone()));
+        assert!(sh.device_only("kvm"));
+        assert!(!sh.vouch_siblings("kvm", &["other".into()]));
+        assert_eq!(sh.nodes_for(&person.id), nodes);
+        assert_eq!(sh.out_grants_for(&person.id), vec![screen_to_alex()]);
+        assert!(!sh.any_out_grant_for_node("other", |_| true));
+        assert!(sh.revoke(&person.id, &screen_to_alex().id));
+        assert!(!sh.any_out_grant_for_node("kvm", |_| true));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -1273,7 +1273,11 @@ impl Mesh {
                     .unwrap_or_default();
                 let msg = ControlMessage::Share(ShareControl::Accept {
                     grants,
-                    fleet: fleet.clone(),
+                    fleet: if mesh.shares.device_only(peer) {
+                        vec![]
+                    } else {
+                        fleet.clone()
+                    },
                 });
                 let _ = mesh.send_control(peer, &msg).await;
             }
@@ -1632,7 +1636,12 @@ impl Mesh {
         {
             return Err("Invalid resources for this device".into());
         }
-        self.shares.set_selection(&person, &nodes, expected, grants)
+        if nodes.len() == 1 && self.limited_peer(nodes[0].as_str()) {
+            self.shares
+                .save_selection(&person, &nodes, expected, grants, true)
+        } else {
+            self.shares.set_selection(&person, &nodes, expected, grants)
+        }
     }
 
     fn send_mesh_inventory(
@@ -1691,9 +1700,13 @@ impl Mesh {
             if st.saved.links.iter().any(|l| l.remote.contains(peer)) {
                 return Err("The route changed. Review this fleet again.".into());
             }
-            let (person, nodes) = match self.shares.selection_for(peer) {
-                Some(r) => (r.person, r.nodes),
-                None => (target, vec![node]),
+            let (person, nodes) = if self.limited_peer(peer) {
+                (target, vec![node])
+            } else {
+                match self.shares.selection_for(peer) {
+                    Some(r) => (r.person, r.nodes),
+                    None => (target, vec![node]),
+                }
             };
             self.save_selection(person.clone(), nodes.clone(), &me, expected, grants)?;
             (person, nodes)

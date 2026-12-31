@@ -24,7 +24,7 @@
         <path d="M6 3H4.5A1.5 1.5 0 0 0 3 4.5V17a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 17 17V4.5A1.5 1.5 0 0 0 15.5 3H14M6.5 10h7m-7 4h4"/>
       </svg>
     {/if}
-    {role === "owner" ? "Owner" : role === "manager" ? "Manager" : "Member"}
+    {role === "owner" ? "Owner" : role === "manager" ? "Manager" : role === "limited" ? "Limited" : "Member"}
   </span>
 {/snippet}
 

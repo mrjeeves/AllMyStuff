@@ -91,6 +91,7 @@
 {/snippet}
 
 <script lang="ts">
+  import Icon from "./tasks/Icon.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { actionLabels } from "../device-map";
   import { appearance } from "../device-appearance.svelte";
@@ -246,6 +247,7 @@
     const iOwn = app.myFleetRole === "owner";
     const iManage = iOwn || app.myFleetRole === "manager";
     let items = 1; // Fleet settings is always available.
+    if (app.ownedFleet?.supports_limited && iManage && (role==="member" || role==="limited")) items+=1;
     if (app.isKvm(mn)) {
       // KVMs are fixed-role fleet appliances: eviction is their only member
       // action. Respect the same role authority as every other eviction.
@@ -431,6 +433,19 @@
   {#if fleetNode && !fleetSelf && app.isFleetMember(fleetId) && iManage}
     <div class="fleet-actions">
       {#if heading}<div class="fleet-heading">Fleet</div>{/if}
+      {#if app.ownedFleet?.supports_limited && (fleetSt?.role==="member" || fleetSt?.role==="limited")}
+        <button class="nm-item" role="menuitem" onclick={()=>{
+          if(fleetSt?.role==="limited")void app.withdrawFleetRole(fleetId);
+          else void app.grantFleetRole(fleetId,"limited");
+          fleetMenu=null;nodeMenu=null;
+        }}>
+         <span class="nm-icon"><Icon name="shield" size={16}/></span>
+         <span class="nm-text">
+           <span class="nm-label">{fleetSt.role==="limited"?"Make member":"Make Limited"}</span>
+           <span class="nm-sub">{fleetSt.role==="limited"?"Allow automatic fleet control":"Allow explicit grants only"}</span>
+         </span>
+        </button>
+      {/if}
     {#if !fleetSelf && !fleetKvm && fleetSt?.role === "owner" && iOwn}
       <button
         class="nm-item"

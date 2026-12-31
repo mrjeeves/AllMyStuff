@@ -18,7 +18,6 @@
   } from "../security";
   import Icon from "./tasks/Icon.svelte";
   import FleetAuthenticator from "./settings/FleetAuthenticator.svelte";
-  import {desk,label,title} from "../owner-desk.svelte";
   import { isTauri } from "../tauri";
 
   const canSign = $derived(!app.browserWorkspace && isTauri() && app.inFleet && app.canManageFleet);
@@ -56,6 +55,19 @@
   const duration = (n: number) => (n === 0 ? "Off" : n >= 60 ? n / 60 + " h" : n + " min");
   const date = (n: number) => new Date(n).toLocaleString();
   const update = () => app.openAppSettings(builtInKey("security"));
+  let passed=$state.raw<Policy|null>(null);
+  let gatePIN=$state("");
+  async function unlockScreen(){
+    if(!gatePIN||busy)return;
+    const before=policy;
+    busy=true;
+    error="";
+    try{
+      await guard.authenticate(gatePIN,false,"security");
+      if(policy===before && !guard.locked)passed=before;
+    }catch(e){error=String(e).replace(/^Error: /,"")}
+    finally{gatePIN="";busy=false}
+  }
   function clearDraft() {
     pin = repeat = current = recovery = "";
     pending = undefined;
@@ -71,6 +83,7 @@
     untrack(() => {
       clearDraft();
       if (locked) status = "";
+      passed=null; gatePIN="";
       options = p
         ? { screenLock:p.screenLock??true, idle: p.idle, attempts: p.attempts, minutes: p.minutes, camera: p.camera, screen: p.screen }
         : { ...initialOptions,screenLock:!library.securityScope };
@@ -175,35 +188,42 @@
 </script>
 
 <div class="security" class:settings>
+  {#if !settings && policy && policy!==passed}
+    <section class="gate">
+      <div class="summary">
+        <div class="seal"><Icon name="shield" size={32}/></div>
+        <div><h2>Unlock Security</h2><p>Use your Fleet PIN to open security settings and reports.</p></div>
+      </div>
+      <form onsubmit={(e)=>{e.preventDefault();void unlockScreen()}}>
+        <label>Fleet PIN<input aria-label="Fleet PIN for Security" type="password" maxlength="12" required inputmode="numeric" autocomplete="off" bind:value={gatePIN}/></label>
+        {#if error}<p role="alert">{error}</p>{/if}
+        <div class="buttons">
+          <button type="submit" class="btn primary" disabled={busy||!gatePIN}>Unlock Security</button>
+          {#if canManage}<button type="button" class="btn" onclick={update}>PIN settings &amp; recovery</button>{/if}
+          {#if policy.screenLock!==false}<button type="button" class="btn" onclick={()=>guard.lock()}>Lock now</button>{/if}
+        </div>
+      </form>
+    </section>
+  {:else}
   {#if !settings}
     <header class="summary">
       <div class="seal"><Icon name="shield" size={32} /></div>
       <div>
         <h2>{policy ? "Fleet PIN active" : "Fleet PIN recommended"}</h2>
-        <p>
-          {policy
-            ? policy.screenLock===false?"Lock screen off. Your PIN still protects PIN settings and access to the fleet key.":policy.idle
-              ? "Locks after " + duration(policy.idle) + " of AMS inactivity."
-              : "Automatic locking is off."
-            : "Protect PIN settings and the fleet key. Choose separately whether to lock AMS windows."}
-        </p>
+        <p>Protect Security, reports and fleet key access across your fleet.</p>
       </div>
-      {#if policy}
-        <button class="btn" onclick={update}>PIN settings</button>
-        {#if policy.screenLock!==false}<button class="btn primary" onclick={() => guard.lock()}>Lock now</button>{/if}
-      {:else}<button class="btn primary" onclick={update}>Set up PIN</button>{/if}
+      <button class="btn" class:primary={!policy} onclick={update}>{policy?"PIN settings":"Set up PIN"}</button>
     </header>
+    <div class="summary">
+      <div class="seal optional"><Icon name="lock" size={27}/></div>
+      <div>
+        <h3>AMS lock screen · {policy && policy.screenLock!==false?"On":"Off"}</h3>
+        <p>{policy && policy.screenLock!==false ? policy.idle ? "Locks after "+duration(policy.idle)+" of AMS inactivity." : "Automatic locking is off." : "Optional. Use the Fleet PIN to lock all AMS windows."}</p>
+      </div>
+      {#if policy && policy.screenLock!==false}<button class="btn primary" onclick={()=>guard.lock()}>Lock now</button>
+      {:else if policy && canManage}<button class="btn" onclick={update}>Set up lock screen</button>{/if}
+    </div>
     {#if app.inFleet && app.canManageFleet}
-      {#if desk.queue.length}
-        <section class="authenticator">
-          <h3>Pending approvals</h3>
-          {#each desk.queue as r (r.c.nonce)}
-            <p>{title(r)} · {label(r.peer)}</p>
-            <button class="btn small" onclick={()=>desk.prompt=r}>Review</button>
-            <button class="btn small" onclick={()=>desk.dismiss(r)}>{r.local?"Cancel":"Decline"}</button>
-          {/each}
-        </section>
-      {/if}
       <section class="authenticator">
         {#key JSON.stringify([app.localId, app.fleetNetworkId, app.myFleetRole])}
           <FleetAuthenticator />
@@ -215,8 +235,8 @@
       <h3>{library.securityScope ? "Fleet PIN" : "PIN for this device"}</h3>
       <p>
         {library.securityScope
-          ? "Changes apply to updated devices in this fleet."
-          : "This device is outside a fleet. Joining uses the fleet’s policy."} You can use a PIN without locking windows. Background
+          ? "This PIN protects Security, reports and fleet key access on updated fleet devices."
+          : "This device is outside a fleet. Joining uses the fleet’s policy."} The lock screen is optional. Background
         services keep running.
       </p>
       {#if app.browserWorkspace && options.screenLock}
@@ -423,9 +443,13 @@
       {:else}<p>No failed unlocks recorded.</p>{/each}
     </section>
   {/if}
+  {/if}
 </div>
 
 <style>
+  .gate {max-width:32rem; margin:1rem auto;}
+  .gate .summary {padding:0;border:none;}
+  .seal.optional {background:var(--surface-2);color:var(--accent-ink);}
   .authenticator { container-type: inline-size; }
   .security {
     margin: auto;

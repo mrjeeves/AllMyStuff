@@ -12,7 +12,7 @@ import {
 
 
 const canonical = (id: string) => id.split("-")[0];
-type Role = "owner" | "controller" | "member";
+type Role = "owner" | "controller" | "member" | "limited";
 type Proof = { transitions: unknown[]; member_log: unknown[] };
 export type Verdict = { proof: Proof; roles: Record<string, Role>; removed: string[]; topology?: OwnedRoster["topology"] };
 type Identity = BrowserIdentity & BrowserIdentityInfo & { capabilities?: BrowserDevice["capabilities"] };
@@ -802,7 +802,13 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       fleetLink?.rename(name);
       publish();
     },
-    owns(peer: string) { return inFleet() && !!proof?.roles[peer]; },
+    // Transport membership remains bidirectional. Only the initiating
+    // device needs ambient permission to control another device.
+    mayControl(peer: string) {
+      const role=proof?.roles[canonical(peer)];
+      return inFleet() && (role==="owner" || role==="controller" || role==="member");
+    },
+    owns(peer: string) { return inFleet() && proof?.roles[identity.id]!=="limited" && !!proof?.roles[peer]; },
     reconnectPeer(peer: string) {
       return inFleet() && allowed(peer) && !!fleetLink?.reconnectPeer(peer);
     },

@@ -790,6 +790,31 @@ test("Fleet settings keep the overview light and expose only the current role's 
   await kvm.getByText("Manage", {exact:true}).click();
   await kvm.getByText("Remove", {exact:true}).waitFor();
   assert.equal(await kvm.locator(".role-actions button").count(), 1);
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.ownedFleet.supports_limited=true;
+  });
+  await kvm.getByText("Make Limited",{exact:true}).waitFor();
+  const limited=await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    const member=app.ownedFleet.members.find(m=>app.isKvm(app.machineByAnyId(m.device)));
+    member.role="limited";
+    const choices=app.shareFleetOptions();
+    const choice=choices.find(c=>c.key.startsWith("limited:"));
+    app.openShareFlow(app.localId,choice.nodeId);
+    const ready=app.shareSourceReady(app.shareFlowSender,app.shareFlowReceiver);
+    const receiver=app.shareFlowReceiver;
+    app.closeShareFlow();
+    return [app.canReceiveShare(member.device),choices.filter(c=>c.key.startsWith("limited:")).map(c=>c.devices),ready,receiver===choice.nodeId];
+  });
+  assert.deepEqual(limited,[true,[1],true,true]);
+  await kvm.getByText("Share with device",{exact:true}).waitFor();
+  await kvm.getByText("Make member",{exact:true}).waitFor();
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.ownedFleet.members.find(m=>m.role==="limited").role="member";
+    delete app.ownedFleet.supports_limited;
+  });
   await search.fill("office");
   const changeRole = role => page.evaluate(async role => {
     const {app} = await import("/src/store.svelte.ts");
@@ -3129,13 +3154,20 @@ test("Security protects the built-in Fleet Authenticator and removes controls af
   await fill("New Owner PIN","482614");
   await fill("Confirm Owner PIN","482614");
   await button("Set Owner PIN").click();
-  await button("Show code").waitFor();
-  await button("Show code").click();
+  const downloading=page.waitForEvent("download");
+  await button("Download Owner PIN recovery file").click();
+  const saved=await downloading;
+  const choose=panel.getByLabel("Choose the saved file to activate your Owner PIN");
+  await choose.setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+  await panel.getByText(/choose the owner pin recovery file you just saved/i).waitFor();
+  await choose.setInputFiles(await saved.path());
+  await button("Unlock authenticator").click();
   await fill("Owner PIN","100000");
-  await button("Unlock code").click();
+  await button("Unlock").click();
   await panel.getByText(/Check the Owner PIN/).waitFor();
   await fill("Owner PIN","482614");
-  await button("Unlock code").click();
+  await button("Unlock").click();
+  await button("Show code").click();
   await panel.getByLabel("Rotating code").waitFor();
   assert.match(await panel.getByLabel("Rotating code").textContent(),/^\d{3} \d{3}$/);
   await button("Hide").click();
@@ -3249,7 +3281,9 @@ test("A manager can add a member but needs an online owner to approve manager ch
   await o.waitForFunction(()=>window.desk.library.ready && window.desk.library.securityScope==="approval-test");
   await m.waitForFunction(()=>window.desk.library.ready && window.desk.library.securityScope==="approval-test");
   const setup=await o.evaluate(async()=>{
-    await window.desk.setup("234567","234567","");
+    const setup=await window.desk.prepare("234567","234567","");
+    window.recovery=setup.file;
+    await setup.apply(setup.file);
     const current=window.desk.rules;
     await window.desk.change(current,{...current,remove:"code"},"234567");
     return window.desk.library.ownerEnvelope;
@@ -3264,11 +3298,18 @@ test("A manager can add a member but needs an online owner to approve manager ch
     await window.receiver.authorize("new-peer","admit","new");
     window.outcome=window.receiver.authorize("guest","controller","member").then(()=>"allowed",e=>String(e));
   });
-  const dialog=o.getByRole("dialog",{name:"Fleet approval"});
-  await dialog.getByText("Make Guest a manager?").waitFor();
-  await dialog.getByLabel("Owner PIN").fill("234567");
-  await dialog.getByRole("button",{name:"Approve"}).click();
-  await dialog.waitFor({state:"detached"});
+  const panel=o.locator(".security .mfa-block");
+  await o.waitForFunction(()=>window.desk.queue.length===1);
+  assert.equal(await panel.getByText("Make Guest a manager").count(),0);
+  await panel.getByRole("button",{name:"Unlock authenticator"}).click();
+  await panel.getByLabel("Owner PIN",{exact:true}).fill("234567");
+  await panel.getByRole("button",{name:"Unlock",exact:true}).click();
+  await panel.getByText("Make Guest a manager").waitFor();
+  await panel.getByText("Manage devices").click();
+  await panel.getByRole("button",{name:/Requested by.*Work/}).waitFor();
+  await panel.getByRole("button",{name:/Affected device.*Guest/}).waitFor();
+  if(process.env.AMS_WINDOW_SHOT)await panel.screenshot({path:process.env.AMS_WINDOW_SHOT+"-request.png"});
+  await panel.getByRole("button",{name:"Approve",exact:true}).click();
   await m.waitForFunction(()=>!window.desk.queue.length);
   assert.equal(await m.evaluate(()=>window.outcome),"allowed");
   const code=await o.evaluate(async()=>{
@@ -3285,19 +3326,36 @@ test("A manager can add a member but needs an online owner to approve manager ch
   assert.equal(await m.evaluate(()=>window.outcome),"allowed");
   assert.equal(await o.evaluate(()=>window.desk.view.digits),"");
   // Only after the test roster makes the second device an owner can it
-  // request its own PIN. The approving device must enter its existing PIN.
-  assert.ok(await m.evaluate(()=>window.desk.setup("341256","341256","").then(()=>false,()=>true)));
+  // use the shared PIN and request enrollment.
+  assert.ok(await m.evaluate(()=>window.desk.enroll("234567").then(()=>false,()=>true)));
   for(const page of [o,m])await page.evaluate(async()=>{
     const {app}=await import("/src/store.svelte.ts");
     app.ownedFleet={...app.ownedFleet,is_owner:true,
       members:app.ownedFleet.members.map(member=>member.device==="work"?{...member,role:"owner"}:member)};
   });
-  await m.evaluate(()=>window.desk.setup("341256","341256",""));
-  await dialog.getByText("Set an Owner PIN on Work?").waitFor();
+  const pull=async()=>{
+    await m.evaluate(()=>window.receiver.commands.app_bundle_send({scope:"approval-test",peer:"studio",packet:{kind:"owner/get-pin",body:window.desk.rules.pin}}));
+    await m.waitForFunction(()=>window.desk.current(window.desk.rules).then(()=>true,()=>false));
+  };
+  await pull();
+  await m.evaluate(()=>window.desk.enroll("234567"));
+  await panel.getByText("Enroll owner device Work").waitFor();
   assert.equal(await o.evaluate(()=>!!window.desk.rules.keys.work),false);
-  await dialog.getByLabel("Owner PIN").fill("234567");
-  await dialog.getByRole("button",{name:"Approve"}).click();
-  await dialog.waitFor({state:"detached"});
+  await panel.getByRole("button",{name:"Approve",exact:true}).click();
+  await o.waitForFunction(()=>!!window.desk.rules.keys.work);
   assert.equal(await o.evaluate(()=>window.desk.rules.keys.work.code),false);
+  const sync=async()=>m.evaluate(value=>window.desk.library.saveOwners(value),await o.evaluate(()=>window.desk.library.ownerEnvelope));
+  await sync();
+  await m.evaluate(async()=>{await window.desk.unlock("234567");window.desk.lock()});
+  await o.evaluate(async()=>{
+    const reset=await window.desk.prepare("556677","556677",window.recovery,true);
+    await reset.apply(reset.file);
+  });
+  await sync();
+  await pull();
+  assert.ok(await m.evaluate(()=>window.desk.unlock("234567").then(()=>false,()=>true)));
+  await m.evaluate(()=>window.desk.unlock("556677"));
+  assert.ok(await m.evaluate(()=>window.desk.unlocked));
+  assert.ok(await o.evaluate(()=>window.desk.prepare("123789","123789",window.recovery,true).then(()=>false,()=>true)));
   assert.deepEqual([...owner.errors,...manager.errors],[]);
 });

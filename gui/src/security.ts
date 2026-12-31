@@ -8,11 +8,12 @@ export const initialOptions = { idle: 30, attempts: 5, minutes: 5, screen: false
 export type Options = typeof initialOptions & { screenLock?:boolean };
 export type Policy = Options & { id: string; salt: string; verifier: string; recovery: string };
 export type Attempt = { failures: number; until: number; locked: boolean; active: number };
-export type PinAction = "save" | "change" | "remove" | "fleetKey";
+export type PinAction = "save" | "change" | "remove" | "fleetKey" | "security";
 export const pinActions = {
   save: "Save settings",
   change: "Change PIN",
   remove: "Remove PIN",
+  security: "Open Security",
   fleetKey: "Access fleet key",
 };
 export type Failure = {
@@ -120,7 +121,7 @@ export function readIncident(value: unknown, actor: string): Failure | null {
   if (
     !v ||
     v.source !== actor ||
-    (v.action !== undefined && !["save","change","remove","fleetKey"].includes(v.action)) ||
+    (v.action !== undefined && !["save","change","remove","fleetKey","security"].includes(v.action)) ||
     (v.policy !== undefined && (typeof v.policy !== "string" || v.policy.length > 128)) ||
     typeof v.device !== "string" ||
     v.device.length > 100 ||

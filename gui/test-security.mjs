@@ -61,6 +61,13 @@ export async function checkSecurity(p) {
   await p.getByRole("region", {name:"Settings",exact:true}).locator("section[aria-label]").first().waitFor();
   await tap("Back");
   await btn("Lock now").waitFor();
+  const openSecurity=async()=>{
+    await p.locator(".security .gate input").fill("4826");
+    await tap("Unlock Security");
+    await p.locator(".security .gate").waitFor({state:"detached"});
+  };
+  assert.equal(await p.locator(".security article").count(),0);
+  await openSecurity();
   const permission = await p.evaluate(async () => {
     const { deviceLock } = await import("/src/device-lock.svelte.ts");
     const { app } = await import("/src/store.svelte.ts");
@@ -157,6 +164,7 @@ export async function checkSecurity(p) {
     delete window.deferPinStorage;
   });
   await second.close();
+  await openSecurity();
   await tap("Stop camera");
   await tap("Stop screen");
   await p.locator(".bell").click();
@@ -201,6 +209,7 @@ export async function checkSecurity(p) {
     const { app } = await import("/src/store.svelte.ts");
     app.openTask("security");
   });
+  await openSecurity();
   await p.locator(".report").first().click();
   await p
     .getByText(/No stills available/)

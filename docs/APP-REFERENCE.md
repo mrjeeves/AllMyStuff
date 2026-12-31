@@ -189,24 +189,44 @@ window.addEventListener("message", async event => {
 AMS accepts an ImageBitmap through this one-time channel and stores
 a small JPEG. Sites cannot supply a URL for the widget to fetch.
 
-Home syncs a small description with a SHA-256 digest. **App Library → App
-storage** shows local usage and unused versions. The default 1024 MiB
-limit applies to stored compressed packages together and to each app
-expanded. Available browser or disk space can be smaller. Keep enough
-room for both versions during an update. Use `apps storage --json`,
-`apps storage --limit-mib 2048 --yes` or `apps storage --clean --yes`.
-Cleaning discards unused versions for this fleet on this device and keeps saves.
+Home syncs a small description with a SHA-256 digest. An icon can appear
+before this device has its files. Open it once with a fleet device online,
+or run `apps cache ID` to prepare it ahead of time. A followed Domain Library
+can also supply the exact version. Use `apps cache ID --dry-run` to check
+`cached` (archive), `ready` (installed files) and `partialBytes` (fleet transfer).
 
-An app can appear on Home before its package reaches this device. Open it once
-or run `apps cache ID` while another fleet device with a copy is online. A
-followed Domain Library can also supply the exact installed version. AMS keeps
-the compressed package locally for offline use. Keep a copy of your .amsapp in
-case the browser clears site data.
+On this device, AMS commits the verified package and its unpacked files
+together. A cold launch uses the installed files offline. Existing compressed
+packages expand locally once on first use. Missing derived files can be
+rebuilt from the archive. Keep your source or .amsapp in case a browser
+clears site data. Use a regular browser profile for large apps. Private
+sessions can run out of temporary Blob storage while building a package.
+The package, your app's documents and your saves have
+separate lifetimes.
 
-While AMS is running, it can reuse up to three recently unpacked apps within
-a 32 MiB budget. Apps with more than 2,048 files skip this memory cache.
-Closing AMS or making room for another app can mean unpacking the local copy
-again. Only **Downloading** indicates a package transfer.
+**App Library → App storage** and `apps storage --json` show compressed
+packages (`used`), installed files (`expanded`), unfinished downloads
+(`partial`) and the amount cleaning would remove for this fleet (`freeable`).
+The default limit is 8192 MiB for packages and downloads combined and for
+each expanded app. An explicit limit stays in effect. The browser or disk
+may offer less. Allow space for both releases during an update. Review
+`apps storage --limit-mib 12288 --dry-run` or `apps storage --clean --dry-run`
+and use `--yes` to apply. Cleaning discards old versions and partial downloads
+in the current fleet. Installed files in use and saves stay in place.
+
+For transfers of at least 1 MiB, retry the same version to resume completed
+ranges for up to seven days. The original publisher still controls access.
+New fleet replicas and library publishers advertise compressed block hashes.
+AMS can reuse matching ranges and large expanded assets, even when a file
+moves. Keep large assets in separate files. A change inside a single gzipped
+HTML file may change most of its bytes. Older sources support full downloads.
+The pinned digest of the complete package remains authoritative.
+
+The web and CLI publishers include a `.blocks.json` file for large binary
+packages. Upload it alongside the package. Its digest appears in the signed
+package filename. Serve public CORS reads and HTTP byte ranges to support
+resume and incremental updates. If the host returns the entire file, AMS uses
+that response once. The original download still works without a block map.
 
 The binary AMSAPP2 format stores a UTF-8 definition or Chat invitation
 on one line after `AMSAPP2\n`. Its archive starts with a big-endian 32-bit

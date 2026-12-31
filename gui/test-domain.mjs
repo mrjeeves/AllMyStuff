@@ -37,6 +37,8 @@ try {
     await shelf("duo","Two apps",undefined,["1","2"])
   ];
   let index=0,offline=false;
+  const ranges=[];
+  let interrupt=false;
   let hold;
   async function whilePaused(suffix,run){
     let resume;
@@ -54,6 +56,15 @@ try {
       if(offline)return route.abort();
       if(hold && href.endsWith(hold.suffix))await hold.wait;
       const file=catalogs.get(href)??releases[index].get(href.split("/").pop());
+      const range=/^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range||"");
+      if (file && range && index===1 && href.endsWith(".amsapp")) {
+        const start=Number(range[1]),end=Number(range[2]);
+        ranges.push(start);
+        if(interrupt && start>=1048576)return route.abort();
+        return route.fulfill({status:206,headers:{"access-control-allow-origin":"*",
+          "access-control-expose-headers":"Content-Range","content-range":`bytes ${start}-${end}/${file.size}`},
+          body:Buffer.from(await file.slice(start,end+1).arrayBuffer())});
+      }
       return route.fulfill({status:file?200:404,headers:{"access-control-allow-origin":"*"},body:file?Buffer.from(await file.arrayBuffer()):""});
     }
     if(!href.startsWith(base))return route.abort();
@@ -120,8 +131,21 @@ try {
     await domain.getByText("‹ App Library").click();
     await pane.getByText("Featured apps",{exact:true}).first().click();
     await domain.getByText("Games ›").click();
+    if(readFileSync(current).length>2*1048576){
+      interrupt=true;
+      await assert.rejects(p.evaluate(async url=>{
+        const {fetchEntry,fetchRoot,descend}=await import("/src/domain-library.ts");
+        const page=(await descend(await fetchRoot(window.testLibrary,url),["games"])).at(-1);
+        await fetchEntry({page,item:page.body.apps[0]});
+      },url),/fetch|interrupted/i);
+      assert.ok(ranges.includes(0));
+      assert.deepEqual(await receipt(),first);
+      interrupt=false;
+      ranges.length=0;
+    }
     await button(domain,"Update").click();
     await button(dialog,"Update").click();await button(dialog,"Open").waitFor();
+    if(readFileSync(current).length>2*1048576)assert.ok(ranges.length && Math.min(...ranges)>=1048576);
     const result=await receipt();
     assert.deepEqual(result.ids,first.ids);assert.equal(result.site,url);assert.notEqual(result.version,first.version);
     assert.equal(await p.locator('iframe[title="Sunwake"]').count(),0);

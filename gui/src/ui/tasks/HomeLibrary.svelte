@@ -33,7 +33,7 @@
     try {
       if(action==="set") setQuota(limit);
       const summary=await storageReport(action==="clean");
-      usage=bytesLabel(summary.used)+" used on this device · "+bytesLabel(summary.reclaimable)+" unused in this fleet";
+      usage=bytesLabel(summary.used)+" packages · "+bytesLabel(summary.expanded)+" installed files · "+bytesLabel(summary.partial)+" partial downloads · "+bytesLabel(summary.freeable)+" removable in this fleet";
     } catch(e){usage=String(e);}
   }
   let dialog: HTMLDialogElement;
@@ -271,7 +271,7 @@
       <label>Device limit in MiB <input type="number" min="1" step="1" bind:value={limit}/></label>
       <button class="btn small" onclick={()=>space("set")}>Save limit</button>
       <button class="btn small" onclick={()=>space("clean")}>Clear unused packages</button>
-      <p>Applies to compressed storage and each expanded app. Clearing unused versions keeps installed apps and saves.</p>
+      <p>The limit covers packages and downloads together, and each expanded app. Cleaning removes old versions and partial downloads. Installed apps and saves stay here.</p>
     </details>
   </section>
 {/if}

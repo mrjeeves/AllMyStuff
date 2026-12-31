@@ -2,12 +2,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { MiB } from "./app-bundle";
 export async function readNativePackage(path: string, size: number) {
-  const pieces: ArrayBuffer[] = [];
+  const pieces: Blob[] = [];
   for (let offset = 0; offset < size; offset += MiB) {
     const bytes = await invoke<ArrayBuffer>("app_package_read", { path, offset, size });
     if (!offset && !bytes.byteLength) return;
     if (bytes.byteLength !== Math.min(size - offset, MiB)) throw Error("Incomplete package read.");
-    pieces.push(bytes);
+    pieces.push(new Blob([bytes]));
   }
   return new Blob(pieces);
 }

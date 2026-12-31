@@ -10,15 +10,18 @@ import { combineListings, listing, published, publishedListings, readListing, ty
 import { parsePackage, planSharedUpdate, type Installation } from "./fleet-apps";
 import type { AppLibrary } from "./app-library.svelte";
 import { envelope, hashBlob } from "./app-bundle";
-import { checkSpace, getBundle, importPackage, reviewArchive } from "./bundle-cache";
+import { assemble, checkpoint, pageSize } from "./bundle-transfer";
+import type { Block } from "./bundle-install";
+import { checkSpace, getBundle, importPackage, packagePlan, reviewArchive, transferScope } from "./bundle-cache";
 
 type Frame = Route & {data:string};
 type Page = Route & {items:Listing[]; previous?:Listing[]; title:string; nonce:string; complete:boolean};
 type Approval = Route & {id:string; ref:string; nonce:string; title:string; record:Installation; expires:number};
-type Lease = Approval & {file:Blob; busy:boolean};
+type Lease = Approval & {file:Blob; busy:boolean; blocks?:Block[]};
+type Answer = {type:string;offset:number;data:string;blocks?:Block[];more?:boolean};
 type Download = Offer & {
   ref:string; nonce:string; title:string; state:"Starting"|"Requested"|"Downloading"|"Verifying"|"Ready"|"Declined"|"Failed";
-  expires:number; size:number; done:number; parts:Blob[]; hash?:string; entry?:Installation; previous?:Installation; error?:string;
+  expires:number; size:number; done:number; accept?:(packet:Answer)=>void; hash?:string; entry?:Installation; previous?:Installation; error?:string;
 };
 const ttl=10*60_000, block=32768, burst=4;
 const same=(a:Route,b:Route)=>a.thread===b.thread && a.device===b.device;
@@ -60,7 +63,6 @@ class FleetLibrary {
   private releases=new Set<string>();
   private updateAlert?:AppNotice;
   updateCount=$state(0);
-  private pending=new Map<string,number>();
   requests=$state.raw<Approval[]>([]);
   jobs=$state.raw<Download[]>([]);
   scanning=$state(false);
@@ -149,7 +151,7 @@ class FleetLibrary {
     this.jobs=[]; this.requests=[]; this.pages=[]; this.scanning=false;
     this.checkAfter=0;
     this.syncAlerts();
-    this.leases.clear(); this.preparing.clear(); this.requested.clear(); this.pending.clear();
+    this.leases.clear(); this.preparing.clear(); this.requested.clear();
   }
   private maintain() {
     if (!this.unlocked() || this.scope!==this.identity()) {
@@ -164,7 +166,6 @@ class FleetLibrary {
     for (const j of this.jobs) {
       if (finished(j)) continue;
       if (!this.eligible(j) || now>=j.expires) this.fail(j,"The request expired or the fleet disconnected.");
-      else if (j.state==="Downloading" && now>=(this.pending.get(j.nonce)??Infinity)) this.pull(j);
     }
     if (this.jobs.some(j=>finished(j) && j.expires<=now)) this.jobs=this.jobs.filter(j=>!finished(j) || j.expires>now);
   }
@@ -241,7 +242,7 @@ class FleetLibrary {
     const old=this.jobs.find(j=>j.thread===offer.thread && j.item.id===offer.item.id);
     if (old && !finished(old)) throw Error("A request is already in progress.");
     if (this.jobs.filter(j=>!finished(j)).length>=4) throw Error("Wait for another download to finish.");
-    const j:Download={...offer,previous,title:route.title,ref:ticket(),nonce:ticket(),state:"Starting",parts:[],done:0,size:0,expires:Date.now()+20_000};
+    const j:Download={...offer,previous,title:route.title,ref:ticket(),nonce:ticket(),state:"Starting",done:0,size:0,expires:Date.now()+20_000};
     this.jobs=[j,...this.jobs.filter(other=>other!==old)];
     const {id,version,visibility}=j.item;
     void this.send(j,{type:"get",nonce:j.nonce,id,version,visibility}).catch(e=>this.fail(j,e.message));
@@ -277,7 +278,6 @@ class FleetLibrary {
     const job=this.jobs.find(j=>j.nonce===id);
     if (job && !finished(job)) void this.send(job,{type:"done",nonce:id}).catch(()=>{});
     this.jobs=this.jobs.filter(j=>j.nonce!==id);
-    this.pending.delete(id);
   }
   async decide(r:Approval,approve:boolean) {
     if (!this.requests.includes(r) || !this.active(r) || r.record.app.visibility!=="requestable")
@@ -300,9 +300,10 @@ class FleetLibrary {
       const def=r.record.app, body=JSON.stringify(def);
       const file=def.page?.bundle ? envelope(body,(await getBundle(def.page.bundle)).archive) : new Blob([body]);
       const hash=await hashBlob(file);
+      const blocks=def.page?.bundle ? await packagePlan(def.page.bundle,file) : undefined;
       if (!this.active(r) || !this.preparing.has(k)) throw Error("The app changed.");
-      this.leases.set(k,{...r,expires:Date.now()+60_000,file,busy:false});
-      await this.send(r,{type:"offer",nonce:r.nonce,size:file.size,hash});
+      this.leases.set(k,{...r,expires:Date.now()+60_000,file,busy:false,blocks});
+      await this.send(r,{type:"offer",nonce:r.nonce,size:file.size,hash,planned:!!blocks});
     } catch (e) {
       this.leases.delete(k);
       await this.send(r,{type:"unavailable",nonce:r.nonce}).catch(()=>{});
@@ -311,13 +312,76 @@ class FleetLibrary {
   }
   private fail(j:Download,message:string) {
     if (!this.jobs.includes(j) || finished(j)) return;
-    j.parts=[]; j.entry=undefined; j.state="Failed"; j.error=message; j.expires=Date.now()+ttl;
-    this.pending.delete(j.nonce);
+    j.accept=undefined; j.entry=undefined; j.state="Failed"; j.error=message; j.expires=Date.now()+ttl;
     this.jobs=[...this.jobs];
   }
-  private pull(j:Download) {
-    this.pending.set(j.nonce,Date.now()+4000);
-    void this.send(j,{type:"read",nonce:j.nonce,offset:j.done}).catch(e=>this.fail(j,e.message));
+  // Each request still needs a live lease from this publisher. Previously
+  // downloaded bytes never turn a requestable listing into a public one.
+  private async fetchPackage(j:Download, hash:string, planned:boolean) {
+    const {prefix,check}=transferScope();
+    const current=()=>{
+      check();
+      if(!this.jobs.includes(j) || j.state!=="Downloading" || !this.eligible(j))throw Error("Fleet changed.");
+    };
+    async function receive<T>(send:()=>Promise<void>, accept:(p:Answer)=>T|undefined):Promise<T>{
+      for(let n=0;n<3;n++){
+        current();
+        const result=await new Promise<T|undefined>((resolve,reject)=>{
+          const timer=setTimeout(resolve,4000);
+          j.accept=p=>{
+            try {
+              const value=accept(p);
+              if(value!==undefined){clearTimeout(timer);resolve(value);}
+            } catch(e){clearTimeout(timer);reject(e);}
+          };
+          void send().catch(e=>{clearTimeout(timer);reject(e);});
+        });
+        j.accept=undefined;
+        if(result!==undefined)return result;
+      }
+      throw Error("Transfer interrupted. Retry to resume.");
+    }
+    const nonce=j.nonce;
+    let plan:Block[]|undefined;
+    if(planned) {
+      plan=[];
+      for(let offset=0;;offset+=pageSize){
+        const page=await receive(()=>this.send(j,{type:"index",nonce,offset}),
+          p=>p.type==="blocks" && p.offset===offset ? p : undefined);
+        if(!Array.isArray(page.blocks) || !page.blocks.length || page.blocks.length>pageSize ||
+          offset>2*Math.ceil(j.size/65536)+4)throw Error("Invalid package index.");
+        plan.push(...page.blocks);
+        if(!page.more)break;
+        if(page.blocks.length!==pageSize)throw Error("Incomplete package index.");
+      }
+    }
+    const read=async(start:number,length:number)=>{
+      const parts:Blob[]=[];
+      let next=start-start%block;
+      while(next<start+length){
+        const stop=Math.min(j.size,next+burst*block);
+        await receive(()=>this.send(j,{type:"read",nonce,offset:next}),p=>{
+          if(p.type!=="chunk" || p.offset!==next || typeof p.data!=="string" || next>=stop)return;
+          const data=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
+          if(data.length!==Math.min(block,j.size-next))return;
+          parts.push(new Blob([data]));
+          next+=data.length;
+          j.expires=Date.now()+60_000;
+          return next===stop ? true : undefined;
+        });
+      }
+      return new Response(new Blob(parts).slice(start%block,start%block+length).stream()).blob();
+    };
+    const file=await assemble(prefix,hash,j.size,current,read,done=>{
+      j.done=done;
+      j.expires=Date.now()+60_000;
+      this.jobs=[...this.jobs];
+    },plan);
+    current();
+    j.state="Verifying";
+    void this.send(j,{type:"done",nonce}).catch(()=>{});
+    await this.verify(j,file);
+    await checkpoint(prefix,hash,j.size,check).clear();
   }
   private async receive(frame:Frame) {
     const route=this.eligible(frame);
@@ -370,6 +434,14 @@ class FleetLibrary {
       this.leases.delete(k);
       return;
     }
+    if (type==="index") {
+      const lease=this.leases.get(k);
+      if(!lease?.blocks || !this.active(lease) || !Number.isSafeInteger(offset) ||
+        offset<0 || offset%pageSize || offset>=lease.blocks.length)return;
+      lease.expires=Date.now()+60_000;
+      return this.send(route,{type:"blocks",nonce,offset,blocks:lease.blocks.slice(offset,offset+pageSize),
+        more:offset+pageSize<lease.blocks.length});
+    }
     if (type==="read") {
       const lease=this.leases.get(k);
       if (!lease || !this.active(lease)) return;
@@ -399,31 +471,18 @@ class FleetLibrary {
           !/^[0-9a-f]{64}$/.test(msg.hash)) return;
       j.state="Downloading";
       j.size=msg.size; j.hash=msg.hash;
-      try { await checkSpace(j.size); }
+      try { await checkSpace(j.size,msg.hash); }
       catch (e) { return this.fail(j,String(e)); }
       if (!this.jobs.includes(j) || !this.eligible(j)) return;
       j.expires=Date.now()+60_000;
-      this.pull(j);
-    } else if (type==="chunk" && j.state==="Downloading" && this.pending.has(nonce)) {
-      if (offset!==j.done || typeof msg.data!=="string") return;
-      const data=Uint8Array.from(atob(msg.data),c=>c.charCodeAt(0));
-      if (data.length!==Math.min(block,j.size-j.done)) return;
-      j.parts.push(new Blob([data]));
-      j.done+=data.length;
-      j.expires=Date.now()+60_000;
-      if (j.done===j.size) {
-        j.state="Verifying";
-        this.pending.delete(nonce);
-        void this.send(j,{type:"done",nonce}).catch(()=>{});
-        void this.verify(j).catch(e=>this.fail(j,String(e)));
-      } else if (j.parts.length%burst===0) this.pull(j);
+      void this.fetchPackage(j,msg.hash,msg.planned===true).catch(e=>this.fail(j,String(e)));
+    } else if (j.state==="Downloading") {
+      j.accept?.(msg);
+      return;
     }
     this.jobs=[...this.jobs];
   }
-  private async verify(j:Download) {
-    const file=new Blob(j.parts);
-    j.parts=[];
-    if (await hashBlob(file)!==j.hash) throw Error("Download did not match the offer.");
+  private async verify(j:Download,file:Blob) {
     const validate=(body:string)=>{
       if (JSON.parse(body).format!=="ams.app/v1") throw Error("Expected an independent app.");
       const entry=parsePackage(body);

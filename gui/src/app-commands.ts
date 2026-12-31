@@ -15,7 +15,7 @@ import { launchUserApp, mapKey, programKey } from "./user-app-launch";
 import { canPreview, setSnapshot, snapshotEnabled, snapshotKey } from "./widget-snapshot";
 import { starterKeys } from "./quick-access";
 import type { Widget } from "./widget-grid";
-import { cachedBundle, cacheReviewedBundle, checkSpace, storageReport, setQuota, importPackage, getBundle } from "./bundle-cache";
+import { bundleStatus, openBundle, cacheReviewedBundle, checkSpace, storageReport, setQuota, importPackage, getBundle } from "./bundle-cache";
 import { readNativePackage, stageNativePackage, discardPackage } from "./native-package";
 import { checkPath, envelope, MiB } from "./app-bundle";
 import { builtInKey, appOptions } from "./app-options.svelte";
@@ -579,10 +579,10 @@ export async function appCommand(library: AppLibrary, req: Request) {
   if (op === "cache") {
     const ref = record.app.page?.bundle;
     if (!record.app.page) throw Error("Only self-contained pages use the app cache.");
-    if (ref && !preview) await getBundle(ref);
-    const cached = ref ? await cachedBundle(ref) : undefined;
+    if (ref && !preview) await openBundle(ref);
+    const status = ref ? await bundleStatus(ref) : { ready: true, partialBytes: 0 };
     if (!current()) throw Error("The app changed.");
-    return { bundle: ref, inline: !ref, cached };
+    return { bundle: ref, inline: !ref, ...status };
   }
   if (op === "inspect") return {...await inspectDevice(record, library),domain:(await import("./domain-library")).sourceOf(library,record),canMakeMine:canMakeMine(record),
     newerOriginal:newerOriginal(record,library.installed,store.fleets)};

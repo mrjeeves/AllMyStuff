@@ -41,6 +41,9 @@ test("catalogs contain public packages and constrained same-site addresses",()=>
   const app={id:"games.sunwake",version:"2.49.10",name:"Sunwake",tags:[],visibility:"public",
     package:{href:"./game.amsapp",bytes:3049900,sha256:"f".repeat(64)}};
   validatePage({...root,apps:[app]});
+  const packageOf=bytes=>({...root,apps:[{...app,package:{...app.package,bytes}}]});
+  validatePage(packageOf(2**31+1));
+  assert.throws(()=>validatePage(packageOf(8*2**30+1)));
   for(const patch of [{visibility:"requestable"},{visibility:"private"},{id:"..bad"},{css:"*{}"},{name:"a\u202eb"}])
     assert.throws(()=>validatePage({...root,apps:[{...app,...patch}]}));
   assert.throws(()=>validatePage({...root,apps:[app,app]}));

@@ -1248,6 +1248,37 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const file=new Blob(Array.from({length:6},()=>crypto.getRandomValues(new Uint8Array(65000))));
       const ref=await window.cache.prepareFolder([{path:"index.html",file:new Blob(["<h1>Ready</h1>"])},{path:"data.bin",file}]);
       await window.cache.saveBundle(ref);
+      // Simulate an old phone cache. The Blob reports its real length and
+      // streams correctly, but slicing it again starts at the outer Chat
+      // envelope's byte zero. No part of that header should reach the peer.
+      const {envelope}=await import("/src/app-bundle.ts");
+      const request=indexedDB.open("ams.app-packages.v1");
+      await new Promise((resolve,reject)=>{
+        request.onsuccess=()=>{
+          const db=request.result,tx=db.transaction("packages","readwrite");
+          const store=tx.objectStore("packages"),first=store.openCursor();
+          first.onsuccess=()=>{
+            const {key,bytes,archive}=first.result.value;
+            const wire=envelope(" ".repeat(40533),archive);
+            store.put({key,bytes,archive:wire.slice(40542)});
+          };
+          tx.oncomplete=()=>{db.close();resolve();};
+          tx.onabort=()=>reject(tx.error);
+        };
+        request.onerror=()=>reject(request.error);
+      });
+      const get=IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get=function(key){
+        const req=get.call(this,key);
+        if(this.name==="packages")req.addEventListener("success",()=>{
+          const row=req.result;
+          if(row && !row.standalone){
+            const wire=envelope(" ".repeat(40533),row.archive);
+            row.archive.slice=wire.slice.bind(wire);
+          }
+        });
+        return req;
+      };
       window.records.push({app:{page:{bundle:ref}}});
       return ref;
     });
@@ -1273,6 +1304,59 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(loaded,[390000,"<h1>Ready</h1>"]);
     assert.equal(chunks,Math.ceil(ref.bytes/32768),"concurrent opens only fetch a single archive");
     await owner.close();await client.close();
+  });
+  await t.test("Retry a short chunk and fail over from a broken replica without mixing packages",async()=>{
+    const frank=await device();
+    const result=await frank.evaluate(async()=>{
+      const {packAssets,MiB}=await import("/src/app-bundle.ts");
+      const {connectBundles,openBundle,cachedBundle}=await import("/src/bundle-cache.ts");
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      const {ref,archive}=await packAssets([
+        {path:"index.html",file:new Blob(["Play"])},
+        {path:"art.bin",file:new Blob([crypto.getRandomValues(new Uint8Array(50000))])}
+      ],MiB);
+      const parts=await Promise.all([0,1].map(async i=>btoa(String.fromCharCode(
+        ...new Uint8Array(await archive.slice(i*32768,(i+1)*32768).arrayBuffer())))));
+      const requests={old:[0,0],bad:[0,0],phone:[0,0]};
+      let corrupt=false;
+      registerBrowserBackend({app_bundle_send:({scope,peer,packet})=>{
+        const reply=(from,data)=>queueMicrotask(()=>window.dispatchEvent(new CustomEvent(
+          "ams-app-bundle",{detail:{scope,peer:from,packet:{...packet,data}}})));
+        const i=packet.index;
+        if(i===-1){
+          if(!corrupt){
+            reply("old","ready");
+            reply("bad","ready");
+          }
+          reply("phone","ready");
+        }else if(corrupt){
+          reply(peer,btoa("x".repeat(atob(parts[i]).length)));
+        }else{
+          const attempt=++requests[peer][i];
+          if(peer==="old")reply(peer,btoa("AMSAPP2\n".padEnd(32768)));
+          else if(peer==="bad")reply(peer,i===0 ? btoa("y".repeat(32768)) : "!!!");
+          else {
+            reply("bad","!!!"); // A late response from the abandoned replica.
+            reply(peer,i===0 && attempt===1 ? "AA==" : parts[i]);
+          }
+        }
+      }});
+      const records=[{app:{id:"demo",page:{bundle:ref}},instance:"installed"}];
+      const connect=id=>connectBundles("our-fleet",id,()=>records,false);
+      const disconnect=connect("desktop");
+      const files=await openBundle(ref);
+      const saved=await cachedBundle(ref);
+      disconnect();
+      corrupt=true;
+      const stop=connect("other-device");
+      const error=await openBundle(ref).then(()=>"accepted",e=>e.message);
+      const damaged=await cachedBundle(ref);
+      stop();
+      return {html:files.html,requests,saved,error,damaged};
+    });
+    assert.deepEqual(result,{html:"Play",requests:{old:[1,1],bad:[1,2],phone:[2,1]},saved:true,
+      error:"App package checksum mismatch.",damaged:false});
+    await frank.close();
   });
   await t.test("Two windows recover a missing standalone package once and reopen it offline",async()=>{
     const context=await browser.newContext();
@@ -1373,7 +1457,39 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await run(phone,"storage",{"limit-mib":"1",yes:true});
     await assert.rejects(run(phone,"receive",{id:card.key,yes:true}),/storage|limit/i);
     await run(phone,"storage",{"limit-mib":"20",yes:true});
-    assert.deepEqual((await run(phone,"receive",{id:card.key,yes:true})).record.app.page.bundle,ref);
+    const installed=(await run(phone,"receive",{id:card.key,yes:true})).record;
+    assert.deepEqual(installed.app.page.bundle,ref);
+    // Recreate a second device that has the fleet record but no local archive.
+    // A preview stays in this window. Confirming the identical card must make
+    // the bytes available to a cold app window without replacing the instance.
+    await phone.evaluate(()=>new Promise((resolve,reject)=>{
+      const request=indexedDB.open("ams.app-packages.v1");
+      request.onsuccess=()=>{
+        const db=request.result,tx=db.transaction("packages","readwrite");
+        tx.objectStore("packages").clear();
+        tx.oncomplete=()=>{db.close();resolve();};
+        tx.onabort=()=>reject(tx.error);
+      };
+      request.onerror=()=>reject(request.error);
+    }));
+    assert.equal((await run(phone,"receive",{id:card.key,...dry})).installed,true);
+    assert.equal((await run(phone,"cache",{id,...dry})).cached,false);
+    const repaired=await run(phone,"receive",{id:card.key,yes:true});
+    assert.equal(repaired.installed,true);
+    assert.deepEqual(repaired.record,installed);
+    await phone.context().route("**/test-window",route=>route.fulfill({contentType:"text/html",body:"<!doctype html>"}));
+    const popup=phone.waitForEvent("popup");
+    await phone.evaluate(()=>{window.open("/test-window","_blank");});
+    const cold=await popup;
+    await cold.waitForLoadState();
+    const identity=await phone.evaluate(()=>[window.testLibrary.scope,window.testLibrary.localDevice]);
+    assert.equal(await cold.evaluate(async ([scope,device,record])=>{
+      const cache=await import("/src/bundle-cache.ts");
+      cache.connectBundles(scope,device,()=>[record],false);
+      const files=await cache.openBundle(record.app.page.bundle);
+      return files.assets.get("cards.bin").size;
+    },[...identity,installed]),2200000);
+    await cold.close();
     await phone.evaluate(()=>window.demo.browserWorkspace=undefined);
     assert.equal((await run(phone,"cache",{id,...dry})).cached,true);
     assert.equal((await run(phone,"cache",{id})).cached,true);

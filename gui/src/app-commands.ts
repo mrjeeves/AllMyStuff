@@ -15,7 +15,7 @@ import { launchUserApp, mapKey, programKey } from "./user-app-launch";
 import { canPreview, setSnapshot, snapshotEnabled, snapshotKey } from "./widget-snapshot";
 import { starterKeys } from "./quick-access";
 import type { Widget } from "./widget-grid";
-import { cachedBundle, checkSpace, storageReport, setQuota, importPackage, getBundle } from "./bundle-cache";
+import { cachedBundle, cacheReviewedBundle, checkSpace, storageReport, setQuota, importPackage, getBundle } from "./bundle-cache";
 import { readNativePackage, stageNativePackage, discardPackage } from "./native-package";
 import { checkPath, envelope, MiB } from "./app-bundle";
 import { builtInKey, appOptions } from "./app-options.svelte";
@@ -468,7 +468,15 @@ export async function appCommand(library: AppLibrary, req: Request) {
     const id = entry.app.id;
     const existing = op === "receive" || op === "install" || download ? find(id) : undefined;
     if (op === "receive" || existing || download) {
-      if (existing && sameInvitation(existing,entry)) return { ...describe(existing, library), installed: true, link };
+      if (existing && sameInvitation(existing,entry)) {
+        if (!preview && req.yes) {
+          await cacheReviewedBundle(existing);
+          const saved = find(id);
+          if (!active() || !saved || !sameInvitation(saved,entry))
+            throw Error("Installation changed. Inspect the app before retrying.");
+        }
+        return { ...describe(existing, library), installed: true, link };
+      }
       if (existing) {
         if (req.service || req.folder || req["extra-service"] || req.drive)
           throw Error("Update first, then use apps bind to change connections.");
@@ -611,6 +619,8 @@ export async function appCommand(library: AppLibrary, req: Request) {
         throw Error("Review and install the matching game with apps receive first.");
       if(preview)return {action:"join",id:record.app.id,thread:hit.thread,author:hit.author,code};
       if(!req.yes)throw Error("Confirm joining the invitation with --yes.");
+      await cacheReviewedBundle(record);
+      if(!current())throw Error("The app changed. Review the invitation again.");
       req={...req,code,guest:hit.thread==="own" ? undefined : {thread:hit.thread,author:hit.author,code}};
     }
     if(req.action==="chats"){

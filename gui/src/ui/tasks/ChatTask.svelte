@@ -42,6 +42,7 @@
   }
   import {readChatInvitation,appCardPreview,readParcel,sameInvitation,audienceMatches,compareVersions,appIcon,invitedGameRoom} from "../../fleet-apps";
   import {reviewParcel} from "../../app-sharing";
+  import {cacheReviewedBundle} from "../../bundle-cache";
   import {declineGame,declined,openInvitation} from "../../play-together";
   import type {AppLibrary} from "../../app-library.svelte";
   let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string,author?:string,thread?:string)=>void}=$props();
@@ -88,7 +89,11 @@
       if (current?.key !== line.thread) return;
       const installed = library.installed.find(r=>r.app.id===entry.app.id);
       if (library.ready && installed && sameInvitation(installed,entry)) {
-        if (!openInvitation(installed,line,entry.link)) openChatApp(entry.app.id,entry.link);
+        await cacheReviewedBundle(installed);
+        if (current?.key !== line.thread || !library.ready) return;
+        const ready = library.installed.find(r => r.app.id === entry.app.id);
+        if (!ready || !sameInvitation(ready,entry)) throw Error("The app changed. Review the package again.");
+        if (!openInvitation(ready,line,entry.link)) openChatApp(entry.app.id,entry.link);
       } else chatApp("package",body,line.author,line.thread);
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
     finally { fetchingApp = ""; }

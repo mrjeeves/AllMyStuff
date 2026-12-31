@@ -69,14 +69,20 @@ export function envelope(body: string, archive: Blob) {
     throw Error("Invalid app header.");
   return new Blob([magic, body, "\n", archive], { type: "application/octet-stream" });
 }
+// A sliced Blob can retain the entire invitation as its backing file. After
+// an IndexedDB round trip, a second slice on iOS can start at byte zero of
+// that file. Copy the stream into an independent Blob once, before caching.
+export function copyArchive(archive: Blob) {
+  return new Response(archive.stream()).blob();
+}
 export async function splitBundle(file: Blob) {
   const bytes = new Uint8Array(await file.slice(0, 128 * 1024 + magic.length + 1).arrayBuffer());
-  if (!bytesToMagic(bytes)) return;
+  if (!hasPackageHeader(bytes)) return;
   const end = bytes.indexOf(10, magic.length);
   if (end < 0) throw Error("Missing app header.");
   return { body: decode(bytes.slice(magic.length, end).buffer), archive: file.slice(end + 1) };
 }
-const bytesToMagic = (bytes: Uint8Array) => magic.split("").every((c, i) => bytes[i] === c.charCodeAt(0));
+export const hasPackageHeader = (bytes: Uint8Array) => magic.split("").every((c, i) => bytes[i] === c.charCodeAt(0));
 
 const mime: Record<string, string> = {
   html: "text/html",

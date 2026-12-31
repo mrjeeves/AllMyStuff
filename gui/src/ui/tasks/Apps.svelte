@@ -17,6 +17,7 @@
   import CreateApp, { type BuilderPage } from "./CreateApp.svelte";
   import InstallApp from "./InstallApp.svelte";
   import { matchesReview } from "../../app-setup";
+  import { cacheReviewedBundle } from "../../bundle-cache";
   import { isHome, appIds, pages, shortcutPanels, chatShortcut, type AppShortcut, type ShortcutPanel, type BuiltIn } from "../../task-navigation";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
@@ -388,8 +389,21 @@
     problem = "";
     void showStep();
   }
-  function launchReviewed(item: Item) {
+  async function launchReviewed(item: Item) {
     if (!item.userApp || stale || busy || !library.ready) return;
+    if (matches && item.userApp.app.page?.bundle) {
+      busy = true;
+      problem = "";
+      try {
+        await cacheReviewedBundle(item.userApp);
+      } catch (e) {
+        problem = e instanceof Error ? e.message : String(e);
+        return;
+      } finally {
+        busy = false;
+      }
+      if (stale || !library.ready || !matches || duplicate?.key !== item.key || !dialog?.open) return;
+    }
     dialog?.close();
     if (gameRoom && chatDialog?.author && chatDialog.thread &&
         openInvitation(item.userApp, {thread:chatDialog.thread,author:chatDialog.author}, link)) return;

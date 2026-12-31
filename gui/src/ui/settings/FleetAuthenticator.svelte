@@ -10,6 +10,7 @@
   import Icon from "../tasks/Icon.svelte";
 
   import SecuritySwitch from "./SecuritySwitch.svelte";
+  import PinBackup from "./PinBackup.svelte";
 
   let { panel = "security" }: { panel?: "security" | "recovery" | "manager" } = $props();
   const recoveryOnly = $derived(panel === "recovery");
@@ -61,13 +62,11 @@
   });
   const usesManager = $derived(p && [p.add, p.remove, p.managers].includes("manager"));
   let pending = $state.raw<Awaited<ReturnType<typeof desk.prepare>>>();
-  let recovery = $state(""),
-    downloaded = $state(false);
+  let recovery = $state("");
   function reset() {
     pending = undefined;
     registering = false;
     recovery = "";
-    downloaded = false;
     step = "";
     pin = next = repeat = legacy = warning = error = "";
     draft = undefined;
@@ -88,30 +87,21 @@
   $effect(() => {
     if (!desk.unlocked && (step === "save" || step === "change" || step === "passkey")) reset();
   });
-  function download() {
-    if (!pending) return;
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([pending.file], { type: "application/json" }));
-    link.download = "AMS-owner-recovery-" + pending.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10) + ".json";
-    link.click();
-    downloaded = true;
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  async function activate(data: string) {
+    if (!pending || step !== "backup" || deviceLock.locked) throw Error("Settings changed. Check Security.");
+    status = await pending.apply(data);
+    reset();
   }
   async function readFile(file?: File) {
     if (!file) return;
+    busy = true;
     error = "";
     recovery = "";
-    const setup = pending;
     const action = step;
     try {
       if (file.size > 2048) throw Error("Choose an Owner PIN recovery file.");
       const data = await file.text();
-      if (action !== step || pending !== setup) return;
-      if (setup) {
-        busy = true;
-        status = await setup.apply(data);
-        reset();
-      } else if (recoveryOnly && data) {
+      if (action === step && recoveryOnly && data) {
         recovery = data;
         step = "recover";
       }
@@ -528,29 +518,10 @@
   {#if direct}
     {#if step === "backup" && pending}
       <div class="backup">
-        <b>Save your Owner PIN recovery file</b>
-        <p>
-          This file can reset the PIN on an enrolled owner device. Store it privately. It replaces any
-          previous Owner PIN backup.
-        </p>
-        <button class="btn primary" disabled={busy} onclick={download}
-          >Download Owner PIN recovery file</button
-        >
-        {#if downloaded}
-          <label
-            >Choose the saved file to activate your Owner PIN
-            <input
-              type="file"
-              disabled={busy}
-              accept=".json,application/json"
-              onchange={(e) => {
-                void readFile(e.currentTarget.files?.[0]);
-                e.currentTarget.value = "";
-              }}
-            />
-          </label>
-        {/if}
-        <button class="btn" disabled={busy} onclick={reset}>Cancel</button>
+        {#if p}<p>Changing the Owner PIN replaces its previous recovery file.</p>{/if}
+        <PinBackup owner file={pending.file}
+          filename={"AMS-owner-recovery-" + pending.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) + ".json"}
+          existing={!!p} bind:busy confirm={activate} cancel={reset} />
       </div>
     {:else if step}
       <form

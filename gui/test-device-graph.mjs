@@ -45,6 +45,72 @@ test("PIN lock follows live windows and survives stale or full browser storage",
   assert.deepEqual(errors, []);
 });
 
+test("Saving a PIN requires a verified backup and persists the selected lock mode", async t => {
+  const {page, errors} = await desktopDemo(t, {viewport:{width:390,height:844}});
+  page.setDefaultTimeout(7000);
+  const click = name => page.getByRole("button", { name, exact: true }).first().click();
+  const open = () => page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.openTask("security");
+  });
+  await open();
+  await page.evaluate(() => {
+    let attempt = 0;
+    Object.defineProperty(window, "showSaveFilePicker", { value: async () => {
+      attempt++;
+      if (attempt === 1) throw new DOMException("Cancelled", "AbortError");
+      let data = attempt === 2 ? "existing" : "";
+      return {
+        getFile: async () => new File([data], "recovery.json"),
+        createWritable: async () => ({
+          write: async text => { data = attempt === 3 ? "incomplete" : text },
+          close: async () => {},
+        })
+      };
+    }});
+  });
+  await page.getByLabel("New PIN · 4–12 digits").fill("6324");
+  await page.getByLabel("Confirm PIN", {exact:true}).fill("6324");
+  await click("Continue to recovery file");
+  const activate = () => click("Save file & activate PIN");
+  for (const result of [/Save cancelled/, /Choose a new filename/, /Couldn’t verify/]) {
+    await activate();
+    await page.getByText(result).waitFor();
+    await page.getByText("PIN not active yet").waitFor();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ams.apps.preview.v1") || "[]")
+      .some(r => r.id === ":security/policy")), false);
+  }
+  await activate();
+  await page.getByText("✓ PIN active").waitFor();
+  await page.getByText("Saved · Lock screen off").waitFor();
+  await page.getByText("Security & failed unlock reports").waitFor();
+  await page.getByText("Revealing or copying the fleet key").waitFor();
+  // A fresh launch with the optional lock disabled still gates Security.
+  await page.reload();
+  await page.getByRole("button", {name:"Settings",exact:true}).first().waitFor();
+  await open();
+  await page.getByLabel("Fleet PIN for Security").fill("6324");
+  assert.equal(await page.locator("dialog.lock[open]").count(),0);
+  await click("Unlock Security");
+  await page.getByText("Saved · Lock screen off").waitFor();
+  await page.getByLabel("Use the AMS lock screen").check();
+  await page.getByText(/Unsaved changes/).waitFor();
+  await page.getByLabel("Current PIN",{exact:true}).fill("6324");
+  await click("Save settings");
+  await page.getByText("PIN settings saved.").waitFor();
+  await page.getByText("Saved · Lock screen on · 30 min idle").waitFor();
+  await page.reload();
+  await page.locator("dialog.lock[open]").waitFor();
+  await page.getByLabel("Fleet PIN",{exact:true}).fill("6324");
+  await click("Unlock");
+  await page.locator("dialog.lock[open]").waitFor({state:"hidden"});
+  await open();
+  await page.getByLabel("Fleet PIN for Security").fill("6324");
+  await click("Unlock Security");
+  await page.getByText("Saved · Lock screen on · 30 min idle").waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test("Idle device discovery lets its animations finish while it keeps looking", async t => {
   const {page, errors} = await desktopDemo(t);
   await page.emulateMedia({reducedMotion:"no-preference"});
@@ -3185,6 +3251,7 @@ test("An owner passkey opens only Fleet Authenticator and backup files stay in a
  });
  assert.deepEqual(refused,[true,true]);
  await click("Fleet PIN");
+  await page.evaluate(() => Object.defineProperty(window, "showSaveFilePicker", {value:undefined}));
  await click("Screen, camera & PIN recovery");
  const settings=page.locator(".security.settings");
  await settings.getByRole("button",{name:"Choose Owner PIN file"}).waitFor();
@@ -3211,6 +3278,7 @@ test("Security protects the built-in Fleet Authenticator and removes controls af
   const {page,errors}=await desktopDemo(t,{viewport:{width:900,height:688}});
   page.setDefaultTimeout(8000);
   await page.evaluate(async()=>{
+    Object.defineProperty(window, "showSaveFilePicker", {value:undefined});
     const {app}=await import("/src/store.svelte.ts");
     app.ownedFleet={...app.ownedFleet,in_fleet:true,is_owner:true,network_id:"test-security",members:[{device:app.localId,role:"owner",label:"Studio"}]};
     app.showTask({page:"security"});

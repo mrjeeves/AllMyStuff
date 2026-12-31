@@ -39,15 +39,22 @@ export async function checkSecurity(p) {
   await lockOption.check();
 
   assert.equal(await p.getByLabel("Lock after AMS is idle").inputValue(), "30");
-  await tap("Create recovery file");
+  await p.evaluate(() => Object.defineProperty(window, "showSaveFilePicker", { value: undefined, configurable: true }));
+  await tap("Continue to recovery file");
+  await p.getByText("PIN not active yet").waitFor();
   const wait = p.waitForEvent("download");
   await tap("Download recovery file");
   const download = await wait;
   const file = await download.path();
   await p.locator(".security [role=status]").filter({ hasText: download.suggestedFilename() }).waitFor();
-  assert.ok(await btn("Download started").isDisabled());
+  assert.equal(await btn("Download recovery file").count(), 0);
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("ams.apps.preview.v1") || "[]")
+    .some(r => r.id === ":security/policy")), false);
+  await p.locator(".security input[type=file]").setInputFiles({name:"wrong.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+  await p.getByText("Choose the recovery file you just saved.").waitFor();
   await p.locator(".security input[type=file]").setInputFiles(file);
-  await p.getByText("PIN active.", { exact: false }).waitFor();
+  await p.getByText("PIN active. Recovery file verified.").waitFor();
+  await p.getByText(/Saved · Lock screen on · 30 min idle/).waitFor();
   await tap("Save settings");
   await p.getByText("Enter your current PIN.").waitFor();
   assert.equal(await p.locator("dialog.lock[open]").count(), 0);
@@ -55,7 +62,7 @@ export async function checkSecurity(p) {
   assert.equal(await p.getByLabel("Lock after AMS is idle").inputValue(), "30");
   await fill("Current PIN", "4826");
   await tap("Save settings");
-  await p.getByText("Lock settings saved.").waitFor();
+  await p.getByText("PIN settings saved.").waitFor();
   const settings=async()=>{await tap("Screen, camera & PIN recovery");await p.getByLabel("Request camera access").waitFor()};
   await settings();
   assert.equal(await p.locator(".security.settings").getByLabel("Use the AMS lock screen").count(),0);

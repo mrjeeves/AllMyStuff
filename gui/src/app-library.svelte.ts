@@ -240,7 +240,17 @@ export class AppLibrary {
   }
   async savePolicy(value: Policy | null, expected: Policy | null) {
     if (this.policy !== expected) throw Error("PIN settings changed. Reopen Security.");
+    const epoch = this.generation;
     await this.write(policyId, value);
+    // The returned snapshot can be superseded by another window or fleet update.
+    // Only show a saved state for the policy that actually won.
+    const saved = this.policy;
+    const matches = value === null
+      ? saved === null
+      : saved && (Object.keys(value) as (keyof Policy)[]).every(key => value[key] === saved[key]);
+    if (epoch !== this.generation || !this.ready || !matches) {
+      throw Error("Couldn’t confirm your PIN settings. Check Security before trying again.");
+    }
   }
   async recordFailure(report: Failure, slot: number, scope: string) {
     if (scope !== this.securityScope || !this.ready) throw Error("Fleet changed.");

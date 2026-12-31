@@ -115,6 +115,7 @@ against both Tauri and the node dispatcher.
 | Adapted | Nearby devices | The browser verifies public Connect Number presence with the same MyOwnMesh venue codec in WebAssembly. Only the primary relay can supply the proximity hint. | `nearby_directory` |
 | Adapted | App launch and public rooms | The browser reads a constrained launch recommendation over an approved service route and uses the WebAssembly MyOwnMesh venue codec for temporary app rooms. | `app_launch_hint`, `app_room_codec` |
 | Adapted | Active connections | This Device reads payload totals from open browser routes and available WebRTC track statistics. | `route_traffic` |
+| Adapted | PIN recovery files | Verify the saved file with the browser’s file picker where available. Otherwise ask the user to select the downloaded file before activating the PIN. | `save_pin_backup` |
 | Adapted | Refresh and status | The browser owns its live catalog. Reconnect can renew the indicated peer or network. | `network_reconnect`, `mesh_status`, `session_snapshot` |
 | Connected | Fleet membership | The owner enters the browser claim code. WASM verifies the signed roster and the browser can leave. | `set_claimable`, `owned_roster`, `fleet_leave` |
 | Connected | Peer controls | Shared Rust command builders. Changes go to authorized peers, which decide whether to act. | `refresh_node`, `device_support`, `site_remote_list`, `site_remote_set_exposed`, `kvm_attach`, `kvm_detach`, `kvm_mesh_add`, `kvm_mesh_remove`, `upgrade_node`, `restart_node`, `restart_device` |

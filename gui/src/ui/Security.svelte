@@ -21,6 +21,7 @@
   import { activity } from "../security-activity.svelte";
   import OwnerActivity from "./settings/OwnerActivity.svelte";
   import PinCards from "./settings/PinCards.svelte";
+  import PinBackup from "./settings/PinBackup.svelte";
   import SecuritySwitch from "./settings/SecuritySwitch.svelte";
   import { desk, isOwner, me } from "../owner-desk.svelte";
   import FleetAuthenticator from "./settings/FleetAuthenticator.svelte";
@@ -47,8 +48,9 @@
   let status = $state(""),
     error = $state("");
   let pending = $state.raw<{ policy: Policy; file: string }>();
-  let recoveryDownload = $state("");
-  let downloading = $state(false);
+  const dirty = $derived(!!policy && (options.screenLock !== (policy.screenLock ?? true)
+    || options.idle !== policy.idle || options.attempts !== policy.attempts || options.minutes !== policy.minutes
+    || options.screen !== policy.screen || options.camera !== policy.camera));
   let fleetFile = $state<HTMLInputElement>();
   let currentInput = $state<HTMLInputElement>();
   let missingCredential = $state(false);
@@ -60,6 +62,8 @@
     if (selected) void tick().then(() => detail?.scrollIntoView({ block: "nearest" }));
   });
   const duration = (n: number) => (n === 0 ? "Off" : n >= 60 ? n / 60 + " h" : n + " min");
+  const lockSummary = (p: Policy) => p.screenLock === false ? "Lock screen off"
+    : p.idle ? "Lock screen on · " + duration(p.idle) + " idle" : "Lock screen on · manual";
   const date = (n: number) => new Date(n).toLocaleString();
   const update = () => app.openAppSettings(builtInKey("security"));
   let selectedPIN = $state<"fleet" | "owner" | "manager">("fleet");
@@ -106,8 +110,6 @@
   function clearDraft() {
     pin = repeat = current = recovery = "";
     pending = undefined;
-    recoveryDownload = "";
-    downloading = false;
     missingCredential = false;
     changing = removing = false;
     error = "";
@@ -133,24 +135,6 @@
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  }
-  $effect(() => {
-    if (!downloading) return;
-    const timer = setTimeout(() => (downloading = false), 2000);
-    return () => clearTimeout(timer);
-  });
-  function downloadRecovery() {
-    if (!pending || downloading || busy) return;
-    error = "";
-    const name = "AMS-recovery-" + pending.policy.id.slice(0, 8) + ".json";
-    try {
-      download(new Blob([pending.file], { type: "application/json" }), name);
-      recoveryDownload = name;
-      downloading = true;
-    } catch {
-      recoveryDownload = "";
-      error = "Couldn’t start the recovery file download. Try again.";
-    }
   }
   async function original(row: Failure) {
     error = "";
@@ -200,7 +184,7 @@
           ? "Access requests saved."
           : removing
             ? "Fleet PIN removed."
-            : "Lock settings saved.";
+              : "PIN settings saved.";
         clearDraft();
       } else {
         const next = await createPin(pin, { ...options });
@@ -214,29 +198,21 @@
       busy = false;
     }
   }
-  async function confirm(file: File) {
+  async function confirm(file: string) {
     const next = pending,
       before = policy;
-    if (!next || busy) return;
-    busy = true;
+    if (!next) return;
     error = "";
-    try {
-      if (file.size > 1024 || !(await verify(next.policy, await file.text(), true)))
-        throw Error("Choose the recovery file you just saved.");
-      if (pending !== next || guard.locked || before !== library.policy) return;
-      guard.acceptSetup(next.policy);
-      const scope = library.securityScope;
-      await library.savePolicy(next.policy, before);
-      activity.record(!before ? "fleetSet" : settings ? "fleetReset" : "fleetChanged", {}, scope);
-      await tick();
-      if (!settings && !guard.locked && library.policy?.id === next.policy.id) passed = library.policy;
-      clearDraft();
-      status = "PIN active. Keep the recovery file somewhere safe.";
-    } catch (e) {
-      error = String(e).replace(/^Error: /, "");
-    } finally {
-      busy = false;
-    }
+    if (!(await verify(next.policy, file, true))) throw Error("Choose the recovery file you just saved.");
+    if (pending !== next || guard.locked || before !== library.policy) throw Error("Settings changed. Check Security.");
+    guard.acceptSetup(next.policy);
+    const scope = library.securityScope;
+    await library.savePolicy(next.policy, before);
+    activity.record(!before ? "fleetSet" : settings ? "fleetReset" : "fleetChanged", {}, scope);
+    await tick();
+    if (!settings && !guard.locked && library.policy?.id === next.policy.id) passed = library.policy;
+    clearDraft();
+    status = "PIN active. Recovery file verified.";
   }
   async function recoverFleet(file: File) {
     const before = policy;
@@ -307,31 +283,11 @@
   </div>
 {/snippet}
 {#snippet backup()}
-  <div class="backup">
-    <h3>Save your recovery file</h3>
-    <p>Keep this file private. Anyone with it can unlock AMS. Select the saved file to finish setup.</p>
-    <button class="btn primary" disabled={downloading || busy} onclick={downloadRecovery}>
-      {downloading ? "Download started" : recoveryDownload ? "Download again" : "Download recovery file"}
-    </button>
-    {#if recoveryDownload}
-      <p role="status">
-        Look for <strong>{recoveryDownload}</strong> in Downloads or the folder you chose.
-      </p>
-    {/if}
-    <label
-      >Choose the saved file to activate your PIN
-      <input
-        type="file"
-        disabled={busy}
-        onchange={(e) => {
-          const f = e.currentTarget.files?.[0];
-          e.currentTarget.value = "";
-          if (f) void confirm(f);
-        }}
-      />
-    </label>
-    <button class="btn" disabled={busy} onclick={clearDraft}>Cancel</button>
-  </div>
+  {#if pending}
+    <p>Pending · {lockSummary(pending.policy)}</p>
+    <PinBackup file={pending.file} filename={"AMS-recovery-" + pending.policy.id.slice(0, 8) + ".json"}
+      existing={!!policy} bind:busy {confirm} cancel={clearDraft} />
+  {/if}
 {/snippet}
 {#snippet settingsCards()}
   <section class="permissions">
@@ -402,7 +358,7 @@
         >
           {@render fields()}
           <div class="buttons">
-            <button class="btn primary" type="submit" disabled={busy}>Create recovery file</button>
+            <button class="btn primary" type="submit" disabled={busy}>Continue to recovery file</button>
             <button class="btn" type="button" onclick={clearDraft} disabled={busy}>Cancel</button>
           </div>
         </form>
@@ -457,7 +413,7 @@
         <div class="seal"><Icon name="shield" size={32} /></div>
         <div>
           <h2>Unlock Security</h2>
-          <p>Use your Fleet PIN to open security settings and reports.</p>
+          <p>Enter your Fleet PIN to open Security and view failed unlock reports.</p>
         </div>
       </div>
       <form
@@ -538,6 +494,20 @@
             This PIN protects Security on this device. Joining a fleet replaces it with the fleet’s settings.
           </p>
         {/if}
+        <div class="protection">
+          <div class="protection-heading">
+            <h4>{policy ? "Protected by your PIN" : "What this PIN protects"}</h4>
+            {#if policy}<span class="saved">✓ PIN active</span>
+            {:else if !pending}<span>No PIN set</span>{/if}
+          </div>
+          <ul>
+            <li><Icon name="shield" size={17} />Security &amp; failed unlock reports</li>
+            <li><Icon name="settings" size={17} />{library.securityScope ? "Fleet PIN settings" : "Device PIN settings"}</li>
+            {#if library.securityScope}
+              <li><Icon name="eye" size={17} />Revealing or copying the fleet key</li>
+            {/if}
+          </ul>
+        </div>
         {#if !canManage}
           <p>Ask a fleet owner or manager to change these settings.</p>
         {:else if pending}
@@ -560,9 +530,13 @@
                 {@render fields()}
               {/if}
               <div class="options">
-                <h4>Optional protection</h4>
+                <div class="protection-heading">
+                  <h4>Optional lock screen</h4>
+                  {#if policy}<span>Saved · {lockSummary(policy)}</span>{/if}
+                </div>
                 <SecuritySwitch
                   title="Use the AMS lock screen"
+                  disabled={busy}
                   icon="lock"
                   checked={options.screenLock}
                   change={(value) => (options.screenLock = value)}
@@ -573,7 +547,7 @@
                 {#if options.screenLock}
                   <label class="inline"
                     >Lock after AMS is idle
-                    <select bind:value={options.idle}>
+                    <select disabled={busy} bind:value={options.idle}>
                       {#each idleOptions as n}<option value={n}>{duration(n)}</option>{/each}
                     </select>
                   </label>
@@ -600,13 +574,13 @@
                   <div class="pair">
                     <label
                       >Wrong attempts before lockout
-                      <select bind:value={options.attempts}>
+                      <select disabled={busy} bind:value={options.attempts}>
                         {#each [4, 5, 6, 7, 8, 9, 10, 11, 12] as n}<option value={n}>{n}</option>{/each}
                       </select>
                     </label>
                     <label
                       >Lockout duration
-                      <select bind:value={options.minutes}>
+                      <select disabled={busy} bind:value={options.minutes}>
                         {#each blockOptions as n}<option value={n}>{duration(n)}</option>{/each}
                       </select>
                     </label>
@@ -615,6 +589,9 @@
               </div>
             {/if}
             {#if policy}
+              {#if dirty && !changing && !removing}
+                <p class="unsaved">Unsaved changes. Enter your current PIN and save to apply them.</p>
+              {/if}
               {@render currentPIN()}
             {/if}
             <div class="buttons">
@@ -622,7 +599,7 @@
                 {removing
                   ? "Confirm removal"
                   : !policy || changing
-                    ? "Create recovery file"
+                  ? "Continue to recovery file"
                     : "Save settings"}
               </button>
               {#if changing || removing}
@@ -634,8 +611,8 @@
       </section>
     {/if}
 
-    {#if (!settings && error) || status || guard.warning}<p role="status">
-        {(!settings && error) || status || guard.warning}
+    {#if (!settings && error) || (status && !dirty) || guard.warning}<p role="status">
+      {(!settings && error) || (!dirty && status) || guard.warning}
       </p>{/if}
     {#if settings && policy && (policy.screen || policy.camera)}
       <section>
@@ -912,7 +889,7 @@
   }
   .recover.wide,
   .recover:has(form),
-  .recover:has(.backup) {
+  .recover:has(:global(.backup)) {
     grid-column: 1/-1;
   }
   .recover.owner {
@@ -991,7 +968,31 @@
     border-top: 1px solid var(--line);
     padding-top: 1rem;
   }
-  .options h4 {
+  .protection-heading {
+    display:flex;
+    align-items:baseline;
+    flex-wrap:wrap;
+    justify-content:space-between;
+    gap:.3rem 1rem;
+    color:var(--ink-soft);
+    font-size:.84rem;
+  }
+  .protection ul {
+    display:flex;
+    flex-wrap:wrap;
+    gap:.55rem 1.25rem;
+    padding:0;
+    margin-top:.5rem;
+    list-style:none;
+    font-size:.9rem;
+  }
+  .protection li {
+    display:flex;
+    align-items:center;
+    gap:.5rem;
+  }
+  .protection li :global(svg) {color:var(--tone);flex:none}
+  .options h4, .protection h4 {
     margin: 0 0 0.25rem;
     font-size: 0.84rem;
     color: var(--tone);
@@ -1025,21 +1026,15 @@
     margin-top: 0.75rem;
   }
 
-  .backup {
-    display: grid;
-    gap: 0.9rem;
-  }
-  .backup .btn {
-    justify-self: start;
-  }
+  .saved {color:var(--ok);font-weight:600}
+  .unsaved {color:var(--warn)}
   .buttons {
     margin-top: 0;
   }
   .pin-form,
   .pin-form form,
   .confirm,
-  .options,
-  .backup {
+  .options {
     grid-template-columns: minmax(0, 1fr);
   }
   @container pins (max-width:32rem) {

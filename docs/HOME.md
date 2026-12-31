@@ -261,7 +261,9 @@ settings on desktop. Open **Sharing** or **Support** from Home.
 On an **owner device**, open **Security → Owner PIN → Set Owner PIN**.
 The first device becomes an authenticator. Use 6 to 16 digits, different
 from your Fleet PIN. Each owner device keeps its own encrypted signing key.
-Save the **Owner PIN recovery file**, then select the saved file to finish.
+Save the **Owner PIN recovery file** in a private location. AMS verifies the
+file before activating your PIN. If your browser downloads it directly,
+select the downloaded file in the same setup screen to finish.
 Keep it private. It can reset the shared Owner PIN on an enrolled owner
 device that still holds its key. It cannot make another device an owner,
 replace a lost owner key or reset the Fleet PIN. Keep the new backup after
@@ -361,19 +363,27 @@ after removal or add capabilities that appliance firmware lacks.
 
 ### Fleet PIN and lock screen
 
-Open **Security → Fleet PIN**. Owners and managers can set a fleet PIN of
-4 to 12 digits. Download the recovery file and select the saved file to
-confirm it before the PIN takes effect. Keep it somewhere private. Anyone
-with it can unlock AMS. A replacement PIN creates a new recovery file.
+An active Fleet PIN protects **Security**, including failed unlock reports,
+changes to Fleet PIN settings, and revealing or copying the shared key in
+**Settings → Fleet**. These protections work with the AMS lock screen off.
 
-We recommend a Fleet PIN even with the lock screen off. AMS asks for it
-when opening Security, changing PIN settings or revealing or copying the shared key in Fleet
-settings. Turn on **Use the AMS lock screen** to also protect AMS windows.
+Open **Security → Fleet PIN**. Owners and managers can set a fleet PIN of
+4 to 12 digits. Choose **Continue to recovery file**, then **Save file & activate PIN**.
+Choose a new filename in a private folder. AMS verifies the file, then
+saves your PIN and lock settings together. If your browser downloads it
+directly, select the downloaded file in the same screen to finish.
+Check **PIN active** before leaving. Anyone with the recovery file can
+unlock AMS. A replacement PIN creates a new recovery file.
+
+We recommend a Fleet PIN even with the lock screen off. Turn on
+**Use the AMS lock screen** to also protect AMS windows. For an active PIN,
+enter the current PIN and choose **Save settings**. The saved lock screen
+mode and idle timeout appear separately from the PIN status.
 Existing PINs keep their lock screen on until you change this option.
 
 Enter the PIN in any locked AMS window to unlock all AMS windows in the
-same profile on this device. Other devices stay locked. In a browser, a
-new tab can join an unlocked session while another AMS tab is open. After
+same profile on this device. Other devices stay locked. With the lock screen enabled, a
+new browser tab can join an unlocked session while another AMS tab is open. After
 the last tab closes, opening AMS again requires the PIN. This is a screen
 lock for the interface. Protect your browser profile and computer separately.
 

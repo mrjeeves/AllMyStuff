@@ -513,9 +513,12 @@ async function seedTestFleet(page, manager, withMember = false) {
       changes.push(["admit",(await sdk.describeBrowserIdentity(member)).id]);
     }
     for (const [action,target] of changes) {
-      const data = core.browser_fleet_payload(network, action, target);
-      const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", signer.privateKey, data));
-      proof = JSON.parse(core.browser_fleet_commit(network, owner, JSON.stringify(proof), action, target, 100, signature)).proof;
+      const change = core.browser_fleet_prepare(network, owner, JSON.stringify(proof), action, target, 100);
+      const sign = async data => new Uint8Array(await crypto.subtle.sign("Ed25519", signer.privateKey, data));
+      const witness = change.witness_payload();
+      const signature = await sign(change.payload());
+      const evidence = witness ? await sign(witness) : new Uint8Array();
+      proof = JSON.parse(change.commit(signature, evidence)).proof;
     }
     await new Promise((resolve, reject) => {
       const db = indexedDB.open("allmystuff-browser");

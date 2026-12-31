@@ -4,8 +4,8 @@ use allmystuff_protocol::{
     ControlMessage, OwnershipControl, CLAIM_CODE_BYTES,
 };
 use myownmesh_protocol::network_state::{
-    member_log_verdict, merge_member_logs, proposal_timestamp, transition_payload, verify_log,
-    NetworkKind, Role, Transition, TransitionVariant,
+    merge_governance, proposal_timestamp, transition_payload, unix_seconds, NetworkKind,
+    NetworkState, Role, Transition, TransitionVariant,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -63,58 +63,52 @@ pub fn browser_verify_fleet(
     check(network, claimer, previous, incoming).map(|v| to_json(&v))
 }
 
-fn check(network: &str, claimer: &str, previous: Proof, incoming: Proof) -> Option<Verified> {
-    let bootstrap = previous.transitions.is_empty();
-    let transitions = if incoming.transitions.starts_with(&previous.transitions) {
-        incoming.transitions
-    } else if previous.transitions.starts_with(&incoming.transitions) {
-        previous.transitions
-    } else {
-        return None;
-    };
-    // Bound the verified cache and work on authenticated network frames.
-    if transitions.is_empty() || transitions.len() > 768 || incoming.member_log.len() > 768 {
+// Keep both inputs and their combined result bounded. Recheck the stored
+// side too: an older client could have cached unverified member decisions.
+fn project(
+    network: &str,
+    claimer: &str,
+    previous: &Proof,
+    incoming: &Proof,
+) -> Option<(NetworkState, Vec<String>)> {
+    const MAX_LOG: usize = 768;
+    const MAX_MEMBERS: usize = 2 * MAX_LOG;
+    if previous.transitions.len() > MAX_LOG
+        || incoming.transitions.len() > MAX_LOG
+        || previous.member_log.len() > MAX_MEMBERS
+        || incoming.member_log.len() > MAX_LOG
+    {
         return None;
     }
-    let governance = verify_log(network, &transitions).ok()?;
-    if governance.kind != NetworkKind::Closed {
+    let mut state = merge_governance(network, &previous.transitions, &incoming.transitions).ok()?;
+    if state.transitions.len() > MAX_LOG || state.kind != NetworkKind::Closed {
         return None;
     }
-    if bootstrap
+    if previous.transitions.is_empty()
         && !matches!(
-            governance.roles.get(claimer),
+            state.roles.get(claimer),
             Some(Role::Controller | Role::Owner)
         )
     {
         return None;
     }
-    // Keep verified signatures, even if we haven't caught up to the authority
-    // that authored a given member change yet.
-    let mut member_log = incoming.member_log;
-    member_log.retain(|entry| {
-        myownmesh_protocol::network_state::verify_transition_signatures(network, entry).is_ok()
-    });
-    let member_log = merge_member_logs(&previous.member_log, &member_log);
-    if member_log.len() > 1536 {
+    let removed = state.project_members(&previous.member_log, &incoming.member_log, unix_seconds());
+    if state.member_log.len() > MAX_MEMBERS {
         return None;
     }
-    let mut roles = governance.roles.clone();
-    let mut removed = Vec::new();
-    for (peer, granted) in member_log_verdict(&governance, &member_log, network) {
-        if granted {
-            roles.entry(peer).or_insert(Role::Member);
-        } else if !roles.contains_key(&peer) {
-            removed.push(peer);
-        }
-    }
+    Some((state, removed.into_iter().collect()))
+}
+
+fn check(network: &str, claimer: &str, previous: Proof, incoming: Proof) -> Option<Verified> {
+    let (state, removed) = project(network, claimer, &previous, &incoming)?;
     Some(Verified {
-        topology: governance.topology,
+        topology: state.topology,
         removed,
         proof: Proof {
-            transitions,
-            member_log,
+            transitions: state.transitions,
+            member_log: state.member_log,
         },
-        roles,
+        roles: state.roles,
     })
 }
 
@@ -155,86 +149,135 @@ fn change(action: &str, target: &str) -> Option<TransitionVariant> {
     }
 }
 
+// Hold a single verified snapshot across both asynchronous Web Crypto
+// signatures. In particular, never recompute the timestamp between them.
 #[wasm_bindgen]
-pub fn browser_fleet_payload(network: &str, action: &str, target: &str) -> Option<Vec<u8>> {
-    Some(transition_payload(network, &change(action, target)?))
+pub struct BrowserFleetChange {
+    network: String,
+    signer: String,
+    prior: Proof,
+    action: String,
+    target: String,
+    entry: Transition,
 }
 
 #[wasm_bindgen]
-pub fn browser_fleet_commit(
+pub fn browser_fleet_prepare(
     network: &str,
     signer: &str,
     previous: Option<String>,
     action: &str,
     target: &str,
     at: u32,
-    signature: &[u8],
-) -> Option<String> {
+) -> Option<BrowserFleetChange> {
     let variant = change(action, target)?;
-    let mut prior = Proof::default();
-    let mut next = Proof::default();
     let mut timestamp = u64::from(at);
-    if action == "found" {
+    let (prior, witness) = if action == "found" {
         if previous.is_some() {
             return None;
         }
+        (Proof::default(), None)
     } else {
-        let verified = check(
-            network,
-            signer,
-            Proof::default(),
-            serde_json::from_str(&previous?).ok()?,
-        )?;
+        let proof: Proof = serde_json::from_str(&previous?).ok()?;
+        let (state, _) = project(network, signer, &Proof::default(), &proof)?;
         // Match closed-fleet governance. Managers may administer members
         // and other managers. The target check below excludes owners.
         if target == signer
             || !matches!(
-                verified.roles.get(signer),
+                state.roles.get(signer),
                 Some(Role::Owner | Role::Controller)
             )
         {
             return None;
         }
-        match (action, verified.roles.get(target)) {
+        match (action, state.roles.get(target)) {
             ("admit", None)
             | ("promote" | "remove", Some(Role::Member))
             | ("demote", Some(Role::Controller)) => (),
             _ => return None,
         }
-        timestamp = proposal_timestamp(
-            timestamp,
-            &variant,
-            &verified.roles,
-            &verified.proof.member_log,
+        timestamp =
+            proposal_timestamp(timestamp, &variant, &state.roles, &state.member_log).ok()?;
+        let witness = state.role_witness(&state.member_log, &variant, signer)?;
+        (
+            Proof {
+                transitions: state.transitions,
+                member_log: state.member_log,
+            },
+            Some(witness),
         )
-        .ok()?;
-        prior = verified.proof;
-    }
-    let entry = Transition {
-        at: timestamp,
-        variant,
-        signers: vec![signer.into()],
-        signatures: vec![data_encoding::BASE32_NOPAD
-            .encode(signature)
-            .to_ascii_lowercase()],
     };
-    if matches!(action, "promote" | "demote") {
-        next.transitions = prior.transitions.clone();
-        next.transitions.push(entry);
-    } else if action == "found" {
-        next.transitions.push(entry);
-    } else {
-        next.member_log.push(entry);
+    Some(BrowserFleetChange {
+        network: network.into(),
+        signer: signer.into(),
+        prior,
+        action: action.into(),
+        target: target.into(),
+        entry: Transition {
+            at: timestamp,
+            variant,
+            witness,
+            signers: vec![signer.into()],
+            signatures: Vec::new(),
+        },
+    })
+}
+
+#[wasm_bindgen]
+impl BrowserFleetChange {
+    pub fn payload(&self) -> Vec<u8> {
+        transition_payload(&self.network, &self.entry.variant)
     }
-    let verified = check(network, signer, prior, next)?;
-    let expected = match action {
-        "found" => verified.roles.get(signer) == Some(&Role::Owner),
-        "promote" => verified.roles.get(target) == Some(&Role::Controller),
-        "demote" | "admit" => verified.roles.get(target) == Some(&Role::Member),
-        "remove" => !verified.roles.contains_key(target),
-        _ => false,
-    };
-    expected.then(|| to_json(&verified))
+
+    pub fn witness_payload(&self) -> Option<Vec<u8>> {
+        self.entry
+            .witness
+            .as_ref()
+            .map(|w| w.payload(&self.network, &self.entry.variant, self.entry.at))
+    }
+
+    pub fn commit(self, signature: &[u8], witness_signature: &[u8]) -> Option<String> {
+        let Self {
+            network,
+            signer,
+            prior,
+            action,
+            target,
+            mut entry,
+        } = self;
+        let encode = |bytes: &[u8]| {
+            data_encoding::BASE32_NOPAD
+                .encode(bytes)
+                .to_ascii_lowercase()
+        };
+        if signature.len() != 64 {
+            return None;
+        }
+        entry.signatures.push(encode(signature));
+        match &mut entry.witness {
+            Some(w) if witness_signature.len() == 64 => w.signature = encode(witness_signature),
+            None if witness_signature.is_empty() => (),
+            _ => return None,
+        }
+        let mut next = Proof::default();
+        match action.as_str() {
+            "found" => next.transitions.push(entry),
+            "promote" | "demote" => {
+                next.transitions = prior.transitions.clone();
+                next.transitions.push(entry);
+            }
+            _ => next.member_log.push(entry),
+        }
+        let verified = check(&network, &signer, prior, next)?;
+        let expected = match action.as_str() {
+            "found" => verified.roles.get(&signer) == Some(&Role::Owner),
+            "promote" => verified.roles.get(&target) == Some(&Role::Controller),
+            "demote" | "admit" => verified.roles.get(&target) == Some(&Role::Member),
+            "remove" => verified.removed.contains(&target),
+            _ => false,
+        };
+        expected.then(|| to_json(&verified))
+    }
 }
 
 #[wasm_bindgen]
@@ -283,6 +326,7 @@ mod tests {
         let signature = key.sign(&transition_payload(network, &variant));
         Transition {
             at,
+            witness: None,
             variant,
             signers: vec![public(key)],
             signatures: vec![data_encoding::BASE32_NOPAD
@@ -298,16 +342,14 @@ mod tests {
         let id = public(&device);
         let sign_action =
             |key: &SigningKey, previous: Option<String>, action: &str, target: &str| {
-                let bytes = browser_fleet_payload("studio", action, target)?;
-                browser_fleet_commit(
-                    "studio",
-                    &public(key),
-                    previous,
-                    action,
-                    target,
-                    10,
-                    &key.sign(&bytes).to_bytes(),
-                )
+                let change =
+                    browser_fleet_prepare("studio", &public(key), previous, action, target, 10)?;
+                let witness = change
+                    .witness_payload()
+                    .map(|p| key.sign(&p).to_bytes().to_vec())
+                    .unwrap_or_default();
+                let signature = key.sign(&change.payload());
+                change.commit(&signature.to_bytes(), &witness)
             };
         let prior = |s: &str| {
             Some(serde_json::from_str::<serde_json::Value>(s).unwrap()["proof"].to_string())
@@ -315,16 +357,15 @@ mod tests {
         let genesis = sign_action(&owner, None, "found", "").unwrap();
         assert!(sign_action(&device, prior(&genesis), "admit", &id).is_none());
         assert!(sign_action(&owner, prior(&genesis), "found", "").is_none());
-        assert!(browser_fleet_commit(
-            "studio",
-            &public(&owner),
-            prior(&genesis),
-            "admit",
-            &id,
-            10,
-            &[0; 64]
-        )
-        .is_none());
+        let prepare = || {
+            browser_fleet_prepare("studio", &public(&owner), prior(&genesis), "admit", &id, 10)
+                .unwrap()
+        };
+        let signed = owner.sign(&prepare().payload()).to_bytes();
+        let witness = owner.sign(&prepare().witness_payload().unwrap()).to_bytes();
+        assert!(prepare().commit(&[0; 64], &witness).is_none());
+        assert!(prepare().commit(&signed, &[]).is_none());
+        assert!(prepare().commit(&signed, &[0; 64]).is_none());
         let added = sign_action(&owner, prior(&genesis), "admit", &id).unwrap();
         assert!(sign_action(&device, prior(&added), "remove", &public(&owner)).is_none());
         assert!(sign_action(&device, prior(&added), "promote", &id).is_none());

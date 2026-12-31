@@ -7,11 +7,12 @@ import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import {
   BrowserHandshake, BrowserRouteSession, BrowserTls, browser_chat, browser_chat_channel, browser_chat_proof, browser_chat_relay,
-  browser_fleet_commit, browser_fleet_network, browser_fleet_payload, browser_verify_fleet,
+  browser_fleet_network, browser_fleet_prepare, browser_verify_fleet,
   browser_peer_command, browser_device_support_reply,
   browser_chat_thread, browser_incoming_key, browser_profile, initSync, mesh_display_id,
 } from "./dist-browser/app/runtime/ams-browser-core.js";
 
+import { signFleetChange } from "./src/browser/fleet-signing.ts";
 import { restoreBrowserFleet } from "./src/browser/restore-fleet.ts";
 import { browserFleetSharing } from "./src/browser/browser-fleet-sharing.ts";
 import * as core from "./dist-browser/app/runtime/ams-browser-core.js";
@@ -253,10 +254,8 @@ async function signedFleet() {
   const network = browser_fleet_network(secret);
   let at = 100;
   const change = async (previous, action, target = "", now = at++) => {
-    const payload = browser_fleet_payload(network, action, target);
-    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key, payload));
-    const result = browser_fleet_commit(network, alice.id, previous && JSON.stringify(previous),
-      action, target, now, signature);
+    const result = await signFleetChange(key, browser_fleet_prepare(network, alice.id,
+      previous && JSON.stringify(previous), action, target, now));
     assert.ok(result, "Could not sign " + action);
     return JSON.parse(result).proof;
   };
@@ -270,8 +269,7 @@ test("a signed manager can manage members and other managers but cannot change a
   const { network, first, change } = await signedFleet();
   const key = await crypto.subtle.importKey("pkcs8", bob.pkcs8, "Ed25519", false, ["sign"]);
   async function asBob(proof, action, target = other.id) {
-    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key, browser_fleet_payload(network, action, target)));
-    return browser_fleet_commit(network, bob.id, JSON.stringify(proof), action, target, 200, signature);
+    return signFleetChange(key, browser_fleet_prepare(network, bob.id, JSON.stringify(proof), action, target, 200));
   }
   assert.equal(await asBob(first, "admit"), undefined);
   const promoted = await change(first, "promote", bob.id);
@@ -292,9 +290,56 @@ test("a signed manager can manage members and other managers but cannot change a
   assert.equal(removed.roles[other.id], undefined);
   assert.ok(removed.removed.includes(other.id));
   const revoked = await change(added.proof, "demote", bob.id, 300);
+  const restore = proof => JSON.parse(browser_verify_fleet(network, alice.id, undefined, JSON.stringify(proof)));
+  assert.equal(restore(revoked).roles[other.id], "member", "the owner confirmed this manager's prior admission");
+  const afterRemoval = await change(removed.proof, "demote", bob.id, 301);
+  assert.deepEqual(restore(afterRemoval).removed, [other.id]);
   for (const action of ["admit", "promote", "demote", "remove"]) {
     assert.equal(await asBob(revoked, action), undefined);
   }
+});
+
+test("independent promotions converge and a different founder cannot replace the fleet", async () => {
+  const { network, second, change } = await signedFleet();
+  const left = await change(second, "promote", bob.id, 120);
+  const right = await change(second, "promote", other.id, 120);
+  const merge = (a, b) => browser_verify_fleet(network, alice.id, JSON.stringify(a), JSON.stringify(b));
+  const result = JSON.parse(merge(left, right));
+  assert.deepEqual(result, JSON.parse(merge(right, left)));
+  assert.equal(result.roles[bob.id], "controller");
+  assert.equal(result.roles[other.id], "controller");
+  const key = await crypto.subtle.importKey("pkcs8", bob.pkcs8, "Ed25519", false, ["sign"]);
+  const foreign = await signFleetChange(key, browser_fleet_prepare(network, bob.id, undefined, "found", "", 100));
+  assert.equal(merge(result.proof, JSON.parse(foreign).proof), undefined);
+});
+
+test("an unseen removal wins until an explicit re-admission, including after a legacy echo", async () => {
+  const { network, first, change } = await signedFleet();
+  const removed = await change(first, "remove", bob.id, 110);
+  const stale = await change({ ...first, member_log: [] }, "admit", bob.id, 130);
+  const merge = (a, b) => JSON.parse(browser_verify_fleet(network, alice.id, JSON.stringify(a), JSON.stringify(b)));
+  const joined = merge(stale, removed);
+  assert.deepEqual(joined, merge(removed, stale));
+  assert.deepEqual(joined.removed, [bob.id]);
+  const readmitted = await change(joined.proof, "admit", bob.id, 140);
+  const legacy = structuredClone(removed);
+  for (const item of legacy.member_log) delete item.witness;
+  assert.deepEqual(merge(readmitted, legacy).proof, readmitted);
+  assert.equal(merge(legacy, readmitted).roles[bob.id], "member");
+});
+
+test("stored and incoming member records need a valid witness when supplied", async () => {
+  const { first, network } = await signedFleet();
+  const bad = structuredClone(first);
+  bad.member_log[0].at += 1;
+  const verify = (a, b) => JSON.parse(browser_verify_fleet(network, alice.id, JSON.stringify(a), JSON.stringify(b)));
+  assert.deepEqual(verify(bad, bad).proof.member_log, []);
+  assert.deepEqual(verify(bad, first).proof, first);
+  assert.deepEqual(verify(first, bad).proof, first);
+  const future = structuredClone(first);
+  delete future.member_log[0].witness;
+  future.member_log[0].at = Math.floor(Date.now() / 1000) + 3600;
+  assert.deepEqual(verify(future, first).proof, first);
 });
 
 test("an immediate removal and re-admission converge across stale fleet snapshots", async () => {

@@ -1,21 +1,11 @@
 {
-  "version": "0.6.26",
+  "version": "0.6.27",
   "date": "2026-12-31",
   "items": [
     {
       "icon": "apps",
-      "title": "Open shared apps on another device",
-      "detail": "When you install an app on your phone, other devices can fetch the correct files from it. If a download fails, reopen the original Chat card to restore that version without losing your saves."
-    },
-    {
-      "icon": "apps",
-      "title": "Use AMS commands from Terminal",
-      "detail": "Desktop installers include allmystuff and amst. In a Windows Always On terminal, both commands use the account that set up the service when that account is signed in."
-    },
-    {
-      "icon": "home",
-      "title": "Scroll through Home pages",
-      "detail": "On desktop, roll the mouse wheel down to see the next page of apps or up to go back. Tall widgets and frames scroll first."
+      "title": "Keep large apps ready offline",
+      "detail": "Open an installed app without unpacking it again. Retry interrupted downloads to pick up where they stopped. Updates can reuse unchanged files."
     }
   ]
 }

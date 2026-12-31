@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.6.25",
+    "date": "2026-12-30",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Open apps and games faster",
+        "detail": "AMS spends half as long checking your other devices for a running game. Reopen a recently used app to reuse its verified files while AMS is running."
+      }
+    ]
+  },
+  {
     "version": "0.6.24",
     "date": "2026-12-30",
     "items": [

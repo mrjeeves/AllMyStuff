@@ -25,7 +25,7 @@
       name: "Fleet PIN",
       scope: "Shared across the fleet",
       state: active ? "Active" : "Recommended",
-      purpose: "Unlocks Security, failed unlock reports and the fleet key.",
+      purpose: "Protects Security and the fleet key. The AMS lock screen is optional.",
     },
     {
       id: "owner",

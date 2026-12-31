@@ -81,13 +81,24 @@ test("Saving a PIN requires a verified backup and persists the selected lock mod
       .some(r => r.id === ":security/policy")), false);
   }
   await activate();
-  await page.getByText(/PIN active · Lock screen off/).waitFor();
+  await page.getByText("✓ PIN active").waitFor();
+  await page.getByText("Saved · Lock screen off").waitFor();
+  await page.getByText("Security & failed unlock reports").waitFor();
+  await page.getByText("Revealing or copying the fleet key").waitFor();
+  // A fresh launch with the optional lock disabled still gates Security.
+  await page.reload();
+  await page.getByRole("button", {name:"Settings",exact:true}).first().waitFor();
+  await open();
+  await page.getByLabel("Fleet PIN for Security").fill("6324");
+  assert.equal(await page.locator("dialog.lock[open]").count(),0);
+  await click("Unlock Security");
+  await page.getByText("Saved · Lock screen off").waitFor();
   await page.getByLabel("Use the AMS lock screen").check();
   await page.getByText(/Unsaved changes/).waitFor();
   await page.getByLabel("Current PIN",{exact:true}).fill("6324");
   await click("Save settings");
-  await page.getByText("Lock settings saved.").waitFor();
-  await page.getByText(/PIN active · Lock screen on · 30 min idle/).waitFor();
+  await page.getByText("PIN settings saved.").waitFor();
+  await page.getByText("Saved · Lock screen on · 30 min idle").waitFor();
   await page.reload();
   await page.locator("dialog.lock[open]").waitFor();
   await page.getByLabel("Fleet PIN",{exact:true}).fill("6324");
@@ -96,7 +107,7 @@ test("Saving a PIN requires a verified backup and persists the selected lock mod
   await open();
   await page.getByLabel("Fleet PIN for Security").fill("6324");
   await click("Unlock Security");
-  await page.getByText(/PIN active · Lock screen on · 30 min idle/).waitFor();
+  await page.getByText("Saved · Lock screen on · 30 min idle").waitFor();
   assert.deepEqual(errors, []);
 });
 

@@ -54,7 +54,7 @@ export async function checkSecurity(p) {
   await p.getByText("Choose the recovery file you just saved.").waitFor();
   await p.locator(".security input[type=file]").setInputFiles(file);
   await p.getByText("PIN active. Recovery file verified.").waitFor();
-  await p.getByText(/PIN active · Lock screen on · 30 min idle/).waitFor();
+  await p.getByText(/Saved · Lock screen on · 30 min idle/).waitFor();
   await tap("Save settings");
   await p.getByText("Enter your current PIN.").waitFor();
   assert.equal(await p.locator("dialog.lock[open]").count(), 0);
@@ -62,7 +62,7 @@ export async function checkSecurity(p) {
   assert.equal(await p.getByLabel("Lock after AMS is idle").inputValue(), "30");
   await fill("Current PIN", "4826");
   await tap("Save settings");
-  await p.getByText("Lock settings saved.").waitFor();
+  await p.getByText("PIN settings saved.").waitFor();
   const settings=async()=>{await tap("Screen, camera & PIN recovery");await p.getByLabel("Request camera access").waitFor()};
   await settings();
   assert.equal(await p.locator(".security.settings").getByLabel("Use the AMS lock screen").count(),0);

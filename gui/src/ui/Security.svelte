@@ -184,7 +184,7 @@
           ? "Access requests saved."
           : removing
             ? "Fleet PIN removed."
-            : "Lock settings saved.";
+              : "PIN settings saved.";
         clearDraft();
       } else {
         const next = await createPin(pin, { ...options });
@@ -284,7 +284,7 @@
 {/snippet}
 {#snippet backup()}
   {#if pending}
-    <p>{lockSummary(pending.policy)} · Pending</p>
+    <p>Pending · {lockSummary(pending.policy)}</p>
     <PinBackup file={pending.file} filename={"AMS-recovery-" + pending.policy.id.slice(0, 8) + ".json"}
       existing={!!policy} bind:busy {confirm} cancel={clearDraft} />
   {/if}
@@ -413,7 +413,7 @@
         <div class="seal"><Icon name="shield" size={32} /></div>
         <div>
           <h2>Unlock Security</h2>
-          <p>Use your Fleet PIN to open security settings and reports.</p>
+          <p>Enter your Fleet PIN to open Security and view failed unlock reports.</p>
         </div>
       </div>
       <form
@@ -494,11 +494,20 @@
             This PIN protects Security on this device. Joining a fleet replaces it with the fleet’s settings.
           </p>
         {/if}
-        {#if policy}
-          <p class="saved">✓ PIN active · {lockSummary(policy)}</p>
-        {:else if !pending}
-          <p>No PIN set. Save your recovery file to activate the PIN and lock settings together.</p>
-        {/if}
+        <div class="protection">
+          <div class="protection-heading">
+            <h4>{policy ? "Protected by your PIN" : "What this PIN protects"}</h4>
+            {#if policy}<span class="saved">✓ PIN active</span>
+            {:else if !pending}<span>No PIN set</span>{/if}
+          </div>
+          <ul>
+            <li><Icon name="shield" size={17} />Security &amp; failed unlock reports</li>
+            <li><Icon name="settings" size={17} />{library.securityScope ? "Fleet PIN settings" : "Device PIN settings"}</li>
+            {#if library.securityScope}
+              <li><Icon name="eye" size={17} />Revealing or copying the fleet key</li>
+            {/if}
+          </ul>
+        </div>
         {#if !canManage}
           <p>Ask a fleet owner or manager to change these settings.</p>
         {:else if pending}
@@ -521,7 +530,10 @@
                 {@render fields()}
               {/if}
               <div class="options">
-                <h4>Optional protection</h4>
+                <div class="protection-heading">
+                  <h4>Optional lock screen</h4>
+                  {#if policy}<span>Saved · {lockSummary(policy)}</span>{/if}
+                </div>
                 <SecuritySwitch
                   title="Use the AMS lock screen"
                   disabled={busy}
@@ -956,7 +968,31 @@
     border-top: 1px solid var(--line);
     padding-top: 1rem;
   }
-  .options h4 {
+  .protection-heading {
+    display:flex;
+    align-items:baseline;
+    flex-wrap:wrap;
+    justify-content:space-between;
+    gap:.3rem 1rem;
+    color:var(--ink-soft);
+    font-size:.84rem;
+  }
+  .protection ul {
+    display:flex;
+    flex-wrap:wrap;
+    gap:.55rem 1.25rem;
+    padding:0;
+    margin-top:.5rem;
+    list-style:none;
+    font-size:.9rem;
+  }
+  .protection li {
+    display:flex;
+    align-items:center;
+    gap:.5rem;
+  }
+  .protection li :global(svg) {color:var(--tone);flex:none}
+  .options h4, .protection h4 {
     margin: 0 0 0.25rem;
     font-size: 0.84rem;
     color: var(--tone);

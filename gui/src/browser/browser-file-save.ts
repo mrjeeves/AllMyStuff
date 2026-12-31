@@ -1,4 +1,4 @@
-type SaveHandle = { createWritable(): Promise<FileSystemWritableFileStream> };
+type SaveHandle = Pick<FileSystemFileHandle, "createWritable" | "getFile">;
 const fallbackLimit = 64 * 1024 * 1024;
 const rangeBytes = 512 * 1024;
 export const browserSavePicker = () =>

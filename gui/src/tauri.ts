@@ -1034,6 +1034,9 @@ export function purgeAppTombstones(scope: string) {
 export function appPinStatus() {
   return requiredInvoke<{scope: string; configured: boolean}>("app_pin_status");
 }
+export function savePinBackup(data: string) {
+  return requiredInvoke<boolean>("save_pin_backup", { data });
+}
 
 export function sendBundle(scope:string,peer:string,packet:unknown) {
   return requiredInvoke<void>("app_bundle_send",{scope,peer,packet});

@@ -279,7 +279,7 @@ class OwnerDesk {
         if (p) {localStorage.removeItem(this.wrapName(p));localStorage.removeItem(this.passkeyName(p));}
         return p
           ? "Owner PIN changed. Other owners will sync when connected."
-          : "This device is your first authenticator.";
+          : "Owner PIN active. This device is your first authenticator.";
       },
     };
   }

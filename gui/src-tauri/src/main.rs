@@ -70,6 +70,7 @@ mod os_notifications;
 mod performance_monitor;
 mod performance_settings;
 mod performance_window;
+mod pin_backup;
 mod secondary_window;
 #[cfg(windows)]
 mod shell_icon;
@@ -6781,6 +6782,7 @@ fn main() {
             files_namespace_mutate,
             files_namespace_list,
             app_pin_status,
+            pin_backup::save_pin_backup,
             app_library_snapshot,
             app_library_purge_tombstones,
             app_library_apply,

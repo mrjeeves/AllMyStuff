@@ -1,6 +1,8 @@
 // The WASM change retains the verified history until commit consumes it.
 // The device's signing key always stays in Web Crypto.
 export interface PreparedFleetChange {
+  approval_request?(): string | undefined;
+  attach_approval?(proof:string): boolean;
   payload(): Uint8Array<ArrayBuffer>;
   witness_payload(): Uint8Array<ArrayBuffer> | undefined;
   commit(signature: Uint8Array, witness: Uint8Array): string | undefined;

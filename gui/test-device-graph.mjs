@@ -3139,6 +3139,74 @@ test("App Status opens just the fleet update actions, then restores Devices", as
   assert.deepEqual(errors, []);
 });
 
+test("An owner passkey opens only Fleet Authenticator and backup files stay in app settings",async t=>{
+ const {page,errors}=await desktopDemo(t);
+ const cdp=await page.context().newCDPSession(page);
+ await cdp.send("WebAuthn.enable");
+ await cdp.send("WebAuthn.addVirtualAuthenticator",{options:{
+   protocol:"ctap2",ctap2Version:"ctap2_1",transport:"internal",hasResidentKey:true,
+   hasUserVerification:true,isUserVerified:true,hasPrf:true,automaticPresenceSimulation:true
+ }});
+ const url=new URL(page.url());url.hostname="localhost";
+ await page.goto(url.toString());
+ await page.getByRole("button",{name:"Settings",exact:true}).first().waitFor();
+ page.setDefaultTimeout(7000);
+ await page.evaluate(async()=>{
+   const {app}=await import("/src/store.svelte.ts");
+   const {desk}=await import("/src/owner-desk.svelte.ts");
+   window.desk=desk;
+   app.ownedFleet={...app.ownedFleet,in_fleet:true,is_owner:true,network_id:"test-passkey",members:[{device:app.localId,role:"owner",label:"Studio"}]};
+   app.showTask({page:"security"});
+ });
+ await page.waitForFunction(()=>window.desk.library?.ready&&window.desk.library.securityScope==="test-passkey");
+ const file=await page.evaluate(async()=>{
+   const setup=await window.desk.prepare("482614","482614","");
+   await setup.apply(setup.file);
+   return setup.file;
+ });
+ const click=async name=>page.getByRole("button",{name,exact:true}).first().click();
+ const panel=page.locator(".security:not(.settings) .mfa-block");
+ const enter=async pin=>panel.getByLabel("Owner PIN",{exact:true}).fill(pin);
+ await click("Owner PIN");
+ await click("Unlock authenticator");
+ await enter("482614");await click("Unlock");
+ const toggle=panel.getByRole("switch",{name:"Unlock with a passkey"});
+ await toggle.click();
+ await enter("482614");await click("Confirm");
+ await panel.getByText("Passkey enabled on this device.").waitFor();
+ await click("Lock");await click("Unlock with passkey");
+ await page.waitForFunction(()=>window.desk.passkeySession);
+ await click("Show code");
+ await panel.getByLabel("Rotating code").waitFor();
+ await click("Hide");
+ const refused=await page.evaluate(async()=>{
+   const d=window.desk;
+   return Promise.all([d.change(d.rules,{...d.rules,add:"allow"},""),d.prepare("123456","123456","")].map(p=>p.then(()=>false,()=>true)));
+ });
+ assert.deepEqual(refused,[true,true]);
+ await click("Fleet PIN");
+ await click("Screen, camera & PIN recovery");
+ const settings=page.locator(".security.settings");
+ await settings.getByRole("button",{name:"Choose Owner PIN file"}).waitFor();
+ assert.equal(await settings.getByText("Roster approvals").count(),0);
+ const upload=async contents=>settings.getByLabel("Current Owner PIN recovery file").setInputFiles({name:"backup.json",mimeType:"application/json",buffer:Buffer.from(contents)});
+ const reset=async()=>{
+   await settings.getByLabel("New Owner PIN").fill("234567");
+   await settings.getByLabel("Confirm Owner PIN").fill("234567");
+   await click("Reset Owner PIN");
+ };
+ await upload("{}");await reset();
+ await settings.getByText(/Choose the current Owner PIN recovery/).waitFor();
+ await settings.getByRole("button",{name:"Cancel",exact:true}).click();
+ await upload(file);await reset();
+ const next=page.waitForEvent("download");
+ await click("Download Owner PIN recovery file");
+ await settings.getByLabel("Choose the saved file to activate your Owner PIN").setInputFiles(await (await next).path());
+ await settings.getByText(/Owner PIN changed/).waitFor();
+ assert.equal(await page.evaluate(()=>window.desk.hasPasskey()),false);
+ assert.deepEqual(errors,[]);
+});
+
 test("Security protects the built-in Fleet Authenticator and removes controls after a role change",async t=>{
   const {page,errors}=await desktopDemo(t,{viewport:{width:900,height:688}});
   page.setDefaultTimeout(8000);
@@ -3147,6 +3215,7 @@ test("Security protects the built-in Fleet Authenticator and removes controls af
     app.ownedFleet={...app.ownedFleet,in_fleet:true,is_owner:true,network_id:"test-security",members:[{device:app.localId,role:"owner",label:"Studio"}]};
     app.showTask({page:"security"});
   });
+  await page.getByRole("button",{name:"Owner PIN",exact:true}).click();
   const panel=page.locator(".security .mfa-block");
   const button=name=>panel.getByRole("button",{name,exact:true});
   const fill=(name,v)=>panel.getByLabel(name,{exact:true}).fill(v);
@@ -3183,7 +3252,7 @@ test("Security protects the built-in Fleet Authenticator and removes controls af
     const {app}=await import("/src/store.svelte.ts");
     app.ownedFleet={...app.ownedFleet,is_owner:false,members:[{device:app.localId,role:"controller"}]};
   });
-  await panel.getByText("Owners review protected changes in Security.").waitFor();
+  await page.getByText(/Only owner devices can change/).waitFor();
   assert.equal(await panel.getByRole("button").count(),0);
   await page.evaluate(async()=>{
     const {app}=await import("/src/store.svelte.ts");
@@ -3278,8 +3347,8 @@ test("A manager can add a member but needs an online owner to approve manager ch
     },{device,peer});
   }
   const o=owner.page,m=manager.page;
-  await o.waitForFunction(()=>window.desk.library.ready && window.desk.library.securityScope==="approval-test");
-  await m.waitForFunction(()=>window.desk.library.ready && window.desk.library.securityScope==="approval-test");
+  await o.waitForFunction(()=>window.desk.library?.ready && window.desk.library.securityScope==="approval-test");
+  await m.waitForFunction(()=>window.desk.library?.ready && window.desk.library.securityScope==="approval-test");
   const setup=await o.evaluate(async()=>{
     const setup=await window.desk.prepare("234567","234567","");
     window.recovery=setup.file;
@@ -3298,6 +3367,7 @@ test("A manager can add a member but needs an online owner to approve manager ch
     await window.receiver.authorize("new-peer","admit","new");
     window.outcome=window.receiver.authorize("guest","controller","member").then(()=>"allowed",e=>String(e));
   });
+  await o.getByRole("button",{name:"Owner PIN",exact:true}).click();
   const panel=o.locator(".security .mfa-block");
   await o.waitForFunction(()=>window.desk.queue.length===1);
   assert.equal(await panel.getByText("Make Guest a manager").count(),0);
@@ -3342,6 +3412,7 @@ test("A manager can add a member but needs an online owner to approve manager ch
   await publishRules();
   const attempt=()=>m.evaluate(()=>window.receiver.authorize("new-peer","admit","new").then(()=>"allowed",e=>String(e)));
   assert.match(await attempt(),/Register a Manager PIN/);
+  await m.getByRole("button",{name:"Manager PIN",exact:true}).click();
   const managerPanel=m.locator(".security .mfa-block");
   await managerPanel.getByRole("button",{name:"Register Manager PIN"}).click();
   await managerPanel.getByLabel("New Manager PIN").fill("824963");
@@ -3367,6 +3438,23 @@ test("A manager can add a member but needs an online owner to approve manager ch
     await request.waitFor({state:"detached"});
   }
   assert.equal(await o.evaluate(()=>window.desk.queue.length),0);
+  const feed=o.getByRole("region",{name:"Owner security activity"});
+  await feed.getByRole("button",{name:/Security activity/}).click();
+  await feed.getByText("Manager PIN check failed",{exact:true}).waitFor();
+  assert.equal(await feed.getByText("Manager PIN confirmed",{exact:true}).count(),2);
+  assert.equal(await m.getByRole("region",{name:"Owner security activity"}).count(),0);
+  assert.ok(await o.evaluate(async()=>{
+    const {activity}=await import("/src/security-activity.svelte.ts");
+    const rows=activity.rows(),size=rows.length;
+    const packet=JSON.stringify([{id:crypto.randomUUID(),at:Date.now(),kind:"ownerReset"}]);
+    activity.receive("approval-test","work","owner/activity",packet,true);
+    activity.receive("approval-test","guest","owner/activity",packet,true);
+    activity.receive("other-fleet","work","owner/activity",packet,true);
+    return size===activity.rows().length && !JSON.stringify(rows).match(/824963|333333|234567|nonce|signature|secret|payload/);
+  }));
+  await feed.getByRole("button",{name:"Alerts"}).click();
+  await feed.getByRole("switch",{name:"Approval decisions"}).uncheck();
+  await feed.getByRole("button",{name:/Security activity/}).click();
   assert.match(await m.evaluate(()=>window.receiver.authorize("guest","owner","member").then(()=>"allowed",e=>String(e))),/owner device/);
   await o.evaluate(async()=>{
     const p=window.desk.rules;
@@ -3384,7 +3472,8 @@ test("A manager can add a member but needs an online owner to approve manager ch
   });
   const pull=async()=>{
     await m.evaluate(()=>window.receiver.commands.app_bundle_send({scope:"approval-test",peer:"studio",packet:{kind:"owner/get-pin",body:window.desk.rules.pin}}));
-    await m.waitForFunction(()=>window.desk.current(window.desk.rules).then(()=>true,()=>false));
+    await m.waitForFunction(()=>!!localStorage.getItem(window.desk.wrapName(window.desk.rules)));
+    await m.evaluate(async()=>{await window.desk.current(window.desk.rules)});
   };
   await pull();
   await o.evaluate(()=>window.desk.unlock("234567"));
@@ -3403,6 +3492,7 @@ test("A manager can add a member but needs an online owner to approve manager ch
   });
   await sync();
   await pull();
+  await m.waitForFunction(async()=> (await import("/src/security-activity.svelte.ts")).activity.rows().some(r=>r.source==="studio"&&r.kind==="ownerReset"));
   assert.ok(await m.evaluate(()=>window.desk.unlock("234567").then(()=>false,()=>true)));
   await m.evaluate(()=>window.desk.unlock("556677"));
   assert.ok(await m.evaluate(()=>window.desk.unlocked));

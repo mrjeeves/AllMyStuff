@@ -1346,6 +1346,7 @@ const CLAIM_POLL: Duration = Duration::from_millis(500);
 const CLAIM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(75);
 
 struct PendingClaim {
+    approved: Option<approval::Approved>,
     rules: Option<String>,
     until: Instant,
     fleet: Option<String>,
@@ -11744,7 +11745,9 @@ impl Mesh {
                 if let Some(scope) = self.fleet_network_id() {
                     if self.owner_revision(&scope) != Ok(claim.rules)
                         || (self.protected_adds(&scope)
-                            && !self.authorize_admission(&scope, from.as_str()).await)
+                            && !self
+                                .authorize_admission(&scope, from.as_str(), claim.approved)
+                                .await)
                     {
                         let _ = self
                             .send_control(
@@ -12524,9 +12527,10 @@ impl Mesh {
             return Err("The selected fleet changed. Refresh and try again.".into());
         }
         let me = self.local_node_id().ok_or("mesh not ready")?;
+        let mut approved = None;
         let rules = if prepared.is_none() {
             if let Some(scope) = self.fleet_network_id() {
-                self.require_owner(&scope, &node, "admit").await?;
+                approved = self.require_owner(&scope, &node, "admit").await?;
                 self.owner_revision(&scope)?
             } else {
                 None
@@ -12548,6 +12552,7 @@ impl Mesh {
             pending.insert(
                 pubkey_part(&node).to_string(),
                 PendingClaim {
+                    approved,
                     rules,
                     until: deadline,
                     fleet: (!current.is_empty()).then_some(current),
@@ -14395,7 +14400,7 @@ impl Mesh {
         }
         self.check_owner_edit(&network, &device, false, delegated_on)
             .await?;
-        self.require_owner(&network, &device, "remove").await?;
+        let approved = self.require_owner(&network, &device, "remove").await?;
         // Keep the owner's local re-admit list honest so a kicked device isn't
         // re-admitted next `ensure` — a no-op for a manager (empty list). The
         // network must still match the role check above.
@@ -14421,11 +14426,15 @@ impl Mesh {
         );
         let resp = self
             .client
-            .request(&Request::GovernanceProposeEvict {
-                network,
-                target,
-                mfa_code: code,
-            })
+            .request(&approval::with_approval(
+                &network,
+                approved,
+                Request::GovernanceProposeEvict {
+                    network: network.clone(),
+                    target,
+                    mfa_code: code,
+                },
+            ))
             .await;
         match resp {
             Ok(r) if r.ok => {}
@@ -14559,16 +14568,20 @@ impl Mesh {
         self.check_owner_edit(&network, &device, role == "owner", delegated_on)
             .await?;
         let target = pubkey_part(&device).to_string();
-        self.require_owner(&network, &device, role).await?;
+        let approved = self.require_owner(&network, &device, role).await?;
         tracing::info!("granting {role} to {} on {network}", short_id(&device));
         let resp = self
             .client
-            .request(&Request::GovernanceProposeRoleGrant {
-                network,
-                target,
-                role: role.to_string(),
-                mfa_code: code,
-            })
+            .request(&approval::with_approval(
+                &network,
+                approved,
+                Request::GovernanceProposeRoleGrant {
+                    network: network.clone(),
+                    target,
+                    role: role.to_string(),
+                    mfa_code: code,
+                },
+            ))
             .await;
         match resp {
             Ok(r) if r.ok => {}
@@ -14686,15 +14699,19 @@ impl Mesh {
         let target = pubkey_part(&device).to_string();
         self.check_owner_edit(&network, &device, false, delegated_on)
             .await?;
-        self.require_owner(&network, &device, "member").await?;
+        let approved = self.require_owner(&network, &device, "member").await?;
         tracing::info!("revoking role from {} on {network}", short_id(&device));
         let resp = self
             .client
-            .request(&Request::GovernanceProposeRoleRevoke {
-                network,
-                target,
-                mfa_code: code,
-            })
+            .request(&approval::with_approval(
+                &network,
+                approved,
+                Request::GovernanceProposeRoleRevoke {
+                    network: network.clone(),
+                    target,
+                    mfa_code: code,
+                },
+            ))
             .await;
         match resp {
             Ok(r) if r.ok => {}
@@ -25803,6 +25820,7 @@ mod tests {
         let now = Instant::now();
         let deadline = now + CLAIM_REPLY_TIMEOUT;
         let request = || PendingClaim {
+            approved: None,
             rules: None,
             until: deadline,
             fleet: Some("studio".into()),

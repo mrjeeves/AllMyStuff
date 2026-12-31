@@ -17,7 +17,7 @@ pub(super) const POLICY: &str = ":security/owners";
 const DENIED: &str = "Fleet security changed. Refresh Security and try again.";
 const WAIT: u64 = 120;
 
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Key {
     key: String,
@@ -39,11 +39,14 @@ struct Rules {
     managers: String,
 }
 fn verify(key: &str, domain: &str, body: &str, sig: &str) -> bool {
+    verify_payload(key, format!("ams-{domain}-v1\n{body}").as_bytes(), sig)
+}
+fn verify_payload(key: &str, payload: &[u8], sig: &str) -> bool {
     let (Ok(key), Ok(signature)) = (STANDARD.decode(key), STANDARD.decode(sig)) else {
         return false;
     };
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, key)
-        .verify(format!("ams-{domain}-v1\n{body}").as_bytes(), &signature)
+        .verify(payload, &signature)
         .is_ok()
 }
 fn decode(scope: &str, value: &Value) -> Result<Rules, String> {
@@ -117,6 +120,119 @@ pub(super) struct Desk {
     pending: Mutex<BTreeMap<String, Pending>>,
     pub(super) edits: Mutex<()>,
 }
+
+/// Bind a second signature to the daemon's exact transition. Keep this alongside
+/// the pending claim until the target accepts, never pre-admit a device.
+pub(super) struct Approved {
+    action: Value,
+    at: u64,
+    seal: Value,
+}
+
+pub(super) fn with_approval(
+    network: &str,
+    approved: Option<Approved>,
+    fallback: super::Request,
+) -> super::Request {
+    let Some(Approved { action, at, seal }) = approved else {
+        return fallback;
+    };
+    let mfa_code = match fallback {
+        super::Request::GovernanceProposeRoleGrant { mfa_code, .. }
+        | super::Request::GovernanceProposeRoleRevoke { mfa_code, .. }
+        | super::Request::GovernanceProposeEvict { mfa_code, .. } => mfa_code,
+        other => return other,
+    };
+    super::Request::GovernanceSubmitApproval {
+        network: network.into(),
+        action,
+        at,
+        seal,
+        mfa_code,
+    }
+}
+
+fn roster_action(target: &str, operation: &str) -> Result<Value, String> {
+    Ok(match operation {
+        "admit" => json!({"kind":"role_grant","target":target,"role":"member"}),
+        "controller" | "limited" | "owner" => {
+            json!({"kind":"role_grant","target":target,"role":operation})
+        }
+        "member" => json!({"kind":"role_revoke","target":target}),
+        "remove" => json!({"kind":"evict","target":target}),
+        _ => return Err(DENIED.into()),
+    })
+}
+
+impl Mesh {
+    async fn approval_rpc(&self, request: super::Request) -> Result<Value, String> {
+        let r = self
+            .client
+            .request(&request)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !r.ok {
+            return Err(r
+                .error
+                .unwrap_or_else(|| "Update MyOwnMesh to use fleet approvals.".into()));
+        }
+        r.data.ok_or_else(|| DENIED.into())
+    }
+
+    /// Only signed edits to our own fleet are accepted from this surface.
+    pub(crate) async fn owner_policy(&self, input: Value) -> Result<Value, String> {
+        let scope = self.fleet_network_id().ok_or(DENIED)?;
+        let actor = self.local_node_id().ok_or(DENIED)?;
+        let actor = pubkey_part(&actor);
+        if !self.is_fleet_owner_signed(&scope).await {
+            return Err(DENIED.into());
+        }
+        self.validate_rules(&scope, actor, &input["record"], true)?;
+        let p = decode(&scope, &input["record"])?;
+        let mut policy = json!({"keys":p.keys,"add":p.add,"remove":p.remove,"managers":p.managers});
+        if !p.manager_keys.is_empty() {
+            policy["manager_keys"] = json!(p.manager_keys);
+        }
+        let action = json!({"kind":"set_policy","policy":policy});
+        if input.get("seal").is_none() {
+            return self
+                .approval_rpc(super::Request::GovernancePrepareApproval {
+                    network: scope,
+                    action,
+                })
+                .await;
+        }
+        let at = input["at"].as_u64().ok_or(DENIED)?;
+        if input["seal"]["signer"] != actor {
+            return Err(DENIED.into());
+        }
+        let mfa_code = input["code"].as_str().map(str::to_owned);
+        self.approval_rpc(super::Request::GovernanceSubmitApproval {
+            network: scope.clone(),
+            action,
+            at,
+            seal: input["seal"].clone(),
+            mfa_code,
+        })
+        .await?;
+        let reply = self
+            .approval_rpc(super::Request::GovernanceState { network: scope })
+            .await?;
+        let active = reply["state"]["transitions"].as_array().and_then(|log| {
+            log.iter()
+                .rev()
+                .find(|t| t["variant"]["kind"] == "owner_policy")
+        });
+        if active.is_none_or(|t| t["variant"]["change"]["policy"] != policy) {
+            return Err(
+                "The change is awaiting mesh confirmation. Refresh Security before trying again."
+                    .into(),
+            );
+        }
+        Ok(Value::Bool(true))
+    }
+}
+
 impl Mesh {
     fn owner_rules(&self, scope: &str) -> Result<Option<Rules>, String> {
         self.apps
@@ -129,7 +245,12 @@ impl Mesh {
     pub(crate) fn owner_revision(&self, scope: &str) -> Result<Option<String>, String> {
         Ok(self.owner_rules(scope)?.map(|p| p.revision))
     }
-    pub(super) async fn authorize_admission(&self, scope: &str, peer: &str) -> bool {
+    pub(super) async fn authorize_admission(
+        &self,
+        scope: &str,
+        peer: &str,
+        approved: Option<Approved>,
+    ) -> bool {
         if !matches!(
             self.fleet_signed_role(scope).await.as_deref(),
             Some("owner" | "controller")
@@ -140,12 +261,16 @@ impl Mesh {
             return role == "member";
         }
         self.client
-            .request(&super::Request::GovernanceProposeRoleGrant {
-                network: scope.into(),
-                target: pubkey_part(peer).into(),
-                role: "member".into(),
-                mfa_code: None,
-            })
+            .request(&with_approval(
+                scope,
+                approved,
+                super::Request::GovernanceProposeRoleGrant {
+                    network: scope.into(),
+                    target: pubkey_part(peer).into(),
+                    role: "member".into(),
+                    mfa_code: None,
+                },
+            ))
             .await
             .is_ok_and(|r| r.ok)
     }
@@ -225,9 +350,9 @@ impl Mesh {
         scope: &str,
         device: &str,
         action: &str,
-    ) -> Result<(), String> {
+    ) -> Result<Option<Approved>, String> {
         let Some(p) = self.owner_rules(scope)? else {
-            return Ok(());
+            return Ok(None);
         };
         let target = pubkey_part(device);
         let role = self.fleet_role_for(scope, target).await;
@@ -249,7 +374,7 @@ impl Mesh {
         }
         let mode = p.mode(current, action);
         if mode == "allow" {
-            return Ok(());
+            return Ok(None);
         }
         let local = self.local_node_id().ok_or(DENIED)?;
         let requester = pubkey_part(&local);
@@ -273,7 +398,25 @@ impl Mesh {
             .map_err(|_| DENIED)?
             .as_millis() as u64
             + WAIT * 1000;
-        let body=json!({"scope":scope,"requester":requester,"target":target,"action":action,"current":current,"mode":mode,"nonce":nonce,"expires":expires,"revision":p.revision}).to_string();
+        let prepared = if target == requester || action == "dissolve" {
+            None
+        } else {
+            let edit = roster_action(target, action)?;
+            let req = self
+                .approval_rpc(super::Request::GovernancePrepareApproval {
+                    network: scope.into(),
+                    action: edit.clone(),
+                })
+                .await?;
+            if req["mode"] != if mode == "owner" { "approval" } else { mode }
+                || req["at"].as_u64().is_none()
+                || req["payload"].as_str().is_none()
+            {
+                return Err(DENIED.into());
+            }
+            Some((edit, req))
+        };
+        let body=json!({"mesh":prepared.as_ref().map(|(_,req)|req),"scope":scope,"requester":requester,"target":target,"action":action,"current":current,"mode":mode,"nonce":nonce,"expires":expires,"revision":p.revision}).to_string();
         let (tx, rx) = oneshot::channel();
         {
             let mut queue = self.approvals.pending.lock();
@@ -327,7 +470,21 @@ impl Mesh {
         {
             return Err(DENIED.into());
         }
-        Ok(())
+        // Verify before any local side effects, including a release notification.
+        if let Some((_, req)) = &prepared {
+            if !verify_payload(
+                key,
+                req["payload"].as_str().ok_or(DENIED)?.as_bytes(),
+                answer["mesh_signature"].as_str().ok_or(DENIED)?,
+            ) {
+                return Err(DENIED.into());
+            }
+        }
+        Ok(prepared.map(|(edit, req)| Approved {
+            action: edit,
+            at: req["at"].as_u64().unwrap_or_default(),
+            seal: json!({"signer":signer,"signature":answer["mesh_signature"]}),
+        }))
     }
 }
 

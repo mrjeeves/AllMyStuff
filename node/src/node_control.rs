@@ -1675,6 +1675,7 @@ pub async fn dispatch(
             json_result(mesh.purge_app_tombstones(try_arg!(arg(a, "scope"))).await)
         }
         "app_pin_status" => json_result(mesh.app_pin_status()),
+        "owner_policy" => json_result(mesh.owner_policy(try_arg!(arg(a, "input"))).await),
         "owner_answer" => json_result(mesh.answer_owner(try_arg!(arg(a, "answer")))),
         "app_bundle_send" => json_result(
             mesh.app_bundle_send(

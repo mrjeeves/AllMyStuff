@@ -4,8 +4,8 @@ use allmystuff_protocol::{
     ControlMessage, OwnershipControl, CLAIM_CODE_BYTES,
 };
 use myownmesh_protocol::network_state::{
-    merge_governance, proposal_timestamp, transition_payload, unix_seconds, NetworkKind,
-    NetworkState, Role, Transition, TransitionVariant,
+    merge_governance, proposal_timestamp, transition_payload, unix_seconds, ApprovalAction,
+    NetworkKind, NetworkState, OwnerSeal, Role, Transition, TransitionVariant,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -159,6 +159,7 @@ pub struct BrowserFleetChange {
     action: String,
     target: String,
     entry: Transition,
+    request: Option<String>,
 }
 
 #[wasm_bindgen]
@@ -170,6 +171,24 @@ pub fn browser_fleet_prepare(
     target: &str,
     at: u32,
 ) -> Option<BrowserFleetChange> {
+    if action == "policy" {
+        let proof: Proof = serde_json::from_str(&previous?).ok()?;
+        let (state, _) = project(network, signer, &Proof::default(), &proof)?;
+        let policy = serde_json::from_str(target).ok()?;
+        let (entry, request) = state
+            .prepare_approval(signer, &ApprovalAction::SetPolicy { policy }, u64::from(at))
+            .ok()?;
+        return Some(BrowserFleetChange {
+            network: network.into(),
+            signer: signer.into(),
+            prior: proof,
+            action: action.into(),
+            target: target.into(),
+            entry,
+            request: Some(to_json(&request)),
+        });
+    }
+    let mut request = None;
     let variant = change(action, target)?;
     let mut timestamp = u64::from(at);
     let (prior, witness) = if action == "found" {
@@ -199,6 +218,23 @@ pub fn browser_fleet_prepare(
         timestamp =
             proposal_timestamp(timestamp, &variant, &state.roles, &state.member_log).ok()?;
         let witness = state.role_witness(&state.member_log, &variant, signer)?;
+        if state.owner_policy().is_some() {
+            let edit = match &variant {
+                TransitionVariant::RoleGrant { target, role } => ApprovalAction::RoleGrant {
+                    target: target.clone(),
+                    role: *role,
+                },
+                TransitionVariant::RoleRevoke { target } => ApprovalAction::RoleRevoke {
+                    target: target.clone(),
+                },
+                TransitionVariant::Evict { target } => ApprovalAction::Evict {
+                    target: target.clone(),
+                },
+                _ => return None,
+            };
+            let (_, challenge) = state.prepare_approval(signer, &edit, timestamp).ok()?;
+            request = Some(to_json(&challenge));
+        }
         (
             Proof {
                 transitions: state.transitions,
@@ -213,6 +249,7 @@ pub fn browser_fleet_prepare(
         prior,
         action: action.into(),
         target: target.into(),
+        request,
         entry: Transition {
             at: timestamp,
             variant,
@@ -225,6 +262,25 @@ pub fn browser_fleet_prepare(
 
 #[wasm_bindgen]
 impl BrowserFleetChange {
+    pub fn approval_request(&self) -> Option<String> {
+        self.request.clone()
+    }
+    pub fn attach_approval(&mut self, proof: &str) -> bool {
+        let Ok(seal) = serde_json::from_str::<OwnerSeal>(proof) else {
+            return false;
+        };
+        if self.request.is_none() {
+            return false;
+        }
+        if let TransitionVariant::OwnerPolicy { change } = &mut self.entry.variant {
+            change.seal = seal;
+        } else if let Some(witness) = self.entry.witness.as_mut() {
+            witness.approval = Some(seal);
+        } else {
+            return false;
+        }
+        true
+    }
     pub fn payload(&self) -> Vec<u8> {
         transition_payload(&self.network, &self.entry.variant)
     }
@@ -244,6 +300,7 @@ impl BrowserFleetChange {
             action,
             target,
             mut entry,
+            ..
         } = self;
         let encode = |bytes: &[u8]| {
             data_encoding::BASE32_NOPAD
@@ -262,7 +319,7 @@ impl BrowserFleetChange {
         let mut next = Proof::default();
         match action.as_str() {
             "found" => next.transitions.push(entry),
-            "promote" | "demote" => {
+            "promote" | "demote" | "policy" => {
                 next.transitions = prior.transitions.clone();
                 next.transitions.push(entry);
             }
@@ -270,6 +327,7 @@ impl BrowserFleetChange {
         }
         let verified = check(&network, &signer, prior, next)?;
         let expected = match action.as_str() {
+            "policy" => verified.proof.transitions.last().is_some_and(|t|matches!(&t.variant,TransitionVariant::OwnerPolicy{change} if change.policy.is_some() && change.policy==serde_json::from_str(&target).ok())),
             "found" => verified.roles.get(&signer) == Some(&Role::Owner),
             "promote" => verified.roles.get(&target) == Some(&Role::Controller),
             "demote" | "admit" => verified.roles.get(&target) == Some(&Role::Member),

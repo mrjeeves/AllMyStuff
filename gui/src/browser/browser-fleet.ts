@@ -1,3 +1,4 @@
+import type { MeshPolicy, MeshRequest, MeshSigner } from "../mesh-approval";
 import { signFleetChange, type PreparedFleetChange } from "./fleet-signing";
 import { restoreBrowserFleet } from "./restore-fleet";
 import { claimFor, phoneId, phonePin, readInvite, type PhoneRequest, type PhoneReview } from "../phone-setup";
@@ -63,7 +64,7 @@ function addressFor(network: string, rawVenue?: string) {
 }
 
 export async function createBrowserFleet(identity: Identity, protocol: FleetBindings, events: {
-  authorize?(target:string,action:import("../owner-security").Operation,current:string):Promise<void>;
+  authorize?(target:string,action:import("../owner-security").Operation,current:string,mesh?:MeshRequest):Promise<void|import("../owner-security").Proof>;
   confirmTab?(): boolean;
   ready?(ready: boolean): void;
   latency?(peer: string, ms: number): void;
@@ -255,15 +256,26 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       throw new Error("Only owners and managers can manage members and other managers.");
     }
     if (!credential?.key || !proof || peer === identity.id) throw new Error("Invalid fleet change.");
-    if(action!=="depart"){
-      const before=proof;
-      await events.authorize?.(peer,action==="promote"?"controller":action==="demote"?"member":action,proof.roles[peer]??"new");
-      if(before!==proof)throw Error("Fleet changed. Review the request again.");
-    }
+    const before=proof;
     const prior = action === "depart" && proof.roles[peer] === "controller"
       ? await sign(credential.key, proof.proof, "demote", peer) : proof;
     const change = action === "depart" ? "remove" : action;
-    const next = await sign(credential.key, prior.proof, change, peer);
+    const edit=protocol.prepare(protocol.network(credential.key),identity.id,JSON.stringify(prior.proof),
+      change,peer,Math.floor(Date.now()/1000));
+    if(!edit)throw Error("Refresh the fleet before changing this device.");
+    try {
+      const raw=edit.approval_request?.();
+      const mesh:MeshRequest|undefined=raw?JSON.parse(raw):undefined;
+      if(action!=="depart"){
+        const proofAnswer=await events.authorize?.(peer,action==="promote"?"controller":action==="demote"?"member":action,proof.roles[peer]??"new",mesh);
+        if(mesh&&mesh.mode!=="allow"&&(!proofAnswer?.mesh_signature||!edit.attach_approval?.(JSON.stringify({signer:proofAnswer.signer,signature:proofAnswer.mesh_signature}))))
+          throw Error("Wait for the signed fleet policy to sync.");
+      }
+      if(before!==proof||!credential?.key)throw Error("Fleet changed. Review the request again.");
+    }catch(e){edit.free();throw e;}
+    const encoded=await signFleetChange(identity.privateKey,edit);
+    if(!encoded)throw Error("The signed fleet change did not verify.");
+    const next=JSON.parse(encoded) as Verdict;
     const labels = { ...credential.labels };
     if (change === "remove") delete labels[peer];
     else if (change === "admit") labels[peer] = memberLabel(peer, label);
@@ -720,6 +732,27 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   publish();
 
   return {
+    setOwnerPolicy: (policy:MeshPolicy,signer:MeshSigner)=>command(async()=>{
+      if(!inFleet()||!proof||proof.roles[identity.id]!=="owner"||!credential?.key) throw Error("Use an owner device.");
+      const before=proof;
+      const edit=protocol.prepare(protocol.network(credential.key),identity.id,JSON.stringify(proof.proof),
+        "policy",JSON.stringify(policy),Math.floor(Date.now()/1000));
+      if(!edit)throw Error("Update your web app and reconnect to the fleet.");
+      try{
+        const raw=edit.approval_request?.();
+        if(!raw)throw Error("Update your web app to protect the fleet.");
+        const seal=await signer(JSON.parse(raw));
+        if(proof!==before||!edit.attach_approval?.(JSON.stringify(seal)))throw Error("Fleet changed. Try again.");
+      }catch(e){edit.free();throw e}
+      const encoded=await signFleetChange(identity.privateKey,edit);
+      if(!encoded||proof!==before)throw Error("The fleet policy did not verify.");
+      const next=JSON.parse(encoded) as Verdict;
+      await save({...credential,proof:next.proof});
+      proof=next;
+      revision++;
+      for(const device of peers)sendRoster(device.id);
+      publish();
+    }),
     attestChat(author:string,signature:string) {
       if(inFleet() && proof?.roles[author] && credential?.key && signature)
         return protocol.chatRelay(credential.key,identity.id,signature);

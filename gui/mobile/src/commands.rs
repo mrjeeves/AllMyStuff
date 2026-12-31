@@ -943,6 +943,16 @@ pub async fn fleet_mfa_status(
 }
 
 #[tauri::command]
+pub async fn owner_policy(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    input: Value,
+) -> Result<Value, String> {
+    state
+        .engine()?
+        .request("owner_policy", json!({"input":input}))
+        .await
+}
+#[tauri::command]
 pub async fn owner_answer(
     state: tauri::State<'_, crate::engine::EngineState>,
     answer: Value,

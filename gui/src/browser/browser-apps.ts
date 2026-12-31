@@ -234,7 +234,7 @@ export function createBrowserApps(
   };
   return {
     commands,
-    async authorize(target:string,action:Operation,current:string){
+    async authorize(target:string,action:Operation,current:string,mesh?:import("../mesh-approval").MeshRequest){
       const scope=network;
       const rules=async()=>{
         if(!scope||scope!==network)throw Error("Wait for fleet security to load.");
@@ -252,7 +252,7 @@ export function createBrowserApps(
       if(mode==="allow")return;
       if(!managers.has(device)||mode==="owner"&&!owners.has(device))throw Error("Review this change on an owner device.");
       const nonce=crypto.randomUUID(),expires=Date.now()+120000;
-      const body=JSON.stringify({scope,target,current,action,mode,nonce,expires,revision:p.revision,requester:device});
+      const body=JSON.stringify({scope,target,current,action,mode,nonce,expires,revision:p.revision,requester:device,mesh});
       const proof=await new Promise<Proof>((resolve,reject)=>{
         const timeout=setTimeout(()=>{approvals.delete(nonce);reject(Error("Owner approval expired."))},120000);
         approvals.set(nonce,(reply)=>{clearTimeout(timeout);approvals.delete(nonce);resolve(reply)});
@@ -263,6 +263,7 @@ export function createBrowserApps(
       if(!key||wrongSigner||mode==="code"&&!p.keys[proof.signer]?.code||!await checkProof(key,"approval",body,proof.signature)||
          (await rules())?.revision!==p.revision||scope!==network||Date.now()>=expires||!managers.has(device)||mode==="owner"&&!owners.has(device))
         throw Error("Cancelled or expired owner approval.");
+      return proof;
     },
     reconcile(scope: string, online: string[], authorities: string[] = [], directOwners:string[] = []) {
       const before = network === scope ? peers : new Set<string>();

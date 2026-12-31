@@ -2,8 +2,11 @@ import { untrack } from "svelte";
 import { app, canonicalNodeId as id } from "./store.svelte";
 import { deviceLock } from "./device-lock.svelte";
 import type { AppLibrary } from "./app-library.svelte";
+import { activity } from "./security-activity.svelte";
 import { notify } from "./notifications";
-import { answerOwner, onBundle, onOwnerRequest, sendBundle } from "./tauri";
+import { readProtected, protect, openPasskey, makePasskey } from "./owner-vault";
+import { meshPolicy, signPolicy, signMeshAction, validateMeshAction, type MeshRequest } from "./mesh-approval";
+import { isTauri, ownerPolicy, answerOwner, onBundle, onOwnerRequest, sendBundle } from "./tauri";
 import {
   CodeWindow,
   preparePin,
@@ -41,14 +44,16 @@ type Packet = {
     | "owner/invalid"
     | "owner/pending"
     | "owner/get-pin"
+    | "owner/activity"
+    | "owner/activity-ack"
     | "owner/pin";
   body: string;
   proof?: Proof;
   digits?: string;
 };
 const localKey = (scope: string, device: string) => "ams.owner.v1." + JSON.stringify([scope, device]);
-function vault(scope: string, device: string, key?: string): Vault | undefined {
-  const value = JSON.parse(localStorage.getItem(localKey(scope, device)) ?? "null");
+async function vault(scope: string, device: string, key?: string) {
+  const value = await readProtected<Vault>(localKey(scope,device));
   return value && (!key || value.key === key) ? value : undefined;
 }
 const blocked = "Fleet security changed. Reopen Security and try again.";
@@ -110,7 +115,7 @@ class OwnerDesk {
       throw Error(blocked);
     return lib;
   };
-  private session = $state.raw<{ key: CryptoKey; device: string; revision: string; expires: number }>();
+  private session = $state.raw<{ key: CryptoKey; device: string; revision: string; expires: number; passkey:boolean }>();
   unlocked = $derived(
     !!this.session &&
       this.session.device === me() &&
@@ -122,9 +127,9 @@ class OwnerDesk {
     return localKey(p.scope, me()) + ".pin." + p.pin;
   }
   private async current(p: Rules): Promise<OwnerWrap> {
-    const data = localStorage.getItem(this.wrapName(p));
+    const data = await readProtected<OwnerWrap>(this.wrapName(p));
     if (!data) throw Error("Waiting for another owner to sync the Owner PIN. Keep both devices online.");
-    const wrap: OwnerWrap = JSON.parse(data);
+    const wrap = data;
     if ((await wrapId(wrap)) !== p.pin) throw Error(blocked);
     return wrap;
   }
@@ -149,6 +154,7 @@ class OwnerDesk {
       try {
         key = await open();
       } catch (e) {
+        if(id.startsWith(localKey(app.fleetNetworkId??"",me())))activity.record(file?"recoveryFailed":id.endsWith(".manager")?"managerFailed":"ownerFailed");
         if (++s.tries >= 5) {
           s.tries = 0;
           s.until = Date.now() + 300000;
@@ -164,7 +170,7 @@ class OwnerDesk {
   private async signer(p: Rules, master: CryptoKey) {
     const device = me();
     if (!eligible(p, device)) throw Error(blocked);
-    const v = vault(p.scope, device, p.keys[device].key);
+    const v = await vault(p.scope, device, p.keys[device].key);
     if (!v) throw Error("This owner key is missing. Revoke it from another enrolled owner first.");
     const key = await unlockOwner(p.scope, device, v, master);
     this.ready(p);
@@ -182,9 +188,39 @@ class OwnerDesk {
     const p = this.rules;
     if (!p || !pin) throw Error("Enter the Owner PIN.");
     const key = await this.key(pin);
+    this.beginSession(p,key,false);
+  }
+  get passkeySession(){return !!this.session?.passkey && this.unlocked}
+  private passkeyName(p:Rules){return this.wrapName(p)+".passkey."+p.keys[me()].key}
+  hasPasskey(){
+    const p=this.rules;
+    return !!p && eligible(p,me()) && !!localStorage.getItem(this.passkeyName(p));
+  }
+  async setPasskey(enable:boolean,pin:string) {
+    const p=this.rules,device=me();
+    if(!p||!pin||!eligible(p,device))throw Error(blocked);
+    const master=await this.master(p,pin,false,true);
+    await this.signer(p,master);
+    const slot=this.passkeyName(p);
+    const record=enable?await makePasskey(slot,p.pin,label(device),master):undefined;
     this.ready(p);
-    if (document.hidden) throw Error(blocked);
-    this.session = { key, device: me(), revision: p.revision, expires: Date.now() + 120000 };
+    if (me()!==device)throw Error(blocked);
+    if(record)localStorage.setItem(slot,record);
+    else localStorage.removeItem(slot);
+    activity.record(enable?"passOn":"passOff",{},p.scope);
+  }
+  async unlockPasskey() {
+    const p=this.rules,device=me();
+    if(!p||!eligible(p,device))throw Error(blocked);
+    this.ready(p);
+    const master=await openPasskey(this.passkeyName(p),p.pin);
+    if(me()!==device)throw Error(blocked);
+    this.beginSession(p,await this.signer(p,master),true);
+  }
+  private beginSession(p:Rules,key:CryptoKey,passkey:boolean){
+    this.ready(p);
+    if(document.hidden)throw Error(blocked);
+    this.session={key,device:me(),revision:p.revision,expires:Date.now()+120000,passkey};
     for (const m of app.ownedFleet?.members ?? []) {
       const peer = id(m.device);
       if (peer !== me() && (isOwner(peer) || app.fleetRoleOf(peer) === "manager"))
@@ -231,16 +267,31 @@ class OwnerDesk {
             };
         this.ready(p);
         if (device !== me() || scope !== lib.securityScope) throw Error(blocked);
-        localStorage.setItem(this.wrapName(next), JSON.stringify(prepared.wrap));
-        if (v) localStorage.setItem(localKey(scope, device), JSON.stringify(v));
+        const slot=this.wrapName(next),id=localKey(scope,device);
+        const stored=await protect(slot,prepared.wrap),keyData=v&&await protect(id,v);
+        this.ready(p);
+        if (me()!==device)throw Error(blocked);
+        localStorage.setItem(slot,stored);
+        if(keyData)localStorage.setItem(id,keyData);
         await this.save(next, signer);
+        activity.record(!p?"ownerSet":file?"ownerReset":"ownerChanged",{},scope);
         this.lock();
-        if (p) localStorage.removeItem(this.wrapName(p));
+        if (p) {localStorage.removeItem(this.wrapName(p));localStorage.removeItem(this.passkeyName(p));}
         return p
           ? "Owner PIN changed. Other owners will sync when connected."
           : "This device is your first authenticator.";
       },
     };
+  }
+  enrollmentPending() {
+    const p = this.rules;
+    if (!p) return false;
+    try {
+      const pending = JSON.parse(localStorage.getItem(localKey(p.scope, me()) + ".requested") ?? "null");
+      return pending?.revision === p.revision && pending.expires > Date.now();
+    } catch {
+      return false;
+    }
   }
   async enroll(pin: string, manager = false) {
     const p = this.rules,
@@ -255,10 +306,13 @@ class OwnerDesk {
     this.ready(p, manager);
     if (device !== me()) throw Error(blocked);
     const pending = localKey(scope, device) + ".requested";
-    const prior = JSON.parse(localStorage.getItem(pending) ?? "null");
-    if (prior?.revision === p.revision && prior.expires > Date.now())
+    if (this.enrollmentPending())
       throw Error("An enrollment request is already pending.");
-    localStorage.setItem(localKey(scope, device) + (manager ? ".manager" : ""), JSON.stringify(v));
+    const slot=localKey(scope,device)+(manager?".manager":"");
+    const stored=await protect(slot,v);
+    this.ready(p,manager);
+    if(me()!==device)throw Error(blocked);
+    localStorage.setItem(slot,stored);
     const body = JSON.stringify({
       scope,
       requester: device,
@@ -281,6 +335,7 @@ class OwnerDesk {
       throw e;
     }
     localStorage.setItem(pending, JSON.stringify({ expires: Date.now() + 120000, revision: p.revision }));
+    activity.record(manager?"managerRequested":"ownerRequested",{},scope);
     return "Approve this device in Security on another owner device within two minutes.";
   }
   private async save(p: Rules, key: CryptoKey) {
@@ -290,10 +345,26 @@ class OwnerDesk {
     const signed = { body, ...(await prove(key, device, "owners", body)) };
     const lib = this.ready(p.version ? p : undefined);
     if (me() !== device || lib.securityScope !== p.scope) throw Error(blocked);
+    const signMesh=async(request:MeshRequest)=>{
+      this.ready(p.version?p:undefined);
+      if(me()!==device)throw Error(blocked);
+      return signPolicy(next,device,key,request);
+    };
+    if(isTauri()){
+      if(app.fleetMfaEnrolled) throw Error("Remove your previous external authenticator in Security before switching to the built-in one.");
+      const request=await ownerPolicy<MeshRequest>({record:signed});
+      const seal=await signMesh(request);
+      await ownerPolicy({record:signed,at:request.at,seal});
+    }else if(app.browserWorkspace){
+      if(!app.browserFleet)throw Error(blocked);
+      await app.browserFleet.setOwnerPolicy(meshPolicy(next),signMesh);
+    }else if(!import.meta.env.DEV)throw Error(blocked);
+    this.ready(p.version?p:undefined);
     await lib.saveOwners(signed);
   }
   async change(p: Rules, next: Rules, pin: string, confirmed = false) {
     this.ready(p);
+    if (!pin)throw Error("Enter your Owner PIN for this change.");
     if (!Object.keys(next.keys).some((d) => isOwner(d)))
       throw Error("Keep at least one owner key. Set up another owner first.");
     if (
@@ -306,6 +377,12 @@ class OwnerDesk {
         throw Error("Review this additional authenticator first.");
     }
     await this.save(next, await this.key(pin));
+    if (p.add!==next.add||p.managers!==next.managers||p.remove!==next.remove)activity.record("rules",{},p.scope);
+    for(const [target,entry] of Object.entries(p.keys)){
+      if(!next.keys[target])activity.record("revoked",{target},p.scope);
+      else if(next.keys[target].code!==entry.code)activity.record(entry.code?"authenticatorOff":"authenticatorOn",{target},p.scope);
+    }
+    for(const target of Object.keys(p.manager_keys??{}))if(!next.manager_keys?.[target])activity.record("managerRemoved",{target},p.scope);
   }
   async show(pin: string) {
     const p = this.rules;
@@ -337,6 +414,7 @@ class OwnerDesk {
     if (!r.local && (!this.unlocked || !this.session || this.session.expires <= Date.now()))
       throw Error("Unlock the authenticator first.");
     this.remove(r);
+    if(!r.local)activity.record(r.enroll?"enrollDeclined":"declined",{requester:r.peer,target:r.c.target,action:r.c.action},r.c.scope);
     if (r.local) await answerOwner({ nonce: r.c.nonce }).catch(() => {});
     else await sendBundle(r.c.scope, r.peer, { kind: "owner/decline", body: r.body }).catch(() => {});
   }
@@ -348,7 +426,7 @@ class OwnerDesk {
     this.ready(p, true);
     parseChallenge(r.body, p.scope, p, device);
     const name = localKey(p.scope, device) + ".manager";
-    const v: Vault | null = JSON.parse(localStorage.getItem(name) ?? "null");
+    const v = await readProtected<Vault>(name);
     if (!v || v.key !== p.manager_keys[device])
       throw Error("Ask an owner to revoke this registration, then register again.");
     const key = await this.checked(name, false, async () => {
@@ -358,15 +436,17 @@ class OwnerDesk {
         throw Error("Check the Manager PIN.");
       }
     });
-    const proof = await prove(key, device, "approval", r.body);
+    const proof = {...await prove(key,device,"approval",r.body),...await signMeshAction(key,p,r.c)};
     this.ready(p, true);
     if (device !== me() || r.c.expires <= Date.now() || !this.queue.includes(r)) throw Error(blocked);
     await answerOwner({ ...proof, nonce: r.c.nonce });
+    activity.record("confirmed",{target:r.c.target,action:r.c.action},r.c.scope);
     this.remove(r);
   }
   async approve(r: Request, pin: string) {
     const p = this.rules;
     if (!p || !eligible(p, me()) || r.c.mode === "code") throw Error(blocked);
+    if (!pin && this.passkeySession && (r.enroll || r.c.mode==="owner"))throw Error("Enter your Owner PIN for this change.");
     const key = await this.key(pin);
     if (r.enroll) {
       if (
@@ -384,6 +464,7 @@ class OwnerDesk {
         if (!isOwner(r.peer)) throw Error(blocked);
         await this.save({ ...p, keys: { ...p.keys, [r.peer]: { key: r.enroll, code: false } } }, key);
       }
+      activity.record(r.manager?"managerAdded":"enrolled",{target:r.peer},r.c.scope);
       this.remove(r);
     } else await this.sign(r, key);
   }
@@ -392,10 +473,11 @@ class OwnerDesk {
     if (!p || !eligible(p, me())) throw Error(blocked);
     this.ready(p);
     parseChallenge(r.body, p.scope, p, r.peer);
-    const proof = await prove(key, me(), "approval", r.body);
+    const proof = {...await prove(key,me(),"approval",r.body),...await signMeshAction(key,p,r.c)};
     this.ready(p);
     if (r.local) await answerOwner({ ...proof, nonce: r.c.nonce });
     else await sendBundle(p.scope, r.peer, { kind: "owner/reply", body: r.body, proof });
+    activity.record(r.c.mode==="code"?"code":"approved",{requester:r.peer,target:r.c.target,action:r.c.action},r.c.scope);
     this.remove(r);
   }
   async sendCode(r: Request, device: string, digits: string) {
@@ -413,7 +495,7 @@ class OwnerDesk {
     if (device === me()) {
       const key = this.window.use(digits);
       this.view = this.window.tick();
-      if (!key) throw Error("Open a fresh code here in Security.");
+      if (!key) {activity.record("codeFailed",{},p.scope);throw Error("Open a fresh code here in Security.");}
       await this.sign(r, key);
     } else {
       await sendBundle(p.scope, device, { kind: "owner/request", body: r.body, digits });
@@ -433,13 +515,17 @@ class OwnerDesk {
     app.toast("info", "Sent to owner devices. Check pending requests in Security.");
   }
   private async receive(scope: string, peer: string, packet: Packet, local = false) {
+    if(!local && typeof packet.body==="string" && (packet.kind==="owner/activity"||packet.kind==="owner/activity-ack")){
+      activity.receive(scope,peer,packet.kind,packet.body,this.main);
+      return;
+    }
     const p = this.rules;
     if (
       !p ||
       p.scope !== scope ||
       !packet ||
       typeof packet.body !== "string" ||
-      packet.body.length > 2048 ||
+      packet.body.length > 18000 ||
       !app.canManageFleet
     )
       return;
@@ -461,7 +547,7 @@ class OwnerDesk {
       } else {
         const wrap: OwnerWrap = JSON.parse(body);
         if ((await wrapId(wrap)) === p.pin && this.rules?.pin === p.pin && isOwner() && isOwner(peer))
-          localStorage.setItem(this.wrapName(p), JSON.stringify(wrap));
+          localStorage.setItem(this.wrapName(p), await protect(this.wrapName(p),wrap));
       }
       return;
     }
@@ -526,6 +612,7 @@ class OwnerDesk {
       r = { c, peer, local, body, enroll: c.key, manager };
     } else if (kind === "owner/request") {
       const c = parseChallenge(body, scope, p, peer);
+      if(c.mesh)validateMeshAction(p,c,c.mesh);
       if ((c.mode === "owner" || (!local && c.mode === "manager")) && !isOwner(peer)) return;
       r = { c, peer, local, body };
       if (!local && c.mode === "code") {
@@ -543,6 +630,7 @@ class OwnerDesk {
         if (key) await this.sign(r, key);
         else {
           if (!this.view.digits) this.hide();
+          activity.record("codeFailed",{requester:peer},scope);
           await sendBundle(scope, peer, { kind: "owner/invalid", body });
         }
         return;
@@ -551,6 +639,7 @@ class OwnerDesk {
     if (this.seen.has(r.c.nonce) || this.queue.length >= 12) return;
     this.seen.set(r.c.nonce, r.c.expires);
     this.queue = [...this.queue, r];
+    if(local && this.main)activity.record("requested",{target:r.c.target,action:r.c.action},scope);
     if (local) {
       if (r.c.mode === "manager" && !isOwner()) {
         if (this.main || document.hasFocus()) this.prompt = r;
@@ -560,7 +649,7 @@ class OwnerDesk {
       this.prompt = r;
       if (r.c.mode !== "code" && !p.keys[me()]) await this.sendRequest(r);
     } else {
-      if (this.main) {
+      if (this.main && activity.enabled("requests")) {
         notify({ kind: "security", approval: true, id: "owner-" + r.c.nonce, sender: "Fleet", until: 0 });
       }
     }
@@ -569,6 +658,7 @@ class OwnerDesk {
   connect(library: AppLibrary, main: boolean) {
     this.library = library;
     this.main = main;
+    const stopActivity=activity.connect(main);
     if (typeof BroadcastChannel !== "undefined") {
       const channel = (this.completed = new BroadcastChannel("ams-owner-closed"));
       channel.onmessage = (e) => {
@@ -596,7 +686,11 @@ class OwnerDesk {
       if (main && p && isOwner()) {
         const name = this.wrapName(p);
         if (name !== prior) {
-          if (prior && prior.startsWith(localKey(p.scope, me()) + ".pin.")) localStorage.removeItem(prior);
+          const prefix=localKey(p.scope, me())+".pin.";
+          for(const slot of Object.keys(localStorage)) {
+            if(slot.startsWith(prefix) && slot!==name && (!p.keys[me()] || slot!==this.passkeyName(p)))
+              localStorage.removeItem(slot);
+          }
           prior = name;
           retry = 0;
         }
@@ -639,6 +733,7 @@ class OwnerDesk {
     };
     document.addEventListener("visibilitychange", hide);
     return () => {
+      stopActivity();
       this.offered.clear();
       this.completed?.close();
       this.completed = undefined;

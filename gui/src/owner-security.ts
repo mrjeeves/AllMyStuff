@@ -17,6 +17,7 @@ export type Rules = {
 };
 export type Operation = "dissolve" | "admit" | "remove" | "owner" | "member" | "controller" | "limited";
 export type Challenge = {
+  mesh?:import("./mesh-approval").MeshRequest | null;
   scope: string;
   requester: string;
   target: string;
@@ -27,7 +28,7 @@ export type Challenge = {
   mode: Mode | "owner";
   revision: string;
 };
-export type Proof = { signer: string; signature: string };
+export type Proof = { signer: string; signature: string; mesh_signature?:string };
 export type Envelope = Proof & { body: string };
 export type Vault = { salt: string; iv: string; sealed: string; key: string };
 const text = (v: string) => new TextEncoder().encode(v);
@@ -329,7 +330,7 @@ export function parseChallenge(
   peer: string,
   now = Date.now(),
 ): Challenge {
-  if (typeof body !== "string" || body.length > 2048) throw Error("Invalid request.");
+  if (typeof body !== "string" || body.length > 18000) throw Error("Invalid request.");
   const c: Challenge = JSON.parse(body);
   if (
     c.scope !== scope ||

@@ -3225,14 +3225,15 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-protocol"
-version = "0.4.13"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.13#d57df8ed62d472b3858dec278bb45c0dc0bf6cd9"
+version = "0.4.14"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.14#7de9792104cbee2f2c5575b31ea6e9ad77cc9dcd"
 dependencies = [
  "bytes",
  "data-encoding",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "hex",
+ "ring",
  "secp256k1",
  "serde",
  "serde_json",
@@ -3243,8 +3244,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-signaling"
-version = "0.4.13"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.13#d57df8ed62d472b3858dec278bb45c0dc0bf6cd9"
+version = "0.4.14"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.14#7de9792104cbee2f2c5575b31ea6e9ad77cc9dcd"
 dependencies = [
  "async-trait",
  "bytes",

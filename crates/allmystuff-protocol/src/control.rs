@@ -364,6 +364,18 @@ pub enum Request {
     // match without depending on `myownmesh-core` here.
     /// Snapshot the signed governance state (kind, roles, transition log,
     /// pending proposals, splits) for a network.
+    GovernancePrepareApproval {
+        network: String,
+        action: Value,
+    },
+    GovernanceSubmitApproval {
+        network: String,
+        action: Value,
+        at: u64,
+        seal: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mfa_code: Option<String>,
+    },
     GovernanceState {
         network: String,
     },

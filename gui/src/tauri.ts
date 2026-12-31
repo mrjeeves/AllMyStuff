@@ -2689,6 +2689,7 @@ export async function fleetMfaStatus(): Promise<FleetMfaStatus> {
   return (await invoke("fleet_mfa_status")) as FleetMfaStatus;
 }
 
+export function ownerPolicy<T>(input:unknown){return requiredInvoke<T>("owner_policy",{input})}
 export function answerOwner(answer: {nonce:string; signer?:string; signature?:string}) {
   return requiredInvoke<void>("owner_answer",{answer});
 }

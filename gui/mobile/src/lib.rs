@@ -268,6 +268,7 @@ pub fn run() {
             commands::fleet_revoke_role,
             commands::fleet_set_hubs,
             commands::fleet_mfa_status,
+            commands::owner_policy,
             commands::owner_answer,
             commands::app_bundle_send,
             commands::fleet_mfa_disable,

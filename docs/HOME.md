@@ -258,7 +258,7 @@ settings on desktop. Open **Sharing** or **Support** from Home.
 
 ### Fleet Authenticator
 
-On an **owner device**, open **Security → Fleet Authenticator → Set Owner PIN**.
+On an **owner device**, open **Security → Owner PIN → Set Owner PIN**.
 The first device becomes an authenticator. Use 6 to 16 digits, different
 from your Fleet PIN. Each owner device keeps its own encrypted signing key.
 Save the **Owner PIN recovery file**, then select the saved file to finish.
@@ -289,7 +289,7 @@ owners. Ownership and adding another owner key always need an Owner PIN
 once set up. Approval never grants the requester a new role.
 
 - **Manager PIN** is off by default. An owner chooses the actions that
-  qualify. The manager opens **Security > Register Manager PIN** on that
+  qualify. The manager opens **Security → Manager PIN → Register Manager PIN** on that
   device and sets a personal PIN. An owner reviews the device and confirms
   registration once in **Pending changes**. The manager enters their PIN
   for each eligible action, even when an owner is offline. Each device has
@@ -302,18 +302,51 @@ once set up. Approval never grants the requester a new role.
   to inspect either side, then **Approve** or **Decline**. Requests expire
   after two minutes.
 - **6-digit code** — Choose the authenticator on the requesting device.
-  On that authenticator, unlock with your Owner PIN and choose **Show code**. Keep
+  On that authenticator, unlock and choose **Show code**. Keep
   Security open. Each code lasts up to 30 seconds and works once. The
   display locks after 90 seconds, five wrong codes or hiding the page.
 
 Keep both devices online. Update AMS on all devices and let Security sync
-before relying on these controls. AMS checks actions initiated through
-updated clients with the policy. Older clients, devices awaiting their
-first sync and clients using the MyOwnMesh daemon directly can operate
-outside these checks. Protect the device account and local daemon access.
+before relying on these controls. Selecting an Owner PIN enables a signed
+MyOwnMesh approval policy for protected roster changes. Changes initiated
+through the CLI follow the same rules. Confirm the action in AMS within two
+minutes and check the roster again after a timeout. Update the underlying
+daemon and all clients first. Protect the OS account and local daemon access.
 If you already enabled a separate authenticator with MyOwnMesh, its checks
 remain active until you deliberately remove it using its existing code or
 recovery code. AMS no longer offers new external enrollment.
+
+### Owner security activity
+
+Open **Security → Security activity** on an owner device. Choose **Alerts**
+to select which activity categories create notifications here. Filtering the
+list or silencing alerts leaves the history and live approvals intact. The
+usual system notification preference still applies. New requests appear in
+**Security → Owner PIN → Pending changes** after unlocking Fleet Authenticator.
+
+Online AMS clients deliver activity directly to current owners. A returning
+owner can catch up while each reporting client is connected. Each source
+retains up to 32 summaries for 30 days. The view shows up to 128 recent
+events. They describe what the reporting device observed. Confirm the outcome
+in Devices. Approving a proposal and committing a roster change are separate
+steps. These summaries carry device references, times and actions. They
+exclude credentials, files, signatures and images.
+
+### Unlocking and recovering PINs
+
+On supported devices, unlock Fleet Authenticator with the Owner PIN and
+enable **Unlock with a passkey**. Confirm with the Owner PIN. This shortcut
+applies only to this enrolled device. Policy changes, owner enrollment
+and PIN changes still require the Owner PIN. A PIN reset invalidates the
+shortcut. Desktop AMS uses the current user's credential store to wrap
+PIN-protected keys. The web app uses a non-exportable browser profile key.
+Clearing profile storage can lose access to an enrolled key.
+
+Use **Settings → Apps → Security** to choose the matching Fleet PIN or
+Owner PIN backup. Set a replacement PIN and verify the new backup to finish.
+Keep the file private. An Owner PIN backup requires an existing enrolled
+owner device. A manager who forgets a PIN needs an owner to revoke the
+registration before registering again.
 
 ### Limited devices
 
@@ -328,7 +361,7 @@ after removal or add capabilities that appliance firmware lacks.
 
 ### Fleet PIN and lock screen
 
-Open **Security → Set up PIN**. Owners and managers can set a fleet PIN of
+Open **Security → Fleet PIN**. Owners and managers can set a fleet PIN of
 4 to 12 digits. Download the recovery file and select the saved file to
 confirm it before the PIN takes effect. Keep it somewhere private. Anyone
 with it can unlock AMS. A replacement PIN creates a new recovery file.
@@ -346,7 +379,7 @@ lock for the interface. Protect your browser profile and computer separately.
 
 With the lock screen enabled, the default is 30 minutes since your last action in an AMS window on this
 device. Screen sleep and switching apps do not trigger a lock. To change the
-delay or turn it off, open **Settings → Apps → Security**. You can also
+delay or turn it off, open **Security → Fleet PIN**. You can also
 change the number of tries and lockout duration. **Lock now** works even
 with automatic locking off. A valid recovery file can unlock the device
 during a lockout. This protects AMS windows on updated clients. It leaves
@@ -360,7 +393,7 @@ Offline reports sync when the device reconnects.
 Screen and camera stills are optional. When requested, a dot on Security
 and an item in **Needs attention** tell you which local sources need setup.
 With everyone’s consent, choose **Allow screen** or **Allow camera** in
-Security or its app settings. Sources stay live in the approving window
+**Settings → Apps → Security**. Sources stay live in the approving window
 until stopped or closed. A failed attempt can sample the selected screen
 and up to three cameras. Larger stills stay on that device. Small previews
 go to fleet members. No permission prompt appears at unlock. If the system

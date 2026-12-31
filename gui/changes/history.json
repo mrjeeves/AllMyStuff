@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.6.28",
+    "date": "2026-12-31",
+    "items": [
+      {
+        "icon": "mesh",
+        "title": "Keep fleet changes in sync",
+        "detail": "Update all your devices to reconcile changes made while offline. An older fleet list can no longer undo a removal. To let a device back in, add it again."
+      }
+    ]
+  },
+  {
     "version": "0.6.27",
     "date": "2026-12-31",
     "items": [

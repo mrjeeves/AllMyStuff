@@ -82,8 +82,7 @@ export interface RouteModule {
   browser_fleet_network: FleetBindings["network"];
   browser_fleet_display_id: FleetBindings["displayId"];
   browser_verify_fleet: FleetBindings["verify"];
-  browser_fleet_payload: FleetBindings["payload"];
-  browser_fleet_commit: FleetBindings["commit"];
+  browser_fleet_prepare: FleetBindings["prepare"];
   browser_fleet_message: FleetBindings["message"];
   default(options: { module_or_path: URL }): Promise<unknown>;
   BrowserRouteSession: new (identity: string) => RouteCore;
@@ -144,8 +143,7 @@ export async function loadBrowserRoutes(identity: string) {
       chatProof: bindings.browser_chat_proof,
       chatRelay: bindings.browser_chat_relay,
       verify: bindings.browser_verify_fleet,
-      payload: bindings.browser_fleet_payload,
-      commit: bindings.browser_fleet_commit,
+      prepare: bindings.browser_fleet_prepare,
       message: bindings.browser_fleet_message,
     } satisfies FleetBindings,
     support: {

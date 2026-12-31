@@ -1217,8 +1217,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-protocol"
-version = "0.4.12"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.12#ad725d631dc0dd33dbaf3c47dc234cbfd6f47fef"
+version = "0.4.13"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.13#d57df8ed62d472b3858dec278bb45c0dc0bf6cd9"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -1234,6 +1234,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 1.0.69",
+ "web-time",
 ]
 
 [[package]]

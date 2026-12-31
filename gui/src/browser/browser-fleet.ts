@@ -1,3 +1,4 @@
+import { signFleetChange, type PreparedFleetChange } from "./fleet-signing";
 import { restoreBrowserFleet } from "./restore-fleet";
 import { claimFor, phoneId, phonePin, readInvite, type PhoneRequest, type PhoneReview } from "../phone-setup";
 import { createClaims, matchingOffer, ownershipChannel as control, type ClaimSource, type ClaimTarget, type MeshOffer } from "./browser-claims";
@@ -26,9 +27,8 @@ export interface FleetBindings {
   claimNetwork(code: string): string;
   network(key: string): string;
   displayId(key: string): string;
-  payload(network: string, action: string, target: string): Uint8Array<ArrayBuffer> | undefined;
-  commit(network: string, signer: string, previous: string | undefined, action: string, target: string,
-    at: number, signature: Uint8Array): string | undefined;
+  prepare(network: string, signer: string, previous: string | undefined, action: string, target: string,
+    at: number): PreparedFleetChange | undefined;
   message(kind: string, owner: string, key: string, name: string, venue?: string): string | undefined;
   verify(network: string, owner: string, known: string | undefined, received: string): string | undefined;
 }
@@ -198,11 +198,9 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
 
   async function sign(key: string, previous: Proof | undefined, action: "found" | "admit" | "remove" | "promote" | "demote", target = "") {
     const network = protocol.network(key);
-    const payload = protocol.payload(network, action, target);
-    if (!payload) throw new Error("Invalid device identity for this fleet.");
-    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", identity.privateKey, payload));
-    const encoded = protocol.commit(network, identity.id, previous && JSON.stringify(previous),
-      action, target, Math.floor(Date.now() / 1000), signature);
+    const change = protocol.prepare(network, identity.id, previous && JSON.stringify(previous),
+      action, target, Math.floor(Date.now() / 1000));
+    const encoded = await signFleetChange(identity.privateKey, change);
     if (!encoded) throw new Error("The signed fleet change did not verify.");
     return JSON.parse(encoded) as Verdict;
   }

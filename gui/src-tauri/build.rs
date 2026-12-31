@@ -59,6 +59,7 @@ fn main() {
     if target_triple().contains("windows") {
         bundle_pawnio_setup().expect("staging optional PawnIO installer");
     }
+    bundle_command_tools().expect("staging desktop command tools");
     tauri_build::build();
 }
 
@@ -539,6 +540,48 @@ fn locate_serve_binary() -> Option<PathBuf> {
         node_target.join("debug").join(&name),
     ];
     candidates.into_iter().find(|p| nonempty_file(p))
+}
+
+/// Tauri installs these beside the GUI. Never pick up PATH copies, especially
+/// when a macOS builder produces both Intel and Apple Silicon installers.
+fn bundle_command_tools() -> Result<(), String> {
+    println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
+    let target = env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+    let triple = target_triple();
+    let native = env::var("HOST").as_deref() == Ok(triple.as_str());
+    let bins = binaries_dir();
+    fs::create_dir_all(&bins).map_err(|e| e.to_string())?;
+    for name in ["allmystuff", "amst"] {
+        let file = format!("{name}{}", exe_suffix());
+        let dst = bins.join(format!("{name}-{triple}{}", exe_suffix()));
+        let cross = target.join(&triple).join("release").join(&file);
+        let host = target.join("release").join(&file);
+        let source = if native
+            && !env_flag("ALLMYSTUFF_REQUIRE_PINNED_MESH")
+            && nonempty_file(&host)
+            && (!nonempty_file(&cross) || file_mtime(&host) > file_mtime(&cross))
+        {
+            &host
+        } else {
+            &cross
+        };
+        if nonempty_file(source) {
+            println!("cargo:rerun-if-changed={}", source.display());
+            stage(source, &dst)?;
+            validate_binary(&dst)?;
+        } else if env::var("PROFILE").as_deref() == Ok("release")
+            || env_flag("ALLMYSTUFF_REQUIRE_PINNED_MESH")
+        {
+            return Err(format!("missing {}. From the repo root run cargo build --release --target {triple} --bin allmystuff --bin amst", cross.display()));
+        } else {
+            // Compile-only jobs have a separate Tauri target and no CLI build.
+            fs::write(&dst, b"").map_err(|e| e.to_string())?;
+            make_executable(&dst);
+        }
+    }
+    Ok(())
 }
 
 fn nonempty_file(p: &Path) -> bool {

@@ -6484,7 +6484,41 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
 }
 
+#[cfg(windows)]
+fn reconcile_desktop_commands(uninstall: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+    };
+    if !allmystuff_node::win_privilege::standard_desktop_account() {
+        return;
+    }
+    match allmystuff_updater::windows_tools::reconcile(uninstall) {
+        Ok(true) => {
+            // SAFETY: synchronous broadcast with static UTF-16 string storage.
+            unsafe {
+                SendMessageTimeoutW(
+                    HWND_BROADCAST,
+                    WM_SETTINGCHANGE,
+                    0,
+                    windows_sys::w!("Environment") as isize,
+                    SMTO_ABORTIFHUNG,
+                    250,
+                    std::ptr::null_mut(),
+                );
+            }
+        }
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "could not reconcile desktop commands"),
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    match std::env::args().nth(1).as_deref() {
+        Some("--register-commands") => return reconcile_desktop_commands(false),
+        Some("--unregister-commands") => return reconcile_desktop_commands(true),
+        _ => {}
+    }
     if std::env::args().nth(1).as_deref() == Some("--smb-license-notices") {
         print!("{}", allmystuff_node::smb_license_notices());
         return;
@@ -6567,6 +6601,8 @@ fn main() {
     // instead of being dropped into a no-op dispatcher and failing silently
     // on every launch.
     allmystuff_updater::apply_pending_if_any();
+    #[cfg(windows)]
+    reconcile_desktop_commands(false);
 
     let behavior = window_behavior::WindowBehavior::load();
     let frame = window_frame::Frame::new(behavior.get().system_title_bars);

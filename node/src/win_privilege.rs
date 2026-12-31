@@ -166,7 +166,20 @@ fn quote_command(exe: &std::path::Path, args: &[&str]) -> String {
     for a in args {
         s.push(' ');
         s.push('"');
-        s.push_str(&a.replace('"', "\\\""));
+        // Windows doubles backslashes before the closing quote, and
+        // doubles them plus one before an embedded literal quote.
+        let mut slashes = 0;
+        for ch in a.chars() {
+            if ch == '\\' {
+                slashes += 1;
+                continue;
+            }
+            let count = if ch == '"' { slashes * 2 + 1 } else { slashes };
+            s.extend(std::iter::repeat_n('\\', count));
+            s.push(ch);
+            slashes = 0;
+        }
+        s.extend(std::iter::repeat_n('\\', slashes * 2));
         s.push('"');
     }
     s
@@ -281,11 +294,11 @@ mod imp {
     /// Unlike the fixed-size fields above, `TokenIntegrityLevel` returns a
     /// variable-length `TOKEN_MANDATORY_LABEL` (it carries a SID), so this
     /// sizes the buffer from the failed first call.
-    fn integrity_level() -> Integrity {
+    fn integrity_level() -> Option<Integrity> {
         let mut token: HANDLE = std::ptr::null_mut();
         // SAFETY: TOKEN_QUERY on our own process.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-            return Integrity::Medium;
+            return None;
         }
         let mut needed = 0u32;
         // First call fails with ERROR_INSUFFICIENT_BUFFER and sets `needed`.
@@ -302,7 +315,7 @@ mod imp {
         if needed == 0 {
             // SAFETY: `token` came from a successful OpenProcessToken.
             unsafe { CloseHandle(token) };
-            return Integrity::Medium;
+            return None;
         }
         let mut buf = vec![0u8; needed as usize];
         // SAFETY: `buf` is `needed` writable bytes, the size Windows just asked for.
@@ -318,7 +331,7 @@ mod imp {
         // SAFETY: `token` came from a successful OpenProcessToken.
         unsafe { CloseHandle(token) };
         if ok == 0 {
-            return Integrity::Medium;
+            return None;
         }
         // SAFETY: on success `buf` holds a TOKEN_MANDATORY_LABEL whose `Label.Sid`
         // points into Windows-owned memory valid for the life of the buffer.
@@ -326,15 +339,27 @@ mod imp {
             let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
             let sid = label.Label.Sid;
             if sid.is_null() {
-                return Integrity::Medium;
+                return None;
             }
             let count = GetSidSubAuthorityCount(sid);
             if count.is_null() || *count == 0 {
-                return Integrity::Medium;
+                return None;
             }
             // The integrity RID is the SID's last sub-authority.
             let rid = *GetSidSubAuthority(sid, (*count - 1) as u32);
-            Integrity::from_rid(rid)
+            Some(Integrity::from_rid(rid))
+        }
+    }
+
+    /// Command discovery must fail closed. Do not use the diagnostics
+    /// fallback that treats a failed token query as medium integrity.
+    pub fn standard_desktop_account() -> bool {
+        // SAFETY: these fixed-size fields match TokenElevation and TokenUIAccess.
+        unsafe {
+            integrity_level() == Some(Integrity::Medium)
+                && token_field::<TOKEN_ELEVATION>(TokenElevation)
+                    .is_some_and(|e| e.TokenIsElevated == 0)
+                && token_field::<u32>(TokenUIAccess) == Some(0)
         }
     }
 
@@ -349,7 +374,7 @@ mod imp {
             .map(|v| v != 0)
             .unwrap_or(false);
         Posture {
-            integrity: integrity_level(),
+            integrity: integrity_level().unwrap_or(Integrity::Medium),
             elevated,
             ui_access,
         }
@@ -754,49 +779,48 @@ mod imp {
             return Err("couldn't inspect the signed-in user's token".into());
         }
 
-        let result = (|| {
-            let mut required = 0_u32;
-            unsafe {
-                GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut required)
-            };
-            if required < std::mem::size_of::<TOKEN_USER>() as u32 {
-                return Err("Windows returned an invalid user-token identity".into());
-            }
-            let words = (required as usize).div_ceil(std::mem::size_of::<usize>());
-            let mut buffer = vec![0_usize; words];
-            if unsafe {
-                GetTokenInformation(
-                    token,
-                    TokenUser,
-                    buffer.as_mut_ptr().cast(),
-                    required,
-                    &mut required,
-                )
-            } == 0
-            {
-                return Err("couldn't read the signed-in user's identity".into());
-            }
-            let user = unsafe { &*(buffer.as_ptr().cast::<TOKEN_USER>()) };
-            let mut sid_text = std::ptr::null_mut();
-            if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut sid_text) } == 0
-                || sid_text.is_null()
-            {
-                return Err("couldn't format the signed-in user's identity".into());
-            }
-            let mut length = 0_usize;
-            while length < 256 && unsafe { *sid_text.add(length) } != 0 {
-                length += 1;
-            }
-            let sid =
-                String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(sid_text, length) });
-            unsafe { LocalFree(sid_text.cast()) };
-            if length == 0 || length == 256 {
-                return Err("Windows returned an invalid user SID".into());
-            }
-            Ok(sid)
-        })();
+        let result = token_sid(token);
         unsafe { CloseHandle(token) };
         result
+    }
+
+    fn token_sid(token: HANDLE) -> Result<String, String> {
+        let mut required = 0_u32;
+        unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut required) };
+        if required < std::mem::size_of::<TOKEN_USER>() as u32 {
+            return Err("Windows returned an invalid user-token identity".into());
+        }
+        let words = (required as usize).div_ceil(std::mem::size_of::<usize>());
+        let mut buffer = vec![0_usize; words];
+        if unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buffer.as_mut_ptr().cast(),
+                required,
+                &mut required,
+            )
+        } == 0
+        {
+            return Err("couldn't read the signed-in user's identity".into());
+        }
+        let user = unsafe { &*(buffer.as_ptr().cast::<TOKEN_USER>()) };
+        let mut sid_text = std::ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut sid_text) } == 0
+            || sid_text.is_null()
+        {
+            return Err("couldn't format the signed-in user's identity".into());
+        }
+        let mut length = 0_usize;
+        while length < 256 && unsafe { *sid_text.add(length) } != 0 {
+            length += 1;
+        }
+        let sid = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(sid_text, length) });
+        unsafe { LocalFree(sid_text.cast()) };
+        if length == 0 || length == 256 {
+            return Err("Windows returned an invalid user SID".into());
+        }
+        Ok(sid)
     }
 
     /// Find Explorer in the physical console session even when the caller is a
@@ -865,7 +889,7 @@ mod imp {
     /// Launch a fixed desktop tool in the active user's security context,
     /// with their environment, even when the host node is LocalSystem.
     pub(crate) fn launch_as_signed_in_user(exe: &Path, args: &[&str]) -> Result<u32, String> {
-        launch_desktop_tool(exe, args, &[]).map(|(pid, _)| pid)
+        launch_desktop_tool(exe, args, &[], false).map(|(pid, _)| pid)
     }
 
     #[cfg(feature = "host")]
@@ -875,39 +899,133 @@ mod imp {
         pipe: &std::io::PipeWriter,
         target: &std::os::windows::io::OwnedHandle,
     ) -> Result<std::os::windows::io::OwnedHandle, String> {
-        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
 
-        let duplicate = |handle, access, flags| {
-            let mut inherited = std::ptr::null_mut();
-            // SAFETY: Both source handles remain owned by the caller. A
-            // successful duplicate transfers ownership to this function.
-            unsafe {
-                let process = GetCurrentProcess();
-                if DuplicateHandle(
-                    process,
-                    handle,
-                    process,
-                    &mut inherited,
-                    access,
-                    TRUE,
-                    flags,
-                ) == 0
-                {
-                    return Err(std::io::Error::last_os_error().to_string());
-                }
-                Ok(OwnedHandle::from_raw_handle(inherited))
-            }
-        };
-        // The signed-in user may not be able to open an elevated tool's
-        // process. Give the worker only the right to wait for that process.
         let target = duplicate(target.as_raw_handle(), PROCESS_SYNCHRONIZE, 0)?;
         let pipe = duplicate(pipe.as_raw_handle(), 0, DUPLICATE_SAME_ACCESS)?;
         let handles = [pipe.as_raw_handle(), target.as_raw_handle()];
         let [output, lifetime] = handles.map(|handle| (handle as usize).to_string());
         let mut args = args.to_vec();
         args.extend([output.as_str(), lifetime.as_str()]);
-        launch_desktop_tool(exe, &args, &handles).map(|(_, child)| child)
+        launch_desktop_tool(exe, &args, &handles, false).map(|(_, child)| child)
+    }
+
+    #[cfg(feature = "host")]
+    fn duplicate(
+        handle: HANDLE,
+        access: u32,
+        flags: u32,
+    ) -> Result<std::os::windows::io::OwnedHandle, String> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+
+        let mut inherited = std::ptr::null_mut();
+        // SAFETY: Both source handles remain owned by the caller. A
+        // successful duplicate transfers ownership to this function.
+        unsafe {
+            let process = GetCurrentProcess();
+            if DuplicateHandle(
+                process,
+                handle,
+                process,
+                &mut inherited,
+                access,
+                TRUE,
+                flags,
+            ) == 0
+            {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            Ok(OwnedHandle::from_raw_handle(inherited))
+        }
+    }
+
+    /// Run only this service's fixed helper, with the console owner's
+    /// environment and three private pipes. Do not share the SYSTEM console.
+    #[cfg(feature = "host")]
+    pub fn launch_terminal_command(
+        args: &[&str],
+        input: &std::io::PipeReader,
+        output: &std::io::PipeWriter,
+        error: &std::io::PipeWriter,
+    ) -> Result<std::os::windows::io::OwnedHandle, String> {
+        use std::os::windows::io::AsRawHandle;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let stdin = duplicate(input.as_raw_handle(), 0, DUPLICATE_SAME_ACCESS)?;
+        let stdout = duplicate(output.as_raw_handle(), 0, DUPLICATE_SAME_ACCESS)?;
+        let stderr = duplicate(error.as_raw_handle(), 0, DUPLICATE_SAME_ACCESS)?;
+        let handles = [
+            stdin.as_raw_handle(),
+            stdout.as_raw_handle(),
+            stderr.as_raw_handle(),
+        ];
+        launch_desktop_tool(&exe, args, &handles, true).map(|(_, child)| child)
+    }
+
+    // Some older and command-line installations registered only --state-home.
+    // Compare the actual token's profile verbatim, without following links.
+    // A configured SID always takes precedence, even on mismatch.
+    fn terminal_identity(token: HANDLE) -> Result<(String, String), String> {
+        use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
+        if let Some(sid) = std::env::var_os("ALLMYSTUFF_CLIENT_SID") {
+            return Ok((
+                sid.into_string().map_err(|_| "Invalid Always On account")?,
+                token_sid(token)?,
+            ));
+        }
+        let expected = std::env::var("ALLMYSTUFF_USER_HOME")
+            .map_err(|_| "Always On has no configured desktop user.")?;
+        let mut profile = vec![0u16; 32768];
+        let mut size = profile.len() as u32;
+        // SAFETY: the token is live and size is the capacity in UTF-16 units.
+        if unsafe { GetUserProfileDirectoryW(token, profile.as_mut_ptr(), &mut size) } == 0
+            || size < 2
+        {
+            return Err("Cannot identify the signed-in Windows profile.".into());
+        }
+        let actual = String::from_utf16(&profile[..size as usize - 1])
+            .map_err(|_| "Invalid Windows profile directory")?;
+        Ok((expected, actual))
+    }
+
+    fn matching_terminal_user(session: u32, current: u32, expected: &str, signed_in: &str) -> bool {
+        session != NO_SESSION
+            && session != 0
+            && session == current
+            && !expected.is_empty()
+            && signed_in == expected
+    }
+
+    #[test]
+    fn desktop_command_requires_the_configured_console_user() {
+        assert!(matching_terminal_user(3, 3, "A", "A"));
+        assert!(matching_terminal_user(3, 3, r"C:\Users\A", r"C:\Users\A"));
+        assert!(!matching_terminal_user(
+            3,
+            3,
+            r"C:\Users\A",
+            r"C:\Users\Other"
+        ));
+        assert!(!matching_terminal_user(3, 3, "A", "B"));
+        assert!(!matching_terminal_user(3, 4, "A", "A"));
+        assert!(!matching_terminal_user(3, 3, "", ""));
+        assert!(!matching_terminal_user(0, 0, "A", "A"));
+        assert!(!matching_terminal_user(NO_SESSION, NO_SESSION, "A", "A"));
+    }
+
+    fn check_terminal_user(token: HANDLE, session: u32) -> Result<(), String> {
+        use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+        let (expected, signed_in) = terminal_identity(token)?;
+        let mut current = 0;
+        // SAFETY: current points to live storage. Verify the same token we launch with.
+        if unsafe { ProcessIdToSessionId(std::process::id(), &mut current) } == 0
+            || !matching_terminal_user(session, current, &expected, &signed_in)
+        {
+            return Err(
+                "Sign in on the Windows console with the account that set up Always On.".into(),
+            );
+        }
+        Ok(())
     }
 
     struct InheritedHandleList {
@@ -956,6 +1074,7 @@ mod imp {
         exe: &Path,
         args: &[&str],
         inherited: &[HANDLE],
+        terminal: bool,
     ) -> Result<(u32, std::os::windows::io::OwnedHandle), String> {
         use std::os::windows::ffi::OsStrExt;
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -977,6 +1096,12 @@ mod imp {
                     std::io::Error::last_os_error()
                 ));
             }
+            if terminal {
+                if let Err(error) = check_terminal_user(token, session) {
+                    CloseHandle(token);
+                    return Err(error);
+                }
+            }
             let mut environment = std::ptr::null_mut();
             if CreateEnvironmentBlock(&mut environment, token, FALSE) == 0 {
                 let error = std::io::Error::last_os_error();
@@ -996,6 +1121,13 @@ mod imp {
             if let Some(handles) = &handles {
                 startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
                 startup.lpAttributeList = handles.list;
+                if terminal {
+                    startup.StartupInfo.dwFlags |=
+                        windows_sys::Win32::System::Threading::STARTF_USESTDHANDLES;
+                    startup.StartupInfo.hStdInput = inherited[0];
+                    startup.StartupInfo.hStdOutput = inherited[1];
+                    startup.StartupInfo.hStdError = inherited[2];
+                }
                 flags |= EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW;
             }
             let mut process: PROCESS_INFORMATION = std::mem::zeroed();
@@ -1520,6 +1652,10 @@ mod imp {
 pub(crate) use imp::launch_capture_as_signed_in_user;
 #[cfg(all(windows, test, feature = "host"))]
 pub(crate) use imp::launch_in_console_session;
+#[cfg(all(windows, feature = "host"))]
+pub use imp::launch_terminal_command;
+#[cfg(windows)]
+pub use imp::standard_desktop_account;
 pub use imp::{
     active_console_session, connect_interactive_user_network_mapping, current_posture,
     disconnect_interactive_user_network_mapping_if_matches, dos_device_targets,
@@ -1661,6 +1797,15 @@ mod tests {
     fn an_argument_containing_a_quote_is_escaped() {
         let cmd = quote_command(std::path::Path::new("agent.exe"), &[r#"a"b"#]);
         assert_eq!(cmd, r#""agent.exe" "a\"b""#);
+    }
+
+    #[test]
+    fn desktop_command_keeps_trailing_backslashes_and_json_in_their_arguments() {
+        let cmd = quote_command(
+            std::path::Path::new("agent.exe"),
+            &[r"C:\my dir\", r#"{"name":"test"}"#, ""],
+        );
+        assert_eq!(cmd, r#""agent.exe" "C:\my dir\\" "{\"name\":\"test\"}" """#);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+{
+  "icon": "apps",
+  "title": "Use AMS commands from Terminal",
+  "detail": "Desktop installers include allmystuff and amst. In a Windows Always On terminal, both commands use the account that set up the service when that account is signed in."
+}

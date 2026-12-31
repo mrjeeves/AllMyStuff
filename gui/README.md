@@ -32,6 +32,10 @@ From this directory, run `pnpm test` for the tests in `src/*.test.mjs`,
 the production frontend. New test files matching this pattern run in CI
 automatically.
 
+Desktop installers include both command tools and the node. For a direct
+`pnpm tauri build`, run `just desktop-tools` from the repository root first.
+For a cross-build, build all three binaries with the same `--target` as Tauri.
+
 On Windows, `just gui-build` also stages Microsoft's signed runtime installer
 and builds the supported NSIS bundle. When invoking Tauri directly, first run
 `scripts/download-windows-runtime.ps1 -Destination gui/src-tauri/windows/vc_redist.x64.exe`

@@ -13,6 +13,13 @@ Check for an existing installation first. Confirm the target, account and author
 
 Reopen the shell and verify `allmystuff --version` and `amst --version`. Run `allmystuff` for desktop or `allmystuff serve` in the foreground.
 
+### If a command is missing
+
+- **Windows desktop** — Run `Get-Command allmystuff,amst -All` in a fresh PowerShell. The installer registers the desktop folder on the current user's PATH. The default is `%LOCALAPPDATA%\AllMyStuff`. A custom install can live elsewhere. Check the signed-in user's installation before changing PATH.
+- **Older split install** — If commands are in `%LOCALAPPDATA%\Programs\AllMyStuff` and the desktop is in `%LOCALAPPDATA%\AllMyStuff`, update the desktop and reopen it. AMS can recover matching, hash-checked tools or obtain missing ones through the normal updater. Confirm both paths and versions afterward. Leave older files and active services alone.
+- **Windows Always On** — A SYSTEM terminal uses PowerShell functions for these commands. Follow [remote account checks](devices-and-remote-control.md). Never add a user's folder to SYSTEM or machine PATH.
+- **macOS or Linux** — Check `command -v allmystuff` and `command -v amst`. Look in `AllMyStuff.app/Contents/MacOS` on macOS, `/usr/bin` for Linux packages or `$HOME/.local/bin` and `/usr/local/bin` for script installs. WSL and containers can have a separate installation.
+
 **Unattended use.** Check **Settings → Always On** or `allmystuff service status --json`. Use `allmystuff service install` when authorized. Windows needs elevation. macOS and Linux default to login. For a boot service use `allmystuff service install --system` and check the same scope. Verify reachability with the app closed. Preserve active sessions, drives and service routes.
 
 ## Add a device to this fleet

@@ -16,6 +16,21 @@ Use the remote shell's syntax. For a Windows PowerShell target try `amst "studio
 
 `amst "studio-pc"` starts an interactive shell. Use `--sessions` to list shells and `--attach ID` only when asked to share one. `--admin` checks for an elevated Windows shell. AMS access rules still apply. Keep secrets out of commands.
 
+### Windows Always On terminals
+
+Run these separately from PowerShell after confirming the target.
+
+```powershell
+amst "studio-pc" --run 'whoami'
+amst "studio-pc" --run 'Get-Command allmystuff,amst | Select-Object Name,CommandType'
+amst "studio-pc" --run 'allmystuff --version'
+amst "studio-pc" --run 'amst --version'
+```
+
+If the shell reports SYSTEM and the commands are functions, ordinary shell commands still run as SYSTEM. Calling `allmystuff` or `amst` by name runs that command as the signed-in Windows console user. The account must match the Always On installation and have a standard, unelevated session. Use noninteractive commands. For an interactive session, connect from your original `amst` client.
+
+If the account differs or nobody is signed in, stop. For a missing function, check the running Always On version and open a fresh PowerShell terminal after a coordinated update. Never launch a user-writable executable directly as SYSTEM. For app commands, [check the desktop session](sharing-and-maintaining-apps.md) too.
+
 For a read-only investigation, inspect relevant status and logs first. Identify the user running a service separately from the interactive user. A service shell may have different drives and credentials. Verify the reported machine and account before interpreting a missing path.
 
 ## Choose the display or hardware

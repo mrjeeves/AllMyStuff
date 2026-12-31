@@ -59,6 +59,8 @@ mod macos_bundle;
 pub mod policy;
 #[cfg(windows)]
 mod windows_installed_version;
+#[cfg(windows)]
+pub mod windows_tools;
 
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -826,6 +828,13 @@ fn artifact_target_path(kind: ArtifactKind) -> Option<PathBuf> {
                 .filter(|path| macos_bundle::bundle_for_executable(path).is_some())
         }) {
             return Some(executable.clone());
+        }
+    }
+    // An existing PATH copy must not make a registered desktop look complete.
+    #[cfg(windows)]
+    if matches!(kind, ArtifactKind::Cli | ArtifactKind::Amst) {
+        if let Some(path) = windows_tools::desktop_target(kind) {
+            return Some(path);
         }
     }
     installed_path(kind).or_else(|| desktop_suite_target(kind))

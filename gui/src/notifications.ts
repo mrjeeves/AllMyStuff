@@ -8,7 +8,7 @@ export type AppNotice = {
 };
 export type Notice =
   | AppNotice
-  | { kind: "security"; id: string; sender: string; until: number; source?:string; policy?:string; action?:import("./security").PinAction; occurred?:number }
+  | { kind: "security"; approval?:boolean; id: string; sender: string; until: number; source?:string; policy?:string; action?:import("./security").PinAction; occurred?:number }
   | { kind: "chat"; id: string; thread: string; sender: string; text: string; context?: string; at?:number }
   | { kind: "supportChat"; id: string; peer: string; sender: string; text: string }
   | { kind: "request"; id: string; sender: string; control: boolean }
@@ -110,7 +110,7 @@ export function content(event: Notice, preview: boolean) {
       };
       return {title:titles[event.event],body:preview ? body[event.event] : "Open App Library for details."};
     }
-    case "security": return { title:event.until ? "PIN lockout" : event.action ? "PIN check failed in Settings" : "Failed unlock", body: (preview ? name + " · " : "") + "Review in Security." };
+    case "security": return event.approval ? {title:"Owner approval requested",body:"Review a fleet change in Security."} : { title:event.until ? "PIN lockout" : event.action ? "PIN check failed in Settings" : "Failed unlock", body: (preview ? name + " · " : "") + "Review in Security." };
     case "fleetRequest":
       return { title: "Fleet connection request", body: "Review the request in AllMyStuff → Sharing." };
     case "request":

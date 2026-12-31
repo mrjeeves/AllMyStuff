@@ -256,15 +256,56 @@ settings on desktop. Open **Sharing** or **Support** from Home.
 
 ## Security
 
-On supported desktops, fleet owners and managers can enroll or remove a
-**Fleet Authenticator** in **Security** or **Settings → Fleet**. It protects
-fleet changes signed on that device. If an external manager has access,
-AMS explains why enrollment is unavailable.
+### Fleet Authenticator
+
+On an **owner device**, open **Security → Fleet Authenticator → Set Owner PIN**.
+The first device becomes an authenticator. Use 6 to 16 digits, different
+from your Fleet PIN. Each owner device keeps its own encrypted signing key.
+Its PIN stays local. Change it with **Change PIN** and the current Owner PIN.
+
+Set up a second owner while the first is available. Open Security on the
+second owner, set its PIN, then approve the request on an enrolled owner
+within two minutes. Under **Owner devices**, choose **Make authenticator**
+to let the new device show codes too. AMS warns each time you enable a third
+or subsequent authenticator. Revoke a device's approval key before demoting
+or removing it. Keep a second enrolled owner for recovery. Losing every
+key or clearing the only enrolled browser profile can leave you unable to
+approve changes. A Fleet PIN recovery file cannot unlock an owner key.
+
+Under **Roster approvals** choose how to handle adding members, removing
+members and changing managers. Each can follow existing roles, require a
+fresh code or send the proposed change to enrolled owners. By default a
+manager can add a member directly. Removals and manager changes go to
+owners. Ownership and adding another owner key always need an Owner PIN
+once set up. Approval never grants the requester a new role.
+
+- **Owner approval** — Review the requesting device, target and action
+  before entering your Owner PIN. Requests expire after two minutes.
+- **6-digit code** — Choose the authenticator on the requesting device.
+  On that authenticator, use **Show code** and enter its Owner PIN. Keep
+  Security open. Each code lasts up to 30 seconds and works once. The
+  display locks after 90 seconds, five wrong codes or hiding the page.
+
+Keep both devices online. Update AMS on all devices and let Security sync
+before relying on these controls. AMS checks actions initiated through
+updated clients with the policy. Older clients, devices awaiting their
+first sync and clients using the MyOwnMesh daemon directly can operate
+outside these checks. Protect the device account and local daemon access.
+If you already enabled a separate authenticator with MyOwnMesh, its checks
+remain active until you deliberately remove it using its existing code or
+recovery code. AMS no longer offers new external enrollment.
+
+### Fleet PIN and lock screen
 
 Open **Security → Set up PIN**. Owners and managers can set a fleet PIN of
 4 to 12 digits. Download the recovery file and select the saved file to
 confirm it before the PIN takes effect. Keep it somewhere private. Anyone
 with it can unlock AMS. A replacement PIN creates a new recovery file.
+
+We recommend a Fleet PIN even with the lock screen off. AMS asks for it
+when changing PIN settings or revealing or copying the shared key in Fleet
+settings. Turn on **Use the AMS lock screen** to also protect AMS windows.
+Existing PINs keep their lock screen on until you change this option.
 
 Enter the PIN in any locked AMS window to unlock all AMS windows in the
 same profile on this device. Other devices stay locked. In a browser, a
@@ -272,7 +313,7 @@ new tab can join an unlocked session while another AMS tab is open. After
 the last tab closes, opening AMS again requires the PIN. This is a screen
 lock for the interface. Protect your browser profile and computer separately.
 
-The default is 30 minutes since your last action in an AMS window on this
+With the lock screen enabled, the default is 30 minutes since your last action in an AMS window on this
 device. Screen sleep and switching apps do not trigger a lock. To change the
 delay or turn it off, open **Settings → Apps → Security**. You can also
 change the number of tries and lockout duration. **Lock now** works even

@@ -1,0 +1,345 @@
+//! Additional approval for AMS operations. MoM remains the authority for roles.
+//! A challenge lives only in the requesting node. Only the enrolled public
+//! keys travel with the fleet. PINs and decrypted keys never enter node IPC.
+use super::{pubkey_part, Mesh};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use parking_lot::Mutex;
+use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::oneshot;
+
+pub(super) const POLICY: &str = ":security/owners";
+const DENIED: &str = "Fleet security changed. Refresh Security and try again.";
+const WAIT: u64 = 120;
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Key {
+    key: String,
+    code: bool,
+}
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Rules {
+    scope: String,
+    version: u32,
+    revision: String,
+    previous: String,
+    keys: BTreeMap<String, Key>,
+    add: String,
+    remove: String,
+    managers: String,
+}
+fn verify(key: &str, domain: &str, body: &str, sig: &str) -> bool {
+    let (Ok(key), Ok(signature)) = (STANDARD.decode(key), STANDARD.decode(sig)) else {
+        return false;
+    };
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, key)
+        .verify(format!("ams-{domain}-v1\n{body}").as_bytes(), &signature)
+        .is_ok()
+}
+fn decode(scope: &str, value: &Value) -> Result<Rules, String> {
+    let body = value["body"].as_str().ok_or(DENIED)?;
+    let p: Rules = serde_json::from_str(body).map_err(|_| DENIED)?;
+    if scope.is_empty()
+        || body.len() > 7900
+        || p.scope != scope
+        || p.version == 0
+        || p.revision.len() != 36
+        || p.keys.is_empty()
+        || p.keys.len() > 32
+        || p.keys.iter().any(|(id, k)| {
+            id.is_empty()
+                || id.len() > 128
+                || STANDARD
+                    .decode(&k.key)
+                    .map_or(true, |b| b.len() != 65 || b[0] != 4)
+        })
+        || [&p.add, &p.remove, &p.managers]
+            .iter()
+            .any(|v| !matches!(v.as_str(), "allow" | "code" | "approval"))
+        || (!p.keys.values().any(|k| k.code)
+            && [&p.add, &p.remove, &p.managers]
+                .iter()
+                .any(|v| v.as_str() == "code"))
+    {
+        return Err(DENIED.into());
+    }
+    Ok(p)
+}
+impl Rules {
+    fn mode(&self, role: &str, action: &str) -> &str {
+        if role == "owner" || matches!(action, "owner" | "dissolve") {
+            "owner"
+        } else if action == "controller" || role == "controller" {
+            &self.managers
+        } else if action == "admit" {
+            &self.add
+        } else {
+            &self.remove
+        }
+    }
+}
+struct Pending {
+    created: Instant,
+    tx: oneshot::Sender<Value>,
+}
+#[derive(Default)]
+pub(super) struct Desk {
+    pending: Mutex<BTreeMap<String, Pending>>,
+    pub(super) edits: Mutex<()>,
+}
+impl Mesh {
+    fn owner_rules(&self, scope: &str) -> Result<Option<Rules>, String> {
+        self.apps
+            .for_scope(scope)
+            .live_value(POLICY)
+            .as_ref()
+            .map(|v| decode(scope, v))
+            .transpose()
+    }
+    pub(crate) fn owner_revision(&self, scope: &str) -> Result<Option<String>, String> {
+        Ok(self.owner_rules(scope)?.map(|p| p.revision))
+    }
+    pub(super) async fn authorize_admission(&self, scope: &str, peer: &str) -> bool {
+        if !matches!(
+            self.fleet_signed_role(scope).await.as_deref(),
+            Some("owner" | "controller")
+        ) {
+            return false;
+        }
+        if let Some(role) = self.fleet_role_for(scope, peer).await {
+            return role == "member";
+        }
+        self.client
+            .request(&super::Request::GovernanceProposeRoleGrant {
+                network: scope.into(),
+                target: pubkey_part(peer).into(),
+                role: "member".into(),
+                mfa_code: None,
+            })
+            .await
+            .is_ok_and(|r| r.ok)
+    }
+    pub(super) fn protected_adds(&self, scope: &str) -> bool {
+        self.owner_rules(scope)
+            .map_or(true, |p| p.is_some_and(|r| r.add != "allow"))
+    }
+    pub(super) fn validate_rules(
+        &self,
+        scope: &str,
+        actor: &str,
+        value: &Value,
+        local: bool,
+    ) -> Result<(), String> {
+        let old = self.apps.for_scope(scope).live_value(POLICY);
+        validate_update(scope, actor, value, old.as_ref(), local)
+    }
+}
+fn validate_update(
+    scope: &str,
+    actor: &str,
+    value: &Value,
+    prior: Option<&Value>,
+    local: bool,
+) -> Result<(), String> {
+    let new = decode(scope, value)?;
+    let old = prior.map(|v| decode(scope, v)).transpose()?;
+    let signer = value["signer"].as_str().ok_or(DENIED)?;
+    if actor != signer {
+        return Err(DENIED.into());
+    }
+    let key = if let Some(ref p) = old {
+        if !local && prior == Some(value) {
+            return Ok(());
+        }
+        if new.version <= p.version
+            || (local
+                && (new.previous != p.revision || p.version.checked_add(1) != Some(new.version)))
+        {
+            return Err(DENIED.into());
+        }
+        p.keys.get(signer).ok_or(DENIED)?
+    } else {
+        if local && (new.version != 1 || !new.previous.is_empty() || new.keys.len() != 1) {
+            return Err(DENIED.into());
+        }
+        new.keys.get(signer).ok_or(DENIED)?
+    };
+    if new.keys.get(signer).map(|k| &k.key) != Some(&key.key)
+        || !verify(
+            &key.key,
+            "owners",
+            value["body"].as_str().ok_or(DENIED)?,
+            value["signature"].as_str().ok_or(DENIED)?,
+        )
+    {
+        return Err(DENIED.into());
+    }
+    Ok(())
+}
+impl Mesh {
+    pub(crate) fn answer_owner(&self, answer: Value) -> Result<(), String> {
+        let id = answer["nonce"].as_str().ok_or(DENIED)?;
+        let pending = self
+            .approvals
+            .pending
+            .lock()
+            .remove(id)
+            .ok_or("This approval has expired.")?;
+        pending
+            .tx
+            .send(answer)
+            .map_err(|_| "This approval has expired.".into())
+    }
+    pub(super) async fn require_owner(
+        &self,
+        scope: &str,
+        device: &str,
+        action: &str,
+    ) -> Result<(), String> {
+        let Some(p) = self.owner_rules(scope)? else {
+            return Ok(());
+        };
+        let target = pubkey_part(device);
+        let role = self.fleet_role_for(scope, target).await;
+        let current = match role.as_deref() {
+            Some(r) => r,
+            None if action == "admit" => "new",
+            None => return Err(DENIED.into()),
+        };
+        if current == "owner"
+            && p.keys.contains_key(target)
+            && !matches!(action, "owner" | "dissolve")
+        {
+            return Err(
+                "Remove this owner’s approval key in Security before changing their role.".into(),
+            );
+        }
+        let mode = p.mode(current, action);
+        if mode == "allow" {
+            return Ok(());
+        }
+        let local = self.local_node_id().ok_or(DENIED)?;
+        let requester = pubkey_part(&local);
+        if !self.fleet_peer_may_manage(scope, requester).await
+            || (mode == "owner" && !self.is_fleet_owner_signed(scope).await)
+        {
+            return Err(DENIED.into());
+        }
+        let nonce = {
+            let mut bytes = [0u8; 24];
+            getrandom::getrandom(&mut bytes).map_err(|_| DENIED)?;
+            STANDARD.encode(bytes)
+        };
+        let expires = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| DENIED)?
+            .as_millis() as u64
+            + WAIT * 1000;
+        let body=json!({"scope":scope,"requester":requester,"target":target,"action":action,"current":current,"mode":mode,"nonce":nonce,"expires":expires,"revision":p.revision}).to_string();
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut queue = self.approvals.pending.lock();
+            queue.retain(|_, v| {
+                !v.tx.is_closed() && v.created.elapsed() < Duration::from_secs(WAIT)
+            });
+            if queue.len() >= 12 {
+                return Err("Review pending approvals in Security first.".into());
+            }
+            queue.insert(
+                nonce.clone(),
+                Pending {
+                    created: Instant::now(),
+                    tx,
+                },
+            );
+        }
+        self.sink
+            .emit("allmystuff://owner-request", json!({"body":body}));
+        let result = tokio::time::timeout(Duration::from_secs(WAIT), rx).await;
+        self.approvals.pending.lock().remove(&nonce);
+        let answer = result
+            .map_err(|_| "Owner approval timed out. Open AMS and try again.")?
+            .map_err(|_| DENIED)?;
+        let signer = answer["signer"]
+            .as_str()
+            .ok_or("Owner approval cancelled.")?;
+        let key = p.keys.get(signer).ok_or(DENIED)?;
+        if (mode == "code" && !key.code)
+            || !verify(
+                &key.key,
+                "approval",
+                &body,
+                answer["signature"].as_str().ok_or(DENIED)?,
+            )
+            || self.fleet_role_for(scope, signer).await.as_deref() != Some("owner")
+            || self.fleet_role_for(scope, target).await != role
+            || !self.fleet_peer_may_manage(scope, requester).await
+            || (mode == "owner" && !self.is_fleet_owner_signed(scope).await)
+            || self.fleet_network_id().as_deref() != Some(scope)
+            || self.owner_rules(scope)?.as_ref() != Some(&p)
+        {
+            return Err(DENIED.into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Public fixtures signed in Web Crypto by owner-security.ts. No private keys.
+    fn first() -> Value {
+        json!({"body": r#"{"scope":"studio","version":1,"revision":"3de4cdf2-5ffa-4a1d-b302-2bb68b3f492f","previous":"","keys":{"alice":{"key":"BIjnR2Nfjb6B4j1pgyiBxypM7L2B+Hk2QmDzShb9rRLSmFO1YlD7GdeQY5k8YJNvVS7sQr0pk4KALFesgmSQGzI=","code":true}},"add":"allow","remove":"code","managers":"approval"}"#,"signature":"nyge0k+bHc3B8DpW7Or1tYXApEDXxuZwWDzLsMy9/GSdLIDwTynmFjoYnxcr6LENP757zeDL0bLKIPzen4wdFg==", "signer":"alice"})
+    }
+    fn next() -> Value {
+        json!({"body": r#"{"scope":"studio","version":2,"revision":"7a5f1b53-af54-4f72-bfdf-502477d8840a","previous":"3de4cdf2-5ffa-4a1d-b302-2bb68b3f492f","keys":{"alice":{"key":"BIjnR2Nfjb6B4j1pgyiBxypM7L2B+Hk2QmDzShb9rRLSmFO1YlD7GdeQY5k8YJNvVS7sQr0pk4KALFesgmSQGzI=","code":true}},"add":"code","remove":"code","managers":"approval"}"#,"signature":"XiU1HIiTKb0Ql9Ra+lnjhZIwcdPlDiAnn6+WgvgoqLHysGPijgHyBSYIcoyxD3F0RFFTi3UmTB7T8Hlj0FWlmw==", "signer":"alice"})
+    }
+    #[test]
+    fn browser_policy_and_revision() {
+        let a = first();
+        let b = next();
+        assert!(validate_update("studio", "alice", &a, None, true).is_ok());
+        assert!(validate_update("studio", "alice", &b, Some(&a), true).is_ok());
+        assert!(validate_update("studio", "alice", &b, Some(&b), false).is_ok());
+        assert!(validate_update("studio", "alice", &b, Some(&b), true).is_err());
+        assert!(validate_update("studio", "alice", &a, Some(&b), false).is_err());
+        assert!(validate_update("studio", "bob", &a, None, true).is_err());
+        assert!(validate_update("other", "alice", &a, None, false).is_err());
+        let mut edited = b.clone();
+        edited["body"] = json!(b["body"].as_str().unwrap().replace("approval", "allow"));
+        assert!(validate_update("studio", "alice", &edited, Some(&a), true).is_err());
+        let p = decode("studio", &b).unwrap();
+        assert!(!verify(
+            &p.keys["alice"].key,
+            "approval",
+            b["body"].as_str().unwrap(),
+            b["signature"].as_str().unwrap()
+        ));
+    }
+    #[test]
+    fn owner_protection_has_precedence() {
+        let p = decode("studio", &first()).unwrap();
+        assert_eq!(p.mode("owner", "controller"), "owner");
+        assert_eq!(p.mode("controller", "owner"), "owner");
+        assert_eq!(p.mode("owner", "remove"), "owner");
+        assert_eq!(p.mode("owner", "dissolve"), "owner");
+        assert_eq!(p.mode("controller", "member"), "approval");
+        assert_eq!(p.mode("member", "controller"), "approval");
+        assert_eq!(p.mode("controller", "remove"), "approval");
+        assert_eq!(p.mode("member", "remove"), "code");
+        assert_eq!(p.mode("new", "admit"), "allow");
+    }
+    #[test]
+    fn no_code_rule_without_an_authenticator() {
+        let mut a = first();
+        a["body"] = json!(a["body"].as_str().unwrap().replace("true", "false"));
+        assert!(decode("studio", &a).is_err());
+    }
+}

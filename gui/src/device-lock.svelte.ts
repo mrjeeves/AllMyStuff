@@ -62,7 +62,7 @@ class DeviceLock {
   policy = $state.raw<Policy | null>(null);
   state = $state.raw<WindowAttempt>(empty());
   now = $state(Date.now());
-  locked = $derived(!!this.policy && expired(this.policy, this.state, this.now));
+  locked = $derived(!!this.policy && this.policy.screenLock!==false && expired(this.policy, this.state, this.now));
   cameras = new IncidentCameras();
   missing = $derived(this.cameras.missing(this.policy));
   remaining = $derived(Math.max(0, Math.ceil((this.state.until - this.now) / 1000)));
@@ -107,6 +107,12 @@ class DeviceLock {
     if (!p) {
       this.state = empty();
       this.liveSession = undefined;
+      return;
+    }
+    if(p.screenLock===false){
+      // Keep failed PIN attempts and the lockout deadline, even without a lock screen.
+      this.state=read(p);
+      this.liveSession=undefined;
       return;
     }
     const native = isTauri();

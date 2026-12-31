@@ -231,6 +231,7 @@ pub struct Mesh {
     hub_observations: hub_observations::Exchange,
     canvas: CanvasStore,
     apps: apps::Library,
+    approvals: approval::Desk,
     mesh_catalog: mesh_catalog::Catalog,
     /// Fleet-wide operational storage allocation and durability policy. This
     /// is intentionally separate from canvas layout metadata.
@@ -1343,6 +1344,7 @@ const CLAIM_POLL: Duration = Duration::from_millis(500);
 const CLAIM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(75);
 
 struct PendingClaim {
+    rules: Option<String>,
     until: Instant,
     fleet: Option<String>,
     // A LAN proxy must wait for a signed grant before key handoff.
@@ -2435,6 +2437,7 @@ async fn paced_gap(gap: std::time::Duration) {
     }
 }
 
+mod approval;
 mod apps;
 pub(crate) mod mesh_catalog;
 
@@ -2508,6 +2511,7 @@ impl Mesh {
             storage_root_retries: Mutex::new(Default::default()),
             canvas: CanvasStore::load(),
             apps: apps::Library::default(),
+            approvals: approval::Desk::default(),
             mesh_catalog: Default::default(),
             drive_mounts: DriveMounts::new(),
             smb_hosts: crate::smb_drives::SmbHosts::default(),
@@ -11704,6 +11708,21 @@ impl Mesh {
                         .await;
                     return;
                 }
+                if let Some(scope) = self.fleet_network_id() {
+                    if self.owner_revision(&scope) != Ok(claim.rules)
+                        || (self.protected_adds(&scope)
+                            && !self.authorize_admission(&scope, from.as_str()).await)
+                    {
+                        let _ = self
+                            .send_control(
+                                from.as_str(),
+                                &ControlMessage::Ownership(OwnershipControl::Release),
+                            )
+                            .await;
+                        self.sink.emit("allmystuff://ownership",json!({"from":from.as_str(),"message":{"kind":"rejected","reason":"Recheck fleet approval."}}));
+                        return;
+                    }
+                }
                 // The device we claimed (`from`) accepted us as its owner.
                 // Make the claim *do* something durable: mint our fleet key on
                 // the first adoption, record ourselves and the new device in
@@ -12459,6 +12478,16 @@ impl Mesh {
             return Err("The selected fleet changed. Refresh and try again.".into());
         }
         let me = self.local_node_id().ok_or("mesh not ready")?;
+        let rules = if prepared.is_none() {
+            if let Some(scope) = self.fleet_network_id() {
+                self.require_owner(&scope, &node, "admit").await?;
+                self.owner_revision(&scope)?
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         // Record that we're now awaiting this device's `Claimed` confirmation,
         // so the inbound handler honours only a confirmation we actually
         // solicited. A failed send must not leave a new pending claim.
@@ -12473,6 +12502,7 @@ impl Mesh {
             pending.insert(
                 pubkey_part(&node).to_string(),
                 PendingClaim {
+                    rules,
                     until: deadline,
                     fleet: (!current.is_empty()).then_some(current),
                     prepared,
@@ -13558,12 +13588,16 @@ impl Mesh {
         // our own auto-approve and peer list reflect each member immediately,
         // before ratification mirrors the grant into the roster projection.
         let already_signed = self.signed_role_holders(&network).await;
+        let protected = self.protected_adds(&network);
         let me = self.local_node_id().map(|m| pubkey_part(&m).to_string());
         for member in self.ownership.fleet_member_ids() {
             let device_id = pubkey_part(&member).to_string();
             // Never author a grant over ourselves: the founder election already
             // made us Owner, and a `member` grant here would demote us.
             if Some(&device_id) == me.as_ref() {
+                continue;
+            }
+            if protected && !already_signed.contains(&device_id) {
                 continue;
             }
             if !custody_locked && !already_signed.contains(&device_id) {
@@ -14151,6 +14185,18 @@ impl Mesh {
     /// since membership follows ownership — let any recorded owner go and
     /// re-advertise unowned.
     pub async fn fleet_leave(self: &Arc<Self>) -> Result<(), String> {
+        if let Some(network) = self.fleet_network_id() {
+            if self.owner_revision(&network)?.is_some() {
+                let device = self
+                    .local_node_id()
+                    .ok_or("Wait for your fleet identity.")?;
+                if self.ownership.is_fleet_owner() {
+                    self.require_owner(&network, &device, "dissolve").await?;
+                } else if self.is_fleet_owner_signed(&network).await {
+                    self.require_owner(&network, &device, "remove").await?;
+                }
+            }
+        }
         // Commit before notifying anyone, but keep the transport until the
         // best-effort notices have been sent over the existing fleet mesh.
         let departure = self.ownership.leave_fleet()?;
@@ -14294,6 +14340,7 @@ impl Mesh {
         }
         self.check_owner_edit(&network, &device, false, delegated_on)
             .await?;
+        self.require_owner(&network, &device, "remove").await?;
         // Keep the owner's local re-admit list honest so a kicked device isn't
         // re-admitted next `ensure` — a no-op for a manager (empty list). The
         // network must still match the role check above.
@@ -14451,6 +14498,7 @@ impl Mesh {
         self.check_owner_edit(&network, &device, role == "owner", delegated_on)
             .await?;
         let target = pubkey_part(&device).to_string();
+        self.require_owner(&network, &device, role).await?;
         tracing::info!("granting {role} to {} on {network}", short_id(&device));
         let resp = self
             .client
@@ -14577,6 +14625,7 @@ impl Mesh {
         let target = pubkey_part(&device).to_string();
         self.check_owner_edit(&network, &device, false, delegated_on)
             .await?;
+        self.require_owner(&network, &device, "member").await?;
         tracing::info!("revoking role from {} on {network}", short_id(&device));
         let resp = self
             .client
@@ -25673,6 +25722,7 @@ mod tests {
         let now = Instant::now();
         let deadline = now + CLAIM_REPLY_TIMEOUT;
         let request = || PendingClaim {
+            rules: None,
             until: deadline,
             fleet: Some("studio".into()),
             prepared: None,

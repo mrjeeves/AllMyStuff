@@ -943,10 +943,29 @@ pub async fn fleet_mfa_status(
 }
 
 #[tauri::command]
-pub async fn fleet_mfa_enroll(
+pub async fn owner_answer(
     state: tauri::State<'_, crate::engine::EngineState>,
+    answer: Value,
 ) -> Result<Value, String> {
-    state.engine()?.request("fleet_mfa_enroll", json!({})).await
+    state
+        .engine()?
+        .request("owner_answer", json!({"answer":answer}))
+        .await
+}
+#[tauri::command]
+pub async fn app_bundle_send(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    scope: String,
+    peer: String,
+    packet: Value,
+) -> Result<Value, String> {
+    state
+        .engine()?
+        .request(
+            "app_bundle_send",
+            json!({"scope":scope,"peer":peer,"packet":packet}),
+        )
+        .await
 }
 
 #[tauri::command]

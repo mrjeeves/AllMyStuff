@@ -147,8 +147,8 @@ elsewhere. Both the requester and approver need an updated desktop app.
 2. On the selected computer, open **Notifications → Needs attention** or
    **Settings → Fleet → Device claiming**. Verify the requester and compare
    the full device ID with the one on the Member computer.
-3. Choose **Approve member** or **Decline**. If prompted, enter the approver’s
-   authenticator code. Keep all three devices online until the new device appears.
+3. Choose **Approve member** or **Decline**. Follow the [fleet approval](HOME.md#fleet-authenticator)
+   prompt if one appears. Keep all three devices online until the new device appears.
 
 An unanswered request expires after five minutes. Approval covers one device
 in the current fleet. The requesting computer stays a Member. For phone
@@ -373,8 +373,8 @@ proposed plan. For Full Mesh and Ring, open **Connections by device** to
 see the same comparison. A hardware KVM stays next to its offline computer.
 
 Choose **Apply** and review **Implications of this change**. **Cancel** keeps
-your draft. **Continue** requests an authenticator code if required and
-applies the change. Devices may briefly reconnect.
+your draft. **Continue** applies the change. A legacy external authenticator
+may still require its own code. Devices may briefly reconnect.
 
 **Available** shows how often this computer could reach each device during
 the hours it observed over the past week. For its own card, this computer

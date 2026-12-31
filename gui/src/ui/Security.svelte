@@ -18,6 +18,7 @@
   } from "../security";
   import Icon from "./tasks/Icon.svelte";
   import FleetAuthenticator from "./settings/FleetAuthenticator.svelte";
+  import {desk,label,title} from "../owner-desk.svelte";
   import { isTauri } from "../tauri";
 
   const canSign = $derived(!app.browserWorkspace && isTauri() && app.inFleet && app.canManageFleet);
@@ -31,7 +32,7 @@
   let { library, settings = false }: { library: AppLibrary; settings?: boolean } = $props();
   const policy = $derived(library.policy);
   const canManage = $derived(!library.securityScope || app.canManageFleet);
-  let options = $state({ ...initialOptions });
+  let options = $state({ ...initialOptions,screenLock:false });
   let pin = $state(""),
     repeat = $state(""),
     current = $state("");
@@ -71,8 +72,8 @@
       clearDraft();
       if (locked) status = "";
       options = p
-        ? { idle: p.idle, attempts: p.attempts, minutes: p.minutes, camera: p.camera, screen: p.screen }
-        : { ...initialOptions };
+        ? { screenLock:p.screenLock??true, idle: p.idle, attempts: p.attempts, minutes: p.minutes, camera: p.camera, screen: p.screen }
+        : { ...initialOptions,screenLock:!library.securityScope };
     });
   });
   $effect(() => {
@@ -178,19 +179,31 @@
     <header class="summary">
       <div class="seal"><Icon name="shield" size={32} /></div>
       <div>
-        <h2>{policy ? "Fleet PIN active" : "Protect your AMS windows"}</h2>
+        <h2>{policy ? "Fleet PIN active" : "Fleet PIN recommended"}</h2>
         <p>
           {policy
-            ? policy.idle
+            ? policy.screenLock===false?"Lock screen off. Your PIN still protects PIN settings and access to the fleet key.":policy.idle
               ? "Locks after " + duration(policy.idle) + " of AMS inactivity."
               : "Automatic locking is off."
-            : "Use one PIN across the fleet. Keep a recovery file in case you forget it."}
+            : "Protect PIN settings and the fleet key. Choose separately whether to lock AMS windows."}
         </p>
       </div>
-      {#if policy}<button class="btn primary" onclick={() => guard.lock()}>Lock now</button>
+      {#if policy}
+        <button class="btn" onclick={update}>PIN settings</button>
+        {#if policy.screenLock!==false}<button class="btn primary" onclick={() => guard.lock()}>Lock now</button>{/if}
       {:else}<button class="btn primary" onclick={update}>Set up PIN</button>{/if}
     </header>
-    {#if canSign}
+    {#if app.inFleet && app.canManageFleet}
+      {#if desk.queue.length}
+        <section class="authenticator">
+          <h3>Pending approvals</h3>
+          {#each desk.queue as r (r.c.nonce)}
+            <p>{title(r)} · {label(r.peer)}</p>
+            <button class="btn small" onclick={()=>desk.prompt=r}>Review</button>
+            <button class="btn small" onclick={()=>desk.dismiss(r)}>{r.local?"Cancel":"Decline"}</button>
+          {/each}
+        </section>
+      {/if}
       <section class="authenticator">
         {#key JSON.stringify([app.localId, app.fleetNetworkId, app.myFleetRole])}
           <FleetAuthenticator />
@@ -203,10 +216,10 @@
       <p>
         {library.securityScope
           ? "Changes apply to updated devices in this fleet."
-          : "This device is outside a fleet. Joining uses the fleet’s policy."} Locks AMS windows only. Background
+          : "This device is outside a fleet. Joining uses the fleet’s policy."} You can use a PIN without locking windows. Background
         services keep running.
       </p>
-      {#if app.browserWorkspace}
+      {#if app.browserWorkspace && options.screenLock}
         <p>Closing the last AMS tab locks the web app. Use your device’s screen lock to protect your browser profile.</p>
       {/if}
       {#if !canManage}
@@ -293,11 +306,14 @@
                 /></label
               >
             {/if}
+            <label class="check"><input type="checkbox" bind:checked={options.screenLock}/>Use the AMS lock screen</label>
+            {#if options.screenLock}
             <label
               >Lock after AMS is idle<select bind:value={options.idle}>
                 {#each idleOptions as n}<option value={n}>{duration(n)}</option>{/each}
               </select></label
             >
+            {/if}
             <label
               >Wrong attempts before lockout<select bind:value={options.attempts}>
                 {#each [4, 5, 6, 7, 8, 9, 10, 11, 12] as n}<option value={n}>{n}</option>{/each}

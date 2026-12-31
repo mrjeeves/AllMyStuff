@@ -33,6 +33,10 @@ export async function checkSecurity(p) {
   await tap("Set up PIN");
   await fill("New PIN · 4–12 digits", "4826");
   await fill("Confirm PIN", "4826");
+  const lockOption=p.getByLabel("Use the AMS lock screen");
+  assert.equal(await lockOption.isChecked(),false);
+  assert.equal(await p.getByLabel("Lock after AMS is idle").count(),0);
+  await lockOption.check();
   await p.getByLabel("Request camera access").check();
   await p.getByLabel("Request screen access").check();
   assert.equal(await p.getByLabel("Lock after AMS is idle").inputValue(), "30");

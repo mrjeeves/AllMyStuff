@@ -17,7 +17,7 @@ pub(super) const CHANNEL: &str = "allmystuff/apps/v1";
 pub(super) struct Library(Mutex<Option<(String, Arc<CanvasStore>)>>);
 
 impl Library {
-    fn for_scope(&self, scope: &str) -> Arc<CanvasStore> {
+    pub(super) fn for_scope(&self, scope: &str) -> Arc<CanvasStore> {
         let mut current = self.0.lock();
         if let Some((name, doc)) = current.as_ref() {
             if name == scope {
@@ -118,7 +118,30 @@ impl Mesh {
             {
                 return Err("Only a fleet owner or manager can change the fleet PIN.".into());
             }
-            let batch = doc.apply_local_batch(pubkey_part(&actor), changes)?;
+            if changes.iter().any(|m| m.id == super::approval::POLICY)
+                && (scope.is_empty()
+                    || changes.len() != 1
+                    || changes[0].deleted
+                    || !self.is_fleet_owner_signed(&scope).await
+                    || !self.is_fleet_network(&scope))
+            {
+                return Err("Only a direct owner can change fleet protection.".into());
+            }
+            let batch = {
+                let _edit = self.approvals.edits.lock();
+                if changes
+                    .first()
+                    .is_some_and(|m| m.id == super::approval::POLICY)
+                {
+                    self.validate_rules(
+                        &scope,
+                        pubkey_part(&actor),
+                        changes[0].value.as_ref().ok_or("Missing policy")?,
+                        true,
+                    )?;
+                }
+                doc.apply_local_batch(pubkey_part(&actor), changes)?
+            };
             self.apps_changed(&scope);
             self.send_apps(None, &scope, batch.epoch, &batch.records, true)
                 .await;
@@ -295,11 +318,23 @@ impl Mesh {
                     return;
                 }
                 if records.iter().any(|r| r.id.starts_with(":security/")) {
-                    let manager = self.fleet_peer_may_manage(network, from).await;
+                    let role = self.fleet_role_for(network, from).await;
+                    let manager = matches!(role.as_deref(), Some("owner" | "controller"));
                     if !self.is_fleet_network(network) {
                         return;
                     }
+                    let repeated = records
+                        .iter()
+                        .filter(|r| r.id == super::approval::POLICY)
+                        .count()
+                        > 1;
                     records.retain(|r| {
+                        if r.id == super::approval::POLICY {
+                            if repeated {
+                                return false;
+                            }
+                            return role.as_deref() == Some("owner") && !r.deleted;
+                        }
                         security_allowed(&r.id, &r.stamp.actor, pubkey_part(from), manager)
                     });
                 }
@@ -316,7 +351,19 @@ impl Mesh {
                     self.app_message(Some(from), network, Message::Pull).await;
                     return;
                 }
-                if let Some(delta) = doc.merge_with_delta(epoch.clone(), records, advancing) {
+                let delta = {
+                    // Recheck the exact policy under the same lock as local writes.
+                    let _edit = self.approvals.edits.lock();
+                    records.retain(|r| {
+                        r.id != super::approval::POLICY
+                            || r.value.as_ref().is_some_and(|v| {
+                                self.validate_rules(network, &r.stamp.actor, v, false)
+                                    .is_ok()
+                            })
+                    });
+                    doc.merge_with_delta(epoch.clone(), records, advancing)
+                };
+                if let Some(delta) = delta {
                     self.apps_changed(network);
                     // Include offline edits recovered on reconnect. Returning
                     // echoes have no winning records, so propagation stops.

@@ -51,8 +51,7 @@
     <div class="card" onclick={(e) => e.stopPropagation()}>
       <div class="title">🛡️ {prompt.title}</div>
       <p class="lead">
-        This fleet has an authenticator enrolled on this device, so a fresh
-        code is needed to authorise the change.
+        Use the existing external authenticator or its recovery code for this device.
       </p>
       <input
         class="code"

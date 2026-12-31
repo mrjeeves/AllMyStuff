@@ -354,7 +354,15 @@ class Notifications {
     if (item.kind === "app") {
       app.openTask("library", undefined, item.appEvent==="updates"?"updates":item.appRef);
     } else if (item.kind === "security") {
-      app.openTask("security", undefined, item.messageId);
+      if (item.messageId?.startsWith("owner-")) {
+        // Challenges belong to the receiving session. A new Security webview
+        // would have an empty queue and no trusted copy of the request.
+        void import("./owner-desk.svelte").then(({desk}) => {
+          const request = desk.queue.find(r => "owner-" + r.c.nonce === item.messageId);
+          if (request && request.c.expires > Date.now()) desk.prompt = request;
+          else app.toast("info", "Check pending requests in the original AMS window. Requests expire after two minutes.");
+        });
+      } else app.openTask("security", undefined, item.messageId);
     } else if (item.kind === "fleetRequest") {
       app.openTask("sharing");
     } else if (item.kind === "chat" && item.thread) {

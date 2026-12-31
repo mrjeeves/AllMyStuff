@@ -233,7 +233,11 @@ export class AppLibrary {
   private local = false;
   policy = $state.raw<Policy | null>(null);
   incidents = $state.raw<Failure[]>([]);
+  ownerEnvelope = $state.raw<unknown>(null);
   securityScope = $state("");
+  async saveOwners(envelope:import("./owner-security").Envelope) {
+    await this.commit([change(":security/owners",envelope)]);
+  }
   async savePolicy(value: Policy | null, expected: Policy | null) {
     if (this.policy !== expected) throw Error("PIN settings changed. Reopen Security.");
     await this.write(policyId, value);
@@ -321,6 +325,8 @@ export class AppLibrary {
   private read(records: CanvasRecord[]) {
     this.domains=readSources(records);
     this.securityScope = this.scope;
+    const owners=records.find(r=>r.id===":security/owners"&&!r.deleted)?.value??null;
+    if(JSON.stringify(owners)!==JSON.stringify(this.ownerEnvelope))this.ownerEnvelope=owners;
     const pin = records.find((r) => r.id === policyId && !r.deleted)?.value;
     if (isPolicy(pin)) {
       if (JSON.stringify(this.policy) !== JSON.stringify(pin)) this.policy = pin;

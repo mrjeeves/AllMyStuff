@@ -63,6 +63,7 @@ function addressFor(network: string, rawVenue?: string) {
 }
 
 export async function createBrowserFleet(identity: Identity, protocol: FleetBindings, events: {
+  authorize?(target:string,action:import("../owner-security").Operation,current:string):Promise<void>;
   confirmTab?(): boolean;
   ready?(ready: boolean): void;
   latency?(peer: string, ms: number): void;
@@ -254,6 +255,11 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       throw new Error("Only owners and managers can manage members and other managers.");
     }
     if (!credential?.key || !proof || peer === identity.id) throw new Error("Invalid fleet change.");
+    if(action!=="depart"){
+      const before=proof;
+      await events.authorize?.(peer,action==="promote"?"controller":action==="demote"?"member":action,proof.roles[peer]??"new");
+      if(before!==proof)throw Error("Fleet changed. Review the request again.");
+    }
     const prior = action === "depart" && proof.roles[peer] === "controller"
       ? await sign(credential.key, proof.proof, "demote", peer) : proof;
     const change = action === "depart" ? "remove" : action;
@@ -772,6 +778,11 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       if (claims.busy()) throw new Error("Finish or cancel the current claim first.");
       if (isOwner() && proof && Object.keys(proof.roles).length > 1) {
         throw new Error("Remove the other devices before dissolving this fleet.");
+      }
+      if(isOwner() && proof){
+        const before=proof;
+        await events.authorize?.(identity.id,"dissolve","owner");
+        if(before!==proof)throw Error("Fleet changed. Review the request again.");
       }
       await clear("leave");
     }),

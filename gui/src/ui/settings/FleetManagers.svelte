@@ -176,7 +176,7 @@
     if (localBridge) {
       const security = await fleetMfaStatus();
       if (security.no_fleet || security.externally_managed == null) {
-        throw Error("Couldn’t check Authenticator. Check Always On and update this device before granting access.");
+        throw Error("Couldn’t check the legacy authenticator. Check Always On and update this device before granting access.");
       }
       app.fleetMfaEnrolled = security.enrolled;
       app.fleetExternallyManaged = security.externally_managed;
@@ -191,7 +191,7 @@
     try {
       await fleetMfaDisable(securityCode.trim());
       app.fleetMfaEnrolled = false;
-      note = "Authenticator turned off. Review the grant to finish.";
+      note = "Legacy authenticator removed. Review the grant to finish.";
       await app.loadFleetMfa();
     } finally {
       securityCode = "";
@@ -460,16 +460,16 @@
               <strong>{candidate.name || "Unnamed fleet"}</strong>
               {#if needsCode}
                 <div class="security-warning" role="alert">
-                  <strong>Turn off Authenticator to allow external management</strong>
-                  <p>This device must sign fleet changes without a code. Authenticator will stay disabled while it hosts external access. Turning it off is a separate step, even if you cancel the grant.</p>
-                  <label>Current Authenticator or recovery code
+                  <strong>Remove the legacy authenticator to allow external management</strong>
+                  <p>This only removes the external authenticator for this device. Canceling the grant afterward will not restore it. Fleet Authenticator rules in Security still apply.</p>
+                  <label>Current external authenticator or recovery code
                     <input class="field" type="password" autocomplete="one-time-code" bind:value={securityCode} disabled={busy} />
                   </label>
                 </div>
               {:else if !localBridge}
-                <p class="pending">If Authenticator is on at {hostName(gateway)}, turn it off there first. Its code stays on that device.</p>
+                <p class="pending">If a legacy authenticator is active at {hostName(gateway)}, turn it off there first. Its code stays on that device.</p>
               {:else}
-                <p>Authenticator stays off on this device while it hosts external management.</p>
+                <p>Fleet Authenticator rules in Security still apply to roster changes.</p>
               {/if}
               <small>Confirm this identity with their owner · {fingerprint(candidate)}</small>
               <p>Trust this fleet’s owners with Remote Control, Terminal, files, services and device management. They can add or remove devices and managers. Only your owners can change ownership or external access.</p>
@@ -480,7 +480,7 @@
             <div class="line end">
               <button disabled={busy} onclick={resetForm}>Cancel</button>
               {#if candidate && needsCode}
-                <button class="danger" disabled={busy || !securityCode.trim()} onclick={()=>run(turnOffAuthenticator)}>Turn off Authenticator</button>
+                <button class="danger" disabled={busy || !securityCode.trim()} onclick={()=>run(turnOffAuthenticator)}>Remove legacy authenticator</button>
               {:else if candidate}
                 <button class="primary" disabled={busy} onclick={()=>change({op:"add",code,include,device_access:true})}>Grant manager access</button>
               {:else}

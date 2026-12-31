@@ -6,6 +6,8 @@ Write down the source device, the exact resource or capability, and the person o
 
 In **Settings → Fleet**, members can see the roster and leave. Managers can claim devices and administer members and managers. Direct owners can also change ownership and grant external access. Check the role on the device doing the work.
 
+**Protected roster changes.** Check **Security → Fleet Authenticator → Roster approvals**. Once configured, adding a member normally follows existing roles. Removing members and changing managers normally require an enrolled owner. Ownership changes always require an Owner PIN. An AMS command can wait up to two minutes for the person to review the device and action in AMS. Have them enter any required code directly in AMS. Never collect PINs, codes, recovery files or owner keys in chat or shell arguments. If an approval times out, read the roster again before retrying. Keep the requester and the enrolled owner online. Do not route around a prompt through another client. See [Security](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/HOME.md#security).
+
 For remote capabilities, check these sources in the order AMS evaluates them. Stop at the first that actually covers the operation.
 
 1. **External management.** Check direction, eligible role, bridge availability and target. A legacy roster-only link cannot open the computer.

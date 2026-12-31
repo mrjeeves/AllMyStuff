@@ -530,6 +530,10 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const ledger = createLedger((peer, channel, data) => app.browserFleet?.send(peer, channel, data) ?? false);
     app.webLedger = ledger;
     app.browserFleet = await createBrowserFleet({ ...device, capabilities: localCapabilities, screenFor }, bindings.fleet, {
+      authorize:async(target,action,current)=>{
+        if(!apps)throw Error("Wait for fleet security to load.");
+        await apps.authorize(target,action,current);
+      },
       latency,
       confirmTab,
       profile: networks.setFleetProfile,
@@ -552,7 +556,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         ledger.reconcile(app.webFleetPeers);
         fleetMeshes?.reconcile(fleet,peers.map(p=>p.id),computers);
         apps?.reconcile(fleet?.network_id ?? "",peers.map(peer=>peer.id),
-          fleet?.members.filter(m=>m.role==="owner" || m.role==="controller").map(m=>m.device));
+          fleet?.members.filter(m=>m.role==="owner" || m.role==="controller").map(m=>m.device),
+          fleet?.members.filter(m=>m.role==="owner").map(m=>m.device));
         showNetworkLists();
         updateCatalog();
         reconcileSessionAccess();

@@ -55,6 +55,8 @@
   import { isHome } from "../task-navigation";
   import ClaimSheet from "./ClaimSheet.svelte";
   import ProxyClaimReview from "./ProxyClaimReview.svelte";
+  import OwnerPrompt from "./OwnerPrompt.svelte";
+  import {desk} from "../owner-desk.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
   import DeviceRequestPrompt from "./DeviceRequestPrompt.svelte";
   import FleetRequestBanner from "./FleetRequestBanner.svelte";
@@ -171,6 +173,7 @@
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
+  onMount(()=>desk.connect(library,mainWindow));
   $effect(()=>{
     if(!mainWindow || !isTauri() || !library.ready || deviceLock.locked)return;
     let closed=false,stop:(()=>void)|undefined;
@@ -658,6 +661,7 @@
   {#if app.claimReview}
     {#key app.claimReview}<ProxyClaimReview id={app.claimReview}/>{/key}
   {/if}
+  <OwnerPrompt />
   {#if app.fleetCodePrompt}
     <FleetCodePrompt />
   {/if}

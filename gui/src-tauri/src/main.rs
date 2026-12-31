@@ -4538,13 +4538,11 @@ async fn fleet_mfa_status(state: State<'_, AppState>) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Enroll a custody authenticator for the fleet. Returns the secret,
-/// `otpauth://` URI, and one-time recovery codes (shown once).
 #[tauri::command]
-async fn fleet_mfa_enroll(state: State<'_, AppState>) -> Result<Value, String> {
+async fn owner_answer(state: State<'_, AppState>, answer: Value) -> Result<Value, String> {
     state
         .node
-        .request("fleet_mfa_enroll", json!({}))
+        .request("owner_answer", json!({"answer":answer}))
         .await
         .map_err(|e| e.to_string())
 }
@@ -6832,7 +6830,7 @@ fn main() {
             fleet_revoke_role,
             fleet_set_hubs,
             fleet_mfa_status,
-            fleet_mfa_enroll,
+            owner_answer,
             fleet_mfa_disable,
             toolbox,
             device_support,

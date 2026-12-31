@@ -731,13 +731,8 @@ test("Fleet settings keep the overview light and expose only the current role's 
     app.fleetExternallyManaged = true;
     app.fleetMfaEnrolled = false;
   });
-  await settings.getByText("Managed externally", {exact:true}).waitFor();
-  assert.ok(await settings.locator(".auth-choice button").first().isDisabled());
-  await page.evaluate(async () => {
-    const {app} = await import("/src/store.svelte.ts");
-    app.fleetMfaEnrolled = true;
-  });
-  await settings.getByRole("button", {name:"Remove authenticator"}).waitFor();
+  await settings.getByRole("button", {name:"Open Fleet Authenticator in Security"}).waitFor();
+  assert.equal(await settings.locator(".mfa-block").count(),0);
   await settings.getByRole("button", {name:"Reveal"}).click();
   await settings.locator("code.revealed").waitFor();
   await option("Fleet security").click();
@@ -3119,46 +3114,50 @@ test("App Status opens just the fleet update actions, then restores Devices", as
   assert.deepEqual(errors, []);
 });
 
-test("Security shares Fleet Authenticator controls and respects management and role changes",async t=>{
-  const {page, errors}=await desktopDemo(t,{viewport:{width:900,height:688}});
-  page.setDefaultTimeout(6000);
+test("Security protects the built-in Fleet Authenticator and removes controls after a role change",async t=>{
+  const {page,errors}=await desktopDemo(t,{viewport:{width:900,height:688}});
+  page.setDefaultTimeout(8000);
   await page.evaluate(async()=>{
     const {app}=await import("/src/store.svelte.ts");
+    app.ownedFleet={...app.ownedFleet,in_fleet:true,is_owner:true,network_id:"test-security",members:[{device:app.localId,role:"owner",label:"Studio"}]};
     app.showTask({page:"security"});
-    app.ownedFleet={...app.ownedFleet,in_fleet:true,is_owner:true};
-    window.enrolled=false;
-    window.__TAURI_INTERNALS__={invoke:async name=>{
-      if(name==="fleet_mfa_status")return {enrolled:window.enrolled,externally_managed:false};
-      if(name==="fleet_mfa_enroll"){
-        window.enrolled=true;
-        return {secret:"demo-secret",otpauth_uri:"demo-uri",recovery_codes:["mock-recovery"]};
-      }
-      if(name==="fleet_mfa_disable")window.enrolled=false;
-    }};
   });
   const panel=page.locator(".security .mfa-block");
-  const enroll=panel.getByRole("button",{name:"Enroll an authenticator"});
-  await enroll.waitFor();
+  const button=name=>panel.getByRole("button",{name,exact:true});
+  const fill=(name,v)=>panel.getByLabel(name,{exact:true}).fill(v);
+  await button("Set Owner PIN").click();
+  await fill("New Owner PIN","482614");
+  await fill("Confirm Owner PIN","482614");
+  await button("Set Owner PIN").click();
+  await button("Show code").waitFor();
+  await button("Show code").click();
+  await fill("Owner PIN","100000");
+  await button("Unlock code").click();
+  await panel.getByText(/Check the Owner PIN/).waitFor();
+  await fill("Owner PIN","482614");
+  await button("Unlock code").click();
+  await panel.getByLabel("Rotating code").waitFor();
+  assert.match(await panel.getByLabel("Rotating code").textContent(),/^\d{3} \d{3}$/);
+  await button("Hide").click();
+  await panel.getByText("Roster approvals").click();
+  assert.equal(await panel.getByLabel("Add members").inputValue(),"allow");
+  assert.equal(await panel.getByLabel("Change managers").inputValue(),"approval");
+  await panel.getByLabel("Remove members").selectOption("code");
+  await fill("Owner PIN","482614");
+  await button("Confirm").click();
+  await panel.getByText("Fleet protection updated.").waitFor();
   if(process.env.AMS_WINDOW_SHOT) await page.screenshot({path:process.env.AMS_WINDOW_SHOT+"-security.png"});
-  await enroll.click();
-  await panel.getByText("mock-recovery").waitFor();
-  await panel.getByText("I've saved these").click();
-  assert.equal(await panel.getByText("demo-secret").count(),0);
-  await panel.getByText("Remove authenticator").click();
-  const disable=panel.getByRole("button",{name:"Disable",exact:true});
-  assert.ok(await disable.isDisabled());
-  await panel.getByLabel("Current authenticator or recovery code").fill("mock-recovery");
-  await disable.click();
-  await enroll.waitFor();
-  await page.evaluate(async()=>{(await import("/src/store.svelte.ts")).app.fleetExternallyManaged=true;});
-  await panel.getByText("Managed externally").waitFor();
-  assert.ok(await panel.locator(".auth-choice button").first().isDisabled());
+  await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.ownedFleet={...app.ownedFleet,is_owner:false,members:[{device:app.localId,role:"controller"}]};
+  });
+  await panel.getByText("Owners review protected changes in Security.").waitFor();
+  assert.equal(await panel.getByRole("button").count(),0);
   await page.evaluate(async()=>{
     const {app}=await import("/src/store.svelte.ts");
     app.ownedFleet={...app.ownedFleet,is_owner:false,members:[{device:app.localId,role:"member"}]};
-    delete window.__TAURI_INTERNALS__;
   });
-  assert.equal(await panel.count(),0);
+  await panel.waitFor({state:"detached"});
   assert.deepEqual(errors,[]);
 });
 
@@ -3219,4 +3218,86 @@ test("separate App Library windows follow Home downloads across close and reopen
   await home.waitForFunction(()=>window.owner.jobs.length===0);
   await second.waitForFunction(()=>window.collection.current.jobs.length===0);
   assert.deepEqual(errors,[]);
+});
+
+test("A manager can add a member but needs an online owner to approve manager changes and issue removal codes",async t=>{
+  // Two independent browser profiles. Only the peer transport is simulated.
+  const owner=await desktopDemo(t), manager=await desktopDemo(t);
+  for(const [self,other,device,peer] of [[owner,manager,"studio","work"],[manager,owner,"work","studio"]]){
+    self.page.setDefaultTimeout(8000);
+    await self.page.exposeFunction("deliver",message=>other.page.evaluate(
+      ({device,message})=>window.receiver.receive(device,"allmystuff/apps/v1",message),{device,message}));
+    await self.page.evaluate(async({device,peer})=>{
+      const {app}=await import("/src/store.svelte.ts");
+      const {desk}=await import("/src/owner-desk.svelte.ts");
+      const {createBrowserApps}=await import("/src/browser/browser-apps.ts");
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      app.localId=device;
+      app.ownedFleet={...app.ownedFleet,in_fleet:true,is_owner:device==="studio",network_id:"approval-test",
+        members:[{device:"studio",role:"owner",label:"Studio"},{device:"work",role:"controller",label:"Work"},{device:"guest",role:"member",label:"Guest"}]};
+      app.showTask({page:"security"});
+      window.desk=desk;
+      const apps=window.receiver=createBrowserApps(device,(to,name,message)=>{
+        if(to===peer&&message.kind==="bundle")void window.deliver(message);
+        return true;
+      });
+      apps.reconcile("approval-test",[peer],["studio","work"],["studio"]);
+      registerBrowserBackend({app_bundle_send:apps.commands.app_bundle_send,owner_answer:apps.commands.owner_answer});
+    },{device,peer});
+  }
+  const o=owner.page,m=manager.page;
+  await o.waitForFunction(()=>window.desk.library.ready && window.desk.library.securityScope==="approval-test");
+  await m.waitForFunction(()=>window.desk.library.ready && window.desk.library.securityScope==="approval-test");
+  const setup=await o.evaluate(async()=>{
+    await window.desk.setup("234567","234567","");
+    const current=window.desk.rules;
+    await window.desk.change(current,{...current,remove:"code"},"234567");
+    return window.desk.library.ownerEnvelope;
+  });
+  await m.evaluate(async value=>{
+    const record={id:":security/owners",kind:"preference",value,deleted:false,stamp:{actor:"studio",counter:1}};
+    window.receiver.receive("studio","allmystuff/apps/v1",{kind:"patch",records:[record]});
+    await window.desk.library.saveOwners(value);
+  },setup);
+  await m.waitForFunction(async()=> (await window.receiver.commands.app_library_snapshot({scope:"approval-test"})).length===1);
+  await m.evaluate(async()=>{
+    await window.receiver.authorize("new-peer","admit","new");
+    window.outcome=window.receiver.authorize("guest","controller","member").then(()=>"allowed",e=>String(e));
+  });
+  const dialog=o.getByRole("dialog",{name:"Fleet approval"});
+  await dialog.getByText("Make Guest a manager?").waitFor();
+  await dialog.getByLabel("Owner PIN").fill("234567");
+  await dialog.getByRole("button",{name:"Approve"}).click();
+  await dialog.waitFor({state:"detached"});
+  await m.waitForFunction(()=>!window.desk.queue.length);
+  assert.equal(await m.evaluate(()=>window.outcome),"allowed");
+  const code=await o.evaluate(async()=>{
+    await window.desk.show("234567");
+    return window.desk.view.digits;
+  });
+  await m.evaluate(()=>{
+    window.outcome=window.receiver.authorize("guest","remove","member").then(()=>"allowed",e=>String(e));
+  });
+  const request=m.getByRole("dialog",{name:"Fleet approval"});
+  await request.getByLabel("6-digit code").fill(code);
+  await request.getByRole("button",{name:"Approve"}).click();
+  await request.waitFor({state:"detached"});
+  assert.equal(await m.evaluate(()=>window.outcome),"allowed");
+  assert.equal(await o.evaluate(()=>window.desk.view.digits),"");
+  // Only after the test roster makes the second device an owner can it
+  // request its own PIN. The approving device must enter its existing PIN.
+  assert.ok(await m.evaluate(()=>window.desk.setup("341256","341256","").then(()=>false,()=>true)));
+  for(const page of [o,m])await page.evaluate(async()=>{
+    const {app}=await import("/src/store.svelte.ts");
+    app.ownedFleet={...app.ownedFleet,is_owner:true,
+      members:app.ownedFleet.members.map(member=>member.device==="work"?{...member,role:"owner"}:member)};
+  });
+  await m.evaluate(()=>window.desk.setup("341256","341256",""));
+  await dialog.getByText("Set an Owner PIN on Work?").waitFor();
+  assert.equal(await o.evaluate(()=>!!window.desk.rules.keys.work),false);
+  await dialog.getByLabel("Owner PIN").fill("234567");
+  await dialog.getByRole("button",{name:"Approve"}).click();
+  await dialog.waitFor({state:"detached"});
+  assert.equal(await o.evaluate(()=>window.desk.rules.keys.work.code),false);
+  assert.deepEqual([...owner.errors,...manager.errors],[]);
 });

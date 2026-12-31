@@ -1,4 +1,4 @@
-import { hashBlob, MiB, packAssets, splitBundle, type Content, type SourceFile } from "./app-bundle";
+import { copyArchive, hasPackageHeader, hashBlob, MiB, packAssets, splitBundle, type Content, type SourceFile } from "./app-bundle";
 import { windowReader } from "./bundle-window";
 import type { Opened, ReadRequest } from "./bundle-reader";
 import type { BundleRef, Installation } from "./fleet-apps";
@@ -6,7 +6,7 @@ import { startActivity } from "./app-activity";
 import { memberKey } from "./app-layout";
 import { onBundle, sendBundle } from "./tauri";
 
-type Row = { key: string; archive: Blob; bytes: number };
+type Row = { key: string; archive: Blob; bytes: number; standalone?: true };
 let database: Promise<IDBDatabase> | undefined;
 function db() {
   return (database ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -44,20 +44,59 @@ export function setQuota(mib: number) {
 function check(s: Session) {
   if (s !== session) throw Error("The fleet changed. Reopen the app.");
 }
-async function cached(s: Session, ref: BundleRef): Promise<Blob | undefined> {
+async function cachedRow(s: Session, ref: BundleRef): Promise<Row | undefined> {
   const database = await db();
   return new Promise((resolve, reject) => {
     const req = database.transaction("packages").objectStore("packages").get(key(s, ref));
-    req.onsuccess = () => resolve(req.result?.archive);
+    req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+// Repair old slice-backed rows once, before serving even the first chunk.
+// Only replace a still-present row. A concurrent clean or install wins.
+const copying = new Map<string, Promise<Blob | undefined>>();
+async function cached(s: Session, ref: BundleRef): Promise<Blob | undefined> {
+  const row = await cachedRow(s, ref);
+  check(s);
+  if (!row || row.standalone) return row?.archive;
+  const pending = copying.get(row.key);
+  if (pending) return pending;
+  const migrate = async () => {
+    let archive = await copyArchive(row.archive);
+    // A store may expose the complete backing file even on a whole read.
+    if (archive.size > ref.bytes) {
+      const parcel = await splitBundle(archive);
+      if (!parcel || parcel.archive.size !== ref.bytes) return;
+      archive = await copyArchive(parcel.archive);
+    }
+    if (archive.size !== ref.bytes || await hashBlob(archive) !== ref.sha256) return;
+    const database = await db();
+    check(s);
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction("packages", "readwrite");
+      const store = tx.objectStore("packages");
+      const request = store.get(row.key);
+      request.onsuccess = () => {
+        if (s === session && request.result && !request.result.standalone)
+          store.put({ key: row.key, archive, bytes: archive.size, standalone: true });
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(Error("Couldn’t refresh the cached package. Check free space on this device."));
+    });
+    check(s);
+    return archive;
+  };
+  const task = migrate();
+  copying.set(row.key, task);
+  try { return await task; }
+  finally { copying.delete(row.key); }
 }
 // A preview checks local availability without requesting data or saving a draft.
 export async function cachedBundle(ref: BundleRef) {
   const s = session;
-  const blob = await cached(s, ref);
+  const row = await cachedRow(s, ref);
   check(s);
-  return blob?.size === ref.bytes;
+  return row?.archive.size === ref.bytes;
 }
 const live = (s: Session) =>
   new Set(s.installed().flatMap((r) => (r.app.page?.bundle ? [key(s, r.app.page.bundle)] : [])));
@@ -97,7 +136,7 @@ async function audit(s: Session, add?: Content, clean = false) {
           tx.abort();
           return;
         }
-        store.put({ key: key(s, add.ref), archive: add.archive, bytes: add.archive.size });
+        store.put({ key: key(s, add.ref), archive: add.archive, bytes: add.archive.size, standalone: true });
       }
     };
     tx.oncomplete = () => resolve({ used, reclaimable, quotaMiB: quotaMiB() });
@@ -172,8 +211,10 @@ export async function importPackage(
   const { body, archive } = packageData;
   const ref = validate(body).app.page?.bundle;
   if (!ref) throw Error("Missing app package description.");
+  if (archive.size !== ref.bytes) throw Error("The app package has the wrong size.");
   await checkSpace(ref.bytes);
-  await stage(s, { ref, archive });
+  check(s);
+  await stage(s, { ref, archive: await copyArchive(archive) });
   return body;
 }
 export async function saveBundle(ref: BundleRef) {
@@ -189,7 +230,25 @@ export async function saveBundle(ref: BundleRef) {
   }
   await audit(s, { ref, archive });
   check(s);
-  drafts.delete(id);
+  if (drafts.get(id) === archive) drafts.delete(id);
+}
+
+// A matching installation may have arrived via fleet sync without its bytes.
+// The verified review belongs to this window. Commit it before handing off to
+// another window, without reinstalling or changing the save namespace.
+export async function cacheReviewedBundle(record: Installation) {
+  const ref = record.app.page?.bundle;
+  if (!ref || !reviewArchive(ref)) return;
+  const s = session, hash = ref.sha256;
+  function current() {
+    check(s);
+    if (!s.installed().some(r => r.app.id === record.app.id && r.instance === record.instance &&
+      r.app.page?.bundle?.sha256 === hash))
+      throw Error("The app changed. Review the package again.");
+  }
+  current();
+  await saveBundle(ref);
+  current();
 }
 type Loaded = { content: Content; files?: Opened };
 type Progress = (done: number) => void;
@@ -257,9 +316,12 @@ async function fetchMissing(s: Session, ref: BundleRef, opening: boolean, progre
       progress?.(done);
     }).catch(async error=>{
       check(s);
-      const backup=await s.fallback?.(ref);
-      if(!backup)throw error;
-      return {ref,archive:backup};
+      // A Chat window can repair this cache while a fleet request is pending.
+      const repaired = await cached(s, ref);
+      if (repaired) return { ref, archive: repaired };
+      const backup = await s.fallback?.(ref);
+      if (!backup) throw error;
+      return { ref, archive: await copyArchive(backup) };
     });
     jobs.forEach(job => job.update("Verifying"));
     const files = await read(s, downloaded, opening ? "download" : "verify");
@@ -307,23 +369,62 @@ async function download(s: Session, ref: BundleRef, progress?: (n: number) => vo
       received = 0,
       retries = 0;
     const parts: Uint8Array<ArrayBuffer>[] = [],
-      pending = new Set<number>();
+      pending = new Set<number>(),
+      retried = new Set<number>(),
+      offers = new Set<string>(),
+      failed = new Set<string>();
     let timer: ReturnType<typeof setTimeout>;
+    const incomplete = area ? "Incomplete app data. Retry with the original device online." :
+      "Incomplete app download. Update AMS on the device that installed it or reopen the original Chat card here.";
     function end(error?: string) {
+      if (!receivers.delete(id)) return;
       clearTimeout(timer);
-      receivers.delete(id);
       if (error) reject(Error(error));
       else resolve({ ref, archive: new Blob(parts) });
     }
     function send(index: number) {
-      void sendBundle(s.scope, source, { id, hash, index, area }).catch(() =>
-        end("Couldn’t reach the fleet. Try again."),
-      );
+      const peer = source;
+      void sendBundle(s.scope, peer, { id, hash, index, area }).catch(() => {
+        if (receivers.has(id) && peer === source && s === session) {
+          if (peer && offers.size) changeSource();
+          else end("Couldn’t reach the fleet. Try again.");
+        }
+      });
+    }
+    function fill() {
+      while (pending.size < 8 && next < count) {
+        pending.add(next);
+        send(next++);
+      }
+      retries = 0;
+      wait();
+    }
+    function changeSource() {
+      // Start over with one other authenticated replica. Never mix partial
+      // archives or accept late replies from the previous source.
+      failed.add(source);
+      if (failed.size >= 3) return end(incomplete);
+      parts.length = 0;
+      pending.clear();
+      retried.clear();
+      next = received = retries = 0;
+      source = offers.values().next().value ?? "";
+      if (source) {
+        offers.delete(source);
+        fill();
+      } else {
+        // A fast bad response may have beaten a second device's offer.
+        send(-1);
+        wait();
+      }
     }
     function wait() {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (s !== session || ++retries > 2) {
+        if (s !== session) return end("Fleet changed.");
+        if (!source && failed.size) return end(incomplete);
+        if (++retries > 2) {
+          if (source && offers.size) return changeSource();
           end(area ? "This file isn’t cached here. Open AMS on a device with a copy, then retry." :
             "Open AMS on a device that has this version, then retry.");
           return;
@@ -339,31 +440,39 @@ async function download(s: Session, ref: BundleRef, progress?: (n: number) => vo
         return;
       }
       const { index, data } = packet;
-      if (packet.hash !== hash || packet.area!==area || (source && source !== peer)) return;
-      if (!source && index === -1 && data === "ready") source = peer;
-      else if (source && pending.has(index) && typeof data === "string" && data.length <= 65536) {
-        try {
-          const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-          if (bytes.length !== Math.min(part, ref.bytes - index * part)) throw Error();
-          parts[index] = bytes;
-          pending.delete(index);
-          received += bytes.length;
-          progress?.(received);
-        } catch {
-          end("Invalid package response.");
+      if (packet.hash !== hash || packet.area !== area || failed.has(peer)) return;
+      if (index === -1 && data === "ready") {
+        if (source) {
+          if (peer !== source && offers.size < 2) offers.add(peer);
           return;
         }
-      } else return;
-      if (received === ref.bytes) {
-        end();
+        source = peer;
+        return fill();
+      }
+      if (source !== peer || !pending.has(index) || typeof data !== "string") return;
+      const expected = Math.min(part, ref.bytes - index * part);
+      let bytes: Uint8Array<ArrayBuffer> | undefined;
+      if (data.length <= 65536) {
+        try { bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0)); }
+        catch { /* Retry malformed base64 just like a short read. */ }
+      }
+      // Older clients can send the outer invitation instead of the archive.
+      // Don't download the rest of a known-bad file. Save blocks are opaque.
+      if (!area && index === 0 && bytes && hasPackageHeader(bytes)) return changeSource();
+      if (bytes?.length !== expected) {
+        if (retried.has(index)) return changeSource();
+        retried.add(index);
+        send(index);
         return;
       }
-      while (pending.size < 8 && next < count) {
-        pending.add(next);
-        send(next++);
-      }
-      retries = 0;
-      wait();
+      parts[index] = bytes;
+      pending.delete(index);
+      retried.delete(index);
+      received += bytes.length;
+      try { progress?.(received); }
+      catch { end("Couldn’t update download progress. Reopen the app."); return; }
+      if (received === ref.bytes) return end();
+      fill();
     });
     send(-1);
     wait();
@@ -406,14 +515,13 @@ export function connectBundles(scope: string, device: string, installed: () => I
     try {
       const blob = await cached(s, ref);
       if (!blob || blob.size !== ref.bytes) return;
-      const answer =
-        index < 0
-          ? "ready"
-          : btoa(
-              String.fromCharCode(
-                ...new Uint8Array(await blob.slice(index * part, (index + 1) * part).arrayBuffer()),
-              ),
-            );
+      let answer = "ready";
+      if (index >= 0) {
+        const start = index * part;
+        const bytes = new Uint8Array(await blob.slice(start, start + part).arrayBuffer());
+        if (bytes.length !== Math.min(part, ref.bytes - start) || (index === 0 && hasPackageHeader(bytes))) return;
+        answer = btoa(String.fromCharCode(...bytes));
+      }
       if (s === session && live(s).has(key(s, ref)))
         await sendBundle(scope, peer, { id, hash, index, data: answer });
     } finally {

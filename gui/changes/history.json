@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.6.29",
+    "date": "2026-12-31",
+    "items": [
+      {
+        "icon": "devices",
+        "title": "Give each device the access it needs",
+        "detail": "Owners can approve a Manager PIN for selected actions. Limited devices can receive help and use explicit shares without getting automatic control of other devices."
+      },
+      {
+        "icon": "shield",
+        "title": "Choose what your PIN protects",
+        "detail": "Use the Fleet PIN to protect Security. Locking idle windows is a separate choice. Set an Owner PIN to review fleet changes in Fleet Authenticator. Update all devices before turning on approvals."
+      }
+    ]
+  },
+  {
     "version": "0.6.28",
     "date": "2026-12-31",
     "items": [

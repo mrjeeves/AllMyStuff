@@ -54,15 +54,20 @@ build:
 build-release:
     @cargo build --workspace --release
 
-# Build the desktop bundle (.deb / .AppImage / .dmg / .msi).
+[private]
+desktop-tools:
+    @cargo build --locked --release --bin allmystuff --bin amst
+    @cargo build --locked --release --manifest-path node/Cargo.toml --bin allmystuff-serve
+
+# Build the desktop bundle (.deb / .AppImage / .dmg / NSIS).
 [unix]
 [doc("Build the desktop bundle.")]
-gui-build:
+gui-build: desktop-tools
     @cd gui && pnpm install --silent && pnpm tauri build
 
 [windows]
 [doc("Build the desktop bundle.")]
-gui-build:
+gui-build: desktop-tools
     @./scripts/download-windows-runtime.ps1 -Destination gui/src-tauri/windows/vc_redist.x64.exe
     @cd gui; pnpm install --silent; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm tauri build --bundles nsis
 

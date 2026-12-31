@@ -10,6 +10,9 @@ $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\gui\src-tauri\ta
 function Assert($condition, $message) { if (-not $condition) { throw $message } }
 
 Assert ($config.bundle.windows.nsis.installMode -eq 'currentUser') 'NSIS must use its per-user initial directory.'
+foreach ($command in 'allmystuff','amst') {
+    Assert ($config.bundle.externalBin -contains "binaries/$command") "Missing desktop command $command."
+}
 $nativeDefault = Join-Path $env:LOCALAPPDATA $config.productName
 Assert ((& $resolvePrefix) -eq $nativeDefault) 'Script and native installer have different initial directories.'
 

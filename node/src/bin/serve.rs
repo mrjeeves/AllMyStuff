@@ -255,7 +255,16 @@ mod connect;
 #[path = "serve/devices.rs"]
 mod devices;
 
+#[cfg(all(windows, feature = "host"))]
+#[path = "serve/desktop_command.rs"]
+mod desktop_command;
+
 fn main() -> ExitCode {
+    // Forwarded arguments belong to the command, even --version or --service.
+    #[cfg(all(windows, feature = "host"))]
+    if let Some(status) = desktop_command::dispatch() {
+        std::process::exit(status);
+    }
     if matches!(
         std::env::args().nth(1).as_deref(),
         Some("meshes" | "devices")

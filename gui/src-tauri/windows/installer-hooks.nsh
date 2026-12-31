@@ -25,12 +25,16 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ExecWait '"$INSTDIR\\allmystuff-gui.exe" --register-commands' $0
   DetailPrint "Always On remains disabled until it is enabled in AllMyStuff settings."
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   StrCpy $0 "$INSTDIR\\allmystuff-gui.exe"
-  ${IfNot} ${FileExists} "$0"
+  ${If} ${FileExists} "$0"
+    ExecWait '"$0" --unregister-commands' $1
+  ${ElseIfNot} ${FileExists} "$INSTDIR\\amst.exe"
+    ; In old installers this name was the GUI. It is now the CLI.
     StrCpy $0 "$INSTDIR\\AllMyStuff.exe"
   ${EndIf}
   ${If} ${FileExists} "$0"

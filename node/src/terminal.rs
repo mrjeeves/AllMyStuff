@@ -761,6 +761,18 @@ fn default_shell_commands() -> Vec<CommandBuilder> {
         for prog in ["pwsh.exe", "powershell.exe"] {
             let mut cmd = CommandBuilder::new(prog);
             cmd.arg("-NoLogo");
+            if crate::win_privilege::current_posture().integrity
+                == crate::win_privilege::Integrity::System
+            {
+                if let Ok(exe) = std::env::current_exe() {
+                    if exe
+                        .file_name()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("allmystuff-serve.exe"))
+                    {
+                        cmd.args(["-NoExit", "-Command", &desktop_functions(&exe)]);
+                    }
+                }
+            }
             out.push(dressed(cmd));
         }
         out.push(dressed(CommandBuilder::new(
@@ -784,6 +796,22 @@ fn default_shell_commands() -> Vec<CommandBuilder> {
     out
 }
 
+/// LocalSystem must never search an interactive user's writable PATH. Route
+/// only the two AMS commands through the protected service executable. Arguments
+/// stay native arguments, never a second PowerShell expression.
+#[cfg(windows)]
+fn desktop_functions(exe: &std::path::Path) -> String {
+    let exe = exe.to_string_lossy().replace('\'', "''");
+    let mut commands = String::new();
+    for name in ["allmystuff", "amst"] {
+        let call = format!("& '{exe}' --desktop-command {name}");
+        commands.push_str(&format!(
+            "function global:{name} {{ if ($MyInvocation.ExpectingInput) {{ $input | {call} pipe $PWD.ProviderPath @args }} else {{ {call} closed $PWD.ProviderPath @args }} }}; Set-Alias -Scope Global -Name {name}.exe -Value {name}; "
+        ));
+    }
+    commands
+}
+
 /// Home cwd + the terminal identity every spawn gets.
 fn dressed(mut cmd: CommandBuilder) -> CommandBuilder {
     if let Some(home) = std::env::var_os("ALLMYSTUFF_USER_HOME")
@@ -791,6 +819,31 @@ fn dressed(mut cmd: CommandBuilder) -> CommandBuilder {
         .or_else(dirs::home_dir)
     {
         cmd.cwd(home);
+    }
+    // Desktop-launched shells can predate the user's PATH change. Limit
+    // discovery to the installed suite, and never augment privileged shells.
+    #[cfg(windows)]
+    let user_shell = crate::win_privilege::standard_desktop_account();
+    #[cfg(unix)]
+    // SAFETY: these calls only read the current process credentials.
+    let user_shell = unsafe { libc::geteuid() != 0 && libc::geteuid() == libc::getuid() };
+    if user_shell {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent().filter(|dir| {
+                ["allmystuff", "amst"].iter().all(|name| {
+                    dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+                        .is_file()
+                })
+            }) {
+                let current = std::env::var_os("PATH").unwrap_or_default();
+                let rest = std::env::split_paths(&current)
+                    .filter(|d| d != dir && !d.as_os_str().is_empty());
+                if let Ok(path) = std::env::join_paths(std::iter::once(dir.to_owned()).chain(rest))
+                {
+                    cmd.env("PATH", path);
+                }
+            }
+        }
     }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
@@ -807,6 +860,45 @@ fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[cfg(windows)]
+    #[test]
+    fn desktop_commands_forward_in_powershell_without_reinterpreting_arguments() {
+        use std::os::windows::process::CommandExt;
+        // Substitute a mock command for the service. Exercise real Windows
+        // PowerShell parameter binding, including aliases and piped input.
+        let functions = desktop_functions(std::path::Path::new("test'helper"));
+        let script = format!(
+            r#"
+            $ErrorActionPreference = 'Stop'
+            Set-Item -Path "Function:test'helper" -Value {{ ($args -join '|'); $input }}
+            $before = $env:Path
+            {functions}
+            allmystuff apps inspect 'example game' --json
+            'input data' | amst.exe --run 'echo $value; literal'
+            if ($env:Path -ne $before) {{ exit 5 }}
+        "#
+        );
+        let result = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(0x0800_0000)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let out = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            out.contains("--desktop-command|allmystuff|closed|"),
+            "{out}"
+        );
+        assert!(out.contains("|apps|inspect|example game|--json"), "{out}");
+        assert!(out.contains("--desktop-command|amst|pipe|"), "{out}");
+        assert!(out.contains("|--run|echo $value; literal"), "{out}");
+        assert!(out.contains("input data"), "{out}");
+    }
 
     /// `crate::spawn` (used by the mpsc bridge and the idle reaper) needs a
     /// runtime registered — and `set_runtime` is first-wins, so one

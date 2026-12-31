@@ -1,6 +1,8 @@
 # Share, receive and maintain apps
 
-Run `allmystuff apps` on the unlocked desktop. Check `apps list --json` and `apps inspect ID --json` for origin, instance, version, delivery and issues. An original (`own`) and independent copy (`copy`) are editable. A sender-connected installation (`hosted` or `client`) keeps the sender's connections and receives their updates. On another device in the same fleet find the synced icon and complete local setup instead of installing again.
+Run `allmystuff apps` against the target user's open, unlocked AMS desktop. For a Windows Always On terminal, [check the account and command type](devices-and-remote-control.md) first. A successful `--version` only verifies the tool. Never copy an App Library session ticket between accounts.
+
+Check `apps list --json` and `apps inspect ID --json` for origin, instance, version, delivery and issues. An original (`own`) and independent copy (`copy`) are editable. A sender-connected installation (`hosted` or `client`) keeps the sender's connections and receives their updates. On another device in the same fleet find the synced icon and complete local setup instead of installing again.
 
 ## Choose a source
 

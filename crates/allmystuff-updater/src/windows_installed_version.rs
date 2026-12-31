@@ -3,7 +3,8 @@ use std::path::Path;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
 use winreg::RegKey;
 
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AllMyStuff";
+pub(super) const UNINSTALL_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AllMyStuff";
 
 pub(super) fn sync_running_desktop() {
     let Ok(exe) = std::env::current_exe() else {

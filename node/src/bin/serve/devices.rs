@@ -14,7 +14,7 @@ allmystuff devices list
 allmystuff devices managed GATEWAY [LINK[,LINK...]]
 allmystuff devices refresh ID
 allmystuff devices forget|remove ID --yes
-allmystuff devices role ID owner|manager|member --yes
+allmystuff devices role ID owner|manager|member|limited --yes
 
 All results are JSON. Optional --json is accepted. Use the running AMS node.
 Add joins here and saves the mesh switched off elsewhere. Delete affects the fleet.
@@ -22,7 +22,10 @@ With --device, add saves the public mesh switched off across the target fleet.
 For a managed mesh command, follow --device ID with --via GATEWAY LINKS FLEET.
 Use devices managed to read link IDs and the destination fleet ID. For a custom
 venue, pass a network JSON file containing signaling, stun_servers and turn_servers.
-Fleet role changes and removal accept --code-stdin for a prompted MFA code.";
+The node applies the same fleet rules as Devices. Keep AMS open. If a protected
+change waits for approval, review the prompt in AMS within two minutes. Enter
+PINs and Fleet Authenticator codes only in AMS. --yes confirms your intent.
+--code-stdin is only for an existing external authenticator.";
 
 type Call = (&'static str, Value);
 fn route(gateway: &str, links: &str, task: Value) -> Call {
@@ -117,7 +120,7 @@ fn parse(args: &[&str]) -> Result<Call, String> {
         ["devices", "role", id, "member", "--yes"] => {
             Ok(("fleet_revoke_role", json!({"device":id})))
         }
-        ["devices", "role", id, role @ ("manager" | "owner"), "--yes"] => {
+        ["devices", "role", id, role @ ("manager" | "owner" | "limited"), "--yes"] => {
             Ok(("fleet_grant_role", json!({"device":id,"role":role})))
         }
         _ => Err(HELP.into()),
@@ -135,10 +138,17 @@ async fn run(args: &[&str]) -> Result<(), String> {
         input["code"] = json!(code.trim());
     }
     let client = NodeClient::new().map_err(|e| e.to_string())?;
-    let result = client
-        .request(cmd, input)
-        .await
-        .map_err(|e| e.to_string())?;
+    let request = client.request(cmd, input);
+    tokio::pin!(request);
+    let protected = matches!(cmd, "fleet_grant_role" | "fleet_revoke_role" | "fleet_kick")
+        && !std::env::args().any(|arg| arg == "--json");
+    let result=tokio::select! {
+        result=&mut request=>result,
+        _=tokio::time::sleep(std::time::Duration::from_millis(1500)), if protected=>{
+            eprintln!("Still waiting. Check AMS for an approval prompt. Protected requests expire after two minutes.");
+            request.await
+        }
+    }.map_err(|e|e.to_string())?;
     let output = match cmd {
         "owned_roster" => result["members"].clone(),
         "device_meshes" | "fleet_management" => result,
@@ -177,6 +187,26 @@ pub(super) fn command() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn protected_changes_use_the_same_node_requests_as_devices() {
+        for (role, cmd) in [
+            ("owner", "fleet_grant_role"),
+            ("manager", "fleet_grant_role"),
+            ("limited", "fleet_grant_role"),
+            ("member", "fleet_revoke_role"),
+        ] {
+            let (actual, args) = parse(&["devices", "role", "d", role, "--yes"]).unwrap();
+            assert_eq!(actual, cmd);
+            assert_eq!(args["device"], "d");
+            assert!(args.get("pin").is_none());
+            assert!(args.get("code").is_none());
+        }
+        assert_eq!(
+            parse(&["devices", "remove", "d", "--yes"]).unwrap().0,
+            "fleet_kick"
+        );
+        assert!(parse(&["devices", "role", "d", "owner", "--pin", "123456", "--yes"]).is_err());
+    }
     #[test]
     fn scopes_and_confirmations() {
         let (cmd, args) = parse(&["meshes", "off", "games", "--device", "phone"]).unwrap();

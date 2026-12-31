@@ -30,11 +30,14 @@ export async function checkSecurity(p) {
   assert.equal(await btn("Travel").getAttribute("aria-pressed"), "true");
   await tap("Home");
   await tap("Security");
-  await tap("Set up PIN");
+  await btn("Fleet PIN").waitFor();
   await fill("New PIN · 4–12 digits", "4826");
   await fill("Confirm PIN", "4826");
-  await p.getByLabel("Request camera access").check();
-  await p.getByLabel("Request screen access").check();
+  const lockOption=p.getByLabel("Use the AMS lock screen");
+  assert.equal(await lockOption.isChecked(),false);
+  assert.equal(await p.getByLabel("Lock after AMS is idle").count(),0);
+  await lockOption.check();
+
   assert.equal(await p.getByLabel("Lock after AMS is idle").inputValue(), "30");
   await tap("Create recovery file");
   const wait = p.waitForEvent("download");
@@ -46,17 +49,43 @@ export async function checkSecurity(p) {
   await p.locator(".security input[type=file]").setInputFiles(file);
   await p.getByText("PIN active.", { exact: false }).waitFor();
   await tap("Save settings");
-  await p.getByText("Enter your current PIN or choose your recovery file.").waitFor();
+  await p.getByText("Enter your current PIN.").waitFor();
   assert.equal(await p.locator("dialog.lock[open]").count(), 0);
   assert.ok(await p.getByLabel("Current PIN", { exact: true }).evaluate(input => input === document.activeElement));
   assert.equal(await p.getByLabel("Lock after AMS is idle").inputValue(), "30");
   await fill("Current PIN", "4826");
   await tap("Save settings");
   await p.getByText("Lock settings saved.").waitFor();
+  const settings=async()=>{await tap("Screen, camera & PIN recovery");await p.getByLabel("Request camera access").waitFor()};
+  await settings();
+  assert.equal(await p.locator(".security.settings").getByLabel("Use the AMS lock screen").count(),0);
+  assert.equal(await btn("Set Owner PIN").count(),0);
+  await btn("Choose Fleet PIN file").waitFor();
+  const recover=p.locator(".security.settings").getByLabel("Fleet PIN recovery file",{exact:true});
+  await recover.setInputFiles({name:"wrong.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+  await p.getByText("Choose the current Fleet PIN recovery file.").waitFor();
+  await recover.setInputFiles(file);
+  await p.getByText(/File verified/).waitFor();
+  await p.locator(".security.settings").getByRole("button",{name:"Cancel",exact:true}).click();
+  await p.getByLabel("Request camera access").check();
+  await p.getByLabel("Request screen access").check();
+  await fill("Current PIN","4826");
+  await tap("Save access requests");
+  await p.getByText("Access requests saved.").waitFor();
+  const backToSecurity=async()=>{
   await tap("Back");
   await p.getByRole("region", {name:"Settings",exact:true}).locator("section[aria-label]").first().waitFor();
   await tap("Back");
   await btn("Lock now").waitFor();
+  };
+  await backToSecurity();
+  const openSecurity=async()=>{
+    await p.locator(".security .gate input").fill("4826");
+    await tap("Unlock Security");
+    await p.locator(".security .gate").waitFor({state:"detached"});
+  };
+  assert.equal(await p.locator(".security article").count(),0);
+  await openSecurity();
   const permission = await p.evaluate(async () => {
     const { deviceLock } = await import("/src/device-lock.svelte.ts");
     const { app } = await import("/src/store.svelte.ts");
@@ -104,10 +133,12 @@ export async function checkSecurity(p) {
       },
     });
   });
+  await settings();
   await tap("Allow camera");
   await btn("Stop camera").waitFor();
   await tap("Allow screen");
   await btn("Stop screen").waitFor();
+  await backToSecurity();
   await tap("Lock now");
   await second.locator("dialog.lock[open]").waitFor();
   // A failure in a separate AMS window uses the sources already approved
@@ -153,8 +184,11 @@ export async function checkSecurity(p) {
     delete window.deferPinStorage;
   });
   await second.close();
+  await openSecurity();
+  await settings();
   await tap("Stop camera");
   await tap("Stop screen");
+  await backToSecurity();
   await p.locator(".bell").click();
   const notification = p.locator(".flyout button.open").filter({ hasText: "Failed unlock" });
   await notification.first().waitFor();
@@ -197,6 +231,7 @@ export async function checkSecurity(p) {
     const { app } = await import("/src/store.svelte.ts");
     app.openTask("security");
   });
+  await openSecurity();
   await p.locator(".report").first().click();
   await p
     .getByText(/No stills available/)

@@ -2634,7 +2634,7 @@ export function fleetManagement<T>(input: Record<string, unknown>): Promise<T> {
  *  when fleet MFA is enrolled. */
 export async function fleetGrantRole(
   device: string,
-  role: "manager" | "owner",
+  role: "manager" | "owner" | "limited",
   code?: string,
 ): Promise<void> {
   if (!isTauri()) return;
@@ -2689,18 +2689,18 @@ export async function fleetMfaStatus(): Promise<FleetMfaStatus> {
   return (await invoke("fleet_mfa_status")) as FleetMfaStatus;
 }
 
-/** Enroll a custody authenticator for the fleet — guards owner/role/kind
- *  changes on the fleet's closed network. Returns the secret, an `otpauth://`
- *  URI (for a QR), and one-time recovery codes; shown to the user once. */
-export interface FleetMfaEnrolled {
-  secret: string;
-  otpauth_uri: string;
-  recovery_codes: string[];
+export function ownerPolicy<T>(input:unknown){return requiredInvoke<T>("owner_policy",{input})}
+export function answerOwner(answer: {nonce:string; signer?:string; signature?:string}) {
+  return requiredInvoke<void>("owner_answer",{answer});
 }
-export async function fleetMfaEnroll(): Promise<FleetMfaEnrolled> {
-  if (!isTauri()) throw new Error("desktop app only");
-  const { invoke } = await import("@tauri-apps/api/core");
-  return (await invoke("fleet_mfa_enroll")) as FleetMfaEnrolled;
+export async function onOwnerRequest(receive:(body:string)=>void):Promise<()=>void>{
+  if(!isTauri()) {
+    const listener=(e:Event)=>receive((e as CustomEvent<{body:string}>).detail.body);
+    window.addEventListener("ams-owner-request",listener);
+    return ()=>window.removeEventListener("ams-owner-request",listener);
+  }
+  const {listen}=await import("@tauri-apps/api/event");
+  return managedUnlisten(await listen<{body:string}>("allmystuff://owner-request",e=>receive(e.payload.body)));
 }
 
 /** Remove the fleet's custody authenticator. Requires a valid current code. */

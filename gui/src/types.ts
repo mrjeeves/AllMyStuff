@@ -137,7 +137,7 @@ export interface Standing {
   /** A member of your fleet's signed roster. */
   inFleet: boolean;
   /** Its role in your fleet when in it: "owner" | "manager" | "member". */
-  role: "owner" | "manager" | "member" | null;
+  role: "owner" | "manager" | "limited" | "member" | null;
   /** Whether *you* are the fleet owner — gates the role / evict controls. */
   iAmFleetOwner: boolean;
   /** It advertises *you* as its owner (claimed; roster may still be settling). */
@@ -583,7 +583,7 @@ export interface OwnedMember {
   label: string;
   /** Governance role in the fleet's closed network: "member" | "controller"
    *  (a "manager") | "owner". Drives the drawer's grant/withdraw controls. */
-  role?: "member" | "controller" | "owner";
+  role?: "limited" | "member" | "controller" | "owner";
 }
 
 /** The fleet roster (from `owned_roster` / the `allmystuff://owned` event):
@@ -592,6 +592,7 @@ export interface OwnedMember {
  *  roster** — authenticated membership, not gossip. An empty `key` means you
  *  haven't claimed anything yet. */
 export interface OwnedRoster {
+  supports_limited?: boolean;
   claim_requests?: {
     id: string; requester: string; approver: string; device: string; label: string;
   }[];

@@ -231,6 +231,7 @@ pub struct Mesh {
     hub_observations: hub_observations::Exchange,
     canvas: CanvasStore,
     apps: apps::Library,
+    approvals: approval::Desk,
     mesh_catalog: mesh_catalog::Catalog,
     /// Fleet-wide operational storage allocation and durability policy. This
     /// is intentionally separate from canvas layout metadata.
@@ -335,6 +336,8 @@ pub struct Mesh {
     /// the fleet-conscription takeover (AMS-01). Refreshed on ownership changes
     /// and on a periodic tick.
     fleet_authorized: Mutex<std::collections::HashSet<String>>,
+    // Membership does not imply authority to initiate control.
+    fleet_limited: Mutex<std::collections::HashSet<String>>,
     /// Serializes [`Mesh::refresh_fleet_authorization`]. The refresh awaits a
     /// `RosterList` and then assigns [`Mesh::fleet_authorized`] wholesale, so
     /// two overlapping refreshes resolve in completion order rather than the
@@ -1343,6 +1346,8 @@ const CLAIM_POLL: Duration = Duration::from_millis(500);
 const CLAIM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(75);
 
 struct PendingClaim {
+    approved: Option<approval::Approved>,
+    rules: Option<String>,
     until: Instant,
     fleet: Option<String>,
     // A LAN proxy must wait for a signed grant before key handoff.
@@ -2435,6 +2440,7 @@ async fn paced_gap(gap: std::time::Duration) {
     }
 }
 
+mod approval;
 mod apps;
 pub(crate) mod mesh_catalog;
 
@@ -2508,6 +2514,7 @@ impl Mesh {
             storage_root_retries: Mutex::new(Default::default()),
             canvas: CanvasStore::load(),
             apps: apps::Library::default(),
+            approvals: approval::Desk::default(),
             mesh_catalog: Default::default(),
             drive_mounts: DriveMounts::new(),
             smb_hosts: crate::smb_drives::SmbHosts::default(),
@@ -2561,6 +2568,7 @@ impl Mesh {
             }),
             ownership: Arc::new(Ownership::load()),
             fleet_authorized: Mutex::new(std::collections::HashSet::new()),
+            fleet_limited: Mutex::new(std::collections::HashSet::new()),
             fleet_auth_refresh: tokio::sync::Mutex::new(()),
             pending_claims: Mutex::new(HashMap::new()),
             code_claim: Default::default(),
@@ -10379,15 +10387,24 @@ impl Mesh {
         if self.sender_may_control(node.as_str()) {
             return Err("That device is already in your fleet".into());
         }
-        if person.id.as_str().starts_with("direct:") || self.direct.connected_peer(node.as_str()) {
-            return self.direct_grant(&person, &node, Some(grant), None).await;
-        }
-        let person = self
-            .shares
-            .selection_for(node.as_str())
-            .map(|r| r.person)
-            .unwrap_or_else(|| self.peer_person(&node, Some(&person.name)));
-        self.shares.try_grant(&person, &node, grant)?;
+        let person = if self.limited_peer(node.as_str()) {
+            let one = self.peer_person(&node, Some(&person.name));
+            self.shares.grant_to(&one, &node, grant, true)?;
+            one
+        } else {
+            if person.id.as_str().starts_with("direct:")
+                || self.direct.connected_peer(node.as_str())
+            {
+                return self.direct_grant(&person, &node, Some(grant), None).await;
+            }
+            let person = self
+                .shares
+                .selection_for(node.as_str())
+                .map(|r| r.person)
+                .unwrap_or_else(|| self.peer_person(&node, Some(&person.name)));
+            self.shares.try_grant(&person, &node, grant)?;
+            person
+        };
         self.mesh_inventory_changed().await;
         self.emit_snapshot();
         self.send_share_invite(&person, &node).await
@@ -10550,7 +10567,9 @@ impl Mesh {
             push(pubkey_part(d));
         }
         for m in self.ownership.fleet_members() {
-            push(pubkey_part(m.device.as_str()));
+            if self.sender_may_control(m.device.as_str()) {
+                push(pubkey_part(m.device.as_str()));
+            }
         }
         out
     }
@@ -10601,13 +10620,26 @@ impl Mesh {
             ShareControl::FleetShare { source, .. } => source,
             _ => &from,
         };
-        if self.sender_may_control(source.as_str()) {
+        let limited_receiver = self
+            .local_node_id()
+            .is_some_and(|me| self.limited_peer(&me));
+        if self.sender_may_control(source.as_str())
+            && !(limited_receiver
+                && matches!(
+                    &message,
+                    ShareControl::Invite { .. }
+                        | ShareControl::Accept { .. }
+                        | ShareControl::Revoke { .. }
+                ))
+        {
             return;
         }
         match message {
             ShareControl::Invite { from: body, grants } => {
                 let person = self.peer_person(&from, Some(&body.name));
-                let changed = self.shares.record_inbound(&person, &from, grants.clone());
+                let changed =
+                    self.shares
+                        .record_invitation(&person, &from, grants.clone(), limited_receiver);
                 if changed {
                     self.emit_snapshot();
                     self.sink.emit(
@@ -10627,15 +10659,21 @@ impl Mesh {
                     .unwrap_or_default();
                 let reply = ControlMessage::Share(ShareControl::Accept {
                     grants: back,
-                    fleet: self.fleet_siblings(),
+                    fleet: if limited_receiver {
+                        vec![]
+                    } else {
+                        self.fleet_siblings()
+                    },
                 });
                 if let Err(e) = self.send_control(from.as_str(), &reply).await {
                     tracing::warn!("couldn't ack share from {}: {e}", short_id(from.as_str()));
                 }
                 // One machine accepts; the whole fleet needs to know, or the
                 // rest never show the consoles they were granted.
-                self.relay_share_to_fleet(&from, &person.name, &grants)
-                    .await;
+                if !limited_receiver && !self.shares.device_only(from.as_str()) {
+                    self.relay_share_to_fleet(&from, &person.name, &grants)
+                        .await;
+                }
             }
             ShareControl::Accept { grants, fleet } => {
                 let person = self.peer_person(&from, None);
@@ -11704,6 +11742,23 @@ impl Mesh {
                         .await;
                     return;
                 }
+                if let Some(scope) = self.fleet_network_id() {
+                    if self.owner_revision(&scope) != Ok(claim.rules)
+                        || (self.protected_adds(&scope)
+                            && !self
+                                .authorize_admission(&scope, from.as_str(), claim.approved)
+                                .await)
+                    {
+                        let _ = self
+                            .send_control(
+                                from.as_str(),
+                                &ControlMessage::Ownership(OwnershipControl::Release),
+                            )
+                            .await;
+                        self.sink.emit("allmystuff://ownership",json!({"from":from.as_str(),"message":{"kind":"rejected","reason":"Recheck fleet approval."}}));
+                        return;
+                    }
+                }
                 // The device we claimed (`from`) accepted us as its owner.
                 // Make the claim *do* something durable: mint our fleet key on
                 // the first adoption, record ourselves and the new device in
@@ -12158,6 +12213,7 @@ impl Mesh {
         let key = self.ownership.fleet_key().unwrap_or_default();
         let network = self.ownership.fleet_network_id();
         let mut members: Vec<OwnedMember> = Vec::new();
+        let mut supports_limited = false;
         let mut member_roles: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
         if let Some(network) = network.as_deref() {
@@ -12169,6 +12225,12 @@ impl Mesh {
                 .await
             {
                 if r.ok {
+                    supports_limited = r
+                        .data
+                        .as_ref()
+                        .and_then(|d| d.get("supports_limited"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     if let Some(arr) = r
                         .data
                         .as_ref()
@@ -12339,6 +12401,12 @@ impl Mesh {
             // when not in a fleet), so the GUI's "am I in a fleet" check is the
             // same regardless of whether we hold a key yet.
             obj.insert("in_fleet".into(), Value::Bool(in_fleet));
+            obj.insert("supports_limited".into(), Value::Bool(supports_limited));
+            for id in self.fleet_limited.lock().iter() {
+                member_roles
+                    .entry(id.clone())
+                    .and_modify(|r| *r = "limited".into());
+            }
             obj.insert("claim_requests".into(), self.proxy_claims());
             // A fleet member cannot be claimable, so this is normally null in
             // the fleet shape. Keeping the field in both shapes gives the GUI
@@ -12459,6 +12527,17 @@ impl Mesh {
             return Err("The selected fleet changed. Refresh and try again.".into());
         }
         let me = self.local_node_id().ok_or("mesh not ready")?;
+        let mut approved = None;
+        let rules = if prepared.is_none() {
+            if let Some(scope) = self.fleet_network_id() {
+                approved = self.require_owner(&scope, &node, "admit").await?;
+                self.owner_revision(&scope)?
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         // Record that we're now awaiting this device's `Claimed` confirmation,
         // so the inbound handler honours only a confirmation we actually
         // solicited. A failed send must not leave a new pending claim.
@@ -12473,6 +12552,8 @@ impl Mesh {
             pending.insert(
                 pubkey_part(&node).to_string(),
                 PendingClaim {
+                    approved,
+                    rules,
                     until: deadline,
                     fleet: (!current.is_empty()).then_some(current),
                     prepared,
@@ -13558,12 +13639,16 @@ impl Mesh {
         // our own auto-approve and peer list reflect each member immediately,
         // before ratification mirrors the grant into the roster projection.
         let already_signed = self.signed_role_holders(&network).await;
+        let protected = self.protected_adds(&network);
         let me = self.local_node_id().map(|m| pubkey_part(&m).to_string());
         for member in self.ownership.fleet_member_ids() {
             let device_id = pubkey_part(&member).to_string();
             // Never author a grant over ourselves: the founder election already
             // made us Owner, and a `member` grant here would demote us.
             if Some(&device_id) == me.as_ref() {
+                continue;
+            }
+            if protected && !already_signed.contains(&device_id) {
                 continue;
             }
             if !custody_locked && !already_signed.contains(&device_id) {
@@ -13939,6 +14024,7 @@ impl Mesh {
     async fn refresh_fleet_authorization(self: &Arc<Self>) {
         let Some(network) = self.ownership.fleet_network_id() else {
             self.fleet_authorized.lock().clear();
+            self.fleet_limited.lock().clear();
             self.direct_membership_changed();
             return;
         };
@@ -13946,21 +14032,23 @@ impl Mesh {
         // step; concurrent callers queue and the last one to *start* is the
         // last one to finish.
         let _serialize = self.fleet_auth_refresh.lock().await;
-        let data = match self.client.request(&Request::RosterList { network }).await {
+        let data = match self
+            .client
+            .request(&Request::RosterList {
+                network: network.clone(),
+            })
+            .await
+        {
             Ok(r) if r.ok => r.data.unwrap_or(Value::Null),
             // Daemon unreachable — keep the prior cache rather than briefly
             // denying a legitimate controller.
             _ => return,
         };
-        let mut set = std::collections::HashSet::new();
-        if let Some(arr) = data.get("roster").and_then(|v| v.as_array()) {
-            for e in arr {
-                if let Some(id) = e.get("device_id").and_then(|v| v.as_str()) {
-                    set.insert(pubkey_part(id).to_string());
-                }
-            }
+        if self.ownership.fleet_network_id().as_deref() != Some(&network) {
+            return;
         }
-        if set.is_empty() {
+        let (set, limited) = Self::roster_access(&data);
+        if set.is_empty() && limited.is_empty() {
             // Loud, because the alternative is a machine that silently refuses
             // every keystroke: this is the one state where the roster and the
             // fleet disagree, and it's worth seeing in a log when someone asks
@@ -13976,7 +14064,13 @@ impl Mesh {
             return;
         }
         let mut current = self.fleet_authorized.lock();
-        if *current != set {
+        let changed = {
+            let mut previous = self.fleet_limited.lock();
+            let changed = *previous != limited;
+            *previous = limited;
+            changed
+        };
+        if changed || *current != set {
             let added: Vec<_> = set.difference(&current).cloned().collect();
             *current = set;
             drop(current);
@@ -14151,6 +14245,18 @@ impl Mesh {
     /// since membership follows ownership — let any recorded owner go and
     /// re-advertise unowned.
     pub async fn fleet_leave(self: &Arc<Self>) -> Result<(), String> {
+        if let Some(network) = self.fleet_network_id() {
+            if self.owner_revision(&network)?.is_some() {
+                let device = self
+                    .local_node_id()
+                    .ok_or("Wait for your fleet identity.")?;
+                if self.ownership.is_fleet_owner() {
+                    self.require_owner(&network, &device, "dissolve").await?;
+                } else if self.is_fleet_owner_signed(&network).await {
+                    self.require_owner(&network, &device, "remove").await?;
+                }
+            }
+        }
         // Commit before notifying anyone, but keep the transport until the
         // best-effort notices have been sent over the existing fleet mesh.
         let departure = self.ownership.leave_fleet()?;
@@ -14294,6 +14400,7 @@ impl Mesh {
         }
         self.check_owner_edit(&network, &device, false, delegated_on)
             .await?;
+        let approved = self.require_owner(&network, &device, "remove").await?;
         // Keep the owner's local re-admit list honest so a kicked device isn't
         // re-admitted next `ensure` — a no-op for a manager (empty list). The
         // network must still match the role check above.
@@ -14319,11 +14426,15 @@ impl Mesh {
         );
         let resp = self
             .client
-            .request(&Request::GovernanceProposeEvict {
-                network,
-                target,
-                mfa_code: code,
-            })
+            .request(&approval::with_approval(
+                &network,
+                approved,
+                Request::GovernanceProposeEvict {
+                    network: network.clone(),
+                    target,
+                    mfa_code: code,
+                },
+            ))
             .await;
         match resp {
             Ok(r) if r.ok => {}
@@ -14446,20 +14557,31 @@ impl Mesh {
         let role = match role.as_str() {
             "manager" | "controller" => "controller",
             "owner" => "owner",
+            "limited" => {
+                if self.fleet_role_for(&network, &device).await.as_deref() != Some("member") {
+                    return Err("Choose an existing member to limit.".into());
+                }
+                "limited"
+            }
             other => return Err(format!("unknown fleet role: {other}")),
         };
         self.check_owner_edit(&network, &device, role == "owner", delegated_on)
             .await?;
         let target = pubkey_part(&device).to_string();
+        let approved = self.require_owner(&network, &device, role).await?;
         tracing::info!("granting {role} to {} on {network}", short_id(&device));
         let resp = self
             .client
-            .request(&Request::GovernanceProposeRoleGrant {
-                network,
-                target,
-                role: role.to_string(),
-                mfa_code: code,
-            })
+            .request(&approval::with_approval(
+                &network,
+                approved,
+                Request::GovernanceProposeRoleGrant {
+                    network: network.clone(),
+                    target,
+                    role: role.to_string(),
+                    mfa_code: code,
+                },
+            ))
             .await;
         match resp {
             Ok(r) if r.ok => {}
@@ -14577,14 +14699,19 @@ impl Mesh {
         let target = pubkey_part(&device).to_string();
         self.check_owner_edit(&network, &device, false, delegated_on)
             .await?;
+        let approved = self.require_owner(&network, &device, "member").await?;
         tracing::info!("revoking role from {} on {network}", short_id(&device));
         let resp = self
             .client
-            .request(&Request::GovernanceProposeRoleRevoke {
-                network,
-                target,
-                mfa_code: code,
-            })
+            .request(&approval::with_approval(
+                &network,
+                approved,
+                Request::GovernanceProposeRoleRevoke {
+                    network: network.clone(),
+                    target,
+                    mfa_code: code,
+                },
+            ))
             .await;
         match resp {
             Ok(r) if r.ok => {}
@@ -20096,26 +20223,46 @@ impl Mesh {
                 return true;
             }
         }
+        if self.limited_peer(sender) {
+            return false;
+        }
         if self.ownership.owner().as_deref().map(pubkey_part) == Some(canon) {
             return true;
         }
-        // The owner's own admit records are as authenticated as the signed
-        // roster: this device wrote them itself when it admitted (or claimed)
-        // the member — local state, never gossip, and already what
-        // `in_my_fleet` trusts when deciding evictions. Consulting them here
-        // keeps a member controlling its owner's machine working across the
-        // window where the daemon's converged roster is still healing (or
-        // briefly lost the member to a stale tombstone) — the gap that
-        // surfaced as "video streams but keyboard/mouse are refused".
-        if self.ownership.any_fleet_member(|d| pubkey_part(d) == canon) {
-            return true;
-        }
+        // An owner may still have a local claim record for a Limited peer.
+        // Wait for the signed roster before granting ambient fleet control.
         self.fleet_authorized.lock().contains(canon)
     }
 
-    /// Resolve one operation against the authenticated peer. Keep each lookup
-    /// lazy. A saved Support contact is never evidence of consent, and a call
-    /// can only supply authority for the particular route in its live scope.
+    fn limited_peer(&self, peer: &str) -> bool {
+        self.fleet_limited.lock().contains(pubkey_part(peer))
+    }
+
+    fn roster_access(
+        data: &Value,
+    ) -> (
+        std::collections::HashSet<String>,
+        std::collections::HashSet<String>,
+    ) {
+        let mut authorized = std::collections::HashSet::new();
+        let mut limited = std::collections::HashSet::new();
+        for e in data["roster"].as_array().into_iter().flatten() {
+            if let Some(id) = e["device_id"].as_str() {
+                let peer = pubkey_part(id).to_string();
+                match e.get("role").and_then(Value::as_str) {
+                    None | Some("owner" | "controller" | "member") => {
+                        authorized.insert(peer);
+                    }
+                    _ => {
+                        limited.insert(peer);
+                    }
+                }
+            }
+        }
+        authorized.retain(|p| !limited.contains(p));
+        (authorized, limited)
+    }
+
     fn access_source(
         &self,
         sender: &str,
@@ -20123,7 +20270,7 @@ impl Mesh {
         support: Option<allmystuff_cec_consent::Capability>,
         room: impl FnOnce() -> bool,
     ) -> Option<AccessSource> {
-        if self.management.access.authorized(sender) {
+        if !self.limited_peer(sender) && self.management.access.authorized(sender) {
             Some(AccessSource::Management)
         } else if self.sender_may_control(sender) {
             Some(AccessSource::OwnerOrFleet)
@@ -25673,6 +25820,8 @@ mod tests {
         let now = Instant::now();
         let deadline = now + CLAIM_REPLY_TIMEOUT;
         let request = || PendingClaim {
+            approved: None,
+            rules: None,
             until: deadline,
             fleet: Some("studio".into()),
             prepared: None,
@@ -27473,6 +27622,51 @@ mod tests {
             GrantRole::Provide,
             &"me-A3285:cam".into()
         ));
+    }
+
+    #[test]
+    fn limited_peer_only_inherits_a_scoped_grant_even_after_eviction() {
+        use allmystuff_graph::GrantRole;
+        let mut mesh = Mesh::new(Arc::new(ControlClient::new().unwrap()), Arc::new(NoopSink));
+        let m = Arc::get_mut(&mut mesh).unwrap();
+        m.ownership = Arc::new(Ownership::memory());
+        m.cec = crate::cec::Cec::new(None);
+        m.shares = Arc::new(Shares::load_at(None));
+        let (allowed, limited) = Mesh::roster_access(
+            &json!({"roster":[{"device_id":"desk","role":"member"},{"device_id":"rack","role":"limited"}]}),
+        );
+        *m.fleet_authorized.lock() = allowed;
+        *m.fleet_limited.lock() = limited;
+        assert!(m.sender_may_control("desk"));
+        assert!(!m.sender_may_control("rack"));
+        assert_eq!(m.drive_access("rack", DrivePlane::Terminal, || false), None);
+        let person = Person {
+            id: "person:rack".into(),
+            name: "Rack".into(),
+        };
+        m.shares
+            .grant_to(
+                &person,
+                &"rack".into(),
+                Grant {
+                    id: "me:terminal".into(),
+                    media: MediaKind::Generic,
+                    role: GrantRole::Provide,
+                    capability: Some("me:terminal".into()),
+                    label: String::new(),
+                },
+                true,
+            )
+            .unwrap();
+        for _ in 0..2 {
+            m.reconcile_share_membership();
+            assert_eq!(
+                m.drive_access("rack", DrivePlane::Terminal, || false),
+                Some(AccessSource::Share)
+            );
+            assert_eq!(m.drive_access("rack", DrivePlane::Input, || false), None);
+            m.fleet_limited.lock().clear();
+        }
     }
 
     #[test]

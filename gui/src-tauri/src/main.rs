@@ -60,6 +60,7 @@ mod backend_recovery;
 mod chat_files;
 mod chat_video;
 mod console_window;
+mod credential;
 #[allow(dead_code)] // parsers for the other desktop OSes are exercised by this module's tests
 mod host_wifi;
 mod local_file_operations;
@@ -4538,13 +4539,20 @@ async fn fleet_mfa_status(state: State<'_, AppState>) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Enroll a custody authenticator for the fleet. Returns the secret,
-/// `otpauth://` URI, and one-time recovery codes (shown once).
 #[tauri::command]
-async fn fleet_mfa_enroll(state: State<'_, AppState>) -> Result<Value, String> {
+async fn owner_policy(state: State<'_, AppState>, input: Value) -> Result<Value, String> {
     state
         .node
-        .request("fleet_mfa_enroll", json!({}))
+        .request("owner_policy", json!({"input":input}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn owner_answer(state: State<'_, AppState>, answer: Value) -> Result<Value, String> {
+    state
+        .node
+        .request("owner_answer", json!({"answer":answer}))
         .await
         .map_err(|e| e.to_string())
 }
@@ -6832,7 +6840,9 @@ fn main() {
             fleet_revoke_role,
             fleet_set_hubs,
             fleet_mfa_status,
-            fleet_mfa_enroll,
+            credential::credential_wrap,
+        owner_policy,
+        owner_answer,
             fleet_mfa_disable,
             toolbox,
             device_support,

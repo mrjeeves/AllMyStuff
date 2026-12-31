@@ -83,7 +83,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   const profiles = new Map<string, { advert: unknown; profile: NonNullable<import("./tauri").SessionSnapshot["peers"]>[number] | undefined }>();
   let fleetScreen: ReturnType<typeof createFleetScreen> | undefined;
   let display: Capability | undefined;
-  const screenFor = (peer: string) => app.browserFleet?.owns(peer) ? display : undefined;
+  const screenFor = (peer: string) => app.browserFleet?.mayControl(peer) ? display : undefined;
   function latency(peer: string, ms: number) {
     if (app.webPeers.includes(peer)) app.webLatency[peer] = ms;
   }
@@ -419,7 +419,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     if (typeof navigator.mediaDevices?.getDisplayMedia === "function") {
       display = bindings.supportDisplay;
       fleetScreen = createFleetScreen(display.id, bindings.createSupportScreen,
-        peer => !!app.browserFleet?.owns(peer),
+        peer => !!app.browserFleet?.mayControl(peer),
         request => app.browserScreen = request, report);
     }
     controls = createBrowserControls(bindings, {
@@ -530,6 +530,10 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const ledger = createLedger((peer, channel, data) => app.browserFleet?.send(peer, channel, data) ?? false);
     app.webLedger = ledger;
     app.browserFleet = await createBrowserFleet({ ...device, capabilities: localCapabilities, screenFor }, bindings.fleet, {
+      authorize:async(target,action,current,mesh)=>{
+        if(!apps)throw Error("Wait for fleet security to load.");
+        return apps.authorize(target,action,current,mesh);
+      },
       latency,
       confirmTab,
       profile: networks.setFleetProfile,
@@ -542,7 +546,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       devices(fleet, address, peers, meshId, pending, fleetId) {
         app.browserPendingFleet = pending;
         app.ownedFleet = fleet;
-        const computers=peers.filter(p => p.runtime !== "browser").map(p => p.id);
+        const trusted=peers.filter(peer=>app.browserFleet?.mayControl(peer.id));
+        const computers=trusted.filter(p => p.runtime !== "browser").map(p => p.id);
         for (const sender of [browserPush, securityPush]) sender.connect(fleet, computers, bindings.chatCore.browser_chat_channel(),
           (peer,channel,data)=>chat.push(peer,channel,data));
         fleetAddress = fleet ? address : undefined;
@@ -551,8 +556,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         app.webFleetPeers = computers;
         ledger.reconcile(app.webFleetPeers);
         fleetMeshes?.reconcile(fleet,peers.map(p=>p.id),computers);
-        apps?.reconcile(fleet?.network_id ?? "",peers.map(peer=>peer.id),
-          fleet?.members.filter(m=>m.role==="owner" || m.role==="controller").map(m=>m.device));
+        apps?.reconcile(fleet?.network_id ?? "",trusted.map(peer=>peer.id),
+          fleet?.members.filter(m=>m.role==="owner" || m.role==="controller").map(m=>m.device),
+          fleet?.members.filter(m=>m.role==="owner").map(m=>m.device));
         showNetworkLists();
         updateCatalog();
         reconcileSessionAccess();

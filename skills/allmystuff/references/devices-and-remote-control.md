@@ -43,6 +43,6 @@ For boot, firmware or an offline computer, look for the separate KVM node and ve
 
 ## Change a device record
 
-`allmystuff devices refresh ID` refreshes details. `allmystuff devices forget ID --yes` clears a local node. `allmystuff devices remove ID --yes` removes a fleet member. Use `allmystuff devices role ID manager --yes` for a confirmed role change. Other roles are `owner` and `member`. See `allmystuff devices --help` for MFA input.
+`allmystuff devices refresh ID` refreshes details. `allmystuff devices forget ID --yes` clears a local node. `allmystuff devices remove ID --yes` removes a fleet member. Use `allmystuff devices role ID manager --yes` for a confirmed role change. Other roles are `owner`, `limited` and `member`. `--yes` confirms intent. Keep AMS open and have the user handle any protected request inside AMS. Never pass PINs or Fleet Authenticator codes through the CLI. Check the [approval and recovery guide](fleets-and-access.md) before retrying.
 
 Read back the roster after a role change or removal. Forgetting a node does not revoke access. For mesh switches and external manager routes use the networking guide.

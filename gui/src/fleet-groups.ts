@@ -23,6 +23,7 @@ export function graphFleetDevices(): MeshNode[] {
 
 export function sharingConnectionGroup(person: Person): FleetIdentity {
   const id = person.id.replace(/^(person|direct):/, "");
+  if (app.isLimitedRecipient(id)) return app.receiverFleet(id) ?? {key:"limited:"+canonicalNodeId(id),label:person.name+" (Limited)"};
   if (app.isFleetMember(id)) return ownFleet();
   return app.deviceFleets.get(canonicalNodeId(id)) ?? { key: "device:" + person.id, label: person.name };
 }
@@ -32,7 +33,7 @@ export function sharingConnectionGroup(person: Person): FleetIdentity {
 export function sharingDirectory(published: PublishedFolder[] = []) {
   const options = app.shareFleetOptions();
   const visible = new Set(options.map(f => f.key));
-  const available = app.catalog.nodes.filter(n => !app.isMyDevice(n.id) && app.canReceiveShare(n.id)
+  const available = app.catalog.nodes.filter(n => app.canReceiveShare(n.id)
     && visible.has(app.receiverFleet(n.id)?.key ?? ""));
   const records = app.sharingRecords.filter(p => p.sharedByYou.length || p.sharedWithYou.length || p.dismissed?.length || p.nodes.length);
   const inventory = Object.entries(app.direct.meshSources ?? {}).flatMap(([source, entries]) =>

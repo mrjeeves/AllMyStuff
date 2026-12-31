@@ -3,6 +3,7 @@
   import Icon from "../tasks/Icon.svelte";
   import DeviceArt from "../DeviceArt.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
+  import {deviceLock} from "../../device-lock.svelte";
   import FleetOption from "./FleetOption.svelte";
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
@@ -20,7 +21,7 @@
   import FleetDiagram from "../FleetDiagram.svelte";
   import { connectionType } from "../../fleet-hubs";
   import { canonicalNodeId } from "../../device-presence";
-  import FleetAuthenticator from "./FleetAuthenticator.svelte";
+  import {desk} from "../../owner-desk.svelte";
 
   const browser = !!app.browserWorkspace;
   let reviewingManagers = $state(false);
@@ -57,6 +58,49 @@
   const hasKey = $derived(!!fleet?.key);
 
   let revealed = $state(false);
+  let keyAction = $state<"copy"|"reveal">();
+  let keyPin = $state("");
+  let keyError = $state("");
+  let checkingKey = $state(false);
+
+  function conceal() {
+    keyAction = undefined;
+    keyPin = keyError = "";
+    revealed = false;
+  }
+  $effect(() => {
+    void fleet?.key;
+    void deviceLock.policy;
+    void deviceLock.locked;
+    conceal();
+  });
+  $effect(() => {
+    if (!revealed) return;
+    const timer = setTimeout(conceal, 30000);
+    return () => clearTimeout(timer);
+  });
+  async function accessKey(action:"copy"|"reveal", confirm=false) {
+    if (!fleet?.key || !app.canManageFleet || deviceLock.locked || checkingKey) return;
+    const key=fleet.key;
+    if (deviceLock.policy && !revealed) {
+      if (!confirm) {
+        conceal();
+        keyAction=action;
+        return;
+      }
+      checkingKey=true;
+      try {
+        await deviceLock.authenticate(keyPin, false, "fleetKey");
+        if (keyAction!==action || key!==fleet?.key || !app.canManageFleet || deviceLock.locked) return;
+        conceal();
+      } catch (e) {
+        keyError=String(e).replace(/^Error: /,"");
+        return;
+      } finally {keyPin="";checkingKey=false;}
+    }
+    if (action==="copy") await copyKey();
+    else revealed=true;
+  }
   let copied = $state(false);
   // The fleet-name editor. Seeded from the roster whenever it converges
   // (a rename gossiped from another member lands here too), unless the
@@ -186,8 +230,6 @@
     void app.withdrawFleetRole(device);
   }
 
-  // ---- fleet custody (TOTP / MFA) ----
-  let savingCodes = $state(false);
 
   $effect(() => {
     if (!app.isFleetOwner) connectionDirty = false;
@@ -215,7 +257,7 @@
   const connected = $derived(onlineIds.length);
   const conflict = $derived(managed && app.fleetMfaEnrolled);
   const security = $derived(!hasKey ? "Waiting for key" : conflict ? "Review access" :
-    savingCodes ? "Save codes" : app.fleetExternallyManaged === null ? "Check status" :
+    desk.rules ? "Owner PIN active" : app.fleetExternallyManaged === null ? "Check status" :
     app.fleetMfaEnrolled ? "Code required" : managed ? "Managed" : "No code required");
 </script>
 
@@ -372,7 +414,7 @@
                       {memberName(m)}
                       {#if isSelf}<span class="self-tag">This device</span>{/if}
                       {#if isOwner}<span class="owner-tag">Owner</span>
-                      {:else if isManager}<span class="mgr-tag">Manager</span>{/if}
+                      {:else if isManager}<span class="mgr-tag">Manager</span>{:else if role==="limited"}<span class="mgr-tag">Limited</span>{/if}
                       {#if isHubLive(m.device)}<span class="hub-tag">Hub</span>{/if}
                     </div>
                     <div class="m-sub" title={m.device}>
@@ -395,6 +437,16 @@
                       <button class="role-btn" title="Keep member management rights and give up ownership"
                         onclick={() => demoteToManager(m.device)}>Make manager</button>
                     {:else}
+                      {#if !browser && app.ownedFleet?.supports_limited && (role==="member" || role==="limited")}
+                        <button class="role-btn" class:armed={armed===m.device+":limited"}
+                          onclick={()=>confirmThen(m.device+":limited",()=>role==="limited" ? void app.withdrawFleetRole(m.device) : void app.grantFleetRole(m.device,"limited"))}>
+                          {armed===m.device+":limited" ? role==="limited" ? "Allow fleet control?" : "Limit to explicit grants?" : role==="limited" ? "Make member" : "Make Limited"}
+                        </button>
+                        {#if role==="limited"}
+                          <button class="role-btn" onclick={()=>app.openShareFlow(app.localId,m.device)}>Share with device</button>
+                          <small>Explicit shares remain after removal. Revoke them in Sharing.</small>
+                        {/if}
+                      {/if}
                       {#if !isKvm}
                         {#if app.isFleetOwner && !browser}
                           <button class="role-btn" class:armed={armed === m.device + ":owner"}
@@ -457,6 +509,7 @@
     </section>
 
     <h4 class="group-title">Access &amp; security</h4>
+    {#if browser && app.canManageFleet}<button class="btn small" onclick={()=>app.openTask("security")}>Open Fleet Authenticator in Security</button>{/if}
     <div class="options">
       {#if browser}
         <FleetOption section="managers" icon="users" title="External managers" bind:open={reviewingManagers}
@@ -484,14 +537,12 @@
           </FleetOption>
         {/if}
         <FleetOption icon="shield" title="Fleet security" description="Authenticator and shared fleet key."
-          status={security} warn={!!conflict || savingCodes || !hasKey} active={app.fleetMfaEnrolled}
+          status={security} warn={!!conflict || !hasKey} active={!!desk.rules||app.fleetMfaEnrolled}
           ontoggle={open => {
-            if (!open) revealed = false;
+            if (!open) conceal();
             else if (app.isFleetOwner) managers?.checkGrants();
           }}>
-          {#key JSON.stringify([app.localId, app.fleetNetworkId, app.myFleetRole])}
-            <FleetAuthenticator {externalGrant} {checkingGrants} bind:savingCodes />
-          {/key}
+          <button class="btn small" onclick={()=>app.openTask("security")}>Open Fleet Authenticator in Security</button>
           {#if hasKey}
             <section class="block key-block">
               <div class="key-head">
@@ -500,9 +551,17 @@
               </div>
               <div class="key-row">
                 <code class:revealed>{keyShown}</code>
-                <button class="btn small" onclick={() => (revealed = !revealed)}>{revealed ? "Hide" : "Reveal"}</button>
-                <button class="btn small" onclick={copyKey}>{copied ? "Copied ✓" : "Copy"}</button>
+                <button class="btn small" onclick={() => revealed ? conceal() : accessKey("reveal")}>{revealed ? "Hide" : "Reveal"}</button>
+                <button class="btn small" onclick={()=>accessKey("copy")}>{copied ? "Copied ✓" : "Copy"}</button>
               </div>
+              {#if keyAction}
+                <form class="key-row" onsubmit={event=>{event.preventDefault();if(keyAction)void accessKey(keyAction,true)}}>
+                  <input aria-label="Fleet PIN" type="password" inputmode="numeric" placeholder="Fleet PIN" autocomplete="off" bind:value={keyPin} required maxlength="12"/>
+                  <button class="btn small" disabled={checkingKey||!keyPin}>{keyAction==="copy"?"Confirm copy":"Show key"}</button>
+                  <button class="btn small" type="button" onclick={conceal}>Cancel</button>
+                </form>
+                {#if keyError}<p role="alert">{keyError}</p>{/if}
+              {/if}
               <p class="hint">Every fleet device holds this key. Keep it private.</p>
             </section>
           {:else}
@@ -680,6 +739,7 @@
   .hint { color:var(--ink-soft); line-height:1.45; margin:.4rem 0 0; font-size:.83rem; }
   .muted { font-size:.8rem; color:var(--ink-soft); }
   h4 { margin:0 0 .48rem; font-size:.94rem; }
+  .key-row input { min-width:0; flex:1; padding:.5rem; color:inherit; background:var(--surface-2); border:1px solid var(--line-strong); border-radius:.5rem; }
   .key-block { margin-top:.75rem; }
   .offer-buttons { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.6rem; }
   .key-row { flex-wrap:wrap; }

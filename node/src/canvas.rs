@@ -122,6 +122,15 @@ impl CanvasStore {
         self.inner.lock().records.values().cloned().collect()
     }
 
+    pub(crate) fn live_value(&self, id: &str) -> Option<Value> {
+        self.inner
+            .lock()
+            .records
+            .get(id)
+            .filter(|r| !r.deleted)
+            .map(|r| r.value.clone().unwrap_or(Value::Null))
+    }
+
     pub(crate) fn contains_live(&self, id: &str) -> bool {
         self.inner
             .lock()
@@ -343,7 +352,8 @@ impl CanvasStore {
         let mut changed = epoch > inner.epoch;
         if changed {
             inner.epoch = epoch;
-            inner.records.clear();
+            // A fleet Apps purge cannot revoke owner protection while snapshot chunks arrive.
+            inner.records.retain(|id, _| id == ":security/owners");
         }
         for record in incoming {
             if !valid_record(&record) {
@@ -394,7 +404,8 @@ impl CanvasStore {
         }
         let previous = inner.clone();
         inner.epoch = epoch;
-        inner.records.clear();
+        // A fleet Apps purge cannot revoke owner protection while snapshot chunks arrive.
+        inner.records.retain(|id, _| id == ":security/owners");
         if let Err(error) = persist(&self.path, &inner) {
             tracing::error!("persisting Files canvas purge barrier failed: {error}");
             *inner = previous;

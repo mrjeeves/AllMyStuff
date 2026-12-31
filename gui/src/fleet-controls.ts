@@ -1,4 +1,4 @@
-export type FleetRole = "owner" | "manager" | "member";
+export type FleetRole = "owner" | "manager" | "member" | "limited";
 export type FleetControl = {
   fleet: string;
   roles: ReadonlyMap<string, FleetRole>;

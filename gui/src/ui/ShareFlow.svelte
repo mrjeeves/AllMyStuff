@@ -183,7 +183,7 @@
           <label>Share with
             <select value={link ? recipient?.nodeId ?? receiver ?? "" : receiver ?? ""} disabled={saving || app.shareFlowFolderPending || confirmStop}
               onchange={e => chooseFleet(e.currentTarget.value)}>
-              <option disabled value="">Choose a fleet</option>
+              <option disabled value="">Choose a fleet or Limited device</option>
               {#if receiver && fleet && (!recipient || !link && recipient.nodeId !== receiver)}
                 <option value={receiver}>{fleetName} · {via?.name || target?.label}</option>
               {/if}
@@ -192,6 +192,9 @@
               {/each}
             </select>
           </label>
+          {#if app.isLimitedRecipient(receiver)}
+            <p>Only this device gets access. This share stays active if you remove it from your fleet.</p>
+          {/if}
           {#if view}
             <div class="summary">
               <span>{view.management?.out ? "They manage us" : view.out.length+" by you"} · {view.management?.inc ? "You manage them" : view.inc.length+" with you"}</span>

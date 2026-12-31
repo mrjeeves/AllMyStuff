@@ -1,3 +1,4 @@
+import { ownerPolicyId, approvalMode, readRules, validUpdate, checkProof, type Proof, type Operation } from "../owner-security";
 import { policyId, failurePrefix } from "../security";
 import { useIdentityStore } from "./browser-identity.mjs";
 import { mergeCanvasRecords, compareStamp, type CanvasStamp, type CanvasRecord } from "../files-canvas";
@@ -48,7 +49,8 @@ export function createBrowserApps(
 ) {
   let network = "",
     peers = new Set<string>(),
-    managers = new Set<string>();
+    owners = new Set<string>(), managers = new Set<string>();
+  const approvals=new Map<string,(answer:Proof)=>void>();
   const retry = new Set<string>();
   const digests = new Map<string, string>();
   const key = (scope: string) => ["apps-v1", device, scope];
@@ -105,6 +107,13 @@ export function createBrowserApps(
       changed = false,
       error = "",
       purged = 0;
+    // Web Crypto cannot hold an IDB transaction open. Verify first, then
+    // compare the exact prior policy again in the write transaction.
+    const candidates=(incoming?.records??changes??[]).filter(r=>r.id===ownerPolicyId);
+    const prev=candidates.length ? (await read(scope)).records.find(r=>r.id===ownerPolicyId)?.value : null;
+    const actor=incoming?.records.find(r=>r.id===ownerPolicyId)?.stamp.actor ?? device;
+    const signed=candidates.length===1 && !candidates[0].deleted && (incoming || changes?.length===1)
+      && await validUpdate(scope,actor,candidates[0].value,prev,!incoming);
     // Compare the epoch, advance the Lamport clock and persist the records
     // in one transaction, including when two browser tabs edit together.
     await useIdentityStore("readwrite", (store) => {
@@ -138,7 +147,7 @@ export function createBrowserApps(
                 return;
               }
               epoch = incoming.epoch;
-              records = [];
+              records = records.filter(r=>r.id===ownerPolicyId);
               changed = true;
             }
           }
@@ -153,6 +162,8 @@ export function createBrowserApps(
           const sender = incoming?.peer ?? device;
           const manager = !scope || managers.has(sender);
           const allowed = patch.filter(r => {
+            if (r.id===ownerPolicyId) return !!signed && owners.has(sender) &&
+              JSON.stringify(prev)===JSON.stringify(previous.records.find(v=>v.id===ownerPolicyId)?.value);
             if (r.id === policyId) return manager;
             if (!r.id.startsWith(failurePrefix)) return true;
             const [source, slot, ...extra] = r.id.slice(failurePrefix.length).split("/");
@@ -160,7 +171,7 @@ export function createBrowserApps(
               (manager || source === sender);
           });
           if (!incoming && allowed.length !== patch.length) {
-            error = "Only a fleet owner or manager can change the fleet PIN.";
+            error = candidates.length?"Only an enrolled owner can change fleet protection. Check for a newer policy.":"Only a fleet owner or manager can change the fleet PIN.";
             return;
           }
           patch = allowed;
@@ -195,6 +206,12 @@ export function createBrowserApps(
     return { records: result.records, purged };
   }
   const commands: Commands = {
+    owner_answer:async ({answer})=>{
+      const proof=answer as Proof & {nonce:string};
+      const reply=approvals.get(proof.nonce);
+      if(!reply)throw Error("This approval has expired.");
+      reply(proof);
+    },
     app_bundle_send: async ({scope,peer,packet})=>{
       if(!network || scope!==network || typeof peer!=="string" || !packet || bytes(JSON.stringify(packet))>70000 ||
         (peer && !peers.has(peer)) || (!peer && ((packet as {index:number}).index!==-1 || "data" in Object(packet))))
@@ -217,7 +234,38 @@ export function createBrowserApps(
   };
   return {
     commands,
-    reconcile(scope: string, online: string[], authorities: string[] = []) {
+    async authorize(target:string,action:Operation,current:string,mesh?:import("../mesh-approval").MeshRequest){
+      const scope=network;
+      const rules=async()=>{
+        if(!scope||scope!==network)throw Error("Wait for fleet security to load.");
+        const value=(await read(scope)).records.find(r=>r.id===ownerPolicyId&&!r.deleted);
+        return value?readRules(value.value,scope):undefined;
+      };
+      const p=await rules();
+      if(!p)return;
+      if(current==="owner"&&p.keys[target]&&action!=="owner"&&action!=="dissolve")
+        throw Error("Revoke this owner key in Security before changing this role.");
+      if(p.manager_keys?.[target]&&action!=="admit")throw Error("Ask an owner to revoke this Manager PIN in Security first.");
+      const mode=approvalMode(p,current,action);
+      const manager=mode==="manager"&&!owners.has(device);
+      if(manager&&!p.manager_keys?.[device])throw Error("Register a Manager PIN in Security first.");
+      if(mode==="allow")return;
+      if(!managers.has(device)||mode==="owner"&&!owners.has(device))throw Error("Review this change on an owner device.");
+      const nonce=crypto.randomUUID(),expires=Date.now()+120000;
+      const body=JSON.stringify({scope,target,current,action,mode,nonce,expires,revision:p.revision,requester:device,mesh});
+      const proof=await new Promise<Proof>((resolve,reject)=>{
+        const timeout=setTimeout(()=>{approvals.delete(nonce);reject(Error("Owner approval expired."))},120000);
+        approvals.set(nonce,(reply)=>{clearTimeout(timeout);approvals.delete(nonce);resolve(reply)});
+        window.dispatchEvent(new CustomEvent("ams-owner-request",{detail:{body}}));
+      });
+      const key=manager?p.manager_keys?.[device]:p.keys[proof.signer]?.key;
+      const wrongSigner=manager?proof.signer!==device||owners.has(device):!owners.has(proof.signer);
+      if(!key||wrongSigner||mode==="code"&&!p.keys[proof.signer]?.code||!await checkProof(key,"approval",body,proof.signature)||
+         (await rules())?.revision!==p.revision||scope!==network||Date.now()>=expires||!managers.has(device)||mode==="owner"&&!owners.has(device))
+        throw Error("Cancelled or expired owner approval.");
+      return proof;
+    },
+    reconcile(scope: string, online: string[], authorities: string[] = [], directOwners:string[] = []) {
       const before = network === scope ? peers : new Set<string>();
       if (scope !== network) {
         digests.clear();
@@ -226,6 +274,7 @@ export function createBrowserApps(
       network = scope;
       peers = new Set(scope ? online : []);
       managers = new Set(scope ? authorities : []);
+      owners = new Set(scope ? directOwners : []);
       for (const peer of digests.keys()) if (!before.has(peer) || !peers.has(peer)) digests.delete(peer);
       for (const peer of retry) if (!peers.has(peer)) retry.delete(peer);
       for (const peer of peers)

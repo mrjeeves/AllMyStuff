@@ -1,3 +1,4 @@
+import type { MeshPolicy, MeshRequest, MeshSigner } from "../mesh-approval";
 import { signFleetChange, type PreparedFleetChange } from "./fleet-signing";
 import { restoreBrowserFleet } from "./restore-fleet";
 import { claimFor, phoneId, phonePin, readInvite, type PhoneRequest, type PhoneReview } from "../phone-setup";
@@ -12,7 +13,7 @@ import {
 
 
 const canonical = (id: string) => id.split("-")[0];
-type Role = "owner" | "controller" | "member";
+type Role = "owner" | "controller" | "member" | "limited";
 type Proof = { transitions: unknown[]; member_log: unknown[] };
 export type Verdict = { proof: Proof; roles: Record<string, Role>; removed: string[]; topology?: OwnedRoster["topology"] };
 type Identity = BrowserIdentity & BrowserIdentityInfo & { capabilities?: BrowserDevice["capabilities"] };
@@ -63,6 +64,7 @@ function addressFor(network: string, rawVenue?: string) {
 }
 
 export async function createBrowserFleet(identity: Identity, protocol: FleetBindings, events: {
+  authorize?(target:string,action:import("../owner-security").Operation,current:string,mesh?:MeshRequest):Promise<void|import("../owner-security").Proof>;
   confirmTab?(): boolean;
   ready?(ready: boolean): void;
   latency?(peer: string, ms: number): void;
@@ -254,10 +256,26 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       throw new Error("Only owners and managers can manage members and other managers.");
     }
     if (!credential?.key || !proof || peer === identity.id) throw new Error("Invalid fleet change.");
+    const before=proof;
     const prior = action === "depart" && proof.roles[peer] === "controller"
       ? await sign(credential.key, proof.proof, "demote", peer) : proof;
     const change = action === "depart" ? "remove" : action;
-    const next = await sign(credential.key, prior.proof, change, peer);
+    const edit=protocol.prepare(protocol.network(credential.key),identity.id,JSON.stringify(prior.proof),
+      change,peer,Math.floor(Date.now()/1000));
+    if(!edit)throw Error("Refresh the fleet before changing this device.");
+    try {
+      const raw=edit.approval_request?.();
+      const mesh:MeshRequest|undefined=raw?JSON.parse(raw):undefined;
+      if(action!=="depart"){
+        const proofAnswer=await events.authorize?.(peer,action==="promote"?"controller":action==="demote"?"member":action,proof.roles[peer]??"new",mesh);
+        if(mesh&&mesh.mode!=="allow"&&(!proofAnswer?.mesh_signature||!edit.attach_approval?.(JSON.stringify({signer:proofAnswer.signer,signature:proofAnswer.mesh_signature}))))
+          throw Error("Wait for the signed fleet policy to sync.");
+      }
+      if(before!==proof||!credential?.key)throw Error("Fleet changed. Review the request again.");
+    }catch(e){edit.free();throw e;}
+    const encoded=await signFleetChange(identity.privateKey,edit);
+    if(!encoded)throw Error("The signed fleet change did not verify.");
+    const next=JSON.parse(encoded) as Verdict;
     const labels = { ...credential.labels };
     if (change === "remove") delete labels[peer];
     else if (change === "admit") labels[peer] = memberLabel(peer, label);
@@ -714,6 +732,27 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   publish();
 
   return {
+    setOwnerPolicy: (policy:MeshPolicy,signer:MeshSigner)=>command(async()=>{
+      if(!inFleet()||!proof||proof.roles[identity.id]!=="owner"||!credential?.key) throw Error("Use an owner device.");
+      const before=proof;
+      const edit=protocol.prepare(protocol.network(credential.key),identity.id,JSON.stringify(proof.proof),
+        "policy",JSON.stringify(policy),Math.floor(Date.now()/1000));
+      if(!edit)throw Error("Update your web app and reconnect to the fleet.");
+      try{
+        const raw=edit.approval_request?.();
+        if(!raw)throw Error("Update your web app to protect the fleet.");
+        const seal=await signer(JSON.parse(raw));
+        if(proof!==before||!edit.attach_approval?.(JSON.stringify(seal)))throw Error("Fleet changed. Try again.");
+      }catch(e){edit.free();throw e}
+      const encoded=await signFleetChange(identity.privateKey,edit);
+      if(!encoded||proof!==before)throw Error("The fleet policy did not verify.");
+      const next=JSON.parse(encoded) as Verdict;
+      await save({...credential,proof:next.proof});
+      proof=next;
+      revision++;
+      for(const device of peers)sendRoster(device.id);
+      publish();
+    }),
     attestChat(author:string,signature:string) {
       if(inFleet() && proof?.roles[author] && credential?.key && signature)
         return protocol.chatRelay(credential.key,identity.id,signature);
@@ -773,6 +812,11 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       if (isOwner() && proof && Object.keys(proof.roles).length > 1) {
         throw new Error("Remove the other devices before dissolving this fleet.");
       }
+      if(isOwner() && proof){
+        const before=proof;
+        await events.authorize?.(identity.id,"dissolve","owner");
+        if(before!==proof)throw Error("Fleet changed. Review the request again.");
+      }
       await clear("leave");
     }),
     checkPresence() {
@@ -791,7 +835,13 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       fleetLink?.rename(name);
       publish();
     },
-    owns(peer: string) { return inFleet() && !!proof?.roles[peer]; },
+    // Transport membership remains bidirectional. Only the initiating
+    // device needs ambient permission to control another device.
+    mayControl(peer: string) {
+      const role=proof?.roles[canonical(peer)];
+      return inFleet() && (role==="owner" || role==="controller" || role==="member");
+    },
+    owns(peer: string) { return inFleet() && proof?.roles[identity.id]!=="limited" && !!proof?.roles[peer]; },
     reconnectPeer(peer: string) {
       return inFleet() && allowed(peer) && !!fleetLink?.reconnectPeer(peer);
     },

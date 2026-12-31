@@ -6,6 +6,16 @@ Write down the source device, the exact resource or capability, and the person o
 
 In **Settings → Fleet**, members can see the roster and leave. Managers can claim devices and administer members and managers. Direct owners can also change ownership and grant external access. Check the role on the device doing the work.
 
+**Protected roster changes.** Check **Security → Owner PIN → Roster approvals**. Once configured, adding a member normally follows existing roles. Removing members and changing managers normally require an enrolled owner. Ownership changes always require an Owner PIN. An AMS command can wait up to two minutes for the person to review the device and action in AMS. Have them enter any required code directly in AMS. Never collect PINs, codes, recovery files or owner keys in chat or shell arguments. If an approval times out, read the roster again before retrying. Keep the requester and the enrolled owner online. Do not route around a prompt through another client. See [Security](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/HOME.md#security).
+
+The **Fleet PIN** gates Security even when window locking is off. The separate **Owner PIN** is shared across owners. Ask the user to unlock Fleet Authenticator, inspect **Pending changes** and use **Manage devices** for either side. An Owner PIN backup resets the PIN only on an enrolled owner with its original local key. A current owner must be reachable for returning owners to sync a change.
+
+**Recovery and activity.** Use **Settings → Apps → Security** for screen and camera consent and the two clearly labeled recovery files. Keep recovery entirely in AMS. A device passkey can reopen Fleet Authenticator here. The Owner PIN is still required for security changes. Owners can filter **Security → Security activity** and choose **Alerts** on each device. These are reports. Confirm a change with `allmystuff devices list`.
+
+**Manager PIN.** An owner can enable this requirement separately for each roster action in Security. Have the manager register a PIN on each manager device and an owner approve the registration. Each eligible action prompts that manager on that device. An owner must revoke that registration before removing the manager or changing their role. The Manager PIN cannot authorize ownership or policy edits. Keep all PIN entry in AMS.
+
+**Limited devices.** Verify the signed role in `allmystuff devices list` and check for a compatible daemon on every receiver. With explicit permission, use `allmystuff devices role ID limited --yes` for an existing member and `allmystuff devices role ID member --yes` to restore ordinary access. A Limited endpoint can receive sessions and use explicit shares or Support grants. A device-specific share survives eviction. Review remaining shares separately and ask before revoking them.
+
 For remote capabilities, check these sources in the order AMS evaluates them. Stop at the first that actually covers the operation.
 
 1. **External management.** Check direction, eligible role, bridge availability and target. A legacy roster-only link cannot open the computer.

@@ -294,6 +294,13 @@ impl Mesh {
         self.emit_owned().await;
         let requester = &ticket.requester;
         ticket.check(home, &self.signed_roles(home).await?, true, requester)?;
+        let scope = self.fleet_network_id().ok_or(STALE)?;
+        let approved = if approve {
+            self.require_owner(&scope, &ticket.device, "admit").await?
+        } else {
+            None
+        };
+        let revision = self.owner_revision(&scope)?;
         let step = if approve {
             Step::Prepare {
                 ticket: ticket.clone(),
@@ -316,14 +323,21 @@ impl Mesh {
         let _lock = self.management.edit.lock().await;
         let network = self.fleet_network_id().ok_or(STALE)?;
         ticket.check(home, &self.signed_roles(home).await?, true, requester)?;
+        if network != scope || self.owner_revision(&network)? != revision {
+            return Err(STALE.into());
+        }
         let response = self
             .client
-            .request(&Request::GovernanceProposeRoleGrant {
-                network: network.clone(),
-                target: ticket.device.clone(),
-                role: "member".to_string(),
-                mfa_code: code,
-            })
+            .request(&super::super::approval::with_approval(
+                &network,
+                approved,
+                Request::GovernanceProposeRoleGrant {
+                    network: network.clone(),
+                    target: ticket.device.clone(),
+                    role: "member".to_string(),
+                    mfa_code: code,
+                },
+            ))
             .await
             .map_err(|e| e.to_string())?;
         if !response.ok {

@@ -91,7 +91,7 @@ Turn off failover before moving either end or changing the grant. **Remove acces
 
 ## Manage devices
 
-On the helping side, open **Fleets we manage**. Select **Devices** beside a fleet. The list checks online owners and managers in your fleet when you open or refresh it. You can claim an offered device under the signer’s existing claim rules, promote a member to manager, step a manager down or remove a member or manager. You can connect to an owner or signing device. Their roles are protected. An MFA-protected signer requires a local change. No security code is sent to another fleet.
+On the helping side, open **Fleets we manage**. Select **Devices** beside a fleet. The list checks online owners and managers in your fleet when you open or refresh it. You can claim an offered device under the signer’s existing claim rules, promote a member to manager, step a manager down or remove a member or manager. You can connect to an owner or signing device. Their roles are protected. A legacy MFA-protected signer requires a local change. The managed fleet’s [Fleet Authenticator](HOME.md#fleet-authenticator) rules apply on its AMS signer. Keep the signer and enrolled owner online. No security code is sent to another fleet.
 
 ### Choose where a device joins
 

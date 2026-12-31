@@ -1675,6 +1675,8 @@ pub async fn dispatch(
             json_result(mesh.purge_app_tombstones(try_arg!(arg(a, "scope"))).await)
         }
         "app_pin_status" => json_result(mesh.app_pin_status()),
+        "owner_policy" => json_result(mesh.owner_policy(try_arg!(arg(a, "input"))).await),
+        "owner_answer" => json_result(mesh.answer_owner(try_arg!(arg(a, "answer")))),
         "app_bundle_send" => json_result(
             mesh.app_bundle_send(
                 try_arg!(arg(a, "scope")),
@@ -1784,6 +1786,11 @@ pub async fn dispatch(
         "mesh_config_show" => daemon_request(client, Request::ConfigShow).await,
         "mesh_roster_approve" => {
             let network: String = try_arg!(arg(a, "network"));
+            if mesh.is_fleet_network(&network) && mesh.owner_revision(&network) != Ok(None) {
+                return DispatchOut::Err(
+                    "Use the fleet controls in AMS for this protected fleet.".into(),
+                );
+            }
             let device_id: String = try_arg!(arg(a, "device_id"));
             let label: Option<String> = try_arg!(opt(a, "label"));
             daemon_request(
@@ -1798,6 +1805,11 @@ pub async fn dispatch(
         }
         "mesh_roster_remove" => {
             let network: String = try_arg!(arg(a, "network"));
+            if mesh.is_fleet_network(&network) && mesh.owner_revision(&network) != Ok(None) {
+                return DispatchOut::Err(
+                    "Use the fleet controls in AMS for this protected fleet.".into(),
+                );
+            }
             let device_id: String = try_arg!(arg(a, "device_id"));
             daemon_request(client, Request::RosterRemove { network, device_id }).await
         }
@@ -1912,6 +1924,11 @@ pub async fn dispatch(
         }
         "mesh_governance_propose_kind" => {
             let network: String = try_arg!(arg(a, "network"));
+            if mesh.is_fleet_network(&network) && mesh.owner_revision(&network) != Ok(None) {
+                return DispatchOut::Err(
+                    "Use the fleet controls in AMS for this protected fleet.".into(),
+                );
+            }
             let to: String = try_arg!(arg(a, "to"));
             let mfa_code: Option<String> = try_arg!(opt(a, "mfa_code"));
             daemon_request(
@@ -1926,6 +1943,11 @@ pub async fn dispatch(
         }
         "mesh_governance_grant_role" => {
             let network: String = try_arg!(arg(a, "network"));
+            if mesh.is_fleet_network(&network) && mesh.owner_revision(&network) != Ok(None) {
+                return DispatchOut::Err(
+                    "Use the fleet controls in AMS for this protected fleet.".into(),
+                );
+            }
             let target: String = try_arg!(arg(a, "target"));
             let role: String = try_arg!(arg(a, "role"));
             let mfa_code: Option<String> = try_arg!(opt(a, "mfa_code"));
@@ -1942,6 +1964,11 @@ pub async fn dispatch(
         }
         "mesh_governance_revoke_role" => {
             let network: String = try_arg!(arg(a, "network"));
+            if mesh.is_fleet_network(&network) && mesh.owner_revision(&network) != Ok(None) {
+                return DispatchOut::Err(
+                    "Use the fleet controls in AMS for this protected fleet.".into(),
+                );
+            }
             let target: String = try_arg!(arg(a, "target"));
             let mfa_code: Option<String> = try_arg!(opt(a, "mfa_code"));
             daemon_request(
@@ -1956,6 +1983,11 @@ pub async fn dispatch(
         }
         "mesh_governance_sign" => {
             let network: String = try_arg!(arg(a, "network"));
+            if mesh.is_fleet_network(&network) && mesh.owner_revision(&network) != Ok(None) {
+                return DispatchOut::Err(
+                    "Use the fleet controls in AMS for this protected fleet.".into(),
+                );
+            }
             let proposal_id: String = try_arg!(arg(a, "proposal_id"));
             let mfa_code: Option<String> = try_arg!(opt(a, "mfa_code"));
             daemon_request(
@@ -1994,6 +2026,11 @@ pub async fn dispatch(
         }
         "mesh_governance_spawn_split" => {
             let network: String = try_arg!(arg(a, "network"));
+            if mesh.is_fleet_network(&network) && mesh.owner_revision(&network) != Ok(None) {
+                return DispatchOut::Err(
+                    "Use the fleet controls in AMS for this protected fleet.".into(),
+                );
+            }
             let proposal_id: String = try_arg!(arg(a, "proposal_id"));
             daemon_request(
                 client,
@@ -2006,6 +2043,11 @@ pub async fn dispatch(
         }
         "mesh_governance_mfa_enroll" => {
             let network: String = try_arg!(arg(a, "network"));
+            if mesh.is_fleet_network(&network) {
+                return DispatchOut::Err(
+                    "Use the fleet controls in AMS for this protected fleet.".into(),
+                );
+            }
             let _guard = try_arg!(mesh.check_enrollment(&network).await);
             daemon_request(client, Request::GovernanceMfaEnroll { network }).await
         }
@@ -2035,15 +2077,6 @@ pub async fn dispatch(
                 status
             }
             None => DispatchOut::Json(json!({ "enrolled": false, "no_fleet": true })),
-        },
-        "fleet_mfa_enroll" => match mesh.fleet_network_id() {
-            Some(network) => {
-                let _guard = try_arg!(mesh.check_enrollment(&network).await);
-                daemon_request(client, Request::GovernanceMfaEnroll { network }).await
-            }
-            None => DispatchOut::Err(
-                "not in a fleet yet — adopt a device to found one before enrolling".into(),
-            ),
         },
         "fleet_mfa_disable" => {
             let code: String = try_arg!(arg(a, "code"));

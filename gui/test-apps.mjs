@@ -2747,6 +2747,18 @@ try {
   await checkIconGestures(false);
   await checkIconGestures(true);
   const securityPage = await view(false);
+  await click(securityPage, "Help & tips");
+  const help = securityPage.getByRole("dialog", { name: "AllMyStuff help" });
+  const pages = help.getByRole("group", { name: "Help pages" });
+  assert.deepEqual(await pages.getByRole("button").allTextContents(), ["Help & tips", "How it works", "What’s Changed"]);
+  await click(pages, "What’s Changed");
+  await button(help, "This release").waitFor();
+  assert.equal(await securityPage.locator("dialog[open]").count(), 1);
+  await click(help, "Timeline");
+  await help.getByRole("list", { name: "Release timeline" }).waitFor();
+  await click(pages, "How it works");
+  await help.getByRole("heading", { name: "How your devices connect" }).waitFor();
+  await click(help, "Close help");
   await click(securityPage, "Settings");
   const settingsNav = securityPage.getByRole("navigation", { name: "Settings sections" });
   await click(settingsNav, "Updates");

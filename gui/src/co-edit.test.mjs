@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {coEditors} from "./co-edit.ts";
+import {coEditors,concurrentLaunch} from "./co-edit.ts";
+
+test("launch mode is known before probing for games, even on first open",()=>{
+  const page={bundle:{},multiplayer:true,dropIn:true};
+  assert.equal(concurrentLaunch({page,tags:["Planning","Co-Editing"]}),true);
+  assert.equal(concurrentLaunch({page,tags:["co-editing"]}),true);
+  assert.equal(concurrentLaunch({page,tags:["Game"]}),false);
+  assert.equal(concurrentLaunch({page:{...page,bundle:undefined},tags:["Co-Editing"]}),false);
+  assert.equal(concurrentLaunch({page:{...page,dropIn:false},tags:["Co-Editing"]}),false);
+});
 
 function setup() {
   const log=[], updates=[], peers=["phone","idle"];

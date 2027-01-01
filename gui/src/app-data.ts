@@ -207,14 +207,17 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       await commit(key,s,current);
     }
   }
+  function cachedBlocks(){
+    return transaction<Set<string>>(false,(tx,done)=>{
+      const r=tx.objectStore("blocks").getAllKeys(IDBKeyRange.bound([key,""],[key,"\uffff"]));
+      r.onsuccess=()=>done(new Set(r.result.map(k=>(k as string[])[1])));
+    });
+  }
   async function status(){
     check();
     const s=await load();
     const conflicts=Array.from(groups(s,peers()).values()).filter(rows=>rows.length>1).map(choices);
-    const keys=await transaction<Set<string>>(false,(tx,done)=>{
-      const r=tx.objectStore("blocks").getAllKeys(IDBKeyRange.bound([key,""],[key,"\uffff"]));
-      r.onsuccess=()=>done(new Set(r.result.map(k=>(k as string[])[1])));
-    });
+    const keys=await cachedBlocks();
     let cachedBytes=0;
     const files=Array.from(s.files.values()).filter(f=>!f.removed).map(f=>{
       let bytes=0;
@@ -318,7 +321,13 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       const {action,path="",offset,length,data}=input;
       const s=await load();
       const info=(f:Entry)=>({path:f.path,bytes:f.bytes,at:f.at,revision:revision(f)});
-      if(action==="list")return [...s.files.values()].filter(f=>!f.removed).map(info);
+      if(action==="list"){
+        const keys=await cachedBlocks();
+        check();
+        return [...s.files.values()].filter(f=>!f.removed).map(f=>({
+          ...info(f),cached:f.blocks.every(id=>keys.has(id))
+        }));
+      }
       if(action==="estimate"){
         const available=await navigator.storage?.estimate?.();
         const remaining=available?.quota ? Math.max(0,available.quota-(available.usage??0)) : Infinity;

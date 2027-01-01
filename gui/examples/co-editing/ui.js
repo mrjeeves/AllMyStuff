@@ -10,6 +10,19 @@ export function notify(text){
   $('#notice').hidden=false
   timer=setTimeout(()=>$('#notice').hidden=true,3200)
 }
+// An AMS page cannot submit a form, even to itself. Keep native validation,
+// keyboard activation and assistive-button semantics entirely in the frame.
+export function localForm(form,commit){
+  const button=form.querySelector('button')
+  button.type='button'
+  button.onclick=()=>{if(form.reportValidity())commit()}
+  form.onsubmit=e=>e.preventDefault()
+  form.onkeydown=e=>{
+    if(e.key!=='Enter'||e.defaultPrevented||e.isComposing||e.target.tagName!=='INPUT')return
+    e.preventDefault()
+    if(!e.repeat)button.click()
+  }
+}
 export function question(title,text,action,confirm){
   const dialog=$('dialog')
   dialog.innerHTML='<h2></h2><p></p><footer><button>Cancel</button><button class="primary"></button></footer>'
@@ -45,19 +58,21 @@ export function navigation(doc,initial,saved,write,show){
 export function captureItem(share){
   if(!share)return
   const doc=new Y.Doc()
-  let changed=false,label
+  let changed=false,result
   function mark(){changed=true}
   doc.on('update',mark)
-  try{label=share(doc)}finally{doc.off('update',mark)}
+  try{result=share(doc)}finally{doc.off('update',mark)}
   if(!changed)return
-  return {doc,label:typeof label==='string'?label.trim().slice(0,96):''}
+  const label=result?.label??result
+  return {doc,label:typeof label==='string'?label.trim().slice(0,96):'',connect:result?.connect}
 }
 export async function start({name,mark,initial,mount}){
   $('main').innerHTML='<header class="app"><h1>'+icon(mark,22)+escape(name)+'</h1><button class="status" aria-label="Co-Editing"><i></i><span class="label">Opening…</span></button><button class="follow" aria-pressed="true" title="Follow shared navigation">Follow</button></header><section id="content"></section><dialog></dialog><div id="notice" role="status" hidden></div>'
   const peers=new Map()
-  let save='saved',my,room,roomId='',close,nav,roomDoc,roomView,share,pending
+  let save='saved',my,room,roomId='',close,nav,roomDoc,roomView,share,pending,disconnect,loading=false
   const api=window.ams
   function status(kind,peer){
+    if(kind==='loading'||kind==='loaded'){loading=kind==='loading';kind=''}
     if(kind==='offline')peers.clear()
     if(kind==='peer'){
       if(peers.size<64||peers.has(peer))peers.set(peer,Date.now())
@@ -66,12 +81,13 @@ export async function start({name,mark,initial,mount}){
     for(const [peer,t] of peers)if(Date.now()-t>=23000)peers.delete(peer)
     const count=peers.size
     $('.status').classList.toggle('live',!!room||!!count)
-    $('.status .label').textContent=room?'Room':save==='failed'?'Unsaved':count?('Live · '+(count+1)):save==='saving'?'Saving…':my?.enabled?'Fleet':my?.legacy?'Saved':'Local'
+    $('.status .label').textContent=room?(disconnect?'Live edit':'Room'):save==='failed'?'Unsaved':loading?'Syncing…':my?.waiting?'Catching up':count?('Live · '+(count+1)):save==='saving'?'Saving…':my?.enabled?'Fleet':my?.legacy?'Saved':'Local'
   }
   try{my=await openWorkspace(name,notify,status)}
   catch(e){
     $('#content').innerHTML='<div style="margin:auto;padding:24px;max-width:400px"><h2>Couldn’t open '+escape(name)+'</h2><p>'+escape(e.message)+'</p><button class="primary">Retry</button></div>'
-    $('#content button').onclick=()=>location.reload()
+    $('.status .label').textContent='Unavailable'
+    $('#content button').onclick=()=>start({name,mark,initial,mount})
     return
   }
   function switchView(){
@@ -102,12 +118,14 @@ export async function start({name,mark,initial,mount}){
   switchView()
   setInterval(()=>status(),5000)
   function leave(){
+    disconnect?.();disconnect=undefined
     room?.close();room=null;roomId='';roomView=null
     roomDoc=null
     switchView()
   }
   $('.status').onclick=()=>{
-    if(room)return question('Return to your fleet?','This room has its own temporary workspace. Your private work stays on your fleet.','Return',leave)
+    if(room)return question('Return to your fleet?',disconnect?'Edits have been saved to your fleet. Returning ends the live link to this item.':'This room has a separate workspace. Only the host can link an item to their fleet.','Return',leave)
+    if(my.waiting)return question('Catching up','Keep working here. Edits from offline devices will merge when they are available.','Try now',()=>my.catchUp())
     const text=my.enabled?'Your open fleet devices share edits. Follow controls only where you look.':my.legacy?'This AMS build supports saved work and shared rooms. Live fleet edits need the Co-Editing update.':'This workspace is local. Live fleet edits need AMS Co-Editing and file sync.'
     question('Co-Editing',text+' Use the AMS room control to work with guests in a separate, blank workspace.','Save now',()=>my.flush().then(()=>notify('Saved'),()=>notify('Could not save')))
   }
@@ -131,21 +149,34 @@ export async function start({name,mark,initial,mount}){
     const id=s.id
     const ticket=pending={}
     const snapshot=captureItem(share)
+    const name=snapshot?.label?'“'+snapshot.label+'”':'the selected item'
     function enter(copy){
       if(roomId!==id||pending!==ticket)return
       pending=null
       roomDoc=copy?snapshot.doc:new Y.Doc()
+      if(copy&&snapshot.connect){
+        try{
+          disconnect=snapshot.connect(()=>{
+            if(room&&roomId===id){leave();notify('This item is no longer shared.')}
+          })
+        }catch{
+          roomId='';roomDoc=null;notify('The selected item changed. Reopen the room to share it.');return
+        }
+      }
       room=channel(roomDoc,p=>api.send({v:1,id,p}),()=>{},notify)
       switchView()
       room.hello()
     }
-    question('Start co-editing in this room?',snapshot?'Join the workspace or send everyone a copy of '+(snapshot.label?'“'+snapshot.label+'”':'the selected item')+'. Other items stay private.':'Work on a separate shared copy. Your existing documents and history stay private. Room changes are temporary.','Join workspace',()=>enter(false))
+    const prompt=snapshot?.connect?'Everyone here can edit '+name+' while connected. Changes save to your fleet. Your other items stay private.':
+      snapshot?'Join the workspace or send everyone a copy of '+name+'. Other items stay private.':
+      'Edit what others share in this room. Your own files stay private.'
+    question('Start co-editing in this room?',prompt,'Join workspace',()=>enter(false))
     $('dialog').addEventListener('close',()=>{
       if(pending===ticket&&!$('dialog').open){pending=null;roomId=''}
     },{once:true})
     if(snapshot){
       const button=document.createElement('button')
-      button.textContent='Share current item'
+      button.textContent=snapshot.connect?'Edit together':'Share current item'
       button.onclick=()=>{$('dialog').close();enter(true)}
       $('dialog footer').append(button)
     }

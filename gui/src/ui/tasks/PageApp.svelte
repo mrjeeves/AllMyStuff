@@ -15,7 +15,7 @@
   import { gameSession, type connectRoom, type RoomState, type RoomRoute } from "../../app-room";
   import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
   import { hash, type SaveChoice, type RoomReturn } from "../../page-saves";
-  import { coEditors } from "../../co-edit";
+  import { coEditors, concurrentLaunch } from "../../co-edit";
   import { gameHandoff, type Offer } from "../../game-handoff";
   import { validSeat, type RoomSeat } from "../../app-rendezvous";
   import type { Action } from "../../app-room";
@@ -194,6 +194,7 @@
   let live = $state(true);
   const turns = untrack(()=>page.multiplayer && link?.startsWith("turn-")
     ? new TurnSession(record,link,post,()=>library.ready && library.installed.includes(record)) : undefined);
+  const simultaneous = untrack(()=>!turns && concurrentLaunch(record.app));
   function startTurns(key:string) {
     try { playTurns(record,key); } catch (e) { error=String(e); }
   }
@@ -650,7 +651,7 @@
       !library.ready || !library.installed.includes(record) ? [] :
       (app.ownedFleet?.members??[]).map(m=>canonicalNodeId(m.device)).filter(id=>!!id && !app.isMe(id)),
     send:(id,data)=>inbox.handoff(id,data),
-    available:()=>!!(!coEditing && frameReady && port && !closed && !moving && !saving && !turns &&
+    available:()=>!!(!simultaneous && !coEditing && frameReady && port && !closed && !moving && !saving && !turns &&
       (storage.status().enabled || fileSync)),
     multiplayer:()=>!!active,
     status:(text,committing)=>{moving=text;committed=!!committing;error="";controls?.hidePopover();},
@@ -823,7 +824,7 @@
   }
   async function discover(){
     if(checking || closed)return;
-    checking=true;retryMove=false;needsSync=undefined;error="";
+    checking=!simultaneous;retryMove=false;needsSync=undefined;error="";
     let slow:ReturnType<typeof setTimeout>|undefined;
     try{
       const data=filesReady ? await volume.status() : undefined;
@@ -833,14 +834,15 @@
         offHandoff??=listenForPlayer(msg=>{
           if (msg?.thread!=="own" || blocked || typeof msg.data!=="string") return;
           if (msg.data.startsWith("co1/")) editors.receive(msg.device,msg.data);
-          else void transfer.handle(msg.device,msg.data);
+          else if(!simultaneous)void transfer.handle(msg.device,msg.data);
         },"allmystuff://game-handoff");
         if(!await offHandoff.ready){
           offHandoff();offHandoff=undefined;
-          throw Error("Couldn’t listen for running games. Try again.");
+          if(!simultaneous)throw Error("Couldn’t listen for running games. Try again.");
+          error="Editing locally. Reopen to reconnect live edits.";
         }
         if(closed)return;
-        if(!storage.optedOut() || fileSync){
+        if(!simultaneous && (!storage.optedOut() || fileSync)){
           // Keep the short check for ordinary pages without a synced save.
           const extended=!!page.multiplayer || !!(data?.enabled && data.files.length) ||
             (progress.enabled && progress.choices.length>0);
@@ -852,7 +854,7 @@
       if(!closed && !offers.length){
         const options=await storage.open();
         initial=checkpoint=storage.read();
-        if(!options.length)recentFlight();
+        if(!simultaneous && !options.length)recentFlight();
         choices=options;
       }
     }catch(e){

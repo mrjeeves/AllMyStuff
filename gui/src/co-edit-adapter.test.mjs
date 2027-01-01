@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {captureItem,navigation} from '../examples/co-editing/ui.js'
 import {channel,Y,openWorkspace} from '../examples/co-editing/live.js'
-import {model} from '../examples/co-editing/model.js'
+import {linkItem,model,mapValue,plainText} from '../examples/co-editing/model.js'
 test('guest confirmation is bound to the selection at prompt time, even with Follow',()=>{
  const mine=new Y.Doc()
  const privateData=mine.getMap('content')
@@ -23,6 +23,37 @@ test('guest confirmation is bound to the selection at prompt time, even with Fol
  assert.equal(guest.getMap('content').size,0)
  assert.equal(captureItem(()=>{}),undefined)
  assert.equal(captureItem(undefined),undefined)
+})
+test('a live item accepts only selected fields and stops on deletion or invalid data',async()=>{
+ const mine=new Y.Doc(), room=new Y.Doc()
+ const item=mine.getMap('private'),shared=room.getMap('item')
+ item.set('name','Review');item.set('secret','Personal')
+ shared.set('name','Review')
+ const link=()=>linkItem('Review',mine,room,{exists:()=>item.has('name'),fields:[
+   [mapValue(item,'name'),mapValue(shared,'name'),plainText(20)]
+ ]})
+ let ended=0
+ const stop=link().connect(()=>ended++)
+ shared.set('name','Friday')
+ shared.set('secret','Replace')
+ assert.equal(item.get('name'),'Friday')
+ assert.equal(item.get('secret'),'Personal')
+ item.set('name','Monday')
+ assert.equal(shared.get('name'),'Monday')
+ shared.set('name',{bad:true})
+ await Promise.resolve()
+ assert.equal(item.get('name'),'Monday')
+ assert.equal(ended,1)
+ stop()
+ shared.set('name','After room')
+ assert.equal(item.get('name'),'Monday')
+ const pending=link()
+ item.set('name','New title')
+ assert.throws(()=>pending.connect(()=>{}),/Changed item/)
+ link().connect(()=>ended++)
+ item.delete('name')
+ await Promise.resolve()
+ assert.equal(ended,2)
 })
 test('shared model batches edits, preserves emoji, and detaches on audience change',()=>{
  const doc=new Y.Doc(), state=model(doc), title=state.text('title')
@@ -83,6 +114,31 @@ test('offline concurrent edits converge after reconnect with chunked updates',as
   assert.equal(docs[0].getText('n').length,5001)
   assert.equal(docs[0].getText('n').toString(),docs[1].getText('n').toString())
  }finally{wires.forEach(w=>w.close())}
+})
+test('an uncached fleet save arrives after the app opens and merges with local input',async t=>{
+ const old=['window','document','addEventListener'].map(k=>[k,globalThis[k]])
+ t.after(()=>{for(const [k,v] of old)if(v===undefined)delete globalThis[k];else globalThis[k]=v})
+ const remote=new Y.Doc(),handlers={}
+ remote.getMap('items').set('phone',1)
+ let complete
+ const pending=new Promise(resolve=>{complete=resolve})
+ const storage={
+   list:async()=>[{path:'work/phone.yjs',cached:false}],
+   read:async()=>pending,write:async()=>{}
+ }
+ globalThis.window={ams:{storage,on:(k,fn)=>handlers[k]=fn,
+   coedit:{start:()=>handlers.coedit({writer:'desktop',enabled:true}),send:()=>{}}}}
+ globalThis.addEventListener=()=>{}
+ globalThis.document={addEventListener(){}}
+ const result=await openWorkspace('test',()=>{},()=>{})
+ t.after(()=>handlers.coedit({enabled:false}))
+ const rows=result.doc.getMap('items')
+ assert.equal(rows.size,0)
+ rows.set('desk',1)
+ complete(Y.encodeStateAsUpdate(remote))
+ await new Promise(r=>setTimeout(r,40))
+ assert.equal(rows.size,2)
+ await handlers.checkpoint()
 })
 test('one offline writer does not prevent opening cached work or authorize overwriting unreadable local data',async t=>{
  const old=['window','document','addEventListener'].map(k=>[k,globalThis[k]])

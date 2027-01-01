@@ -7,7 +7,9 @@ Use `allmystuff apps` on an unlocked desktop. Before running a room action check
 ## Co-Editing a workspace
 
 For concurrent editing, use the [Co-Editing adapter](https://github.com/mrjeeves/AllMyStuff/tree/main/gui/examples/co-editing)
-with a packaged multiplayer page and `dropIn` enabled. Check for
+with a packaged multiplayer page, `dropIn` enabled and the `Co-Editing`
+tag in the manifest. The tag tells AMS to skip game takeover at launch.
+Check for
 `window.ams?.coedit` at runtime. Use `allmystuff apps data ID --json`
 on each device to check file sync. Inspect the installed versions and
 package fingerprints if only one device sees an edit. Open the same
@@ -17,7 +19,11 @@ Put **Follow** at the top right. Turning it off keeps content live and
 remembers a private position on this device. Verify both positions survive
 switching back and forth. Offer an explicit guest room with a fresh
 document. Share a chosen item only after confirmation. Keep private
-history and bookmarks out of the room.
+history and bookmarks out of the room. Use the adapter's `linkItem` for
+live guest edits to an explicitly selected item. Confirm that a guest edit
+persists on a second fleet device and the link closes on exit. Test opening
+with an unavailable replica and merging after reconnection. Exercise clicks
+and Enter inside AMS. The sandbox requires local handlers for form actions.
 
 ## Start a game with a friend
 

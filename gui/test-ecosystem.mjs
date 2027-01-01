@@ -10,6 +10,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { serve } from "./examples/app-rooms/server.mjs";
 import { relay, syntheticGameAudio } from "./test-web-fixture.mjs";
+import { localForm } from "./examples/co-editing/ui.js";
 
 const example = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
 // Playwright can treat the promise returned by an async predicate as truthy.
@@ -991,7 +992,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   await t.test("An app folder travels before its package, and open copies can co-edit",async()=>{
     const pc=await device(),phone=await device(true);
     const id="test.coedit";
-    const html=`<style>body{text-align:center}</style><output id="status"></output><p id="incoming"></p><button>Send</button><script>
+    const html=`<style>body{text-align:center}</style><output id="status"></output><p id="incoming"></p>
+      <form><input aria-label="Edit" required minlength="2" value="Edit"><button>Send</button></form><script>
       ams.on("checkpoint",()=>ams.storage.write("checkpoint.txt","saved"));
       ams.on("coedit",e=>{
         const status=document.querySelector("output");
@@ -1003,18 +1005,19 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         else if(e.data==="")status.textContent="Live";
         else document.querySelector("p").textContent=atob(e.data);
       });
-      document.querySelector("button").onclick=()=>ams.coedit.send(btoa("Edit"));
+      (${localForm})(document.querySelector("form"),()=>ams.coedit.send(btoa(document.querySelector("input").value)));
       ams.coedit.start();
     </script>`;
-    const app={format:"ams.app/v1",id,version:"1.0.0",name:"Pad",visibility:"private",view:"page",
+    const app={format:"ams.app/v1",id,version:"1.0.0",name:"Pad",visibility:"private",view:"page",tags:["Co-Editing"],
       desktop:"main-if-open",page:{html:"",multiplayer:true,players:8,dropIn:true}};
-    let packages=0;
+    let packages=0,gameRequests=0;
     await pairedHomes(pc,phone,msg=>{
       // Alerts also travel in the bundle envelope. Only count file requests and responses.
       if(msg.kind==="bundle" && Number.isInteger(msg.packet?.index)) packages++;
     });
     for(const [name,peer,p,target] of [["desk","phone",pc,phone],["phone","desk",phone,pc]]){
       await p.exposeFunction("liveRelay",async data=>{
+        if(!data.startsWith("co1/"))gameRequests++;
         if(!target.isClosed())await target.evaluate(([device,data])=>
           window.dispatchEvent(new CustomEvent("allmystuff://game-handoff",{detail:{device,data,thread:"own"}})),[name,data]);
         return true;
@@ -1048,6 +1051,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await frame(pc).getByText("Ready",{exact:true}).waitFor();
     await run(phone,"launch",{id});
     for(const p of [pc,phone])await frame(p).getByText("Live",{exact:true}).waitFor();
+    assert.equal(gameRequests,0,"simultaneous apps must never ask to take over an open app");
     assert.equal(await cached(),true);
     assert.ok(packages>0);
     await pc.locator(".page-app").getByRole("button",{name:"Co-Editing",exact:true}).click();
@@ -1070,6 +1074,16 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }
     await frame(pc).getByRole("button",{name:"Send"}).click();
     await frame(phone).getByText("Edit",{exact:true}).waitFor();
+    // Native submissions are blocked in the app sandbox. Keep the keyboard
+    // path and input validation working without allowing form navigation.
+    const field=frame(pc).getByRole("textbox",{name:"Edit"});
+    await field.fill("X");
+    await field.press("Enter");
+    await delay(150);
+    assert.equal(await frame(phone).locator("p").textContent(),"Edit");
+    await field.fill("Keyboard");
+    await field.press("Enter");
+    await frame(phone).getByText("Keyboard",{exact:true}).waitFor();
     await run(phone,"data",{id,action:"sync",mode:"off",yes:true});
     await frame(phone).getByText("Off",{exact:true}).waitFor();
     await frame(phone).getByRole("button",{name:"Send"}).click();
@@ -1085,6 +1099,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await run(phone,"launch",{id});
     await frame(phone).getByText("Bookmark",{exact:true}).waitFor();
     await frame(phone).getByText("Off",{exact:true}).waitFor();
+    assert.equal(gameRequests,0,"disabling file sync must not switch editors to game takeover");
     await phone.close();
     await pc.close();
   });

@@ -102,7 +102,8 @@ export async function openWorkspace(name,notify,status){
   // Older hosts use separate writer files per launch rather than overwriting
   // another device's save. The current bridge supplies an installation-local ID.
   const writer=settings?.writer??uid()
-  const path='work/'+writer+'.yjs'
+  let path='work/'+writer+'.yjs'
+  let remote=[]
   const legacy=api?.storage&&!settings
   let view=settings?.view
   if(!api?.storage)view=JSON.parse(localStorage.getItem(key+'.view')||'null')
@@ -115,8 +116,13 @@ export async function openWorkspace(name,notify,status){
   }
   if(api?.storage){
     const files=(await api.storage.list()).filter(f=>/^work\/[a-z0-9-]+\.yjs$/.test(f.path))
+    // Only hydrate locally cached replicas on the launch path. A missing
+    // file with our old name must remain intact while it arrives.
+    remote=files.filter(f=>f.cached===false || (legacy&&f.cached==null))
+    if(remote.some(f=>f.path===path))path='work/'+writer+'-'+uid()+'.yjs'
     let loaded=0,missing=false
     for(const file of files){
+      if(file.cached===false || (legacy&&file.cached==null))continue
       try{
         Y.applyUpdate(doc,await api.storage.read(file.path),'disk')
         loaded++
@@ -142,7 +148,8 @@ export async function openWorkspace(name,notify,status){
     try{await inflight;status('saved')}catch(e){dirty=true;status('failed');throw e}finally{inflight=null}
     if(dirty)await flush()
   }
-  function persist(){
+  function persist(update,origin){
+    if(origin==='disk')return
     dirty=true
     status('saving')
     clearTimeout(saveTimer)
@@ -155,9 +162,33 @@ export async function openWorkspace(name,notify,status){
     wire=channel(doc,p=>api.coedit.send(p),peer=>status('peer',peer),notify,writer.slice(0,24))
     wire.hello()
   }
+  let loading=false,retryTimer,backoff=10000
+  async function catchUp(){
+    if(loading||paused||!remote.length||(!legacy&&!settings?.enabled))return
+    clearTimeout(retryTimer)
+    loading=true
+    status('loading')
+    const unavailable=[]
+    for(const file of remote){
+      if(paused)break
+      try{
+        const update=await api.storage.read(file.path)
+        if(!paused)Y.applyUpdate(doc,update,'disk')
+      }catch{unavailable.push(file)}
+    }
+    remote=unavailable
+    loading=false
+    status('loaded')
+    if(!paused&&remote.length){
+      if(backoff===10000)notify('Some edits are offline. You can keep working.')
+      retryTimer=setTimeout(catchUp,backoff)
+      backoff=Math.min(backoff*2,120000)
+    }
+  }
+  if(remote.length)setTimeout(catchUp,0)
   api?.on('checkpoint',flush)
   const finish=()=>flush().catch(()=>status('failed'))
   addEventListener('pagehide',finish)
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)finish();else wire?.hello()})
-  return {doc,view,viewStore,flush,legacy,get enabled(){return !!settings?.enabled}}
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)finish();else {wire?.hello();void catchUp()}})
+  return {doc,view,viewStore,flush,legacy,catchUp,get waiting(){return !!remote.length&&!paused},get enabled(){return !!settings?.enabled}}
 }

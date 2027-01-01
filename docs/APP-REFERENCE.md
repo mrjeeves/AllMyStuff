@@ -280,8 +280,10 @@ provide a shared model, replica storage, guest workspaces and a Follow
 switch. You can also use the frame protocol directly.
 
 Use this for concurrent editing of a shared workspace. Games that need a
-single active player should keep their existing takeover flow. An app opts
-in at runtime by calling `ams.coedit.start()`. The page must be packaged,
+single active player should keep their existing takeover flow. Add the
+`Co-Editing` tag to the app's `tags` array so AMS opens concurrent copies
+without searching for a game to take over. The tag grants no access.
+The app opens a live channel by calling `ams.coedit.start()`. The page must be packaged,
 have `multiplayer` and `dropIn` enabled, and run outside a Chat turn.
 Feature-detect the API on older AMS builds.
 
@@ -321,6 +323,15 @@ position on this device while content still syncs. Use
 independent bookmark. This local JSON value is limited to 4,096 characters.
 Keep personal bookmarks and private history out of guest rooms. Create a
 fresh document for a room and copy only items the user chooses to share.
+The adapter can link validated fields of the selected item for live editing
+while the host stays in the room. Room changes to those fields save to the
+host's fleet. A guest receives no ongoing access after the session ends.
+
+Entries returned by `ams.storage.list()` include `cached` on updated hosts.
+Open cached replicas first. Read missing ones in the background and merge
+edits when they arrive. Retrying a storage read should stay in the running
+frame. Browser-native form submission and page reloads are unsuitable for
+the isolated frame. See the adapter's local form helper.
 
 ### Private app files and databases
 

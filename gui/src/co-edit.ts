@@ -1,3 +1,15 @@
+// A launch hint, never permission to access data. Using an existing manifest
+// tag keeps packaged apps readable on hosts that reject unknown page fields.
+// The frame still has to open its live link explicitly, with file sync on.
+export function concurrentLaunch(app: {
+  page?: {bundle?: unknown; multiplayer: boolean; dropIn?: boolean};
+  tags?: string[];
+}) {
+  const p=app.page;
+  return !!(p?.bundle && p.multiplayer && p.dropIn &&
+    app.tags?.some(tag=>tag.toLowerCase()==="co-editing"));
+}
+
 // A short-lived channel between open copies on the authenticated own-fleet
 // transport. No app receives a roster, device address or arbitrary send target.
 type Host = {

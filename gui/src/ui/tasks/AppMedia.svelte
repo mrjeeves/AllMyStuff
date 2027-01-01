@@ -21,8 +21,9 @@
   let chunks:Int16Array[] = [], samples = 0, rate = 0;
   let camera = $state<HTMLVideoElement>();
   let ready = $state(false);
+  let focusing:Request|undefined;
   const sessions = () => [...live, asking, capture].filter((r):r is Request => !!r);
-  export function busy() { return !!asking || !!capture; }
+  export function busy() { return !!asking || !!capture || !!focusing; }
 
   function discard() {
     if (preview) URL.revokeObjectURL(preview);
@@ -43,7 +44,14 @@
     if (r.started && r.use === "live") r.port.postMessage({mediaEnded:r.id,reason:error});
     else r.port.postMessage({reply:r.id,error:value ? undefined : error,value});
   }
-  export function reset() { for (const r of sessions()) end(r); }
+  export function reset() {
+    if (focusing) {
+      clearTimeout(focusing.timeout);
+      focusing.port.postMessage({reply:focusing.id,error:"Input stopped."});
+      focusing = undefined;
+    }
+    for (const r of sessions()) end(r);
+  }
   function check(r:Request) {
     return available && scope === r.scope && r.valid() && document.hasFocus() && !document.hidden;
   }
@@ -85,11 +93,24 @@
     // A saved choice is never a request to start at launch. Require a gesture
     // in this frame or a separate Start click in AMS on older webviews.
     const activation = navigator.userActivation;
-    if (activation && (!activation.isActive || document.activeElement!==frame))
-      return fail("Tap a button in the app to start.");
-    r.timeout = setTimeout(()=>end(r,"Input request expired."),60000);
-    if (permission === "allow" && activation) void start(r);
-    else asking = r;
+    const proceed = () => {
+      if (activation && (!activation.isActive || document.activeElement!==frame))
+        return fail("Tap a button in the app to start.");
+      if (!check(r) || permission!==decision(scope,input,use)) return fail("Input stopped.");
+      r.timeout = setTimeout(()=>end(r,"Input request expired."),60000);
+      if (permission === "allow" && activation) void start(r);
+      else asking = r;
+    };
+    // On touch, a cross-process frame's port can deliver the tap before
+    // Chromium reports focus moving back from the shell's Stop button.
+    // Only defer an already active gesture. Require both checks on retry.
+    if (activation?.isActive && document.activeElement!==frame) {
+      focusing = r;
+      r.timeout = setTimeout(()=>{
+        focusing = undefined;
+        proceed();
+      },64);
+    } else proceed();
   }
 
   function choose(r:Request, option:Decision) {

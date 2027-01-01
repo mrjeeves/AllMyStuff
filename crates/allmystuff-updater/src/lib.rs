@@ -57,6 +57,7 @@
 #[cfg(any(target_os = "macos", test))]
 mod macos_bundle;
 pub mod policy;
+mod retention;
 #[cfg(windows)]
 mod windows_installed_version;
 #[cfg(windows)]
@@ -637,6 +638,11 @@ fn apply_pending() -> Result<Option<String>> {
     windows_installed_version::sync_running_desktop();
     let pending = updates_dir()?.join("pending.json");
     if !pending.exists() {
+        if owns_shared_manifest() {
+            if let Err(error) = retention::on_start(&updates_dir()?, current_version()) {
+                tracing::debug!("self-update cache cleanup skipped: {error}");
+            }
+        }
         return Ok(None);
     }
     let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pending)?)?;
@@ -1945,7 +1951,9 @@ async fn stage_release(
     let assets = obj["assets"]
         .as_array()
         .ok_or_else(|| Error::msg("release has no assets"))?;
-    let dir = updates_dir()?.join(version);
+    let root = updates_dir()?;
+    let _staging = retention::staging(&root)?;
+    let dir = root.join(version);
     std::fs::create_dir_all(&dir)?;
 
     let client = reqwest::Client::builder()

@@ -679,6 +679,32 @@ async function checkDesktopStartup() {
   await page.close();
 }
 
+async function checkFolderPreviews(mobile) {
+  const page = await view(mobile, true);
+  const folder = button(page, "Tools group").locator(".folder");
+  for (const count of [4, 5, 6, 7, 8]) {
+    await page.evaluate(async (count) => {
+      const { AppLibrary } = await import("/src/app-library.svelte.ts");
+      const library = new AppLibrary();
+      const stop = library.connect("", false);
+      try {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const apps = ["devices", "agents", "sharing", "performance", "sites", "security", "terminal", "library"];
+        await library.saveGroup(library.groups[0], "Tools", apps.slice(0, count));
+      } finally { stop(); }
+    }, count);
+    await page.reload();
+    await folder.waitFor();
+    const widths = await folder.evaluate(el =>
+      Array.from(el.querySelectorAll(":scope > :not(.folder-corner), :scope > .folder-corner > *"), icon => icon.offsetWidth)
+    );
+    if (count === 4) assert.deepEqual(widths, Array(4).fill(21));
+    else if (count === 8) assert.deepEqual(widths, Array(8).fill(14));
+    else assert.deepEqual(widths, [21, 21, 21, ...Array(count - 3).fill(10)]);
+    await screenshot(page, "folder-" + count + (mobile ? "-mobile" : "-desktop"));
+  }
+  await page.context().close();
+}
 async function checkIconGestures(mobile) {
   const p = await view(mobile, true);
   const grid = p.locator(".pages .grid:not([inert])");
@@ -830,13 +856,14 @@ async function checkIconGestures(mobile) {
   await devices.waitFor();
   await click(p, "Done");
 
-  // Dragging a member past a folder's boundary dissolves a two-app folder.
+  // Dragging one of two apps out leaves the other app in its folder.
   await click(grid, "Tools group");
   await lift(button(p.locator("dialog[open]"), "Terminal"));
   await drop({x: 12, y: 30});
   await button(grid, "Terminal").waitFor();
-  await button(grid, "Services").waitFor();
-  assert.equal(await button(grid, "Tools group").count(), 0);
+  await click(grid, "Tools group");
+  await button(p.locator("dialog[open]"), "Services").waitFor();
+  await click(p, "Close group");
   await launcherAction(p, "Arrange");
   await click(grid, "Remove Devices from Home");
   await click(p, "Cancel");
@@ -854,7 +881,7 @@ async function checkIconGestures(mobile) {
   await screenshot(p, "library-index-" + (mobile ? "mobile" : "desktop"));
   await library.getByRole("searchbox").fill("devi");
   await button(library, "Devices").waitFor();
-  assert.equal(await library.locator(".entry").count(), 1);
+  assert.equal(await library.locator(".shelf .entry").count(), 1);
   await screenshot(p, "library-" + (mobile ? "mobile" : "desktop"));
   await click(library, "Add Devices to Home");
   await click(p, "Back");
@@ -2644,6 +2671,8 @@ async function checkSeparateFlows(mobile) {
 
 try {
   await checkDesktopStartup();
+  await checkFolderPreviews(false);
+  await checkFolderPreviews(true);
   await checkIconGestures(false);
   await checkIconGestures(true);
   const securityPage = await view(false);

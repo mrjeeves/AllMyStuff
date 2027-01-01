@@ -1239,8 +1239,19 @@
 {/snippet}
 
 {#snippet folderArt(card: Folder)}
-  <span class="folder" class:many={card.items.length > 4}>
-    {#each card.items.slice(0, 9) as item}<AppIcon id={item.icon} size={card.items.length > 4 ? 14 : 21} />{/each}
+  {@const many = card.items.length >= 8}
+  {@const corner = card.items.length >= 5 && !many}
+  <span class="folder" class:many>
+    {#each card.items.slice(0, corner ? 3 : 9) as item}
+      <AppIcon id={item.icon} size={many ? 14 : 21} />
+    {/each}
+    {#if corner}
+      <span class="folder-corner">
+        {#each card.items.slice(3) as item}
+          <AppIcon id={item.icon} size={10} />
+        {/each}
+      </span>
+    {/if}
   </span>
 {/snippet}
 
@@ -1783,6 +1794,12 @@
   }
   .folder.many {
     grid-template-columns: repeat(3, 14px);
+  }
+  .folder-corner {
+    display: grid;
+    grid-template-columns: repeat(2, 10px);
+    gap: 1px;
+    align-content: start;
   }
   .folder :global(svg) {
     pointer-events: none;

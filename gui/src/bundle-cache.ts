@@ -80,6 +80,42 @@ async function cached(s: Session, ref: BundleRef): Promise<Blob | undefined> {
   try { return await task; }
   finally { copying.delete(row.key); }
 }
+// All the visible Home icons share one observer per window. Checking this
+// index must never open, download, migrate or unpack a package.
+const cacheEvent = "ams-package-change";
+const observers = new Set<() => void>();
+let changes: BroadcastChannel | undefined;
+function refreshAvailability() {
+  for (const refresh of observers) refresh();
+}
+export function watchBundle(ref: BundleRef, changed: (missing:boolean) => void) {
+  let revision = 0;
+  const refresh = () => {
+    const mine = ++revision;
+    void cachedBundle(ref).then(cached => {
+      if (revision === mine) changed(!cached);
+    }).catch(() => {}); // A failed lookup does not establish absence.
+  };
+  if (!observers.size) {
+    window.addEventListener("focus", refreshAvailability);
+    if (typeof BroadcastChannel === "function") {
+      changes = new BroadcastChannel(cacheEvent);
+      changes.onmessage = refreshAvailability;
+    }
+  }
+  observers.add(refresh);
+  refresh();
+  return () => {
+    revision++;
+    observers.delete(refresh);
+    if (!observers.size) {
+      changes?.close();
+      changes = undefined;
+      window.removeEventListener("focus", refreshAvailability);
+    }
+  };
+}
+
 // A preview checks local availability without requesting data or saving a draft.
 export async function cachedBundle(ref: BundleRef) {
   const s = session;
@@ -181,7 +217,17 @@ async function audit(s: Session, add?: Prepared, clean = false) {
       }
       report.freeable += report.reclaimable;
     };
-    tx.oncomplete = () => resolve(report);
+    tx.oncomplete = () => {
+      resolve(report);
+      if ((add || clean) && typeof window !== "undefined") {
+        refreshAvailability();
+        if (typeof BroadcastChannel === "function") {
+          const channel = changes ?? new BroadcastChannel(cacheEvent);
+          channel.postMessage(null);
+          if (!changes) channel.close();
+        }
+      }
+    };
     tx.onabort = () => reject(Error(problem || "Couldn’t save this package. Check free space on this device."));
   });
 }

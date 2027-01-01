@@ -8,9 +8,10 @@
   import InviteCode from "./InviteCode.svelte";
 
 
-  let {record, match, host, join, code = $bindable(""), room, choose, stop, invite, invitation, turns, live=true, initial="", busy=false}: {
+  let {record, coEditing=false, match, host, join, code = $bindable(""), room, choose, stop, invite, invitation, turns, live=true, initial="", busy=false}: {
     record: Installation;
     invitation?: string;
+    coEditing?: boolean;
     match: (route: RoomRoute) => void;
     host: () => void;
     join: (code: string) => void;
@@ -68,15 +69,17 @@
       <strong>{record.app.name}</strong>
       <label>Room <input aria-label="Room number" readonly value={invitation}/></label>
       <button class="btn primary online" onclick={()=>join(invitation)}><Icon name="game" size={22}/>Request to join</button>
-      <p>Both players confirm before connecting.</p>
-      <button class="btn small" onclick={()=>showAll=true}>Other ways to play</button>
+      <p>{coEditing ? "Both people confirm before connecting." : "Both players confirm before connecting."}</p>
+      <button class="btn small" onclick={()=>showAll=true}>{coEditing ? "Other ways to connect" : "Other ways to play"}</button>
     </div>
   {:else}
     {#if game && (invite || turns)}
       <PlayFriends {record} {invite} {turns} {initial} {busy}/>
     {/if}
     {#if live}
-      {#if game}
+      {#if coEditing}
+        <button class="btn primary online" disabled={busy} onclick={host}><Icon name="users"/>Create a private room</button>
+      {:else if game}
         <div class="paths">
           <button class="btn" disabled={busy} onclick={()=>match("nearby")}>
             <Icon name="wifi"/>Play nearby
@@ -99,10 +102,10 @@
         <button class="btn" disabled={!/^\d{9}$/.test(code)}>Join</button>
       </form>
       <div class="tools">
-        <button class="btn" onclick={host}><Icon name="add" size={16}/>{record.app.page ? "Host" : "Create room"}</button>
+        {#if !coEditing}<button class="btn" onclick={host}><Icon name="add" size={16}/>{record.app.page ? "Host" : "Create room"}</button>{/if}
         <InviteCode bind:this={scanner} scan="Scan room QR code" accept={scan}/>
       </div>
-      <div class="heading">Play offline</div>
+      <div class="heading">{coEditing ? "Connect offline" : "Play offline"}</div>
       {#if isTauri()}
         <button class="btn" onclick={()=>match(true)}><Icon name="wifi"/>Local network only</button>
       {/if}

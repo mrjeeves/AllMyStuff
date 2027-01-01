@@ -15,6 +15,7 @@
   import { gameSession, type connectRoom, type RoomState, type RoomRoute } from "../../app-room";
   import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
   import { hash, type SaveChoice, type RoomReturn } from "../../page-saves";
+  import { coEditors } from "../../co-edit";
   import { gameHandoff, type Offer } from "../../game-handoff";
   import { validSeat, type RoomSeat } from "../../app-rendezvous";
   import type { Action } from "../../app-room";
@@ -226,6 +227,7 @@
     social?.setScene(null);
     port?.close();
     port = undefined;
+    endEditing();
     frameReady = supportsTurns = false;
     live = true;
     if (!turns) initial = checkpoint = storage.read();
@@ -262,6 +264,26 @@
           }
           if(!deviceLock.locked && library.installed.includes(record))channel.port1.postMessage({reply,value});
         }).catch(e=>channel.port1.postMessage({reply,error:String(e)})).finally(()=>requests--);
+        return;
+      }
+      if (data?.coedit !== undefined) {
+        if (turns || !page.dropIn || !page.multiplayer || !page.bundle || moving || blocked) {
+          if (data.coedit === true) post("coedit",{enabled:false});
+          return;
+        }
+        if (data.coedit === true) {
+          coEditing = true;
+          let view: unknown;
+          try { view=JSON.parse(localStorage.getItem("ams.coedit.view/"+writerId) ?? "null"); } catch { /* optional */ }
+          post("coedit",{enabled:!!(home && fileSync && offHandoff),writer:writerId,view});
+          if (!probe && fileSync && offHandoff) {
+            editors.probe();
+            probe=setInterval(editors.probe,10000);
+          }
+        } else if (coEditing && data.coedit==="view" && typeof data.json==="string" && data.json.length<=4096) {
+          try { localStorage.setItem("ams.coedit.view/"+writerId,data.json); }
+          catch { post("error","Couldn’t remember your view on this device."); }
+        } else if (coEditing) editors.publish(data.coedit);
         return;
       }
       if (data?.rememberRoom===true && page.dropIn && !turns && !record.app.signal){
@@ -599,13 +621,30 @@
   });
   const home=untrack(()=>app.fleetNetworkId);
   const device=untrack(()=>app.localId);
+  let coEditing = $state(false), probe:ReturnType<typeof setInterval>|undefined;
+  const writerId = untrack(()=>hash(JSON.stringify([device,home,record.instance,record.app.id])));
+  const editorScope = untrack(()=>hash(JSON.stringify(["co1",home,record.instance,record.app.id,record.app.version,page.bundle?.sha256])));
+  const editors=coEditors({
+    scope:editorScope,
+    peers:()=>!coEditing || !fileSync || !home || blocked || closed || moving || turns || deviceLock.locked ||
+        app.localId!==device || app.fleetNetworkId!==home || !library.ready || !library.installed.includes(record) ? [] :
+        (app.ownedFleet?.members??[]).map(m=>canonicalNodeId(m.device)).filter(id=>!!id && !app.isMe(id)),
+    send:(id,data)=>inbox.handoff(id,data),
+    deliver:data=>post("coedit",{data}),
+  });
+  function endEditing(){
+    coEditing=false;
+    editors.reset();
+    clearInterval(probe);
+    probe=undefined;
+  }
   const transfer=gameHandoff({
     scope:untrack(()=>hash(JSON.stringify([home,record.app.id,record.instance,record.app.version,record.mode]))),
     peers:()=>!home || blocked || app.localId!==device || app.fleetNetworkId!==home ||
       !library.ready || !library.installed.includes(record) ? [] :
       (app.ownedFleet?.members??[]).map(m=>canonicalNodeId(m.device)).filter(id=>!!id && !app.isMe(id)),
     send:(id,data)=>inbox.handoff(id,data),
-    available:()=>!!(frameReady && port && !closed && !moving && !saving && !turns &&
+    available:()=>!!(!coEditing && frameReady && port && !closed && !moving && !saving && !turns &&
       (storage.status().enabled || fileSync)),
     multiplayer:()=>!!active,
     status:(text,committing)=>{moving=text;committed=!!committing;error="";controls?.hidePopover();},
@@ -723,7 +762,7 @@
       const timeout=setTimeout(()=>finish(false),6500);
       const finish=(ok:boolean)=>{
         clearTimeout(timeout);barrier=undefined;
-        ok ? resolve() : reject(Error("The game couldn’t finish saving. Try again."));
+        ok ? resolve() : reject(Error(coEditing ? "The app couldn’t finish saving. Try again." : "The game couldn’t finish saving. Try again."));
       };
       barrier={id,finish};
       signal?.addEventListener("abort",()=>{if(barrier?.id===id)finish(false);},{once:true});
@@ -733,7 +772,7 @@
   let closeFailed=$state(false);
   async function saveAndClose(){
     if(!back || closed || moving || barrier || saving)return;
-    if(!remember || !port || !frameReady || blocked || turns)return back();
+    if((!remember && !coEditing) || !port || !frameReady || blocked || turns)return back();
     saving=true;closeFailed=false;error="";
     try{
       await checkpointFrame(crypto.randomUUID());
@@ -786,7 +825,9 @@
       const progress=storage.status();
       if(!closed && home && record.instance && progress.available){
         offHandoff??=listenForPlayer(msg=>{
-          if(msg?.thread==="own" && !blocked)void transfer.handle(msg.device,msg.data);
+          if (msg?.thread!=="own" || blocked || typeof msg.data!=="string") return;
+          if (msg.data.startsWith("co1/")) editors.receive(msg.device,msg.data);
+          else void transfer.handle(msg.device,msg.data);
         },"allmystuff://game-handoff");
         if(!await offHandoff.ready){
           offHandoff();offHandoff=undefined;
@@ -815,6 +856,16 @@
   $effect(()=>{if(blocked){transfer.stopFinding();transfer.cancel();}});
   onMount(()=>{
     const stopListening=page.multiplayer ? listenForPlayer(checkPlayer) : undefined;
+    const stopWatching=page.dropIn && !turns ? volume.onSyncOff(()=>{
+      if(!fileSync)return;
+      fileSync=false;
+      if(coEditing){
+        clearInterval(probe);
+        probe=undefined;
+        editors.reset();
+        post("coedit",{enabled:false});
+      }
+    }) : undefined;
     // Chat games start in an isolated frame with only their shared position.
     if (turns) choices=[];
     else if (canEmbedWebApp()) void (async()=>{
@@ -836,7 +887,8 @@
       closed=true;
       clearTimeout(returnTimer);
       barrier?.finish(false);
-      offHandoff?.();transfer.close();
+      endEditing();offHandoff?.();transfer.close();
+      stopWatching?.();
       port?.close();
       stopListening?.();
       turns?.close();
@@ -873,7 +925,7 @@
     </div>
   {:else if !turns && page.multiplayer && canEmbedWebApp() && choices?.length === 0}
     <div class="room-tray">
-      <button use:movable class="float room" class:active aria-label="Play together" title="Play together" popovertarget="game-room">
+      <button use:movable class="float room" class:active aria-label={coEditing ? "Co-Editing" : "Play together"} title={coEditing ? "Co-Editing" : "Play together"} popovertarget="game-room">
         {#if room?.reconnecting}<b class="mesh-hint" role="status">Reconnecting…</b>
         {:else if suggest}<b class="mesh-hint">Stay connected?</b>{/if}
         <span><Icon name="users" size={19} /></span>
@@ -886,21 +938,21 @@
     </div>
     <div id="game-room" popover="auto" bind:this={controls}>
       <div class="row">
-        <strong>Play together</strong>
-        <button class="btn small" aria-label="Close game room" popovertarget="game-room" popovertargetaction="hide"><Icon name="close" size={16}/></button>
+        <strong>{coEditing ? "Co-Editing" : "Play together"}</strong>
+        <button class="btn small" aria-label={coEditing ? "Close Co-Editing" : "Close game room"} popovertarget="game-room" popovertargetaction="hide"><Icon name="close" size={16}/></button>
       </div>
       <div class="play">
         {#if blocked}
           <span>Room connections are off</span>
         {:else if !active || room?.search}
-          <RoomOptions {record} {room} invitation={destination} bind:code host={()=>run({action:"host",lobby:true})}
+          <RoomOptions {record} {room} {coEditing} invitation={destination} bind:code host={()=>run({action:"host",lobby:true})}
             {live} turns={supportsTurns ? startTurns : undefined} initial={target?.thread} busy={sending}
             join={value=>{if (room?.search) session?.leave();run({action:"join",code:value});}}
             match={route=>run({action:"match"}, route)} choose={id=>session?.choose(id)}
             invite={live && mayShare(record) ? invite : undefined} stop={()=>run({action:"leave"})}/>
         {:else if room}
           {#if room.code && picking}
-            <button class="btn small" onclick={()=>picking=false}><Icon name="back"/>Back to game</button>
+            <button class="btn small" onclick={()=>picking=false}><Icon name="back"/>{coEditing ? "Back to room" : "Back to game"}</button>
             <PlayFriends {record} {invite} busy={sending} excluded={seats.filter(s=>participants.some(p=>p.id===s.id)).map(s=>s.thread)}/>
           {:else}
             {#if sending}<p role="status">Preparing invitation…</p>
@@ -908,11 +960,11 @@
               <p role="status">{room.status}</p>
             {/if}
             {#if room.members>0}
-              <div class="count">{record.app.name}<small>{room.members} of {limit} players</small></div>
+              <div class="count">{record.app.name}<small>{room.members} of {limit} {coEditing ? "people" : "players"}</small></div>
               {#if socialPanel && connected}
-                <button class="btn" onclick={()=>socialPanel?.open()}><Icon name="rooms"/>Game chat &amp; voice</button>
+                <button class="btn" onclick={()=>socialPanel?.open()}><Icon name="rooms"/>{coEditing ? "Chat & voice" : "Game chat & voice"}</button>
               {/if}
-              <div class="seat"><Icon name="game"/>You<small>{room.hosting ? "Host" : "Playing"}</small></div>
+              <div class="seat"><Icon name={coEditing ? "users" : "game"}/>You<small>{room.hosting ? "Host" : coEditing ? "Editing" : "Playing"}</small></div>
               {#each participants as p (p.id)}
                 <div class="seat"><span class="presence" class:online={p.connected}></span>{p.name}
                   <small>{p.connected ? room.lobby ? "Ready" : p.id===room.session?.host ? "Host" : "Connected" : room.reconnecting ? "Reconnecting…" : "Connecting…"}</small>
@@ -922,7 +974,7 @@
                   {#if mesh.offer}
                     <section class="mesh-offer" aria-label={"Stay connected with "+p.name}>
                       <strong><Icon name="mesh" size={18}/>Stay connected?</strong>
-                      <small>Both players can join a new mesh to find each other in Devices after this game. No fleet access is granted.</small>
+                      <small>You can join a new mesh to find each other in Devices after this session. No fleet access is granted.</small>
                       {#if meshBlock || mesh.error}<small role="alert">{meshBlock || mesh.error}</small>{/if}
                       <div class="row">
                         {#if mesh.busy}<small role="status">Joining…</small>
@@ -941,7 +993,7 @@
                   {:else if mesh.joined || mesh.shared}
                     <small class="mesh-connected"><Icon name="mesh" size={15}/>Shared mesh{mesh.joined ? " · "+mesh.proposal : ""}</small>
                   {:else if mesh.waiting}
-                    <small role="status">{mesh.peerFailed ? "You joined. The other player couldn’t connect." : "You joined. Waiting for the other player…"}</small>
+                    <small role="status">{mesh.peerFailed ? "You joined. They couldn’t connect." : "You joined. Waiting for them…"}</small>
                   {/if}
                 {/if}
               {/each}
@@ -951,13 +1003,13 @@
             {/each}
             {#if room.lobby && room.hosting && !review}
               <button class="btn primary" disabled={!connected || connected!==room.members-1 || sending}
-                onclick={()=>run({action:"start"})}><Icon name="game"/>Start game</button>
+                onclick={()=>run({action:"start"})}><Icon name={coEditing ? "users" : "game"}/>{coEditing ? "Start co-editing" : "Start game"}</button>
             {:else if room.lobby && !room.hosting}<small>Waiting for the host to start</small>{/if}
             {#if room.code}
               {@const number = room.code}
               {#if mayShare(record) && room.members<limit && !review}
                 <button class="btn" disabled={sending} onclick={()=>picking=true}>
-                  <Icon name="add" size={17}/>{waiting.length || connected ? "Invite another player" : "Invite"}
+                  <Icon name="add" size={17}/>{waiting.length || connected ? coEditing ? "Invite someone else" : "Invite another player" : "Invite"}
                 </button>
               {/if}
               <details open={!seats.length && !sending && !connected}>
@@ -982,7 +1034,7 @@
         {:else if review}
           {@const request=review}
           <div class="row status" role="status">
-            <span>{room?.status}{room?.binding ? " · Unverified player" : ""}</span>
+            <span>{room?.status}{room?.binding ? coEditing ? " · Unverified guest" : " · Unverified player" : ""}</span>
             <button class="btn primary" onclick={()=>run({action:"accept",request})}>Accept</button>
             <button class="btn" onclick={()=>run({action:"decline",request})}>Decline</button>
           </div>

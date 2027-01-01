@@ -961,19 +961,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.locator("[data-activity]").waitFor({state:"detached"});
     await p.close();
   });
-  await t.test("Sync an app by default, resume on a phone and bring a move back",async()=>{
-    const pc=await device(),phone=await device(true);
-    const id="test.progress";
-    const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
-      `<button id="deal">Deal</button><script>
-        let moves=Number(localStorage.getItem("moves") || 0);
-        deal.onclick=()=>{localStorage.setItem("moves",String(++moves));localStorage.setItem("spider-table-v1","cards "+moves);};
-      </script>`;
-    const game={format:"ams.app/v1",id,version:"1.0.0",name:"Spider Solitaire",icon:"game:lagoon",visibility:"public",view:"page",
-      desktop:"main-if-open",page:{html,multiplayer:false}};
+  async function pairedHomes(pc,phone,onPacket=()=>{}) {
     // Real app transports and separate IndexedDBs. Only replace the peer link.
     for (const [name,peer,p,target] of [["desk","phone",pc,phone],["phone","desk",phone,pc]]) {
       await p.exposeFunction("relay",async(channel,message)=>{
+        onPacket(message);
         if (!target.isClosed()) await target.evaluate(([from,channel,message])=>
           window.transport.receive(from,channel,message),[name,channel,message]);
       });
@@ -995,6 +987,104 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }
     await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
     await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+  }
+  await t.test("An app folder travels before its package, and open copies can co-edit",async()=>{
+    const pc=await device(),phone=await device(true);
+    const id="test.coedit";
+    const html=`<style>body{text-align:center}</style><output id="status"></output><p id="incoming"></p><button>Send</button><script>
+      ams.on("checkpoint",()=>ams.storage.write("checkpoint.txt","saved"));
+      ams.on("coedit",e=>{
+        const status=document.querySelector("output");
+        if(e.writer){
+          status.textContent=e.enabled?"Ready":"Off";
+          if(e.view)document.querySelector("p").textContent=e.view.local;
+          ams.coedit.saveView({follow:false,local:"Bookmark"});
+        }else if(e.enabled===false) status.textContent="Off";
+        else if(e.data==="")status.textContent="Live";
+        else document.querySelector("p").textContent=atob(e.data);
+      });
+      document.querySelector("button").onclick=()=>ams.coedit.send(btoa("Edit"));
+      ams.coedit.start();
+    </script>`;
+    const app={format:"ams.app/v1",id,version:"1.0.0",name:"Pad",visibility:"private",view:"page",
+      desktop:"main-if-open",page:{html:"",multiplayer:true,players:8,dropIn:true}};
+    let packages=0;
+    await pairedHomes(pc,phone,msg=>{
+      // Alerts also travel in the bundle envelope. Only count file requests and responses.
+      if(msg.kind==="bundle" && Number.isInteger(msg.packet?.index)) packages++;
+    });
+    for(const [name,peer,p,target] of [["desk","phone",pc,phone],["phone","desk",phone,pc]]){
+      await p.exposeFunction("liveRelay",async data=>{
+        if(!target.isClosed())await target.evaluate(([device,data])=>
+          window.dispatchEvent(new CustomEvent("allmystuff://game-handoff",{detail:{device,data,thread:"own"}})),[name,data]);
+        return true;
+      });
+      await p.evaluate(async([name,peer])=>{
+        window.demo.ownedFleet={...window.demo.ownedFleet,members:[{device:name,role:"owner"},{device:peer,role:"owner"}]};
+        const {inbox}=await import("/src/chat.svelte.ts");
+        inbox.handoff=(id,data)=>id===peer ? window.liveRelay(data) : Promise.resolve(false);
+      },[name,peer]);
+    }
+    await pc.evaluate(async({app,html})=>{
+      const {prepareFolder}=await import("/src/bundle-cache.ts");
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const {memberKey}=await import("/src/app-layout.ts");
+      app.page.bundle=await prepareFolder([{path:"index.html",file:new Blob([html])}]);
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+      await window.testLibrary.saveGroup(undefined,"Essentials",[memberKey(window.testLibrary.installed[0])]);
+    },{app,html});
+    const cached=()=>phone.evaluate(async()=>{
+      const {cachedBundle}=await import("/src/bundle-cache.ts");
+      return cachedBundle(window.testLibrary.installed[0].app.page.bundle);
+    });
+    const group=phone.getByRole("button",{name:"Essentials group"});
+    await group.click();
+    const badge=phone.locator('.inside [aria-label="Download on open"]');
+    await badge.waitFor();
+    assert.equal(await cached(),false);
+    assert.equal(packages,0);
+    const frame=p=>p.frameLocator('iframe[title="Pad"]');
+    await run(pc,"launch",{id});
+    await frame(pc).getByText("Ready",{exact:true}).waitFor();
+    await run(phone,"launch",{id});
+    for(const p of [pc,phone])await frame(p).getByText("Live",{exact:true}).waitFor();
+    assert.equal(await cached(),true);
+    assert.ok(packages>0);
+    await pc.locator(".page-app").getByRole("button",{name:"Co-Editing",exact:true}).click();
+    await pc.getByRole("button",{name:"Create a private room"}).waitFor();
+    assert.equal(await pc.getByRole("button",{name:"Find a match"}).count(),0);
+    await pc.getByRole("button",{name:"Close Co-Editing"}).click();
+    await frame(pc).getByRole("button",{name:"Send"}).click();
+    await frame(phone).getByText("Edit",{exact:true}).waitFor();
+    await run(phone,"data",{id,action:"sync",mode:"off",yes:true});
+    await frame(phone).getByText("Off",{exact:true}).waitFor();
+    await frame(phone).getByRole("button",{name:"Send"}).click();
+    await delay(150);
+    assert.equal(await frame(pc).locator("p").textContent(),"");
+    await phone.locator(".page-app").getByRole("button",{name:"Back",exact:true}).click();
+    await phone.locator('iframe[title="Pad"]').waitFor({state:"detached"});
+    const status=await run(phone,"data",{id});
+    assert.ok(status.files.some(f=>f.path==="checkpoint.txt" && f.bytes===5));
+    if(!await phone.locator(".inside").isVisible()) await group.click();
+    await phone.locator('.inside button[aria-label="Pad"]').waitFor();
+    assert.equal(await badge.count(),0);
+    await run(phone,"launch",{id});
+    await frame(phone).getByText("Bookmark",{exact:true}).waitFor();
+    await frame(phone).getByText("Off",{exact:true}).waitFor();
+    await phone.close();
+    await pc.close();
+  });
+  await t.test("Sync an app by default, resume on a phone and bring a move back",async()=>{
+    const pc=await device(),phone=await device(true);
+    const id="test.progress";
+    const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
+      `<button id="deal">Deal</button><script>
+        let moves=Number(localStorage.getItem("moves") || 0);
+        deal.onclick=()=>{localStorage.setItem("moves",String(++moves));localStorage.setItem("spider-table-v1","cards "+moves);};
+      </script>`;
+    const game={format:"ams.app/v1",id,version:"1.0.0",name:"Spider Solitaire",icon:"game:lagoon",visibility:"public",view:"page",
+      desktop:"main-if-open",page:{html,multiplayer:false}};
+    await pairedHomes(pc,phone);
     await run(pc,"create",{package:JSON.stringify(game)});
     await phone.waitForFunction(id=>window.testLibrary.installed.some(i=>i.app.id===id),id);
     const frame=p=>p.frameLocator('iframe[title="Spider Solitaire"]');

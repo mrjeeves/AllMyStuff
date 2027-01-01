@@ -36,7 +36,7 @@ export function readGroups(layout: ReadonlyMap<string, unknown>, available: stri
     group.members.push(member);
     groups.set(id, group);
   }
-  return [...groups.values()].filter((g) => g.members.length >= 2);
+  return [...groups.values()];
 }
 
 export function editGroup(
@@ -47,8 +47,8 @@ export function editGroup(
 ): CanvasMutation[] {
   if (!validGroupName(name)) throw Error("Enter a group name up to 40 characters.");
   const next = new Set(members);
-  if (!before && next.size < 2) throw Error("Choose at least two apps.");
-  if (next.size < 2) next.clear();
+  if (!before && !next.size) throw Error("Choose at least one app.");
+  if (next.size !== members.length) throw Error("Choose each app only once.");
   const previous = new Set(before?.members);
   const changes: CanvasMutation[] = [];
   if (!next.size || name.trim() !== before?.name)
@@ -166,11 +166,11 @@ export function quickLaunch(layout: ReadonlyMap<string, unknown>, available: str
 }
 
 // Pinning changes presentation only. Keep membership so that an app can
-// return to its folder. A lone unpinned member is shown directly in Apps.
+// return to its folder. Only hide a folder when no visible apps remain.
 export function gridGroups(groups: AppGroup[], shortcuts: string[]) {
   return groups
     .map((group) => ({ ...group, members: group.members.filter((key) => !shortcuts.includes(key)) }))
-    .filter((group) => group.members.length >= 2);
+    .filter((group) => group.members.length > 0);
 }
 
 function hasDockEdits(layout: ReadonlyMap<string, unknown>) {

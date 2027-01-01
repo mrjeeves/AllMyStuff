@@ -273,6 +273,49 @@ Run `allmystuff apps sync ID --json` for status and `allmystuff apps help sync`
 for enable, disable and conflict resolution options. Close the app before
 selecting a save. The CLI reports metadata only.
 
+### Co-Editing on the same fleet
+
+Use this for concurrent editing of a shared workspace. Games that need a
+single active player should keep their existing takeover flow. An app opts
+in at runtime by calling `ams.coedit.start()`. The page must be packaged,
+have `multiplayer` and `dropIn` enabled, and run outside a Chat turn.
+Feature-detect the API on older AMS builds.
+
+```js
+if (window.ams?.coedit) {
+  ams.on("coedit", event => {
+    if (event.writer) openReplica(event.writer, event.view, event.enabled)
+    else if (event.enabled === false) pauseLiveUpdates()
+    else if (event.data === "") sendStateVector()
+    else if (event.data) receiveUpdate(event.data)
+  })
+  ams.coedit.start()
+}
+```
+
+The functions in the callback belong to your app. Keep a separate replica
+file per writer in `ams.storage`. The opaque writer ID persists across
+in-place app updates. Live updates require file sync on both devices and
+an established own-fleet Chat connection. Only open copies of the same
+installation, version and package exchange updates. Closing a window,
+locking AMS or leaving the fleet stops delivery. Reopen after enabling
+file sync. Other fleets and guest rooms have separate connections.
+
+Send a base64 string of up to 3,800 characters per packet with
+`ams.coedit.send(data)`. Batch changes, split large updates and allow for
+loss, duplicates and reordering. Stay below 48 packets per second. Use a
+state vector on join and after reconnect to request missing changes.
+Save durable edits locally even when the channel has no peers. For rich
+text, use a collaborative editor binding so simultaneous edits merge.
+
+Give every app a **Follow** switch at the top right. With Follow on, use the
+workspace's shared position. With Follow off, keep the last independent
+position on this device while content still syncs. Use
+`ams.coedit.saveView({follow, local})` to remember both the mode and that
+independent bookmark. This local JSON value is limited to 4,096 characters.
+Keep personal bookmarks and private history out of guest rooms. Create a
+fresh document for a room and copy only items the user chooses to share.
+
 ### Private app files and databases
 
 Self-contained pages on desktop and web have three storage options.

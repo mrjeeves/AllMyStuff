@@ -175,6 +175,18 @@ export function dataName(path:string) {
 export type DataRequest={action:string;path?:string;offset?:number;length?:number;data?:Blob;expected?:string};
 export function appData(record:Installation,fleet:string,device:string,host:SaveHost,current:()=>boolean){
   const area=dataArea(record),key=local(fleet,device,area),actor=writer(host.actor);
+  // A CLI or settings window can turn file sync off while an editor is open.
+  // Notify only this device's windows. No document or fleet identifier is sent.
+  const pauseEvent="ams.file-sync-off/"+hash(key);
+  function onSyncOff(pause:()=>void){
+    const channel=typeof BroadcastChannel==="function" ? new BroadcastChannel(pauseEvent) : null;
+    if(channel)channel.onmessage=pause;
+    window.addEventListener(pauseEvent,pause);
+    return ()=>{
+      window.removeEventListener(pauseEvent,pause);
+      channel?.close();
+    };
+  }
   const prefix=savePrefix+record.app.id+"/"+record.instance+"/data/";
   const check=()=>{if(!current())throw Error("This app or fleet changed. Reopen the app.");};
   const syncable=!!(fleet && device && record.instance && record.app.page);
@@ -217,7 +229,19 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
   function sync(enabled?:boolean,use?:string){
     return guard(async()=>{
       const s=await load();
-      if(enabled===false){s.enabled=false;await commit(key,s,current);return;}
+      if(enabled===false){
+        s.enabled=false;
+        await commit(key,s,current);
+        if(typeof window!=="undefined"){
+          window.dispatchEvent(new Event(pauseEvent));
+          if(typeof BroadcastChannel==="function"){
+            const channel=new BroadcastChannel(pauseEvent);
+            channel.postMessage(null);
+            channel.close();
+          }
+        }
+        return;
+      }
       if(enabled===undefined && !s.enabled)return;
       if(!syncable)throw Error("Join a fleet to sync app files.");
       const incoming=groups(s,peers());
@@ -371,5 +395,5 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
     if(!s.files.size)return;
     return hash(JSON.stringify(Array.from(s.files.values(),revision).sort()));
   });
-  return {status,sync,cache,quota,request,pin,checkpoint,flush:()=>guard(async()=>publish(await load()))};
+  return {status,sync,cache,quota,request,pin,checkpoint,onSyncOff,flush:()=>guard(async()=>publish(await load()))};
 }

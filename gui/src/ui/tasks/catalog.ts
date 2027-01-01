@@ -23,6 +23,7 @@ export const kinds = ["Computers", "Phones", "Browsers", "KVMs", "Folders", "Dri
 export type Kind = typeof kinds[number];
 
 export type AppTile = {
+  bundle?: import("../../fleet-apps").BundleRef;
   key: string;
   icon: string;
   title: string;

@@ -16,7 +16,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 <script>
 (() => {
   const handlers = new Map();
-  let port, session, social, rememberRoom=false;
+  let port, session, social, rememberRoom=false, startCoEditing=false;
   // Opaque frames cannot register workers. Make a normal feature check
   // safe for games that also support installation as standalone PWAs.
   try { void navigator.serviceWorker; }
@@ -68,6 +68,21 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   amsDatabase.install(storage);
   window.ams = Object.freeze({
     launchReason: ${handoff ? '"handoff"' : '"open"'},
+    coedit: Object.freeze({
+      saveView(view) {
+        const json=JSON.stringify(view);
+        if (!port || !json || json.length>4096) throw Error("Invalid navigation state");
+        port.postMessage({coedit:"view",json});
+      },
+      start() {
+        if (port) port.postMessage({coedit:true});
+        else startCoEditing=true;
+      },
+      send(data) {
+        if (!port || typeof data!=="string" || data.length>3800) throw Error("Invalid co-editing update");
+        port.postMessage({coedit:data});
+      }
+    }),
     rememberRoom() {
       rememberRoom=true;
       port?.postMessage({rememberRoom:true});
@@ -86,7 +101,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
       }
     }),
     on(event, fn) {
-      if (!["state","message","error","turn","session","social","chat","checkpoint"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
+      if (!["state","message","error","turn","session","social","chat","checkpoint","coedit"].includes(event) || typeof fn !== "function") throw Error("Unknown app event");
       const list = handlers.get(event) || new Set();
       list.add(fn); handlers.set(event,list);
       if (event==="social" && social) {
@@ -123,6 +138,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   addEventListener("message", e => {
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
+    if(startCoEditing)port.postMessage({coedit:true});
     for(const entry of pendingIO.values())port.postMessage(entry.request);
     const ready = () => port.postMessage({ready:true,rememberRoom,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
     // Folder apps load their scripts after the frame port is attached.

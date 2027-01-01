@@ -96,8 +96,8 @@ including one inside a group. Choosing an existing shortcut swaps the two.
 In Manual mode, you can also tap an app and then a shortcut, or drag the
 app onto the shortcut. Drag a shortcut onto another to swap them, or
 drag one to a spot on Home. An app returns to the grid or its saved group when
-you replace it. When only one group member is on the grid, it appears
-on its own. The group reappears when a second member returns.
+you replace it. A folder can contain a single app. It stays visible as long as
+at least one member is on the grid.
 
 **Auto A–Z** keeps the grid and the contents of groups alphabetical,
 including new installations. Quick launch keeps its own order.
@@ -106,7 +106,7 @@ positions follow the ones you placed.
 
 Drop an app on the center of another icon to create a folder there. Type
 a name and choose **Done**. You can also choose **New group**, name it,
-select at least two apps and choose **Create group**. You can mix built-in
+select one or more apps and choose **Create group**. You can mix built-in
 and installed apps.
 
 Open a group to launch an app. Drop another app on the group to add it.
@@ -115,8 +115,15 @@ to move it back to Home. You can also choose **Arrange** inside a group,
 select an app and choose **Move to Home**.
 Use **Edit** to rename it, add apps or uncheck an app to move it out.
 **Ungroup** puts all its icons back and keeps the apps and their data.
-A group with fewer than two installed members automatically disappears.
+An empty group disappears. A group with one app keeps its name and position.
 Each app has one place in the launcher. Groups cannot contain other groups.
+
+A cloud with a down arrow at the lower left of a packaged app means this
+device has its icon and still needs the package. Opening a group does not
+fetch its apps. Open the app to download it. Local progress replaces the
+cloud while the package transfers. The sharing badge stays on the right.
+Fleet members can receive small library and save records before the first
+launch. The app retrieves file contents when it reads them.
 
 Each layout has its own background. Choose **Background** to edit the current
 layout, or open **Layouts** and select the thumbnail beside a layout’s name

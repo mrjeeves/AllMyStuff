@@ -608,27 +608,22 @@ export class AppLibrary {
       this.layout,
       stored,
       name,
-      members.length < 2 ? [] : [...members, ...tuckedAway],
+      !members.length ? [] : [...members, ...tuckedAway],
       id
     );
-    // A folder dropped onto an icon inherits its location. Leave the last
-    // member there when the other app is dragged back out.
-    if (natural && !current && members.length >= 2) {
+    // A folder dropped onto an icon inherits its location.
+    if (natural && !current && members.length > 0) {
       const order = tileRanks(this.layout, natural, false).get(members[0]);
       if (order !== undefined) edits.push(placeIcon(id, order, iconCell(this.layout, members[0])));
       members.forEach((key, i) => edits.push(change(layoutPrefix + "inside/" + key, { order: i * 1024 })));
     }
-    if (natural && current && members.length === 1) {
-      const order = tileRanks(this.layout, natural, false).get(current.id);
-      if (order !== undefined) edits.push(placeIcon(members[0], order, iconCell(this.layout, current.id)));
-    }
     const frame = frameOf(this.layout, appFrame + (current?.members[0] ?? members[0]));
-    if (members.length >= 2)
+    if (members.length > 0)
       for (const key of members) {
         if (frameOf(this.layout, appFrame + key) !== frame)
           edits.push(change(appFrame + key, frame ? { id: frame } : null));
       }
-    if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
+    if (current && !members.length) edits.push(...forgetPosition(this.layout, current.id));
     await this.apply(edits);
     return id;
   }
@@ -837,7 +832,7 @@ export class AppLibrary {
         if (this.widgetFrame(w.id) && !keep.includes(w)) edits.push(change(widgetFrame + w.id, null));
       edits.push(...widgetEdits(this.widgets, keep).map(([name, value]) => change(name, value)));
     }
-    if (group && group.members.length === 2) edits.push(...forgetPosition(this.layout, group.id));
+    if (group && group.members.length === 1) edits.push(...forgetPosition(this.layout, group.id));
     if(this.domains.receipts.has(id))edits.push(change(receiptPrefix+id,null));
     const job = key && startActivity(key, "Removing");
     return this.apply([...edits, change(id, null)]).finally(() => { if (job) job.end(); });

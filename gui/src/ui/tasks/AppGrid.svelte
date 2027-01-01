@@ -26,6 +26,7 @@
   import QuickLaunch from "./QuickLaunch.svelte";
   import HomeLibrary from "./HomeLibrary.svelte";
   import AppBadge from "./AppBadge.svelte";
+  import DownloadBadge from "./DownloadBadge.svelte";
   import HomeActions, { type HomeAction } from "./HomeActions.svelte";
   import { appDrag, type Drag, type Side } from "./app-drag";
   import type { AppTile as Tile } from "./catalog";
@@ -96,7 +97,7 @@
         result.push({
           key: group.id,
           title: group.name,
-          detail: items.length + " apps",
+          detail: items.length === 1 ? "1 app" : items.length + " apps",
           badge: items.reduce((n, i) => n + (i.badge ?? 0), 0),
           group,
           items,
@@ -343,7 +344,7 @@
       if (opened) {
         items.push({label:"Move to Home", icon:"home", run:() => outsideFolder(tile.key)});
       } else {
-        if (free.length >= 2)
+        if (free.length)
           items.push({label:"New group with this app", icon:"newFolder", run:() => edit(undefined, [tile.key])});
         items.push({label:"Arrange Home", icon:"apps", run:startArranging});
         items.push({label:"Remove from Home", icon:"exclude", divider:true, remove:true, run:() => appLibrary.show(tile)});
@@ -934,8 +935,8 @@
               {@render branch("apps", "Apps", "Install, create or share an app", false, appActions)}
               <hr />
               {@render arrangeButton()}
-              <button class="btn small" disabled={!library.ready || free.length < 2 || busy}
-                title={free.length < 2 ? "Leave at least two apps outside groups and Quick launch to create a group" : "Collect two or more apps in a folder on Home"}
+              <button class="btn small" disabled={!library.ready || !free.length || busy}
+                title={!free.length ? "Leave an app outside groups and Quick launch to create a group" : "Create a folder on Home"}
                 onclick={() => choose(() => edit())}>
                 <Icon name="newFolder" size={18} />New group
               </button>
@@ -1279,7 +1280,8 @@
             {#if job}<IconProgress {job}/>{/if}
           {:else}
             <AppIcon id={card.icon} size={58} />
-            {#if job}<IconProgress {job}/>{/if}
+            {#if job}<IconProgress {job}/>
+            {:else if card.bundle}<DownloadBadge bundle={card.bundle}/>{/if}
             {#if card.sharing?.kind}
               <AppBadge kind={card.sharing.kind} caption={card.sharing.caption} corner />
             {/if}
@@ -1347,7 +1349,7 @@
     <form
       onsubmit={(e) => {
         e.preventDefault();
-        if (validGroupName(name) && selection.length >= 2) void save(original, name, selection);
+        if (validGroupName(name) && selection.length) void save(original, name, selection);
       }}
     >
       <input
@@ -1362,7 +1364,7 @@
       <p>
         {original
           ? "Uncheck an app to move it out."
-          : "Choose at least two apps, or drag one app onto another on Home."}
+          : "Choose one or more apps. You can add more later."}
         {fleet ? "Groups sync with this fleet." : "Groups stay on this device."}
       </p>
       <div class="options">
@@ -1377,7 +1379,7 @@
         {/each}
       </div>
       {#if original}<p>
-          {selection.length < 2 ? "A group needs two apps. " : ""}Ungroup keeps every app and its data.
+          Ungroup keeps every app and its data.
         </p>{/if}
       <div class="buttons">
         {#if original}<button
@@ -1386,7 +1388,7 @@
             disabled={busy}
             onclick={() => original && save(original, original.name, [])}>Ungroup</button
           >{/if}
-        <button class="btn primary" disabled={busy || !validGroupName(name) || selection.length < 2}
+        <button class="btn primary" disabled={busy || !validGroupName(name) || !selection.length}
           >{original ? "Save" : "Create group"}</button
         >
       </div>
@@ -1426,7 +1428,9 @@
         >
           <span class="tile-face">
             <span class="art"
-              ><AppIcon id={tile.icon} size={52} />{#if job}<IconProgress {job}/>{/if}{#if tile.badge}<b>{tile.badge}</b>{/if}
+              ><AppIcon id={tile.icon} size={52} />{#if job}<IconProgress {job}/>
+              {:else if tile.bundle}<DownloadBadge bundle={tile.bundle}/>{/if}
+              {#if tile.badge}<b>{tile.badge}</b>{/if}
               {#if tile.sharing?.kind}
                 <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={22} />
               {/if}</span

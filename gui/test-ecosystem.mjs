@@ -10,6 +10,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { serve } from "./examples/app-rooms/server.mjs";
 import { relay, syntheticGameAudio } from "./test-web-fixture.mjs";
+import { localForm } from "./examples/co-editing/ui.js";
 
 const example = file=>readFile(new URL("./examples/ecosystem/"+file,import.meta.url),"utf8");
 // Playwright can treat the promise returned by an async predicate as truthy.
@@ -961,19 +962,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.locator("[data-activity]").waitFor({state:"detached"});
     await p.close();
   });
-  await t.test("Sync an app by default, resume on a phone and bring a move back",async()=>{
-    const pc=await device(),phone=await device(true);
-    const id="test.progress";
-    const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
-      `<button id="deal">Deal</button><script>
-        let moves=Number(localStorage.getItem("moves") || 0);
-        deal.onclick=()=>{localStorage.setItem("moves",String(++moves));localStorage.setItem("spider-table-v1","cards "+moves);};
-      </script>`;
-    const game={format:"ams.app/v1",id,version:"1.0.0",name:"Spider Solitaire",icon:"game:lagoon",visibility:"public",view:"page",
-      desktop:"main-if-open",page:{html,multiplayer:false}};
+  async function pairedHomes(pc,phone,onPacket=()=>{}) {
     // Real app transports and separate IndexedDBs. Only replace the peer link.
     for (const [name,peer,p,target] of [["desk","phone",pc,phone],["phone","desk",phone,pc]]) {
       await p.exposeFunction("relay",async(channel,message)=>{
+        onPacket(message);
         if (!target.isClosed()) await target.evaluate(([from,channel,message])=>
           window.transport.receive(from,channel,message),[name,channel,message]);
       });
@@ -995,6 +988,132 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }
     await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
     await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
+  }
+  await t.test("An app folder travels before its package, and open copies can co-edit",async()=>{
+    const pc=await device(),phone=await device(true);
+    const id="test.coedit";
+    const html=`<style>body{text-align:center}</style><output id="status"></output><p id="incoming"></p>
+      <form><input aria-label="Edit" required minlength="2" value="Edit"><button>Send</button></form><script>
+      ams.on("checkpoint",()=>ams.storage.write("checkpoint.txt","saved"));
+      ams.on("coedit",e=>{
+        const status=document.querySelector("output");
+        if(e.writer){
+          status.textContent=e.enabled?"Ready":"Off";
+          if(e.view)document.querySelector("p").textContent=e.view.local;
+          ams.coedit.saveView({follow:false,local:"Bookmark"});
+        }else if(e.enabled===false) status.textContent="Off";
+        else if(e.data==="")status.textContent="Live";
+        else document.querySelector("p").textContent=atob(e.data);
+      });
+      (${localForm})(document.querySelector("form"),()=>ams.coedit.send(btoa(document.querySelector("input").value)));
+      ams.coedit.start();
+    </script>`;
+    const app={format:"ams.app/v1",id,version:"1.0.0",name:"Pad",visibility:"private",view:"page",tags:["Co-Editing"],
+      desktop:"main-if-open",page:{html:"",multiplayer:true,players:8,dropIn:true}};
+    let packages=0,gameRequests=0;
+    await pairedHomes(pc,phone,msg=>{
+      // Alerts also travel in the bundle envelope. Only count file requests and responses.
+      if(msg.kind==="bundle" && Number.isInteger(msg.packet?.index)) packages++;
+    });
+    for(const [name,peer,p,target] of [["desk","phone",pc,phone],["phone","desk",phone,pc]]){
+      await p.exposeFunction("liveRelay",async data=>{
+        if(!data.startsWith("co1/"))gameRequests++;
+        if(!target.isClosed())await target.evaluate(([device,data])=>
+          window.dispatchEvent(new CustomEvent("allmystuff://game-handoff",{detail:{device,data,thread:"own"}})),[name,data]);
+        return true;
+      });
+      await p.evaluate(async([name,peer])=>{
+        window.demo.ownedFleet={...window.demo.ownedFleet,members:[{device:name,role:"owner"},{device:peer,role:"owner"}]};
+        const {inbox}=await import("/src/chat.svelte.ts");
+        inbox.handoff=(id,data)=>id===peer ? window.liveRelay(data) : Promise.resolve(false);
+      },[name,peer]);
+    }
+    await pc.evaluate(async({app,html})=>{
+      const {prepareFolder}=await import("/src/bundle-cache.ts");
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const {memberKey}=await import("/src/app-layout.ts");
+      app.page.bundle=await prepareFolder([{path:"index.html",file:new Blob([html])}]);
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+      await window.testLibrary.saveGroup(undefined,"Essentials",[memberKey(window.testLibrary.installed[0])]);
+    },{app,html});
+    const cached=()=>phone.evaluate(async()=>{
+      const {cachedBundle}=await import("/src/bundle-cache.ts");
+      return cachedBundle(window.testLibrary.installed[0].app.page.bundle);
+    });
+    const group=phone.getByRole("button",{name:"Essentials group"});
+    await group.click();
+    const badge=phone.locator('.inside [aria-label="Download on open"]');
+    await badge.waitFor();
+    assert.equal(await cached(),false);
+    assert.equal(packages,0);
+    const frame=p=>p.frameLocator('iframe[title="Pad"]');
+    await run(pc,"launch",{id});
+    await frame(pc).getByText("Ready",{exact:true}).waitFor();
+    await run(phone,"launch",{id});
+    for(const p of [pc,phone])await frame(p).getByText("Live",{exact:true}).waitFor();
+    assert.equal(gameRequests,0,"simultaneous apps must never ask to take over an open app");
+    assert.equal(await cached(),true);
+    assert.ok(packages>0);
+    await pc.locator(".page-app").getByRole("button",{name:"Co-Editing",exact:true}).click();
+    await pc.getByRole("button",{name:"Create a private room"}).waitFor();
+    assert.equal(await pc.getByRole("button",{name:"Find a match"}).count(),0);
+    await pc.getByRole("button",{name:"Close Co-Editing"}).click();
+    // Change one roster at a time. In either direction no live packet should
+    // leave or reach the app while the other device is Limited.
+    const setRole=(p,device,role)=>p.evaluate(([id,role])=>{
+      const fleet=window.demo.ownedFleet;
+      window.demo.ownedFleet={...fleet,members:fleet.members.map(m=>m.device===id?{...m,role}:m)};
+    },[device,role]);
+    for(const restricted of [pc,phone]){
+      await setRole(restricted,"phone","limited");
+      await frame(pc).getByRole("button",{name:"Send"}).click();
+      await frame(phone).getByRole("button",{name:"Send"}).click();
+      await delay(150);
+      for(const p of [pc,phone])assert.equal(await frame(p).locator("p").textContent(),"");
+      await setRole(restricted,"phone","member");
+    }
+    await frame(pc).getByRole("button",{name:"Send"}).click();
+    await frame(phone).getByText("Edit",{exact:true}).waitFor();
+    // Native submissions are blocked in the app sandbox. Keep the keyboard
+    // path and input validation working without allowing form navigation.
+    const field=frame(pc).getByRole("textbox",{name:"Edit"});
+    await field.fill("X");
+    await field.press("Enter");
+    await delay(150);
+    assert.equal(await frame(phone).locator("p").textContent(),"Edit");
+    await field.fill("Keyboard");
+    await field.press("Enter");
+    await frame(phone).getByText("Keyboard",{exact:true}).waitFor();
+    await run(phone,"data",{id,action:"sync",mode:"off",yes:true});
+    await frame(phone).getByText("Off",{exact:true}).waitFor();
+    await frame(phone).getByRole("button",{name:"Send"}).click();
+    await delay(150);
+    assert.equal(await frame(pc).locator("p").textContent(),"");
+    await phone.locator(".page-app").getByRole("button",{name:"Back",exact:true}).click();
+    await phone.locator('iframe[title="Pad"]').waitFor({state:"detached"});
+    const status=await run(phone,"data",{id});
+    assert.ok(status.files.some(f=>f.path==="checkpoint.txt" && f.bytes===5));
+    if(!await phone.locator(".inside").isVisible()) await group.click();
+    await phone.locator('.inside button[aria-label="Pad"]').waitFor();
+    assert.equal(await badge.count(),0);
+    await run(phone,"launch",{id});
+    await frame(phone).getByText("Bookmark",{exact:true}).waitFor();
+    await frame(phone).getByText("Off",{exact:true}).waitFor();
+    assert.equal(gameRequests,0,"disabling file sync must not switch editors to game takeover");
+    await phone.close();
+    await pc.close();
+  });
+  await t.test("Sync an app by default, resume on a phone and bring a move back",async()=>{
+    const pc=await device(),phone=await device(true);
+    const id="test.progress";
+    const html=process.env.AMS_TEST_SAVE_HTML ? await readFile(process.env.AMS_TEST_SAVE_HTML,"utf8") :
+      `<button id="deal">Deal</button><script>
+        let moves=Number(localStorage.getItem("moves") || 0);
+        deal.onclick=()=>{localStorage.setItem("moves",String(++moves));localStorage.setItem("spider-table-v1","cards "+moves);};
+      </script>`;
+    const game={format:"ams.app/v1",id,version:"1.0.0",name:"Spider Solitaire",icon:"game:lagoon",visibility:"public",view:"page",
+      desktop:"main-if-open",page:{html,multiplayer:false}};
+    await pairedHomes(pc,phone);
     await run(pc,"create",{package:JSON.stringify(game)});
     await phone.waitForFunction(id=>window.testLibrary.installed.some(i=>i.app.id===id),id);
     const frame=p=>p.frameLocator('iframe[title="Spider Solitaire"]');
@@ -1304,6 +1423,40 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.deepEqual(loaded,[390000,"<h1>Ready</h1>"]);
     assert.equal(chunks,Math.ceil(ref.bytes/32768),"concurrent opens only fetch a single archive");
     await owner.close();await client.close();
+  });
+  await t.test("A browser can retrieve an app save from Fleetfiles after the writer sleeps",async()=>{
+    const phone=await device();
+    try {
+      const result=await phone.evaluate(async()=>{
+        const {connectBundles,checkFleetCopies,fetchAppBlock}=await import("/src/bundle-cache.ts");
+        const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+        const {hash}=await import("/src/page-saves.ts");
+        const area=hash("calendar"), body="meeting", digest=hash(body);
+        const scope="our-fleet";
+        let chunks=0;
+        registerBrowserBackend({app_bundle_send:({packet,peer})=>{
+          const reply=(from,p)=>queueMicrotask(()=>window.dispatchEvent(new CustomEvent(
+            "ams-app-bundle",{detail:{scope,peer:from,packet:{...packet,...p}}})));
+          if(packet.checkStorage){
+            reply("device",{data:"ready"});
+            reply("wrong app",{data:"storage",area:hash("notes"),verified:packet.checkStorage});
+            reply("storage",{data:"storage",verified:[digest,digest,hash("unlisted")]});
+          }else if(packet.index===-1)reply("storage",{data:"ready",stored:true});
+          else if(peer==="storage" && packet.hash===digest && packet.area===area){
+            chunks++;
+            reply("storage",{data:btoa(body)});
+          }
+        }});
+        const close=connectBundles(scope,"phone",()=>[],false);
+        await new Promise(resolve=>setTimeout(resolve,10));
+        const status=await checkFleetCopies(scope,area,new Set([digest,hash("pending")]));
+        if(chunks)throw Error("A status probe downloaded private data");
+        const restored=await (await fetchAppBlock(scope,area,digest,body.length)).text();
+        close();
+        return {status,restored,chunks};
+      });
+      assert.deepEqual(result,{status:{confirmed:1,total:2,checked:2},restored:"meeting",chunks:1});
+    } finally {await phone.close();}
   });
   await t.test("Retry a short chunk and fail over from a broken replica without mixing packages",async()=>{
     const frank=await device();

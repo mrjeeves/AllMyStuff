@@ -193,7 +193,8 @@ test("overlapping offline reorders update the moved tile alone and converge", ()
 test("shortcut placement leaves the original folder intact and never hides its last visible app", () => {
   const tools = { id: "group", name: "Tools", members: ["files", "sites", "terminal"] };
   assert.deepEqual(gridGroups([tools], ["files"]), [{ ...tools, members: ["sites", "terminal"] }]);
-  assert.deepEqual(gridGroups([tools], ["files", "sites"]), []);
+  assert.deepEqual(gridGroups([tools], ["files", "sites"]), [{ ...tools, members: ["terminal"] }]);
+  assert.deepEqual(gridGroups([tools], tools.members), []);
   assert.deepEqual(gridGroups([tools], []), [tools]);
 });
 
@@ -308,14 +309,25 @@ test("invalid positions, missing destinations and stale installs cannot hide or 
   assert.deepEqual(arrange(layout, available), available);
 });
 
-test("mixed groups use launcher order and disappear when fewer than two installed members remain", () => {
+test("a single app can start a folder, gain members and return to one", () => {
+  assert.throws(() => editGroup(undefined, "Empty", []));
+  const layout = update(new Map(), editGroup(undefined, "Essentials", [user]));
+  const [original] = readGroups(layout, keys);
+  assert.deepEqual(original.members, [user]);
+  update(layout, editGroup(original, original.name, [user, "sites"]));
+  update(layout, editGroup(readGroups(layout, keys)[0], original.name, [user]));
+  assert.deepEqual(readGroups(layout, keys), [original]);
+  update(layout, editGroup(original, original.name, []));
+  assert.equal(layout.size, 0);
+});
+test("mixed groups use launcher order and disappear when no installed members remain", () => {
   const layout = update(new Map(), editGroup(undefined, "  Work  ", [user, "sites"]));
   const [work] = readGroups(layout, keys);
   assert.equal(work.name, "Work");
   assert.deepEqual(work.members, ["sites", user]);
-  assert.deepEqual(readGroups(layout, keys.slice(0, 3)), []);
+  assert.deepEqual(readGroups(layout, keys.slice(0, 3)), [{ ...work, members: ["sites"] }]);
   const reinstalled = memberKey({ app: { id: "studio.test" }, instance: crypto.randomUUID() });
-  assert.deepEqual(readGroups(layout, [...keys.slice(0, 3), reinstalled]), []);
+  assert.deepEqual(readGroups(layout, [...keys.slice(0, 3), reinstalled]), [{ ...work, members: ["sites"] }]);
   update(layout, editGroup(work, "Projects", ["sites", "rooms", user]));
   const [projects] = readGroups(layout, keys);
   assert.equal(projects.name, "Projects");
@@ -339,7 +351,7 @@ test("each app has one placement, with independent rename, add and background ch
     ]
   );
   update(layout, editGroup(groups[0], "One", ["rooms"]));
-  assert.equal(readGroups(layout, keys).length, 1);
+  assert.equal(readGroups(layout, keys).length, 2);
   assert.deepEqual(readBackground(layout), { preset: "Sunset" });
 });
 test("layout records cannot inject styling or hide apps with invalid group metadata", () => {

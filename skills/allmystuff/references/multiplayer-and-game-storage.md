@@ -4,6 +4,38 @@ Choose the unit that should travel. **Play now** exchanges live messages. **Play
 
 Use `allmystuff apps` on an unlocked desktop. Before running a room action check `apps room --help` on the installed CLI. Preview changes and use `--yes` when required. A game invitation sends a message.
 
+## Before putting the writer to sleep
+
+Check `allmystuff apps data ID --json` on the writer. A pending save still
+needs publishing. For synced files and databases, compare
+`fleetCopies.confirmed` with `total`. Verified blocks can come from different
+online Fleetfiles hosts. A partial check or missing reply leaves availability
+uncertain. Confirm by opening the data on a second device. If it cannot load,
+bring the writer back online and check Fleetfiles contributions and free space.
+Keep opt-outs intact. A Home icon, a live edit and a durable file copy are
+different checks. An app must still save its in-memory state.
+
+## Co-Editing a workspace
+
+For concurrent editing, use the [Co-Editing adapter](https://github.com/mrjeeves/AllMyStuff/tree/main/gui/examples/co-editing)
+with a packaged multiplayer page, `dropIn` enabled and the `Co-Editing`
+tag in the manifest. The tag tells AMS to skip game takeover at launch.
+Check for
+`window.ams?.coedit` at runtime. Use `allmystuff apps data ID --json`
+on each device to check file sync. Inspect the installed versions and
+package fingerprints if only one device sees an edit. Open the same
+installation on both devices and verify an edit in both directions.
+
+Put **Follow** at the top right. Turning it off keeps content live and
+remembers a private position on this device. Verify both positions survive
+switching back and forth. Offer an explicit guest room with a fresh
+document. Share a chosen item only after confirmation. Keep private
+history and bookmarks out of the room. Use the adapter's `linkItem` for
+live guest edits to an explicitly selected item. Confirm that a guest edit
+persists on a second fleet device and the link closes on exit. Test opening
+with an unavailable replica and merging after reconnection. Exercise clicks
+and Enter inside AMS. The sandbox requires local handlers for form actions.
+
 ## Start a game with a friend
 
 In a fleet or group Chat, open the share menu and choose **Play a game**. Groups play by turns. In a game, open **Play together** and pick a friend. If the game supports both modes, choose **Play now** or **Play by turns**. Live invites include the game. Turns start with the first confirmed move.

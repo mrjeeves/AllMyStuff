@@ -727,6 +727,7 @@ export interface FleetStorageStatus {
   profiles: FleetServiceProfile[];
   logicalUsedBytes: number;
   attachmentUsedBytes?: number;
+  appReplicaBytes?: number;
   protectedCapacityBytes: number;
 }
 

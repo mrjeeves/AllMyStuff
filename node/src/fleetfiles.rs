@@ -6,6 +6,7 @@
 //! is metadata, not a file index: it contains only managed Fleetfiles objects
 //! and one current version/tombstone per logical path.
 
+pub(crate) mod app_replicas;
 mod availability;
 mod recovery;
 #[cfg(test)]
@@ -475,6 +476,13 @@ impl FleetfilesReplica {
                  );
                  CREATE INDEX IF NOT EXISTS content_replicas_allocation
                    ON content_replicas(allocation_id, verified_at);
+                 CREATE TABLE IF NOT EXISTS app_replicas (
+                   fleet TEXT NOT NULL, object TEXT NOT NULL, allocation_id TEXT NOT NULL,
+                   size INTEGER NOT NULL, verified INTEGER NOT NULL, touched INTEGER NOT NULL,
+                   modified_ns INTEGER NOT NULL DEFAULT 0,
+                   PRIMARY KEY(fleet,object,allocation_id)
+                 );
+                 CREATE INDEX IF NOT EXISTS app_replica_budget ON app_replicas(allocation_id);
                  CREATE TABLE IF NOT EXISTS content_cache (
                    sha256 TEXT PRIMARY KEY,
                    size INTEGER NOT NULL,
@@ -772,12 +780,25 @@ impl FleetfilesReplica {
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn count_local_content_bytes(connection: &Connection) -> Option<u64> {
+        // A fallback ledger from a prior release can predate app storage.
+        let apps = connection
+            .query_row(
+                "SELECT COALESCE(SUM(size),0) FROM app_replicas WHERE verified=1",
+                [],
+                |row| row.get::<_, u64>(0),
+            )
+            .unwrap_or_default();
         connection
             .query_row(
                 "SELECT (SELECT COALESCE(SUM(size), 0) FROM content_replicas),
                     (SELECT COALESCE(SUM(size), 0) FROM content_cache)",
                 [],
-                |row| Ok(row.get::<_, u64>(0)?.saturating_add(row.get::<_, u64>(1)?)),
+                |row| {
+                    Ok(row
+                        .get::<_, u64>(0)?
+                        .saturating_add(row.get::<_, u64>(1)?)
+                        .saturating_add(apps))
+                },
             )
             .ok()
     }
@@ -1530,33 +1551,7 @@ impl FleetfilesReplica {
             }
         }
 
-        let mut eligible = Vec::new();
-        for allocation in allocations {
-            let mut used = self
-                .connection
-                .lock()
-                .query_row(
-                    "SELECT COALESCE(SUM(size), 0) FROM content_replicas
-                     WHERE allocation_id=?1",
-                    params![allocation.id],
-                    |row| row.get::<_, u64>(0),
-                )
-                .unwrap_or(0);
-            if used.saturating_add(size) > allocation.quota_bytes {
-                used = self.reclaim_historical_content(&allocation, used, size)?;
-            }
-            if used.saturating_add(size) <= allocation.quota_bytes {
-                eligible.push((allocation, used));
-            }
-        }
-        eligible.sort_by(|(left, left_used), (right, right_used)| {
-            (u128::from(*left_used) * u128::from(right.quota_bytes))
-                .cmp(&(u128::from(*right_used) * u128::from(left.quota_bytes)))
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        let Some((allocation, _)) = eligible.into_iter().next() else {
-            return Err("enabled Fleetfiles allocations have no remaining content budget".into());
-        };
+        let allocation = self.choose_allocation(allocations, size, true)?;
         let target = allocation_content_path(&allocation, sha256);
         let parent = target
             .parent()
@@ -3088,7 +3083,7 @@ fn operation_id(version: &VersionStamp, path: &str) -> String {
     )
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

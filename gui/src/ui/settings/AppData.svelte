@@ -14,9 +14,18 @@
   $effect(()=>{
     void version;
     let closed=false;
-    const get=()=>void volume.status().then(value=>{
-      if(!closed){info=value;limit=value.limitMiB?.toString()??"";}
-    }).catch(e=>{if(!closed)error=String(e);});
+    let seq=0;
+    const get=()=>{
+      const id=++seq;
+      void volume.status().then(async value=>{
+        if(closed || id!==seq)return;
+        info=value;limit=value.limitMiB?.toString()??"";
+        if(value.enabled && !value.pending){
+          const checked=await volume.status(true);
+          if(!closed && id===seq)info=checked;
+        }
+      }).catch(e=>{if(!closed && id===seq)error=String(e);});
+    };
     get();
     window.addEventListener("focus",get);
     return ()=>{closed=true;window.removeEventListener("focus",get);};
@@ -42,6 +51,17 @@
       <input type="checkbox" role="switch" aria-label="Sync files and databases" checked={info.enabled}
         disabled={busy || !info.available} onchange={e=>{const on=e.currentTarget.checked;void change(()=>volume.sync(on));}}/>
     </label>
+    {#if info.pending}
+      <small role="status">Saved on this device. Sync pending.</small>
+    {:else if info.fleetCopies}
+      {@const copies=info.fleetCopies}
+      <div class="controls">
+        <small role="status">{copies.confirmed===copies.total ? "Online Fleetfiles hosts confirmed all file blocks." :
+          copies.checked<copies.total ? "Large save · checked part of the backup." :
+          "Fleet copy unconfirmed. Keep this device online until another computer confirms."}</small>
+        <button class="btn small" onclick={()=>version++}>Check again</button>
+      </div>
+    {/if}
     {#if info.enabled && info.conflicts.length}
       {#each info.conflicts as options}
         <div class="conflict">

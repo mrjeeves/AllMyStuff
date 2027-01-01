@@ -1322,6 +1322,34 @@ test("Visibility follows a direct-only fleet across Sharing list, inline and map
   assert.deepEqual(errors,[]);
 });
 
+test("A queued bell refresh cannot supersede an explicit history read", async t => {
+  const {page,errors}=await desktopDemo(t);
+  const log=await page.evaluate(async()=>{
+    const {notifications:n}=await import("/src/notifications.svelte.ts");
+    const {historyItem}=await import("/src/notifications.ts");
+    await n.useDevice("bell-refresh");
+    const original=window.setTimeout;
+    let refresh;
+    try {
+      // Run the burst timer in the gap between issuing an IndexedDB read
+      // and receiving its result, as can happen under load.
+      window.setTimeout=(fn,ms,...args)=>{
+        if(ms!==35) return original(fn,ms,...args);
+        refresh=()=>fn(...args);
+        return 0;
+      };
+      const event={kind:"chat",id:"one",thread:"room",sender:"Casey",text:"Example"};
+      await n.change({action:"add",item:historyItem(event,41,Date.now(),true)});
+      const read=n.page(0);
+      refresh();
+      await read;
+      return n.log.rows.map(r=>r.id);
+    } finally { window.setTimeout=original; }
+  });
+  assert.deepEqual(log,[41]);
+  assert.deepEqual(errors,[]);
+});
+
 test("Fleet bell mirrors read and clear across local IDs and opens Updates from attention", async t => {
   const {page, errors}=await desktopDemo(t);
   page.setDefaultTimeout(6000);

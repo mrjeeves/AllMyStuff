@@ -3,6 +3,7 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import AppIcon from "./AppIcon.svelte";
   import IconProgress from "./IconProgress.svelte";
+  import DownloadBadge from "./DownloadBadge.svelte";
   import { activities, activityLabel, compactLabel } from "../../app-activity";
   import AppBadge from "./AppBadge.svelte";
   import Icon from "./Icon.svelte";
@@ -92,7 +93,8 @@
       >
         <span class="image">
           <AppIcon id={tile.icon} size={42} />
-          {#if job}<IconProgress {job}/>{/if}
+          {#if job}<IconProgress {job}/>
+          {:else if !editing && tile.bundle}<DownloadBadge bundle={tile.bundle} size={18}/>{/if}
           {#if tile.sharing?.kind}
             <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={18} />
           {/if}

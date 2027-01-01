@@ -176,6 +176,7 @@
       key: memberKey(item.userApp!),
       title: item.title,
       icon: appIcon(item.userApp!.app),
+      bundle: item.userApp!.app.page?.bundle,
       detail: item.warning || sharing.get(item.userApp!.app.id)?.caption || item.status,
       sharing: sharing.get(item.userApp!.app.id),
       run: () => go(item, true),

@@ -231,6 +231,7 @@ pub struct Mesh {
     hub_observations: hub_observations::Exchange,
     canvas: CanvasStore,
     apps: apps::Library,
+    app_replicas: app_replicas::Replicas,
     approvals: approval::Desk,
     mesh_catalog: mesh_catalog::Catalog,
     /// Fleet-wide operational storage allocation and durability policy. This
@@ -2440,6 +2441,7 @@ async fn paced_gap(gap: std::time::Duration) {
     }
 }
 
+mod app_replicas;
 mod approval;
 mod apps;
 pub(crate) mod mesh_catalog;
@@ -2514,6 +2516,7 @@ impl Mesh {
             storage_root_retries: Mutex::new(Default::default()),
             canvas: CanvasStore::load(),
             apps: apps::Library::default(),
+            app_replicas: app_replicas::Replicas::default(),
             approvals: approval::Desk::default(),
             mesh_catalog: Default::default(),
             drive_mounts: DriveMounts::new(),
@@ -3764,6 +3767,7 @@ impl Mesh {
         }
         if self.fleetfiles_available {
             self.start_fleetfiles_repair();
+            self.start_app_repair();
         }
         let native_mesh = self.clone();
         crate::spawn(async move {
@@ -17922,6 +17926,7 @@ impl Mesh {
             "mountError": self.fleetfiles.mount_error(),
             "logicalUsedBytes": used,
             "attachmentUsedBytes": attachments,
+            "appReplicaBytes": self.ownership.fleet_network_id().map(|s|self.fleetfiles.app_bytes(&s)).unwrap_or_default(),
             "protectedCapacityBytes": self.fleetfiles_capacity(),
         })
     }

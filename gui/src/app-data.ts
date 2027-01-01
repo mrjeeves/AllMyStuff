@@ -1,5 +1,5 @@
 import {MiB, checkPath, hashBlob} from "./app-bundle";
-import {fetchAppBlock} from "./bundle-cache";
+import {checkFleetCopies,fetchAppBlock} from "./bundle-cache";
 import {hash, writer, validRevision, merge, covers, savePrefix, type Revision, type SaveHost} from "./page-saves";
 import type {CanvasMutation} from "./tauri";
 import type {Installation} from "./fleet-apps";
@@ -175,6 +175,18 @@ export function dataName(path:string) {
 export type DataRequest={action:string;path?:string;offset?:number;length?:number;data?:Blob;expected?:string};
 export function appData(record:Installation,fleet:string,device:string,host:SaveHost,current:()=>boolean){
   const area=dataArea(record),key=local(fleet,device,area),actor=writer(host.actor);
+  // A CLI or settings window can turn file sync off while an editor is open.
+  // Notify only this device's windows. No document or fleet identifier is sent.
+  const pauseEvent="ams.file-sync-off/"+hash(key);
+  function onSyncOff(pause:()=>void){
+    const channel=typeof BroadcastChannel==="function" ? new BroadcastChannel(pauseEvent) : null;
+    if(channel)channel.onmessage=pause;
+    window.addEventListener(pauseEvent,pause);
+    return ()=>{
+      window.removeEventListener(pauseEvent,pause);
+      channel?.close();
+    };
+  }
   const prefix=savePrefix+record.app.id+"/"+record.instance+"/data/";
   const check=()=>{if(!current())throw Error("This app or fleet changed. Reopen the app.");};
   const syncable=!!(fleet && device && record.instance && record.app.page);
@@ -195,14 +207,18 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       await commit(key,s,current);
     }
   }
-  async function status(){
-    check();
-    const s=await load();
-    const conflicts=Array.from(groups(s,peers()).values()).filter(rows=>rows.length>1).map(choices);
-    const keys=await transaction<Set<string>>(false,(tx,done)=>{
+  function cachedBlocks(){
+    return transaction<Set<string>>(false,(tx,done)=>{
       const r=tx.objectStore("blocks").getAllKeys(IDBKeyRange.bound([key,""],[key,"\uffff"]));
       r.onsuccess=()=>done(new Set(r.result.map(k=>(k as string[])[1])));
     });
+  }
+  async function status(verify=false){
+    check();
+    const s=await load();
+    const live=Array.from(groups(s,peers()).values());
+    const conflicts=live.filter(rows=>rows.length>1).map(choices);
+    const keys=await cachedBlocks();
     let cachedBytes=0;
     const files=Array.from(s.files.values()).filter(f=>!f.removed).map(f=>{
       let bytes=0;
@@ -211,13 +227,29 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       return {path:f.path,bytes:f.bytes,at:f.at,cached:bytes,revision:revision(f),database:f.path.startsWith(dbRoot)};
     });
     check();
+    const pending=s.enabled && Array.from(s.files.values()).some(f=>f.dirty);
+    const fleetCopies=verify && s.enabled && syncable && !pending
+      ? await checkFleetCopies(fleet,area,new Set(live.flatMap(rows=>rows.flatMap(f=>f.blocks)))) : undefined;
+    check();
     return {enabled:s.enabled,available:syncable,limitMiB:s.limit??null,used:used(s),cached:cachedBytes,files,conflicts,
-      pending:s.enabled && Array.from(s.files.values()).some(f=>f.dirty)};
+      pending,...(fleetCopies?{fleetCopies}:{})};
   }
   function sync(enabled?:boolean,use?:string){
     return guard(async()=>{
       const s=await load();
-      if(enabled===false){s.enabled=false;await commit(key,s,current);return;}
+      if(enabled===false){
+        s.enabled=false;
+        await commit(key,s,current);
+        if(typeof window!=="undefined"){
+          window.dispatchEvent(new Event(pauseEvent));
+          if(typeof BroadcastChannel==="function"){
+            const channel=new BroadcastChannel(pauseEvent);
+            channel.postMessage(null);
+            channel.close();
+          }
+        }
+        return;
+      }
       if(enabled===undefined && !s.enabled)return;
       if(!syncable)throw Error("Join a fleet to sync app files.");
       const incoming=groups(s,peers());
@@ -294,7 +326,13 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       const {action,path="",offset,length,data}=input;
       const s=await load();
       const info=(f:Entry)=>({path:f.path,bytes:f.bytes,at:f.at,revision:revision(f)});
-      if(action==="list")return [...s.files.values()].filter(f=>!f.removed).map(info);
+      if(action==="list"){
+        const keys=await cachedBlocks();
+        check();
+        return [...s.files.values()].filter(f=>!f.removed).map(f=>({
+          ...info(f),cached:f.blocks.every(id=>keys.has(id))
+        }));
+      }
       if(action==="estimate"){
         const available=await navigator.storage?.estimate?.();
         const remaining=available?.quota ? Math.max(0,available.quota-(available.usage??0)) : Infinity;
@@ -371,5 +409,5 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
     if(!s.files.size)return;
     return hash(JSON.stringify(Array.from(s.files.values(),revision).sort()));
   });
-  return {status,sync,cache,quota,request,pin,checkpoint,flush:()=>guard(async()=>publish(await load()))};
+  return {status,sync,cache,quota,request,pin,checkpoint,onSyncOff,flush:()=>guard(async()=>publish(await load()))};
 }

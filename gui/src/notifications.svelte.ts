@@ -140,6 +140,7 @@ class Notifications {
   private device = "";
   private generation = 0;
   private revision = 0;
+  private readingPage = false;
   private refreshQueued = false;
   private pending: HistoryChange[] = [];
   private lastId = 0;
@@ -248,14 +249,33 @@ class Notifications {
     }
   }
 
+  private scheduleRefresh() {
+    if (!this.refreshQueued || this.readingPage) return;
+    const revision = this.revision;
+    setTimeout(() => {
+      // A newer explicit page read already includes these committed writes.
+      if (revision === this.revision) void this.page(this.log.page);
+    }, 35);
+  }
+
   async page(index: number) {
     const db = this.db;
     if (!db) return;
     const revision = ++this.revision;
+    this.refreshQueued = false;
+    this.readingPage = true;
     try {
       const log = await readHistory(db, index);
       if (db === this.db && revision === this.revision) this.log = log;
     } catch { if (db === this.db) this.storageError = true; }
+    finally {
+      if (revision === this.revision) {
+        this.readingPage = false;
+        // Changes committed during this read need a fresh view of the
+        // page we just opened, even if navigation took longer than 35ms.
+        this.scheduleRefresh();
+      }
+    }
   }
 
   async change(change: HistoryChange) {
@@ -286,10 +306,7 @@ class Notifications {
       // Coalesce writes landing in the same burst, including bulk fleet sync.
       if (this.db === db && !this.refreshQueued) {
         this.refreshQueued = true;
-        setTimeout(() => {
-          this.refreshQueued = false;
-          void this.page(this.log.page);
-        }, 35);
+        this.scheduleRefresh();
       }
     } catch { if (db === this.db) this.storageError = true; }
   }

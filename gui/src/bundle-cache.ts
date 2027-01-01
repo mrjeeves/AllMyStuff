@@ -80,6 +80,42 @@ async function cached(s: Session, ref: BundleRef): Promise<Blob | undefined> {
   try { return await task; }
   finally { copying.delete(row.key); }
 }
+// All the visible Home icons share one observer per window. Checking this
+// index must never open, download, migrate or unpack a package.
+const cacheEvent = "ams-package-change";
+const observers = new Set<() => void>();
+let changes: BroadcastChannel | undefined;
+function refreshAvailability() {
+  for (const refresh of observers) refresh();
+}
+export function watchBundle(ref: BundleRef, changed: (missing:boolean) => void) {
+  let revision = 0;
+  const refresh = () => {
+    const mine = ++revision;
+    void cachedBundle(ref).then(cached => {
+      if (revision === mine) changed(!cached);
+    }).catch(() => {}); // A failed lookup does not establish absence.
+  };
+  if (!observers.size) {
+    window.addEventListener("focus", refreshAvailability);
+    if (typeof BroadcastChannel === "function") {
+      changes = new BroadcastChannel(cacheEvent);
+      changes.onmessage = refreshAvailability;
+    }
+  }
+  observers.add(refresh);
+  refresh();
+  return () => {
+    revision++;
+    observers.delete(refresh);
+    if (!observers.size) {
+      changes?.close();
+      changes = undefined;
+      window.removeEventListener("focus", refreshAvailability);
+    }
+  };
+}
+
 // A preview checks local availability without requesting data or saving a draft.
 export async function cachedBundle(ref: BundleRef) {
   const s = session;
@@ -181,7 +217,17 @@ async function audit(s: Session, add?: Prepared, clean = false) {
       }
       report.freeable += report.reclaimable;
     };
-    tx.oncomplete = () => resolve(report);
+    tx.oncomplete = () => {
+      resolve(report);
+      if ((add || clean) && typeof window !== "undefined") {
+        refreshAvailability();
+        if (typeof BroadcastChannel === "function") {
+          const channel = changes ?? new BroadcastChannel(cacheEvent);
+          channel.postMessage(null);
+          if (!changes) channel.close();
+        }
+      }
+    };
     tx.onabort = () => reject(Error(problem || "Couldn’t save this package. Check free space on this device."));
   });
 }
@@ -458,9 +504,36 @@ export async function openBundle(ref: BundleRef, progress?: Progress) {
 // Allow room for base64 expansion and the mesh envelope under 64 KiB.
 const part = 32 * 1024;
 type Packet = { id: string; hash: string; index: number; data?: string; area?: string;
+  checkStorage?: string[]; verified?: string[];
   wantPlan?: boolean; planned?: boolean; page?: number; more?: boolean; blocks?: Block[] };
 type Incoming = { scope: string; peer: string; packet: Packet };
 const receivers = new Map<string, (msg: Incoming) => void>();
+// Ask other devices for verified Fleetfiles copies only. A normal "ready"
+// answer may come from a temporary webview cache. Never count it as storage.
+// This probe runs on inspection only, outside the app launch and save paths.
+export async function checkFleetCopies(scope:string, area:string, blocks:Set<string>) {
+  const s=session, ids=[...blocks], found=new Set<string>();
+  if(!scope || scope!==s.scope || !ids.length)return;
+  const outstanding:string[]=[];
+  try {
+    // Bound one inspection, including for a multi-GiB database. Never report
+    // unchecked blocks as protected.
+    for(let i=0;i<Math.min(ids.length,96*8);i+=96){
+      const id=crypto.randomUUID(),checkStorage=ids.slice(i,i+96);
+      outstanding.push(id);
+      receivers.set(id,({scope:reply,packet})=>{
+        if(reply!==scope || s!==session || packet.area!==area || packet.data!=="storage" ||
+           !Array.isArray(packet.verified) || packet.verified.length>96)return;
+        for(const key of packet.verified)if(checkStorage.includes(key))found.add(key);
+      });
+      void sendBundle(scope,"",{id,index:-1,area,hash:"",checkStorage}).catch(()=>{});
+    }
+    await new Promise(resolve=>setTimeout(resolve,950));
+    return s===session ? {confirmed:found.size,total:ids.length,checked:Math.min(ids.length,96*8)} : undefined;
+  } finally {
+    for(const id of outstanding)receivers.delete(id);
+  }
+}
 export async function fetchAppBlock(scope:string,area:string,sha256:string,bytes:number) {
   const s=session;
   if(!scope || scope!==s.scope || !area || bytes<1 || bytes>MiB) throw Error("App data unavailable.");
@@ -715,6 +788,7 @@ export function connectBundles(scope: string, device: string, installed: () => I
       receivers.get(id)?.({ scope, peer, packet });
       return;
     }
+    if (packet.checkStorage) return;
     const {area}=packet;
     if (area!==undefined) {
       if (!serve || !savedBlock || serving>=16 || typeof area!=="string" || !/^[a-f0-9]{64}$/.test(area) ||

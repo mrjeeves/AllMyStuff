@@ -361,6 +361,43 @@ edits when they arrive. Retrying a storage read should stay in the running
 frame. Browser-native form submission and page reloads are unsuitable for
 the isolated frame. See the adapter's local form helper.
 
+### Camera and microphone
+
+Call `window.ams.media` from a button in an installed page app. Check for
+`window.ams?.media` first and offer file import on older hosts. Keep the
+sandbox intact. AMS opens the device and handles the system prompt.
+
+For a single item, call `await ams.media.capture("camera")` for a JPEG or
+`await ams.media.capture("microphone")` for a WAV up to ten minutes long.
+The user previews the result in AMS. Only **Use photo** or **Use recording**
+delivers a Blob. Cancellation rejects the request.
+
+For a meter, live camera preview or an app with its own recording controls,
+request live input. For example, in a Record click handler:
+
+```js
+try {
+  const mic = await window.ams.media.open("microphone", {
+    onFrame({ samples, rate }) { drawMeter(samples, rate); },
+    onStop() { clearMeter(); }
+  });
+  stopButton.onclick = () => mic.stop();
+} catch (error) { showStatus(error.message); }
+```
+
+Audio arrives in mono Int16Array PCM frames with the sample rate in Hz.
+Camera frames have `jpeg` (Uint8Array), `width` and `height`. Process frames
+promptly. Slow apps may miss frames. AMS keeps Stop visible and ends input on
+lock, loss of focus, refresh, departure or revocation. The app must ask again
+from a new user action to restart. Chat and game voice use separate paths.
+
+**Settings → Apps → the app → App permissions** has four independent
+choices for live microphone, recordings, live camera and photos. Ask is the
+default. Allow once lasts for one request. Always allow and Block are stored
+locally per device, profile, fleet, installation and source. A browser clearing
+site data resets these choices. No app definition, CLI install, fleet sync or
+guest invite grants access. Browser and OS restrictions still apply.
+
 ### Built-in data feeds
 
 Use `window.ams?.feeds` to detect support in both the desktop and browser

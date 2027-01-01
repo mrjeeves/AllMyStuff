@@ -1,24 +1,11 @@
 <script lang="ts">
   import type {AppLibrary} from "../../app-library.svelte";
   import type {Installation} from "../../fleet-apps";
-  import {feedScope,permission,recipes,setPermission} from "../../app-feeds";
   import {app} from "../../store.svelte";
   import {bytesLabel} from "../../app-bundle";
   import {dataName as label} from "../../app-data";
   let {library,record}:{library:AppLibrary;record:Installation}=$props();
   const volume=$derived(library.data(record,app.fleetNetworkId,app.localId));
-  const scope=$derived(feedScope(record,app.fleetNetworkId,app.localId));
-  let revision=$state(0);
-  const feeds=$derived.by(()=>{
-    void revision;
-    return [...recipes].map(([id,provider])=>({id,provider,state:permission(scope,id)})).filter(row=>row.state!=="ask");
-  });
-  $effect(()=>{
-    const refresh=()=>revision++;
-    window.addEventListener("storage",refresh);
-    window.addEventListener("focus",refresh);
-    return ()=>{window.removeEventListener("storage",refresh);window.removeEventListener("focus",refresh);};
-  });
   type Summary=Awaited<ReturnType<typeof volume.status>>;
   let info=$state.raw<Summary>(),limit=$state(""),busy=$state(false),error=$state(""),version=$state(0);
   const size=(n:number)=>n ? bytesLabel(n) : "0 bytes";
@@ -52,18 +39,6 @@
     finally{busy=false;version++;}
   }
 </script>
-
-{#if feeds.length}
-  <div class="box">
-    {#each feeds as feed}
-      <label>
-        <span>{feed.provider.label} feed on this device<small>{feed.provider.disclosure}</small></span>
-        <input type="checkbox" role="switch" aria-label={feed.provider.label+" feed"} checked={feed.state==="allow"}
-          onchange={e=>{setPermission(scope,feed.id,e.currentTarget.checked?"allow":"off");revision++;}}/>
-      </label>
-    {/each}
-  </div>
-{/if}
 {#if info}
   <div class="box">
     <label>

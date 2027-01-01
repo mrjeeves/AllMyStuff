@@ -28,6 +28,16 @@ Give the app up to 12 short tags such as `"tags":["Games","Flying","Multiplayer"
 
 ## Build a self-contained app
 
+For camera or microphone input, check for `window.ams?.media`. Offer file
+import on older hosts. From a user click use `await ams.media.capture("camera")`
+or `await ams.media.capture("microphone")` for one reviewed photo or recording.
+Use `ams.media.open(input, {onFrame, onStop})` only for live input. Stop the
+returned session when done and handle AMS stopping it on exit. Keep raw input
+out of shared state. The four permissions are separate in **Settings → Apps →
+the app → App permissions**. Each device remembers its own choices. Never
+pre-grant access during installation. Test with synthetic input, including
+Block, revoke, cancel, leaving the app and reopening it.
+
 For public data, check for `window.ams?.feeds`. The built-in Weather feed
 accepts numeric city coordinates with
 `ams.feeds.read("weather", {latitude, longitude}, {prompt: true})`.

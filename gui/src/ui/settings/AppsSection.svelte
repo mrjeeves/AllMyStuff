@@ -4,6 +4,7 @@
   import { memberKey } from "../../app-layout";
   import type { Item } from "../tasks/catalog";
   import AppConnections from "./AppConnections.svelte";
+  import AppPermissions from "./AppPermissions.svelte";
   import AppData from "./AppData.svelte";
   import { sharedFolders } from "../../app-folders";
   import { isMobile } from "../../tauri";
@@ -293,6 +294,12 @@
     <PerformanceSection />
   {/if}
   {#if record}
+    {#if record.app.page}
+      <h3>App permissions</h3>
+      <section>
+        {#key record}<AppPermissions {library} {record}/>{/key}
+      </section>
+    {/if}
     <h3>{record.app.page ? "Saved progress" : "Connections"}</h3>
     <section>
       {#if record.app.page && sync}

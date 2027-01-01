@@ -113,6 +113,126 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(calls,1);
     await p.close();
   });
+  for (const phone of [false,true]) await t.test("App input stays device-local and foreground-only on "+(phone?"phone":"desktop"),async()=>{
+    const p=await device(phone), id="test.inputs";
+    await syntheticGameAudio(p);
+    await p.evaluate(()=>{
+      const mic=navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia=async options=>{
+        if(options.audio) return mic();
+        const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
+        const stream=canvas.captureStream(12), track=stream.getVideoTracks()[0];
+        const timer=setInterval(()=>{
+          if(track.readyState==="ended")clearInterval(timer);
+          else ctx.fillRect(0,0,120,80);
+        },70);
+        window.captures.push(track);
+        return stream;
+      };
+    });
+    const html=`<style>body{padding-top:9rem}button{display:block;margin:.5rem}</style>
+      <button>Live microphone</button><button>Live camera</button>
+      <button>File microphone</button><button>File camera</button><output></output><script>
+      const out=document.querySelector("output");
+      async function run(action) {
+        const [mode,input]=action.split(" ");
+        out.textContent="Waiting";
+        try{
+          if(mode==="File")out.textContent=(await ams.media.capture(input)).type;
+          else await ams.media.open(input,{
+            onFrame:f=>out.textContent=f.jpeg ? "Video" : "PCM "+f.rate,
+            onStop:()=>out.textContent="Ended"
+          });
+        }catch(e){out.textContent=e.message;}
+      }
+      for(const b of document.querySelectorAll("button"))b.onclick=()=>run(b.textContent);
+    </script>`;
+    await p.evaluate(async({id,html})=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const app={format:"ams.app/v1",id,version:"1.0.0",name:"Memo",visibility:"private",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    },{id,html});
+    await run(p,"launch",{id});
+    const frame=p.frameLocator('iframe[title="Memo"]');
+    const click=async name=>{
+      const button=frame.getByText(name,{exact:true});
+      if(phone)await button.tap();
+      else await button.press("Enter");
+    };
+    const output=text=>frame.locator("output").filter({hasText:text}).waitFor();
+    const press=name=>p.getByRole("button",{name,exact:true}).click();
+    const ended=()=>p.waitForFunction(()=>window.captures.every(t=>t.readyState==="ended"));
+    await frame.locator("button").first().waitFor();
+    assert.match(await p.locator('iframe[title="Memo"]').getAttribute("allow"),/camera 'none'; microphone 'none'/);
+    await frame.locator("button").first().evaluate(b=>b.click());
+    await output("Tap a button");
+    await click("Live microphone");
+    await p.getByRole("dialog",{name:/Allow Memo/}).waitFor();
+    assert.equal(await p.evaluate(()=>window.captures.length),0);
+    await press("Always allow on this device");
+    await output("PCM 24000");
+    await press("Stop microphone");
+    await output("Ended");await ended();
+    await click("Live microphone");
+    await output("PCM 24000");
+    await p.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
+    await output("Ended");await ended();
+    await click("Live camera");
+    await press("Block on this device");
+    await click("Live camera");
+    await output("blocked in App Settings");
+    assert.equal(await p.evaluate(()=>window.captures.length),2);
+    await click("File camera");
+    await press("Allow once");
+    await press("Take photo");
+    await ended();await output("Waiting");
+    await press("Use photo");await output("image/jpeg");
+    await click("File microphone");
+    await press("Allow once");
+    await press("Stop recording");
+    await ended();await output("Waiting");
+    await press("Use recording");await output("audio/wav");
+    await click("File microphone");
+    await press("Cancel");
+    await p.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    await p.getByText("Microphone & camera",{exact:false}).first().click();
+    const choices=p.locator("details.permissions select");
+    assert.deepEqual(await choices.evaluateAll(rows=>rows.map(r=>r.value)),["allow","ask","block","ask"]);
+    await choices.nth(2).selectOption("ask");
+    await p.evaluate(()=>window.demo.settingsOpen=false);
+    await run(p,"launch",{id});
+    await click("Live camera");
+    await press("Allow once");
+    await output("Video");
+    await click("Live microphone");
+    await p.getByRole("button",{name:"Stop microphone"}).waitFor();
+    await p.waitForFunction(()=>window.captures.at(-1).kind==="audio");
+    // A change from a different settings window must stop only the affected stream.
+    await p.evaluate(()=>{
+      const key=Object.keys(localStorage).find(k=>k.endsWith("/microphone/live"));
+      localStorage.setItem(key,"block");
+      window.dispatchEvent(new StorageEvent("storage",{key,newValue:"block"}));
+    });
+    await p.getByRole("button",{name:"Stop microphone"}).waitFor({state:"hidden"});
+    await p.waitForFunction(()=>window.captures.at(-1).readyState==="ended");
+    assert.equal(await p.evaluate(()=>window.captures.at(-2).readyState),"live");
+    await press("Stop camera");
+    await ended();
+    // Closing the app while the system picker is still up must stop a late track.
+    await p.evaluate(()=>{
+      const fake=navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia=options=>new Promise(resolve=>{
+        window.finishPicker=()=>resolve(fake(options));
+      });
+    });
+    await click("Live camera");
+    await press("Allow once");
+    await p.waitForFunction(()=>!!window.finishPicker);
+    await p.evaluate(()=>{window.dispatchEvent(new Event("pagehide"));window.finishPicker();});
+    await ended();
+    await p.close();
+  });
   await t.test("Sharing opens the recipient in Chat, including a separate Chat window",async()=>{
     const sender=await device(), chat=await device();
     for(const page of [sender,chat])await page.evaluate(async()=>{

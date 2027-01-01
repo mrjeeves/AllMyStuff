@@ -19,9 +19,9 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>AllMyStuff uses your microphone for calls, game voice chat and audio connections you choose.</string>
+  <string>AllMyStuff uses your microphone for calls, game voice chat, audio connections and apps you allow on this device.</string>
   <key>NSCameraUsageDescription</key>
-  <string>AllMyStuff streams this machine's cameras to the devices you wire them to.</string>
+  <string>AllMyStuff uses your camera for devices you connect and apps you allow on this device.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>AllMyStuff connects directly to your other machines on the local network to stream screens, audio, and files between them.</string>
 </dict>

@@ -927,14 +927,16 @@ async function checkIconGestures(mobile) {
   await devices.waitFor();
   await click(p, "Done");
 
-  // Dragging one of two apps out leaves the other app in its folder.
+  // Dragging one app out preserves the folder and its remaining app.
   await click(grid, "Tools group");
   await lift(button(p.locator("dialog[open]"), "Terminal"));
   await drop({x: 12, y: 30});
   await button(grid, "Terminal").waitFor();
   await click(grid, "Tools group");
   await button(p.locator("dialog[open]"), "Services").waitFor();
-  await click(p, "Close group");
+  assert.equal(await button(p.locator("dialog[open]"), "Terminal").count(), 0);
+  await p.keyboard.press("Escape");
+  await p.locator("dialog[open]").waitFor({ state: "detached" });
   await launcherAction(p, "Arrange");
   await click(grid, "Remove Devices from Home");
   await click(p, "Cancel");
@@ -2741,9 +2743,9 @@ async function checkSeparateFlows(mobile) {
 }
 
 try {
-  await checkDesktopStartup();
   await checkFolderPreviews(false);
   await checkFolderPreviews(true);
+  await checkDesktopStartup();
   await checkIconGestures(false);
   await checkIconGestures(true);
   const securityPage = await view(false);

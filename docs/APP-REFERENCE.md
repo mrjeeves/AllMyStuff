@@ -275,6 +275,10 @@ selecting a save. The CLI reports metadata only.
 
 ### Co-Editing on the same fleet
 
+The [Yjs adapter and example](../gui/examples/co-editing/README.md)
+provide a shared model, replica storage, guest workspaces and a Follow
+switch. You can also use the frame protocol directly.
+
 Use this for concurrent editing of a shared workspace. Games that need a
 single active player should keep their existing takeover flow. An app opts
 in at runtime by calling `ams.coedit.start()`. The page must be packaged,

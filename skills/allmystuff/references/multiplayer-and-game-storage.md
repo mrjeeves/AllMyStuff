@@ -4,6 +4,21 @@ Choose the unit that should travel. **Play now** exchanges live messages. **Play
 
 Use `allmystuff apps` on an unlocked desktop. Before running a room action check `apps room --help` on the installed CLI. Preview changes and use `--yes` when required. A game invitation sends a message.
 
+## Co-Editing a workspace
+
+For concurrent editing, use the [Co-Editing adapter](https://github.com/mrjeeves/AllMyStuff/tree/main/gui/examples/co-editing)
+with a packaged multiplayer page and `dropIn` enabled. Check for
+`window.ams?.coedit` at runtime. Use `allmystuff apps data ID --json`
+on each device to check file sync. Inspect the installed versions and
+package fingerprints if only one device sees an edit. Open the same
+installation on both devices and verify an edit in both directions.
+
+Put **Follow** at the top right. Turning it off keeps content live and
+remembers a private position on this device. Verify both positions survive
+switching back and forth. Offer an explicit guest room with a fresh
+document. Share a chosen item only after confirmation. Keep private
+history and bookmarks out of the room.
+
 ## Start a game with a friend
 
 In a fleet or group Chat, open the share menu and choose **Play a game**. Groups play by turns. In a game, open **Play together** and pick a friend. If the game supports both modes, choose **Play now** or **Play by turns**. Live invites include the game. Turns start with the first confirmed move.

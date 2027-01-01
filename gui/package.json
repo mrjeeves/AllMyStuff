@@ -46,7 +46,8 @@
     "svelte-check": "^4",
     "typescript": "^5",
     "vite": "^6",
-    "ws": "8.23.3"
+    "ws": "8.23.3",
+    "yjs": "13.6.33"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

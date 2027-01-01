@@ -1,0 +1,33 @@
+*{box-sizing:border-box}
+:root{font:15px/1.4 "Segoe UI Variable",system-ui,sans-serif;color-scheme:dark;--bg:#11131b;--panel:#1b1f2b;--hover:#292f40;--ink:#f4f5fa;--dim:#a5acbe;--line:#ffffff15;--accent:#ffa76e;--solid:#331909}
+body{margin:0;background:var(--bg);color:var(--ink)}
+main{height:100dvh;display:flex;flex-direction:column;isolation:isolate}
+button,input,textarea,select{font:inherit;color:inherit}
+button,select{border:0;cursor:pointer;background:transparent;touch-action:manipulation;border-radius:10px}button{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:560;padding:8px 12px}
+button:enabled:hover,select:hover{filter:brightness(1.12);background-color:var(--hover)}
+button:active{transform:scale(.975)}
+button:disabled{opacity:.43;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg{flex:none;vertical-align:middle}
+[hidden]{display:none!important}
+header.app{display:flex;align-items:center;gap:10px;min-height:62px;padding:9px 18px 9px 22px;border-bottom:1px solid var(--line);flex:none}
+header.app h1{font-size:17px;font-weight:660;margin:0;display:flex;gap:9px;align-items:center;letter-spacing:-.4px}
+header.app h1 svg{color:var(--accent)}
+header.app .status{margin-left:auto;display:flex;align-items:center;color:var(--dim);gap:6px;font-size:13px}
+.status i{background:var(--dim);width:7px;height:7px;border-radius:50%}
+.status.live i{background:#69e3b4;box-shadow:0 0 0 4px #69e3b412}
+header.app .follow{font-size:13px;border:1px solid var(--line);color:var(--dim);padding:8px 11px;min-height:36px}
+header.app .follow[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 24%,transparent)}
+header.app .follow:after{content:'';width:24px;height:14px;border-radius:10px;background:radial-gradient(circle at 7px,#fff 4px,transparent 5px) #555b67}
+header.app .follow[aria-pressed=true]:after{background:radial-gradient(circle at 17px,var(--solid) 4px,transparent 5px) var(--accent)}
+#content{flex:1;min-height:0;display:flex}
+#notice{position:fixed;bottom:20px;max-width:min(92vw,460px);margin:auto;left:0;right:0;width:fit-content;z-index:20;padding:12px 18px;font-size:14px;border-radius:14px;background:var(--ink);color:var(--bg);box-shadow:0 4px 30px #0003;pointer-events:none}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:22px;width:min(92vw,415px);box-shadow:0 20px 80px #0006;padding:24px}
+dialog::backdrop{background:#06071580;backdrop-filter:blur(4px)}
+dialog h2{margin:0;font-size:21px}
+dialog p{color:var(--dim)}
+dialog footer{display:flex;justify-content:end;gap:8px;margin-top:18px;flex-wrap:wrap}
+button.primary,button.primary:enabled:hover{background:var(--accent);color:var(--solid)}
+@media(max-width:660px){header.app{padding:8px 10px;min-height:54px;gap:5px} header.app h1{font-size:16px;gap:5px}header.app h1 svg{display:none}header.app .status{font-size:12px}header.app .follow{padding:8px 9px}}
+@media(max-width:370px){header.app .status .label{display:none}}
+@media(max-height:490px){header.app{min-height:42px;padding-block:3px}}

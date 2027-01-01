@@ -1054,6 +1054,20 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await pc.getByRole("button",{name:"Create a private room"}).waitFor();
     assert.equal(await pc.getByRole("button",{name:"Find a match"}).count(),0);
     await pc.getByRole("button",{name:"Close Co-Editing"}).click();
+    // Change one roster at a time. In either direction no live packet should
+    // leave or reach the app while the other device is Limited.
+    const setRole=(p,device,role)=>p.evaluate(([id,role])=>{
+      const fleet=window.demo.ownedFleet;
+      window.demo.ownedFleet={...fleet,members:fleet.members.map(m=>m.device===id?{...m,role}:m)};
+    },[device,role]);
+    for(const restricted of [pc,phone]){
+      await setRole(restricted,"phone","limited");
+      await frame(pc).getByRole("button",{name:"Send"}).click();
+      await frame(phone).getByRole("button",{name:"Send"}).click();
+      await delay(150);
+      for(const p of [pc,phone])assert.equal(await frame(p).locator("p").textContent(),"");
+      await setRole(restricted,"phone","member");
+    }
     await frame(pc).getByRole("button",{name:"Send"}).click();
     await frame(phone).getByText("Edit",{exact:true}).waitFor();
     await run(phone,"data",{id,action:"sync",mode:"off",yes:true});

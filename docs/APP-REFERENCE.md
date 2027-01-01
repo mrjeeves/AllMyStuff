@@ -301,7 +301,9 @@ The functions in the callback belong to your app. Keep a separate replica
 file per writer in `ams.storage`. The opaque writer ID persists across
 in-place app updates. Live updates require file sync on both devices and
 an established own-fleet Chat connection. Only open copies of the same
-installation, version and package exchange updates. Closing a window,
+installation, version and package exchange updates. Limited devices are
+excluded from automatic live editing. A separate room can include explicitly
+invited participants. Closing a window,
 locking AMS or leaving the fleet stops delivery. Reopen after enabling
 file sync. Other fleets and guest rooms have separate connections.
 

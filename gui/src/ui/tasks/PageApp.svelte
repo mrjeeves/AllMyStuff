@@ -275,7 +275,7 @@
           coEditing = true;
           let view: unknown;
           try { view=JSON.parse(localStorage.getItem("ams.coedit.view/"+writerId) ?? "null"); } catch { /* optional */ }
-          post("coedit",{enabled:!!(home && fileSync && offHandoff),writer:writerId,view});
+          post("coedit",{enabled:!!(home && fileSync && offHandoff && eligibleEditor()),writer:writerId,view});
           if (!probe && fileSync && offHandoff) {
             editors.probe();
             probe=setInterval(editors.probe,10000);
@@ -624,11 +624,17 @@
   let coEditing = $state(false), probe:ReturnType<typeof setInterval>|undefined;
   const writerId = untrack(()=>hash(JSON.stringify([device,home,record.instance,record.app.id])));
   const editorScope = untrack(()=>hash(JSON.stringify(["co1",home,record.instance,record.app.id,record.app.version,page.bundle?.sha256])));
+  // A fleet room is automatic. A Limited device may still be invited to a
+  // separate room explicitly. Recheck the roster on every send and receive.
+  function eligibleEditor() {
+    const role=app.fleetRoleOf(device);
+    return !!role && role!=="limited";
+  }
   const editors=coEditors({
     scope:editorScope,
     peers:()=>!coEditing || !fileSync || !home || blocked || closed || moving || turns || deviceLock.locked ||
-        app.localId!==device || app.fleetNetworkId!==home || !library.ready || !library.installed.includes(record) ? [] :
-        (app.ownedFleet?.members??[]).map(m=>canonicalNodeId(m.device)).filter(id=>!!id && !app.isMe(id)),
+        app.localId!==device || app.fleetNetworkId!==home || !eligibleEditor() || !library.ready || !library.installed.includes(record) ? [] :
+        (app.ownedFleet?.members??[]).filter(m=>m.role!=="limited").map(m=>canonicalNodeId(m.device)).filter(id=>!!id && !app.isMe(id)),
     send:(id,data)=>inbox.handoff(id,data),
     deliver:data=>post("coedit",{data}),
   });
@@ -974,7 +980,7 @@
                   {#if mesh.offer}
                     <section class="mesh-offer" aria-label={"Stay connected with "+p.name}>
                       <strong><Icon name="mesh" size={18}/>Stay connected?</strong>
-                      <small>You can join a new mesh to find each other in Devices after this session. No fleet access is granted.</small>
+                      <small>{coEditing ? "You can join a new mesh to find each other in Devices after this session." : "Both players can join a new mesh to find each other in Devices after this game."} No fleet access is granted.</small>
                       {#if meshBlock || mesh.error}<small role="alert">{meshBlock || mesh.error}</small>{/if}
                       <div class="row">
                         {#if mesh.busy}<small role="status">Joining…</small>
@@ -993,7 +999,9 @@
                   {:else if mesh.joined || mesh.shared}
                     <small class="mesh-connected"><Icon name="mesh" size={15}/>Shared mesh{mesh.joined ? " · "+mesh.proposal : ""}</small>
                   {:else if mesh.waiting}
-                    <small role="status">{mesh.peerFailed ? "You joined. They couldn’t connect." : "You joined. Waiting for them…"}</small>
+                    <small role="status">{coEditing
+                      ? (mesh.peerFailed ? "You joined. They couldn’t connect." : "You joined. Waiting for them…")
+                      : (mesh.peerFailed ? "You joined. The other player couldn’t connect." : "You joined. Waiting for the other player…")}</small>
                   {/if}
                 {/if}
               {/each}

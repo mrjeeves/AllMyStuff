@@ -33,6 +33,18 @@
 
   import type { AppLibrary } from "../../app-library.svelte";
   import { watchWidget } from "../../widget-snapshot";
+  import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
+  let feedPrompt=$state.raw<FeedPrompt>();
+  function finishFeed(choice:"allow"|"off"|"ask"){
+    feedPrompt?.answer(choice);
+    feedPrompt=undefined;
+  }
+  function showFeed(node:HTMLDialogElement){
+    node.showModal();
+    const timer=setTimeout(()=>finishFeed("ask"),60000);
+    return {destroy:()=>{clearTimeout(timer);node.close();}};
+  }
+  $effect(()=>{if(deviceLock.locked)finishFeed("ask");});
   import snapshot from "../../page-snapshot.js?raw";
   let { library, record, surface, back, link }: {
     library: AppLibrary;
@@ -226,6 +238,7 @@
     }
     social?.mute();
     social?.setScene(null);
+    finishFeed("ask");
     port?.close();
     port = undefined;
     endEditing();
@@ -244,10 +257,25 @@
     attached = frame;
     const channel = new MessageChannel();
     port = channel.port1;
+    const scope=feedScope(record,app.fleetNetworkId,app.localId);
+    const valid=()=>!closed && !deviceLock.locked && !turns && !moving && !blocked &&
+      port===channel.port1 && frame===currentFrame && !document.hidden && library.installed.includes(record) &&
+      scope===feedScope(record,app.fleetNetworkId,app.localId);
+    const readFeed=feedReader(scope,valid,prompt=>feedPrompt=prompt);
     port.onmessage = ({data}) => {
       if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
       if(data?.checkpoint && data.checkpoint===barrier?.id){
         barrier!.finish(!data.failed && data.save===checkpoint && checkpoint===storage.read());
+        return;
+      }
+      if(data?.feed!==undefined && Number.isSafeInteger(data.id)){
+        const reply=data.id;
+        if(requests>=64){channel.port1.postMessage({reply,error:"Feed busy."});return;}
+        requests++;
+        void readFeed(data.feed,data.input,data.interactive===true).then(value=>{
+          if(valid())channel.port1.postMessage({reply,value});
+          else channel.port1.postMessage({reply,error:"Feed unavailable."});
+        },e=>channel.port1.postMessage({reply,error:e.message})).finally(()=>requests--);
         return;
       }
       if(data?.file && Number.isSafeInteger(data.id)){
@@ -893,6 +921,7 @@
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",finish);
       closed=true;
+      finishFeed("ask");
       clearTimeout(returnTimer);
       barrier?.finish(false);
       endEditing();offHandoff?.();transfer.close();
@@ -907,6 +936,18 @@
 </script>
 
 <section class="page-app">
+  {#if feedPrompt}
+    <dialog class="feed" use:showFeed aria-labelledby="feed-title" oncancel={()=>finishFeed("ask")}>
+      <small>AllMyStuff · Data feed</small>
+      <h3 id="feed-title">Allow {record.app.name} to refresh {feedPrompt.label.toLowerCase()} data?</h3>
+      <p>{feedPrompt.disclosure}</p>
+      <p>AMS remembers your choice on this device. Change it in App settings.</p>
+      <div>
+        <button class="btn" onclick={()=>finishFeed("off")}>Keep off</button>
+        <button class="btn primary" onclick={()=>finishFeed("allow")}>Allow feed</button>
+      </div>
+    </dialog>
+  {/if}
   {#if back}
     <div class="edge">
       <button use:movable class="float back" aria-label="Back" title="Back" disabled={saving} onclick={saveAndClose}>
@@ -1156,6 +1197,12 @@
   {/if}
 </section>
 <style>
+  .feed {width:min(26rem,92vw);padding:1.35rem;border-radius:1.25rem;border:1px solid var(--line);background:var(--surface);color:var(--ink);overflow-wrap:anywhere}
+  .feed::backdrop{background:#04041099}
+  .feed small{color:var(--accent);font-weight:650}
+  .feed h3{font-size:1.25rem;line-height:1.24;margin:.7rem 0}
+  .feed p{color:var(--ink-soft);margin:.75rem 0}
+  .feed div{display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap;margin-top:1.25rem}
   .takeover {background:color-mix(in srgb,var(--surface) 90%,transparent);border:1px solid var(--line);border-radius:1.6rem;width:calc(100% - 2rem);padding:2rem 1.5rem;box-shadow:0 12px 40px #0003;}
   .takeover h3 {font-size:1.28rem;margin:.2rem 0;overflow-wrap:anywhere;}
   .takeover .btn {width:100%;justify-content:center;min-height:44px;}

@@ -1,4 +1,4 @@
-import { bundleReader, cacheable, type Opened, type ReadRequest } from "./bundle-reader";
+import { bundleReader, cacheable, type Opened, type ReadRequest } from "./bundle-reader.ts";
 
 // Some embedded browsers don't support SharedWorker or block worker URLs.
 // They get the same reader, scoped to the current window.
@@ -11,7 +11,9 @@ export function windowReader() {
     worker = undefined;
     for (const retry of pending) retry();
   }
-  if (typeof SharedWorker !== "undefined") {
+  // WKWebView on tauri:// can start the worker but cannot read a Blob
+  // transferred to it. Use the identical verifying reader in the window.
+  if (typeof SharedWorker !== "undefined" && globalThis.location?.protocol !== "tauri:") {
     try {
       worker = new SharedWorker(new URL("./bundle-worker.ts", import.meta.url), { type: "module" });
       worker.onerror = close;
@@ -35,6 +37,9 @@ export function windowReader() {
       pending.add(retry);
       port1.onmessageerror = retry;
       port1.onmessage = ({ data }) => {
+        // Other custom schemes can have the same limitation. Stop using
+        // this worker after a Blob I/O failure. Validation errors still fail.
+        if (data?.unreadable) { close(); return; }
         finish();
         if (data.error) reject(Error(data.error));
         else resolve(data.files);

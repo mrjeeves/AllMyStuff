@@ -134,6 +134,7 @@ Use relative paths for scripts, CSS, images and media. For dynamic content
 use `fetch("data/cards.json")` or `window.amsAsset("images/card.png")`.
 Use a static build with bundled scripts for projects with module imports.
 The isolated page has no direct network access.
+An AMS host with [built-in feeds](#built-in-data-feeds) can supply specific public data.
 
 The page fills its window. In the main workspace, the floating Back arrow in
 the top left returns to the previous screen. For app settings, use the Home
@@ -359,6 +360,46 @@ Open cached replicas first. Read missing ones in the background and merge
 edits when they arrive. Retrying a storage read should stay in the running
 frame. Browser-native form submission and page reloads are unsuitable for
 the isolated frame. See the adapter's local form helper.
+
+### Built-in data feeds
+
+Use `window.ams?.feeds` to detect support in both the desktop and browser
+host. Ask after the user adds a place or chooses Refresh. Later reads
+without `prompt` never open a dialog.
+
+```js
+async function forecast(latitude, longitude, userAction = false) {
+  if (!window.ams?.feeds) throw Error("Update AMS for forecasts.");
+  return window.ams.feeds.read("weather", { latitude, longitude }, { prompt: userAction });
+}
+```
+
+AMS asks once for this feed on this installation and device. The user
+can switch it off or on in App settings under app data. Approval covers
+future locations requested by that app. Only use it with a trusted app.
+The provider sees the requesting device's IP and the coordinates rounded
+to two decimals. The page has no access to GPS through this API.
+
+The Weather feed returns selected [Open-Meteo](https://open-meteo.com/en/docs)
+current, hourly and seven-day daily fields in Celsius and km/h. Times are
+local to the place. Show attribution and the forecast time. The public API
+has [noncommercial terms](https://open-meteo.com/en/terms). No URL, request
+headers, cookies, custom body or response headers cross the API.
+
+Keep the last successful result in your app data with its timestamp.
+Handle rejection when the device is offline, locked or the feed is off.
+Refresh only while visible. AMS reuses forecasts for an hour in the open
+host and limits simultaneous work. A second device can use your saved
+forecast offline without asking for its own connection. Receiving a saved
+forecast never grants permission to fetch.
+
+For currency conversion use `window.ams.feeds.read("exchange-rates", {}, {prompt: true})`
+on the user's first refresh. This separate permission fetches the same
+[Frankfurter ECB reference table](https://frankfurter.dev/#filtering-by-provider)
+for everyone. AMS caches it for six hours. The result contains a single
+ISO date and a map of units per euro in `rates`, including EUR at 1.
+Calculate locally, show the date and source, and keep the last table
+available offline. Omit the prompt option for subsequent automatic checks.
 
 ### Private app files and databases
 

@@ -10,7 +10,8 @@ self.addEventListener("connect", event => {
     try {
       reply.postMessage({ files: await read(data) });
     } catch (error) {
-      reply.postMessage({ error: error instanceof Error ? error.message : String(error) });
+      reply.postMessage({ error: error instanceof Error ? error.message : String(error),
+        unreadable: error instanceof DOMException && error.name === "NotReadableError" });
     } finally {
       reply.close();
     }

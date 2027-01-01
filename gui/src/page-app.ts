@@ -68,6 +68,18 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   amsDatabase.install(storage);
   window.ams = Object.freeze({
     launchReason: ${handoff ? '"handoff"' : '"open"'},
+    feeds: Object.freeze({
+      read(feed,input,options) {
+        if(paused || pendingIO.size>=64)return Promise.reject(Error("Feed busy."));
+        return new Promise((resolve,reject)=>{
+          const id=++requestId;
+          const request={feed,input,interactive:options?.prompt===true,id};
+          const timer=setTimeout(()=>{pendingIO.delete(id);reject(Error("Feed request expired."));},90000);
+          pendingIO.set(id,{request,resolve:v=>{clearTimeout(timer);resolve(v);},reject:e=>{clearTimeout(timer);reject(e);}});
+          if(port)port.postMessage(request);
+        });
+      }
+    }),
     coedit: Object.freeze({
       saveView(view) {
         const json=JSON.stringify(view);

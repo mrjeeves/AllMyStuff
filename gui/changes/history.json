@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.6.30",
+    "date": "2026-12-31",
+    "items": [
+      {
+        "icon": "shield",
+        "title": "See when your Fleet PIN is active",
+        "detail": "Choose where to save your recovery file. AMS verifies it before activating your PIN. The Fleet PIN protects Security, failed unlock reports, PIN settings and access to the fleet key. Locking idle windows stays optional."
+      }
+    ]
+  },
+  {
     "version": "0.6.29",
     "date": "2026-12-31",
     "items": [

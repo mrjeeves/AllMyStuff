@@ -32,7 +32,7 @@ members = [
 exclude = ["gui", "node"]
 
 [workspace.package]
-version = "0.6.30"
+version = "0.6.31"
 edition = "2021"
 rust-version = "1.88.0"
 license = "MIT"
@@ -41,16 +41,16 @@ repository = "https://github.com/mrjeeves/AllMyStuff"
 description = "Map all your stuff, then wire it together across a mesh you own."
 
 [workspace.dependencies]
-allmystuff-inventory = { path = "crates/allmystuff-inventory", version = "0.6.30" }
-allmystuff-graph = { path = "crates/allmystuff-graph", version = "0.6.30" }
-allmystuff-protocol = { path = "crates/allmystuff-protocol", version = "0.6.30" }
-allmystuff-bridge = { path = "crates/allmystuff-bridge", version = "0.6.30" }
-allmystuff-session = { path = "crates/allmystuff-session", version = "0.6.30" }
-allmystuff-updater = { path = "crates/allmystuff-updater", version = "0.6.30" }
-allmystuff-service = { path = "crates/allmystuff-service", version = "0.6.30" }
-allmystuff-mobile-core = { path = "crates/allmystuff-mobile-core", version = "0.6.30" }
-allmystuff-cec-protocol = { path = "crates/allmystuff-cec-protocol", version = "0.6.30" }
-allmystuff-cec-consent = { path = "crates/allmystuff-cec-consent", version = "0.6.30" }
+allmystuff-inventory = { path = "crates/allmystuff-inventory", version = "0.6.31" }
+allmystuff-graph = { path = "crates/allmystuff-graph", version = "0.6.31" }
+allmystuff-protocol = { path = "crates/allmystuff-protocol", version = "0.6.31" }
+allmystuff-bridge = { path = "crates/allmystuff-bridge", version = "0.6.31" }
+allmystuff-session = { path = "crates/allmystuff-session", version = "0.6.31" }
+allmystuff-updater = { path = "crates/allmystuff-updater", version = "0.6.31" }
+allmystuff-service = { path = "crates/allmystuff-service", version = "0.6.31" }
+allmystuff-mobile-core = { path = "crates/allmystuff-mobile-core", version = "0.6.31" }
+allmystuff-cec-protocol = { path = "crates/allmystuff-cec-protocol", version = "0.6.31" }
+allmystuff-cec-consent = { path = "crates/allmystuff-cec-consent", version = "0.6.31" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

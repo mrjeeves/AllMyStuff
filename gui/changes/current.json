@@ -1,11 +1,21 @@
 {
-  "version": "0.6.30",
-  "date": "2026-12-31",
+  "version": "0.6.31",
+  "date": "2027-01-01",
   "items": [
     {
-      "icon": "shield",
-      "title": "See when your Fleet PIN is active",
-      "detail": "Choose where to save your recovery file. AMS verifies it before activating your PIN. The Fleet PIN protects Security, failed unlock reports, PIN settings and access to the fleet key. Locking idle windows stays optional."
+      "icon": "apps",
+      "title": "Work in the same app on two devices",
+      "detail": "Supported Co-Editing apps open together without a takeover prompt. Edit on both devices, turn Follow off to keep your own place, or invite someone to work on a selected item."
+    },
+    {
+      "icon": "apps",
+      "title": "Pick up your work after your phone sleeps",
+      "detail": "Fleetfiles computers can keep private copies of app packages and synced files. Check app data settings to see whether another computer has confirmed your save."
+    },
+    {
+      "icon": "home",
+      "title": "See which apps are ready to download",
+      "detail": "A cloud marks fleet apps that download the first time you open them here. Home folders can now hold just one app."
     }
   ]
 }

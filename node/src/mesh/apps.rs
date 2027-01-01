@@ -35,6 +35,9 @@ impl Library {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Message {
+    Storage {
+        room: u64,
+    },
     Bundle {
         packet: Value,
     },
@@ -80,6 +83,23 @@ fn security_allowed(id: &str, actor: &str, peer: &str, manager: bool) -> bool {
 const MAX_SAFE: u64 = 1 << 53;
 
 impl Mesh {
+    pub(super) async fn advertise_app_storage(&self, scope: &str, peer: Option<&str>) {
+        if self.fleetfiles_available
+            && self.local_has_fleetfiles_allocation()
+            && self
+                .local_node_id()
+                .is_some_and(|me| self.replica_member(scope, &me))
+        {
+            self.app_message(
+                peer,
+                scope,
+                Message::Storage {
+                    room: self.fleetfiles.app_room(),
+                },
+            )
+            .await;
+        }
+    }
     /// A new webview can decide whether it needs the lock screen before
     /// discovery finishes. Never send PIN material or trust a caller's scope.
     pub fn app_pin_status(&self) -> Result<Value, String> {
@@ -150,6 +170,7 @@ impl Mesh {
     }
 
     fn apps_changed(&self, scope: &str) {
+        self.app_replicas.changed();
         self.sink
             .emit("allmystuff://apps", json!({ "scope": scope }));
     }
@@ -214,6 +235,31 @@ impl Mesh {
         {
             return Err("Invalid package destination".into());
         }
+        if let Some(local) = self.local_node_id() {
+            let me = pubkey_part(&local);
+            if !peer.is_empty() && pubkey_part(&peer) == me {
+                if self.app_replicas.absorb(&scope, me, &packet) {
+                    return Ok(());
+                }
+                if let Some(reply) = self.replica_answer(&scope, me, &packet).await {
+                    self.emit_bundle(&scope, me, &reply);
+                    return Ok(());
+                }
+                return Err("Local copy unavailable".into());
+            }
+            if peer.is_empty()
+                && packet.get("checkStorage").is_none()
+                && !packet["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("fleet-store/")
+            {
+                if let Some(reply) = self.replica_answer(&scope, me, &packet).await {
+                    self.emit_bundle(&scope, me, &reply);
+                    return Ok(());
+                }
+            }
+        }
         if !self
             .app_message(
                 (!peer.is_empty()).then_some(peer.as_str()),
@@ -274,6 +320,8 @@ impl Mesh {
         }
         let doc = self.apps.for_scope(network);
         if new {
+            self.app_replicas.connected();
+            self.advertise_app_storage(network, Some(peer)).await;
             self.app_message(Some(peer), network, Message::Pull).await;
         }
         let (epoch, live, deleted) = doc.status();
@@ -294,8 +342,22 @@ impl Mesh {
         };
         let doc = self.apps.for_scope(network);
         match message {
+            Message::Storage { room } => {
+                if self.replica_member(network, from) && self.local_has_fleetfiles_allocation() {
+                    self.app_replicas
+                        .advertised(network, pubkey_part(from), room);
+                }
+            }
             Message::Bundle { packet } => {
                 if packet.to_string().len() <= 70_000 {
+                    if self.app_replicas.absorb(network, from, &packet) {
+                        return;
+                    }
+                    if let Some(reply) = self.replica_answer(network, from, &packet).await {
+                        self.app_message(Some(from), network, Message::Bundle { packet: reply })
+                            .await;
+                        return;
+                    }
                     self.sink.emit(
                         "allmystuff://app-bundle",
                         json!({"scope":network,"peer":from,"packet":packet}),

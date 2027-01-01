@@ -4,6 +4,17 @@ Choose the unit that should travel. **Play now** exchanges live messages. **Play
 
 Use `allmystuff apps` on an unlocked desktop. Before running a room action check `apps room --help` on the installed CLI. Preview changes and use `--yes` when required. A game invitation sends a message.
 
+## Before putting the writer to sleep
+
+Check `allmystuff apps data ID --json` on the writer. A pending save still
+needs publishing. For synced files and databases, compare
+`fleetCopies.confirmed` with `total`. Verified blocks can come from different
+online Fleetfiles hosts. A partial check or missing reply leaves availability
+uncertain. Confirm by opening the data on a second device. If it cannot load,
+bring the writer back online and check Fleetfiles contributions and free space.
+Keep opt-outs intact. A Home icon, a live edit and a durable file copy are
+different checks. An app must still save its in-memory state.
+
 ## Co-Editing a workspace
 
 For concurrent editing, use the [Co-Editing adapter](https://github.com/mrjeeves/AllMyStuff/tree/main/gui/examples/co-editing)

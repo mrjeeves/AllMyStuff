@@ -173,6 +173,27 @@ more when allocated space permits.
   seven-day age target; the most recently requested body is kept even when one
   file exceeds that soft byte budget.
 
+## Private app storage
+
+The node derives its work from the current fleet Apps canvas. Live package
+digests and complete file revisions are authoritative. Causal supersession
+retires old blocks while concurrent revisions remain recoverable. No path,
+filename, file body or package is added to the visible Files namespace.
+Each enabled contributor advertises room on its largest available allocation.
+Eligible hosts rank Always On, Automatic, then Personal with stable ordering
+per body. Availability can change faster than the placement view, so the
+replica target is best effort and temporary extra copies are possible.
+
+The private ledger reserves an entire body under the shared allocation lock,
+including partial transfers. Copies use the existing app channel with bounded
+32 KiB frames and the Fleetfiles transfer semaphore and off-LAN pace. A host
+resumes complete frames, syncs the file, verifies its size and SHA-256 and
+rechecks its allocation before marking it ready. Only a current signed fleet
+member can request it. The local GUI can also read a stored copy via loopback.
+App records, device caches and host contributions have independent lifetimes.
+An obsolete object is inaccessible once its manifest disappears. Periodic
+cleanup on enabled roots reclaims obsolete copies and abandoned transfers.
+
 ## Scale and network budgets
 
 | Work | Bound |

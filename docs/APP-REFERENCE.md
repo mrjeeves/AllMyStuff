@@ -273,6 +273,33 @@ Run `allmystuff apps sync ID --json` for status and `allmystuff apps help sync`
 for enable, disable and conflict resolution options. Close the app before
 selecting a save. The CLI reports metadata only.
 
+### When the device that saved goes offline
+
+An online computer contributing Fleetfiles storage can keep verified copies
+of app packages and published file and database blocks. It can serve another
+device even while the app is closed. The storage host needs AMS running,
+either on the desktop or through Always On. A phone or browser can publish
+or retrieve these copies without contributing storage.
+
+Keep the source online until the content reaches a second device. To check
+synced files, open the app’s data settings, or run
+`allmystuff apps data ID --json`. A pending save has local changes to publish.
+`fleetCopies.confirmed` counts distinct blocks reported by other online
+storage hosts at inspection time. Compare with `total` and `checked`.
+One check covers up to 768 distinct blocks and never downloads their contents.
+An offline host cannot confirm a copy. A count of zero does not prove data
+loss. Reopen the writer to retry. Verification of a file copy says nothing
+about the app package, the number of independent hosts, or unsaved changes
+in memory.
+
+For automatic storage, AMS uses the existing Fleetfiles contributors, reserve
+and replica target. Always On contributors take priority. Each package must
+fit on one allocation. A computer can store a package without installing it.
+Removing an app or replacing its installation stops access to obsolete data
+on hosts once they receive the change. Turning off sync on one device stops
+that device publishing new edits. It leaves existing copies in the fleet.
+Sharing an app or inviting someone to co-edit does not expose the private store.
+
 ### Co-Editing on the same fleet
 
 The [Yjs adapter and example](../gui/examples/co-editing/README.md)
@@ -384,8 +411,7 @@ for eligible fleet installations. AMS keeps existing switch settings on each
 device. This is independent of small checkpoint sync. With it enabled
 the whole fleet can see file names and retrieve content. A file index is
 published after local saves. Other devices apply it on opening the app or
-requesting a sync. Only missing blocks are fetched on read. Keep AMS open on
-a device with the data for the first fetch. **App data → Download for offline
+requesting a sync. Only missing blocks are fetched on read. **App data → Download for offline
 use** fetches all current files. Browser eviction, clearing site data and
 running out of device space can affect offline availability. Back up
 important saves separately.

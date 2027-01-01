@@ -521,8 +521,8 @@ export async function appCommand(library: AppLibrary, req: Request) {
   if(op==="data"){
     if(!record.app.page)throw Error("Select a self-contained app.");
     const volume=library.data(record,fleet,device);
-    const status=await volume.status();
     const action=String(req.action??"status");
+    const status=await volume.status(action==="status");
     if(action==="status")return status;
     const path=req.path;
     if(path!==undefined)checkPath(path);

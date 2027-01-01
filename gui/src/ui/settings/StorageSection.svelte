@@ -167,7 +167,10 @@
   <div class="heading">
     <div>
       <h4>Fleetfiles storage</h4>
-      <p>Devices with enough free space contribute 1 GB automatically. Adjust or turn off contributions below.</p>
+      <p>Devices with enough free space contribute 1 GB automatically. Files, Chat attachments and private app copies share this space.</p>
+      {#if status?.appReplicaBytes}
+        <p>{humanBytes(status.appReplicaBytes)} of app packages and synced data stored here. These copies don’t install or open apps.</p>
+      {/if}
     </div>
     <button class="quiet" onclick={refresh} disabled={loading} title="Refresh device capacity">↻</button>
   </div>

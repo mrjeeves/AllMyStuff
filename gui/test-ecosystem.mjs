@@ -1424,6 +1424,40 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(chunks,Math.ceil(ref.bytes/32768),"concurrent opens only fetch a single archive");
     await owner.close();await client.close();
   });
+  await t.test("A browser can retrieve an app save from Fleetfiles after the writer sleeps",async()=>{
+    const phone=await device();
+    try {
+      const result=await phone.evaluate(async()=>{
+        const {connectBundles,checkFleetCopies,fetchAppBlock}=await import("/src/bundle-cache.ts");
+        const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+        const {hash}=await import("/src/page-saves.ts");
+        const area=hash("calendar"), body="meeting", digest=hash(body);
+        const scope="our-fleet";
+        let chunks=0;
+        registerBrowserBackend({app_bundle_send:({packet,peer})=>{
+          const reply=(from,p)=>queueMicrotask(()=>window.dispatchEvent(new CustomEvent(
+            "ams-app-bundle",{detail:{scope,peer:from,packet:{...packet,...p}}})));
+          if(packet.checkStorage){
+            reply("device",{data:"ready"});
+            reply("wrong app",{data:"storage",area:hash("notes"),verified:packet.checkStorage});
+            reply("storage",{data:"storage",verified:[digest,digest,hash("unlisted")]});
+          }else if(packet.index===-1)reply("storage",{data:"ready",stored:true});
+          else if(peer==="storage" && packet.hash===digest && packet.area===area){
+            chunks++;
+            reply("storage",{data:btoa(body)});
+          }
+        }});
+        const close=connectBundles(scope,"phone",()=>[],false);
+        await new Promise(resolve=>setTimeout(resolve,10));
+        const status=await checkFleetCopies(scope,area,new Set([digest,hash("pending")]));
+        if(chunks)throw Error("A status probe downloaded private data");
+        const restored=await (await fetchAppBlock(scope,area,digest,body.length)).text();
+        close();
+        return {status,restored,chunks};
+      });
+      assert.deepEqual(result,{status:{confirmed:1,total:2,checked:2},restored:"meeting",chunks:1});
+    } finally {await phone.close();}
+  });
   await t.test("Retry a short chunk and fail over from a broken replica without mixing packages",async()=>{
     const frank=await device();
     const result=await frank.evaluate(async()=>{

@@ -1,5 +1,5 @@
 import {MiB, checkPath, hashBlob} from "./app-bundle";
-import {fetchAppBlock} from "./bundle-cache";
+import {checkFleetCopies,fetchAppBlock} from "./bundle-cache";
 import {hash, writer, validRevision, merge, covers, savePrefix, type Revision, type SaveHost} from "./page-saves";
 import type {CanvasMutation} from "./tauri";
 import type {Installation} from "./fleet-apps";
@@ -213,10 +213,11 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       r.onsuccess=()=>done(new Set(r.result.map(k=>(k as string[])[1])));
     });
   }
-  async function status(){
+  async function status(verify=false){
     check();
     const s=await load();
-    const conflicts=Array.from(groups(s,peers()).values()).filter(rows=>rows.length>1).map(choices);
+    const live=Array.from(groups(s,peers()).values());
+    const conflicts=live.filter(rows=>rows.length>1).map(choices);
     const keys=await cachedBlocks();
     let cachedBytes=0;
     const files=Array.from(s.files.values()).filter(f=>!f.removed).map(f=>{
@@ -226,8 +227,12 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       return {path:f.path,bytes:f.bytes,at:f.at,cached:bytes,revision:revision(f),database:f.path.startsWith(dbRoot)};
     });
     check();
+    const pending=s.enabled && Array.from(s.files.values()).some(f=>f.dirty);
+    const fleetCopies=verify && s.enabled && syncable && !pending
+      ? await checkFleetCopies(fleet,area,new Set(live.flatMap(rows=>rows.flatMap(f=>f.blocks)))) : undefined;
+    check();
     return {enabled:s.enabled,available:syncable,limitMiB:s.limit??null,used:used(s),cached:cachedBytes,files,conflicts,
-      pending:s.enabled && Array.from(s.files.values()).some(f=>f.dirty)};
+      pending,...(fleetCopies?{fleetCopies}:{})};
   }
   function sync(enabled?:boolean,use?:string){
     return guard(async()=>{

@@ -64,9 +64,13 @@ content in either mode.
   Handle missing or deleted destinations in your renderer.
 - Mounts may return a `close()` hook to remove listeners and timers. The
   shell removes model subscriptions when it changes workspaces.
-- Starting a guest session creates a separate empty document after confirmation.
-  A mount can return `share(newDoc)` to offer an explicit current-item copy.
-  Copy only the intended item's visible data. Never send the private document
+- Joining a guest session requires a choice. A mount can return `share(newDoc)`
+  to prepare a local snapshot as the prompt opens. Copy only the selected
+  item's visible data synchronously and return its title for confirmation.
+  Leave the document empty when nothing is selected. If Follow moves to
+  another item during confirmation, the choice still refers to the snapshot.
+  Only **Share current item** sends it. **Join workspace** starts empty.
+  Never send the private document
   or its operation history into a room. A room mount also receives
   `saveCopy(fn)` for an explicit user action that imports a result.
 - Replicas use one file per writer. A legacy host lacks the stable writer

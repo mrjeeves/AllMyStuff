@@ -1,8 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {navigation} from '../examples/co-editing/ui.js'
+import {captureItem,navigation} from '../examples/co-editing/ui.js'
 import {channel,Y,openWorkspace} from '../examples/co-editing/live.js'
 import {model} from '../examples/co-editing/model.js'
+test('guest confirmation is bound to the selection at prompt time, even with Follow',()=>{
+ const mine=new Y.Doc()
+ const privateData=mine.getMap('content')
+ privateData.set('one','Public agenda')
+ privateData.set('two','Private next appointment')
+ let selection='one'
+ const shot=captureItem(doc=>{
+   const title=privateData.get(selection)
+   doc.getMap('event').set('title',title)
+   return title
+ })
+ selection='two'
+ privateData.set('one','Private edit after the prompt')
+ const guest=new Y.Doc()
+ Y.applyUpdate(guest,Y.encodeStateAsUpdate(shot.doc))
+ assert.equal(shot.label,'Public agenda')
+ assert.equal(guest.getMap('event').get('title'),'Public agenda')
+ assert.equal(guest.getMap('content').size,0)
+ assert.equal(captureItem(()=>{}),undefined)
+ assert.equal(captureItem(undefined),undefined)
+})
 test('shared model batches edits, preserves emoji, and detaches on audience change',()=>{
  const doc=new Y.Doc(), state=model(doc), title=state.text('title')
  let calls=0

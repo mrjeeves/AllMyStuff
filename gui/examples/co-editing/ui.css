@@ -25,7 +25,7 @@ header.app .follow[aria-pressed=true]:after{background:radial-gradient(circle at
 dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:22px;width:min(92vw,415px);box-shadow:0 20px 80px #0006;padding:24px}
 dialog::backdrop{background:#06071580;backdrop-filter:blur(4px)}
 dialog h2{margin:0;font-size:21px}
-dialog p{color:var(--dim)}
+dialog p{color:var(--dim);overflow-wrap:anywhere}
 dialog footer{display:flex;justify-content:end;gap:8px;margin-top:18px;flex-wrap:wrap}
 button.primary,button.primary:enabled:hover{background:var(--accent);color:var(--solid)}
 @media(max-width:660px){header.app{padding:8px 10px;min-height:54px;gap:5px} header.app h1{font-size:16px;gap:5px}header.app h1 svg{display:none}header.app .status{font-size:12px}header.app .follow{padding:8px 9px}}

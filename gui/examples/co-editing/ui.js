@@ -40,10 +40,22 @@ export function navigation(doc,initial,saved,write,show){
   place.observe(update)
   return {current,go,toggle,paint,close:()=>place.unobserve(update)}
 }
+// Resolve the selection once. Follow may move to a different private item
+// while the user is reading the prompt. Only the confirmed copy enters the room.
+export function captureItem(share){
+  if(!share)return
+  const doc=new Y.Doc()
+  let changed=false,label
+  function mark(){changed=true}
+  doc.on('update',mark)
+  try{label=share(doc)}finally{doc.off('update',mark)}
+  if(!changed)return
+  return {doc,label:typeof label==='string'?label.trim().slice(0,96):''}
+}
 export async function start({name,mark,initial,mount}){
   $('main').innerHTML='<header class="app"><h1>'+icon(mark,22)+escape(name)+'</h1><button class="status" aria-label="Co-Editing"><i></i><span class="label">Opening…</span></button><button class="follow" aria-pressed="true" title="Follow shared navigation">Follow</button></header><section id="content"></section><dialog></dialog><div id="notice" role="status" hidden></div>'
   const peers=new Map()
-  let save='saved',my,room,roomId='',close,nav,roomDoc,roomView,share
+  let save='saved',my,room,roomId='',close,nav,roomDoc,roomView,share,pending
   const api=window.ams
   function status(kind,peer){
     if(kind==='offline')peers.clear()
@@ -103,25 +115,35 @@ export async function start({name,mark,initial,mount}){
     if(room && data?.v===1 && data.id===roomId)room.receive(data.p,from)
   })
   api?.on('session',s=>{
-    if(!s?.id){if(room)leave();return}
+    if(!s?.id){
+      if(pending){
+        pending=null
+        roomId=''
+        $('dialog').close()
+      }
+      if(room)leave()
+      return
+    }
     if(s.id===roomId&&room){room.hello();return}
-    if(s.id===roomId&&$('dialog').open)return
+    if(s.id===roomId&&pending)return
     if(room)leave()
     roomId=s.id
     const id=s.id
+    const ticket=pending={}
+    const snapshot=captureItem(share)
     function enter(copy){
-      if(roomId!==id)return
-      roomDoc=new Y.Doc()
-      if(copy)share?.(roomDoc)
+      if(roomId!==id||pending!==ticket)return
+      pending=null
+      roomDoc=copy?snapshot.doc:new Y.Doc()
       room=channel(roomDoc,p=>api.send({v:1,id,p}),()=>{},notify)
       switchView()
       room.hello()
     }
-    question('Start co-editing in this room?',share?'Join the shared workspace or send a copy of the current item to everyone here. The rest stays private.':'Work on a separate shared copy. Your existing documents and history stay private. Room changes are temporary.','Join workspace',()=>enter(false))
+    question('Start co-editing in this room?',snapshot?'Join the workspace or send everyone a copy of '+(snapshot.label?'“'+snapshot.label+'”':'the selected item')+'. Other items stay private.':'Work on a separate shared copy. Your existing documents and history stay private. Room changes are temporary.','Join workspace',()=>enter(false))
     $('dialog').addEventListener('close',()=>{
-      if(roomId===id&&!room)roomId=''
+      if(pending===ticket&&!$('dialog').open){pending=null;roomId=''}
     },{once:true})
-    if(share){
+    if(snapshot){
       const button=document.createElement('button')
       button.textContent='Share current item'
       button.onclick=()=>{$('dialog').close();enter(true)}

@@ -56,7 +56,31 @@ const weather:Recipe={
       daily:series(data.daily,daily,true),hourly:series(data.hourly,hourly)};
   }
 };
-export const recipes:ReadonlyMap<string,Recipe>=new Map([["weather",weather]]);
+const exchangeRates:Recipe={
+  label:"Currency rates",
+  disclosure:"Frankfurter receives a request for the full ECB reference table. The amounts and currencies you choose stay in the app.",
+  lifetime:6*60*60*1000,
+  request(input){
+    if(Object.keys(object(input)).length)invalid();
+    return {key:"ECB",url:"https://api.frankfurter.dev/v2/rates?base=EUR&providers=ecb"};
+  },
+  decode(input){
+    if(!Array.isArray(input)||!input.length||input.length>128)invalid();
+    const rates:Record<string,number>={};
+    let date="";
+    for(const entry of input){
+      const row=object(entry),quote=row.quote,day=timestamp(row.date,true);
+      if(row.base!=="EUR"||typeof quote!=="string"||!/^[A-Z]{3}$/.test(quote)||
+         quote in rates||(date&&date!==day)||new Date(day).toISOString().slice(0,10)!==day)invalid();
+      if(quote==="EUR"&&row.rate!==1)invalid();
+      rates[quote]=number(row.rate,1e-9,1e9);
+      date=day;
+    }
+    if(!Object.keys(rates).some(key=>key!=="EUR"))invalid();
+    return {date,rates:{EUR:1,...rates}};
+  }
+};
+export const recipes:ReadonlyMap<string,Recipe>=new Map([["weather",weather],["exchange-rates",exchangeRates]]);
 export function feedScope(record:Installation,fleet:string|null|undefined,device:string|null|undefined){
   return JSON.stringify([fleet??"",device,record.app.id,record.instance??"",record.source,record.receivedFrom??""]);
 }

@@ -22,6 +22,23 @@ function mocks(t){
   t.after(()=>{if(prev)Object.defineProperty(globalThis,"localStorage",prev);else delete globalThis.localStorage;});
   return t.mock.method(globalThis,"fetch",async()=>ok());
 }
+test("Exchange rates use a single dated table without transmitting the calculation",async t=>{
+  const fetch=mocks(t);
+  const row={base:"EUR",quote:"CAD",date:"2026-10-14",rate:1.4,extra:"ignored"};
+  fetch.mock.mockImplementation(async()=>Response.json([row,{...row,quote:"EUR",rate:1}]));
+  const id="exchange-rates",read=feedReader("rates",()=>true,p=>p.answer("allow"));
+  setPermission("rates","weather","allow");
+  await assert.rejects(read(id,{}),/approval/);
+  await assert.rejects(read(id,{amount:140},true),/Invalid/);
+  assert.equal(fetch.mock.callCount(),0);
+  assert.deepEqual(await read(id,{},true),{date:row.date,rates:{EUR:1,CAD:1.4}});
+  await read(id,{});
+  assert.equal(fetch.mock.callCount(),1);
+  assert.equal(fetch.mock.calls[0].arguments[0],"https://api.frankfurter.dev/v2/rates?base=EUR&providers=ecb");
+  for(const bad of [[],[row,row],[{...row,rate:0}],[{...row,base:"USD"}],[{...row,quote:"__proto__"}],
+     [{...row,date:"2026-02-29"}],[row,{...row,quote:"EUR",rate:2}],[row,{...row,quote:"USD",date:"2026-10-15"}]])
+    assert.throws(()=>recipes.get(id).decode(bad));
+});
 test("Only named recipes and bounded numeric parameters can leave AMS",async t=>{
   const fetch=mocks(t);
   const read=feedReader("a",()=>true,()=>assert.fail());

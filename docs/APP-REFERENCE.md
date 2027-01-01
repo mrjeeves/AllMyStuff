@@ -388,10 +388,18 @@ headers, cookies, custom body or response headers cross the API.
 
 Keep the last successful result in your app data with its timestamp.
 Handle rejection when the device is offline, locked or the feed is off.
-Refresh only while visible. AMS reuses results for an hour in the open
+Refresh only while visible. AMS reuses forecasts for an hour in the open
 host and limits simultaneous work. A second device can use your saved
 forecast offline without asking for its own connection. Receiving a saved
 forecast never grants permission to fetch.
+
+For currency conversion use `window.ams.feeds.read("exchange-rates", {}, {prompt: true})`
+on the user's first refresh. This separate permission fetches the same
+[Frankfurter ECB reference table](https://frankfurter.dev/#filtering-by-provider)
+for everyone. AMS caches it for six hours. The result contains a single
+ISO date and a map of units per euro in `rates`, including EUR at 1.
+Calculate locally, show the date and source, and keep the last table
+available offline. Omit the prompt option for subsequent automatic checks.
 
 ### Private app files and databases
 

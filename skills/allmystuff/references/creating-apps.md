@@ -28,6 +28,15 @@ Give the app up to 12 short tags such as `"tags":["Games","Flying","Multiplayer"
 
 ## Build a self-contained app
 
+For public data, check for `window.ams?.feeds`. The built-in Weather feed
+accepts numeric city coordinates with
+`ams.feeds.read("weather", {latitude, longitude}, {prompt: true})`.
+Request access only on an explicit action. Leave out the prompt option
+for refreshes. Keep a dated offline copy, respect a refusal and show
+Open-Meteo attribution. Check provider terms before distribution.
+Keep direct network access disabled. Verify an offline launch, the
+one-time approval and the off switch in App settings on desktop and web.
+
 Keep the source and editable manifest outside the bundle. Start with an unused output path.
 
 ```sh

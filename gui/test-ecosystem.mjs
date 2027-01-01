@@ -67,6 +67,52 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("The host approves a named data feed once and keeps the page offline",async()=>{
+    const p=await device(true),id="test.feed";
+    let calls=0;
+    await p.route("https://api.open-meteo.com/**",async route=>{
+      calls++;
+      const list=(n,value)=>Array(n).fill(value);
+      await route.fulfill({headers:{"access-control-allow-origin":"*"},json:{
+        latitude:47.61,longitude:-122.33,utc_offset_seconds:0,
+        current_units:{temperature_2m:"°C",wind_speed_10m:"km/h"},
+        current:{time:"2026-10-14T12:15",temperature_2m:13,weather_code:0,wind_speed_10m:4,
+          relative_humidity_2m:35,apparent_temperature:12,is_day:1},
+        hourly:{time:list(24,"2026-10-14T12:00"),temperature_2m:list(24,13),weather_code:list(24,0),precipitation_probability:list(24,0)},
+        daily:{time:list(7,"2026-10-14"),weather_code:list(7,0),temperature_2m_max:list(7,15),
+          temperature_2m_min:list(7,12),precipitation_probability_max:list(7,null)}
+      }});
+    });
+    const html=`<button>Forecast</button><output></output><script>
+      let count=0;
+      document.querySelector("button").onclick=async()=>{
+        const out=document.querySelector("output");
+        try{
+          const v=await ams.feeds.read("weather",{latitude:47.61,longitude:-122.33},{prompt:true});
+          out.textContent=(++count)+" / "+v.current.temperature_2m;
+        }catch(e){out.textContent=e.message;}
+      };
+    </script>`;
+    await p.evaluate(async({id,html})=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const app={format:"ams.app/v1",id,version:"1.0.0",name:"Forecast",visibility:"private",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    },{id,html});
+    await run(p,"launch",{id});
+    const frame=p.frameLocator('iframe[title="Forecast"]');
+    await frame.locator("button").click();
+    const prompt=p.getByRole("dialog",{name:/Allow Forecast/});
+    await prompt.waitFor();
+    assert.equal(calls,0);
+    assert.equal(await frame.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content").then(s=>s.includes("connect-src 'none'")),true);
+    await prompt.getByRole("button",{name:"Allow feed"}).click();
+    await frame.getByText("1 / 13",{exact:true}).waitFor();
+    await frame.locator("button").click();
+    await frame.getByText("2 / 13",{exact:true}).waitFor();
+    assert.equal(calls,1);
+    await p.close();
+  });
   await t.test("Sharing opens the recipient in Chat, including a separate Chat window",async()=>{
     const sender=await device(), chat=await device();
     for(const page of [sender,chat])await page.evaluate(async()=>{

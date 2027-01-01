@@ -398,6 +398,13 @@ locally per device, profile, fleet, installation and source. A browser clearing
 site data resets these choices. No app definition, CLI install, fleet sync or
 guest invite grants access. Browser and OS restrictions still apply.
 
+Requesting media also stops automatic Home widget snapshots for this open
+page. To protect other sensitive views, call
+`await window.ams.privacy.hideFromWidgets()` before rendering them. Check
+that this API exists before relying on it. The exclusion lasts until the
+page is reloaded or closed. It leaves previously saved previews alone and
+does not affect system screenshots or screen sharing.
+
 ### Built-in data feeds
 
 Use `window.ams?.feeds` to detect support in both the desktop and browser

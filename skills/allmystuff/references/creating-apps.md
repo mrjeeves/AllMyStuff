@@ -37,6 +37,9 @@ out of shared state. The four permissions are separate in **Settings → Apps �
 the app → App permissions**. Each device remembers its own choices. Never
 pre-grant access during installation. Test with synthetic input, including
 Block, revoke, cancel, leaving the app and reopening it.
+AMS pauses Home widget snapshots for the page when it requests media.
+For other sensitive content, wait for `ams.privacy.hideFromWidgets()`
+before displaying it. Mask sensitive values on older hosts.
 
 For public data, check for `window.ams?.feeds`. The built-in Weather feed
 accepts numeric city coordinates with

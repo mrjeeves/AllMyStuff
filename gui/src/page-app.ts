@@ -83,6 +83,16 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   amsDatabase.install(storage);
   window.ams = Object.freeze({
     launchReason: ${handoff ? '"handoff"' : '"open"'},
+    privacy:Object.freeze({
+      hideFromWidgets(){
+        if(paused || pendingIO.size>=64)return Promise.reject(Error("Privacy request unavailable."));
+        return new Promise((resolve,reject)=>{
+          const id=++requestId, request={hideFromWidgets:true,id};
+          pendingIO.set(id,{resolve,reject,request});
+          if(port)port.postMessage(request);
+        });
+      }
+    }),
     media:Object.freeze({
       open:(input,options)=>inputRequest("live",input,options),
       capture:input=>inputRequest("capture",input)

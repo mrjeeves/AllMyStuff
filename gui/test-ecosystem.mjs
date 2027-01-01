@@ -133,6 +133,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const html=`<style>body{padding-top:9rem}button{display:block;margin:.5rem}</style>
       <button>Live microphone</button><button>Live camera</button>
       <button>File microphone</button><button>File camera</button><output></output><script>
+      if(${phone})ams.privacy.hideFromWidgets().then(()=>document.body.dataset.privacy="ready");
       const out=document.querySelector("output");
       async function run(action) {
         const [mode,input]=action.split(" ");
@@ -153,6 +154,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         view:"page",desktop:"main-if-open",page:{html,multiplayer:false}};
       await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
     },{id,html});
+    await run(p,"widget",{id,size:"large"});
     await run(p,"launch",{id});
     const frame=p.frameLocator('iframe[title="Memo"]');
     const click=async name=>{
@@ -164,12 +166,14 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const press=name=>p.getByRole("button",{name,exact:true}).click();
     const ended=()=>p.waitForFunction(()=>window.captures.every(t=>t.readyState==="ended"));
     await frame.locator("button").first().waitFor();
+    if(phone)await frame.locator('body[data-privacy="ready"]').waitFor();
     assert.match(await p.locator('iframe[title="Memo"]').getAttribute("allow"),/camera 'none'; microphone 'none'/);
     await frame.locator("button").first().evaluate(b=>b.click());
     await output("Tap a button");
     await click("Live microphone");
     await p.getByRole("dialog",{name:/Allow Memo/}).waitFor();
     assert.equal(await p.evaluate(()=>window.captures.length),0);
+    const excludedAt = await p.evaluate(()=>Date.now());
     await press("Always allow on this device");
     await output("PCM 24000");
     await press("Stop microphone");
@@ -231,6 +235,13 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.waitForFunction(()=>!!window.finishPicker);
     await p.evaluate(()=>{window.dispatchEvent(new Event("pagehide"));window.finishPicker();});
     await ended();
+    // Desktop stopped snapshots automatically on media input. The phone
+    // requested suppression before displaying any app content.
+    const capturedAt=await p.evaluate(async id=>{
+      const {readSnapshot}=await import("/src/widget-snapshot.ts");
+      return (await readSnapshot(window.testLibrary.installed.find(r=>r.app.id===id)))?.at;
+    },id);
+    assert.ok(!capturedAt || capturedAt < excludedAt);
     await p.close();
   });
   await t.test("Sharing opens the recipient in Chat, including a separate Chat window",async()=>{

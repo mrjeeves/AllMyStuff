@@ -32,7 +32,7 @@
   import { PUBLIC_VENUE_ID } from "../../venues";
 
   import type { AppLibrary } from "../../app-library.svelte";
-  import { watchWidget } from "../../widget-snapshot";
+  import { watchWidget, excludeWidgetFrame } from "../../widget-snapshot";
   import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
   import { mediaScope } from "../../app-media";
   import { sourceOf } from "../../domain-library";
@@ -273,7 +273,13 @@
         barrier!.finish(!data.failed && data.save===checkpoint && checkpoint===storage.read());
         return;
       }
+      if(data?.hideFromWidgets===true && Number.isSafeInteger(data.id)) {
+        excludeWidgetFrame(frame);
+        channel.port1.postMessage({reply:data.id,value:true});
+        return;
+      }
       if(data?.media!==undefined) {
+        if(data.media==="live" || data.media==="capture") excludeWidgetFrame(frame);
         media.message(data,channel.port1,valid);
         return;
       }

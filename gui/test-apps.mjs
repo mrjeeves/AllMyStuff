@@ -681,7 +681,11 @@ async function checkDesktopStartup() {
 
 async function checkFolderPreviews(mobile) {
   const page = await view(mobile, true);
-  const folder = button(page, "Tools group").locator(".folder");
+  const group = button(page, "Tools group");
+  const folder = group.locator(".folder");
+  const panel = page.getByRole("dialog", { name: "Tools", exact: true });
+  const homeRects = () => page.locator(".pages, .pages .tile, .pager, .dock").evaluateAll(elements =>
+    elements.map(el => el.getBoundingClientRect().toJSON()));
   for (const count of [4, 5, 6, 7, 8]) {
     await page.evaluate(async (count) => {
       const { AppLibrary } = await import("/src/app-library.svelte.ts");
@@ -691,6 +695,14 @@ async function checkFolderPreviews(mobile) {
         await new Promise(resolve => setTimeout(resolve, 0));
         const apps = ["devices", "agents", "sharing", "performance", "sites", "security", "terminal", "library"];
         await library.saveGroup(library.groups[0], "Tools", apps.slice(0, count));
+        // Exercise a center cell and both edges with real saved positions.
+        const grid = getComputedStyle(document.querySelector(".pages .grid"));
+        const lastColumn = grid.gridTemplateColumns.split(" ").length - 1;
+        const lastRow = grid.gridTemplateRows.split(" ").length - 1;
+        const group = library.groups[0];
+        const column = count === 5 ? Math.floor(lastColumn / 2) : count === 6 || count === 8 ? lastColumn : 0;
+        const row = count === 5 ? 1 : count === 6 || count === 7 ? lastRow : 0;
+        await library.place(group.id, { page: 0, row, column }, "", [{ key: group.id, group }]);
       } finally { stop(); }
     }, count);
     await page.reload();
@@ -702,6 +714,65 @@ async function checkFolderPreviews(mobile) {
     else if (count === 8) assert.deepEqual(widths, Array(8).fill(14));
     else assert.deepEqual(widths, [21, 21, 21, ...Array(count - 3).fill(10)]);
     await screenshot(page, "folder-" + count + (mobile ? "-mobile" : "-desktop"));
+    const before = await homeRects();
+    const icon = await folder.boundingBox();
+    const area = await page.locator(".pages").boundingBox();
+    const hover = !mobile && count === 4;
+    if (hover) await folder.hover();
+    else if (mobile) await group.tap();
+    else await group.click();
+    await panel.waitFor();
+    await panel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const box = await panel.boundingBox();
+    for (const [axis, length] of [["x", "width"], ["y", "height"]]) {
+      const centered = icon[axis] + (icon[length] - box[length]) / 2;
+      const expected = Math.max(area[axis], Math.min(centered, area[axis] + area[length] - box[length]));
+      assert.ok(box[length] <= area[length] + 1 && Math.abs(box[axis] - expected) <= 1);
+    }
+    assert.deepEqual(await homeRects(), before);
+    assert.equal(await panel.locator(".inside .tile").count(), count);
+    await screenshot(page, "expanded-" + count + (mobile ? "-mobile" : "-desktop"));
+    if (hover) await page.mouse.move(1, 1);
+    else if (mobile) await button(panel, "Close group").tap();
+    else await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+  }
+  if (mobile) {
+    // A large folder should scroll its own icons, including across rotation.
+    await page.evaluate(async () => {
+      const { AppLibrary } = await import("/src/app-library.svelte.ts");
+      const { parsePackage } = await import("/src/fleet-apps.ts");
+      const { memberKey } = await import("/src/app-layout.ts");
+      const library = new AppLibrary();
+      const stop = library.connect("", false);
+      try {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        for (let i = 0; i < 20; i++) {
+          const app = { format: "ams.app/v1", id: "test.list" + i, name: "List " + i, view: "checklist" };
+          await library.install({ ...parsePackage(JSON.stringify(app)), source: "own" });
+        }
+        const tools = library.groups[0];
+        await library.saveGroup(tools, tools.name, [...tools.members, ...library.installed.map(memberKey)]);
+      } finally { stop(); }
+    });
+    await page.reload();
+    await group.tap();
+    await panel.waitFor();
+    await panel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      await page.setViewportSize(size);
+      await page.waitForFunction(() => {
+        const panel = document.querySelector("dialog.expanded[open]");
+        const area = document.querySelector(".pages").getBoundingClientRect();
+        const box = panel.getBoundingClientRect();
+        return ["top", "left", "bottom", "right"].every(edge => Math.abs(box[edge] - area[edge]) < 1);
+      });
+      const inside = panel.locator(".inside");
+      await inside.locator(".tile").last().scrollIntoViewIfNeeded();
+      assert.ok(await inside.evaluate(el => el.scrollTop > 0));
+      await screenshot(page, "expanded-full-" + size.width);
+    }
+    await button(panel, "Close group").tap();
   }
   await page.context().close();
 }

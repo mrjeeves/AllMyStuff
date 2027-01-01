@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { onAmsRefresh } from "../../window-refresh";
+  import { appOptions, controlOffset, controlScope, type ControlOffsets, type ControlSide } from "../../app-options.svelte";
   import Icon from "./Icon.svelte";
   import { appIcon, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
   import GameChat from "./GameChat.svelte";
@@ -59,6 +60,12 @@
     return page.bundle && canEmbedWebApp() ? openBundle(page.bundle, n => received=n) : undefined;
   });
   const page = $derived(record.app.page!);
+  const controlKey = $derived(controlScope(record, app.localId, app.fleetNetworkId));
+  let suggestions = $state.raw<ControlOffsets>({});
+  function tabOffset(side: ControlSide) {
+    const px = appOptions.offset(controlKey, side) ?? suggestions[side];
+    return px === undefined ? null : px + "px";
+  }
   // TasksWorkspace keys AppSession by device, fleet, installation and app.
   // Pin the local checkpoint to this frame until the user closes it.
   const storage = untrack(() => library.progress(record, app.fleetNetworkId, app.localId));
@@ -255,6 +262,7 @@
     if (frame !== currentFrame || closed) return;
     if (attached === frame) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
     attached = frame;
+    suggestions = {};
     const channel = new MessageChannel();
     port = channel.port1;
     const scope=feedScope(record,app.fleetNetworkId,app.localId);
@@ -264,6 +272,13 @@
     const readFeed=feedReader(scope,valid,prompt=>feedPrompt=prompt);
     port.onmessage = ({data}) => {
       if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
+      if (data?.controls) {
+        // Only a drag in the host can write a preference. Never accept CSS
+        // from the page or send the user's placement back to the frame.
+        const left = controlOffset(data.controls.left), right = controlOffset(data.controls.right);
+        if (left !== suggestions.left || right !== suggestions.right) suggestions = {left, right};
+        return;
+      }
       if(data?.checkpoint && data.checkpoint===barrier?.id){
         barrier!.finish(!data.failed && data.save===checkpoint && checkpoint===storage.read());
         return;
@@ -605,26 +620,43 @@
       }catch(e){error=String(e);}
     });
   });
-  // A page can put a control anywhere. Let players slide either tab out of the way.
-  function movable(button: HTMLButtonElement) {
-    const tab = button.closest<HTMLElement>(".edge, .room-tray") ?? button;
-    let startY = 0, top = 0, moved = false;
-    button.onpointerdown = e => {
-      if (!e.isPrimary || e.button !== 0) return;
+  // Keep the whole side together. Only commit the visible, clamped position
+  // on release, relative to the same safe area the app sees.
+  function movable(tab: HTMLElement, side: ControlSide) {
+    let startY = 0, top = 0, moved = false, pointer: number | undefined;
+    tab.onpointerdown = e => {
+      const button = (e.target as Element).closest("button.float, .tools button.tab");
+      if (!button || !e.isPrimary || e.button !== 0 || pointer !== undefined) return;
       button.setPointerCapture(e.pointerId);
+      pointer = e.pointerId;
       startY = e.clientY;
       top = tab.offsetTop;
       moved = false;
     };
-    button.onpointermove = e => {
-      if (!button.hasPointerCapture(e.pointerId)) return;
+    tab.onpointermove = e => {
+      if (pointer !== e.pointerId) return;
       const delta = e.clientY - startY;
       if (!moved && Math.abs(delta) < 7) return;
       moved = true;
-      tab.style.setProperty("--tab-top", (top + delta) + "px");
+      tab.style.setProperty("--drag-top", (top + delta) + "px");
     };
-    button.addEventListener("click", e => {
-      if (!moved || !e.detail) return;
+    tab.onpointerup = e => {
+      if (pointer !== e.pointerId) return;
+      pointer = undefined;
+      if (!moved) return;
+      const inset = parseFloat(getComputedStyle(tab.parentElement!).paddingTop);
+      appOptions.setOffset(controlKey, side, Math.max(0, tab.offsetTop - inset));
+      tab.style.removeProperty("--drag-top");
+      if (appOptions.error) app.toast("warn", appOptions.error);
+    };
+    tab.onpointercancel = tab.onlostpointercapture = e => {
+      if (pointer !== e.pointerId) return;
+      pointer = undefined;
+      tab.style.removeProperty("--drag-top");
+    };
+    tab.addEventListener("click", e => {
+      if (!moved || !e.detail || !(e.target as Element).closest("button.float, .tools button.tab")) return;
+      moved = false;
       e.preventDefault();
       e.stopImmediatePropagation();
     }, true);
@@ -949,11 +981,11 @@
     </dialog>
   {/if}
   {#if back}
-    <div class="edge">
-      <button use:movable class="float back" aria-label="Back" title="Back" disabled={saving} onclick={saveAndClose}>
+    <div class="edge" use:movable={"left"} style:--tab-offset={tabOffset("left")}>
+      <button class="float back" aria-label="Back" title="Back" disabled={saving} onclick={saveAndClose}>
         <span><Icon name="back" size={21} /></span>
       </button>
-      <button use:movable class="float reload" aria-label="Refresh" title="Refresh this app and connections"
+      <button class="float reload" aria-label="Refresh" title="Refresh this app and connections"
         disabled={app.refreshing} aria-busy={app.refreshing} onclick={() => void app.restartNetwork()}>
         <span><Icon name="refresh" size={16}/></span>
       </button>
@@ -973,8 +1005,8 @@
       {/if}
     </div>
   {:else if !turns && page.multiplayer && canEmbedWebApp() && choices?.length === 0}
-    <div class="room-tray">
-      <button use:movable class="float room" class:active aria-label={coEditing ? "Co-Editing" : "Play together"} title={coEditing ? "Co-Editing" : "Play together"} popovertarget="game-room">
+    <div class="room-tray" use:movable={"right"} style:--tab-offset={tabOffset("right")}>
+      <button class="float room" class:active aria-label={coEditing ? "Co-Editing" : "Play together"} title={coEditing ? "Co-Editing" : "Play together"} popovertarget="game-room">
         {#if room?.reconnecting}<b class="mesh-hint" role="status">Reconnecting…</b>
         {:else if suggest}<b class="mesh-hint">Stay connected?</b>{/if}
         <span><Icon name="users" size={19} /></span>
@@ -1219,14 +1251,16 @@
   .choice small {display:block; margin-top:.15rem;}
   .page-app {
     --game-tab-size:44px;
-    --game-tab-top:calc(var(--safe-top) + 38px + var(--game-tab-size));
+    --game-tab-default:calc(38px + var(--game-tab-size));
+    --game-tab-top:calc(var(--safe-top) + var(--game-tab-default));
     position:relative; isolation:isolate; height:100%; min-height:0; overflow:auto;
     display:flex; flex-direction:column; flex:1;
     padding:var(--safe-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   .edge, .room-tray {
     position:absolute; z-index:1;
-    top:clamp(var(--safe-top), var(--tab-top, var(--game-tab-top)), 100% - var(--tab-height,var(--game-tab-size)) - env(safe-area-inset-bottom));
+    top:clamp(var(--safe-top), var(--drag-top, calc(var(--safe-top) + var(--tab-offset, var(--game-tab-default)))),
+      100% - var(--tab-height,var(--game-tab-size)) - env(safe-area-inset-bottom));
   }
   .edge {left:env(safe-area-inset-left); --tab-height:calc(2 * var(--game-tab-size))}
   .float {
@@ -1235,7 +1269,9 @@
   }
   .edge .float {justify-items:start}
   .room-tray {right:env(safe-area-inset-right);display:grid;justify-items:end;}
-  .room-tray:has(:global(.tools)) {--tab-height:calc(3 * var(--game-tab-size))}
+  .room-tray :global(.tools .tab) {touch-action:none;user-select:none}
+  .room-tray:has(:global(.tools)) {--tab-height:calc(2 * var(--game-tab-size))}
+  .room-tray:has(:global(.tools .tab + .tab)) {--tab-height:calc(3 * var(--game-tab-size) + 1px)}
   .room {position:relative;justify-items:end;}
   .float span {
     display:grid; place-items:center; height:36px;

@@ -40,6 +40,14 @@ display the reference date, and keep amounts and pairs out of feed requests.
 Keep direct network access disabled. Verify an offline launch, the
 one-time approval and the off switch in App settings on desktop and web.
 
+If AMS controls would cover your toolbar, call
+`window.ams?.controls?.suggestOffsets({left: 96, right: 136})` in the page
+before packing. Pass CSS pixels below the safe top for Back and Refresh
+on the left and room controls on the right. Repeat after layout changes.
+Each call replaces both defaults. A drag overrides just that side on that
+device until reset in App Settings. Test with a narrow screen and a fresh
+device preference.
+
 Keep the source and editable manifest outside the bundle. Start with an unused output path.
 
 ```sh

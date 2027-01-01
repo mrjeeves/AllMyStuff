@@ -25,17 +25,8 @@
     editApp:(id:string) => void;
     open:(action:"Create app"|"Install app") => void;
   } = $props();
-  import {bytesLabel} from "../../app-bundle";
-  import {storageReport,quotaMiB,setQuota} from "../../bundle-cache";
-  let limit=$state(quotaMiB());
-  let usage=$state("");
-  async function space(action="") {
-    try {
-      if(action==="set") setQuota(limit);
-      const summary=await storageReport(action==="clean");
-      usage=bytesLabel(summary.used)+" packages · "+bytesLabel(summary.expanded)+" installed files · "+bytesLabel(summary.partial)+" partial downloads · "+bytesLabel(summary.freeable)+" removable in this fleet";
-    } catch(e){usage=String(e);}
-  }
+  import PackageStorage from "../settings/PackageStorage.svelte";
+  let showSpace = $state(false);
   let dialog: HTMLDialogElement;
   let query = $state("");
   let filter = $state("All");
@@ -265,13 +256,9 @@
       <p class="empty" role="status">{!library.ready ? "Loading apps…" : term ? "No matching installed apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
     {/each}
     {/if}
-    <details class="space" ontoggle={e=>{if(e.currentTarget.open)void space();}}>
+    <details class="space" bind:open={showSpace}>
       <summary>App storage</summary>
-      <p aria-live="polite">{usage}</p>
-      <label>Device limit in MiB <input type="number" min="1" step="1" bind:value={limit}/></label>
-      <button class="btn small" onclick={()=>space("set")}>Save limit</button>
-      <button class="btn small" onclick={()=>space("clean")}>Clear unused packages</button>
-      <p>The limit covers packages and downloads together, and each expanded app. Cleaning removes old versions and partial downloads. Installed apps and saves stay here.</p>
+      {#if showSpace}<PackageStorage />{/if}
     </details>
   </section>
 {/if}
@@ -310,8 +297,6 @@
   .more,.entry {flex-wrap:wrap;}
   .space {margin:1.15rem 0 1.5rem;border-top:1px solid var(--line);padding-top:1rem;font-size:.9rem;color:var(--ink-soft)}
   .space summary {cursor:pointer;width:fit-content}
-  .space input {width:6.4rem}
-  .space p,.space button {margin:.4rem .3rem .2rem 0}
   .search {min-width:0;background:var(--fill);border-radius:.84rem;padding:0 .85rem;color:var(--ink-soft)}
   .search:focus-within {outline:2px solid var(--link)}
   .search input {flex:1;min-width:0;color:var(--ink);padding:.66rem 0;min-height:44px;border:0;outline:none;background:none;font:inherit;font-size:max(1rem,16px);}

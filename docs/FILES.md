@@ -119,12 +119,23 @@ contributions and copy settings. **Dismiss** hides the current warning
 on this device. A changed warning or a recurrence after recovery can
 notify you again.
 
+Use **Settings → Apps → Files & drives** for the default view, icon size,
+preview sidebar and hidden files on this device.
+
+**Settings → Storage** shows Fleetfiles capacity after the copy target and
+reserve. The bar counts each file once, with Chat attachments broken out.
+Open **Devices** for drive budgets or **Distribution** for copy settings.
+The bins let you review offline files, manage attachments, check app data
+and clear unused packages. The size of verified app copies on this device
+is separate from the fleet total. On the web, the bar uses the browser's
+estimate for this site. Manage fleet contributions on a desktop.
+
 Fleet devices with enough space contribute **1 GB** (1 GiB) automatically on
 one local disk, without opening Settings. Setup leaves at least **5 GiB or 10%
 of that disk free**, whichever is larger, after the contribution. Removable,
 read-only, network, and virtual adapter volumes are not enrolled automatically.
 The contribution is a storage budget, not a preallocated file. Use
-**Settings → Files → Fleetfiles storage** to change the budget or turn it off;
+**Settings → Storage → Devices** to change the budget or turn it off;
 saved contributions and opt-outs take precedence, including choices that arrive
 later from an offline device. Devices without room can become eligible after
 space is freed. Automatic contributions are shared with upgraded fleet members;

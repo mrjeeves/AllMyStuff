@@ -1,9 +1,9 @@
 <script lang="ts">
+  import SettingsSwitch from "./SecuritySwitch.svelte";
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { filesCanvasStatus, type FilesCanvasStatus } from "../../tauri";
   import { FILE_TILE_SIZES, fileTileSizeLabel } from "../../files-canvas";
-  import StorageSection from "./StorageSection.svelte";
 
   let status = $state<FilesCanvasStatus | null>(null);
   let statusError = $state(false);
@@ -17,33 +17,30 @@
 </script>
 
 <div class="section">
-  <h3>Files</h3>
-  <p class="lead">Choose how Files looks on this device.</p>
-
-  {#if !app.browserWorkspace}<StorageSection />{/if}
+  <h3>Browsing</h3>
 
   <section class="block">
     <div class="title">Default view</div>
     <div class="segmented" role="group" aria-label="Default Files view">
-      <button class:active={app.filesSettings.defaultView === "canvas"} onclick={() => app.updateFilesSettings({ defaultView: "canvas" })}>Canvas</button>
-      <button class:active={app.filesSettings.defaultView === "details"} onclick={() => app.updateFilesSettings({ defaultView: "details" })}>Details</button>
+      <button aria-pressed={app.filesSettings.defaultView === "canvas"} onclick={() => app.updateFilesSettings({ defaultView: "canvas" })}>Canvas</button>
+      <button aria-pressed={app.filesSettings.defaultView === "details"} onclick={() => app.updateFilesSettings({ defaultView: "details" })}>Details</button>
     </div>
 
     <div class="preference">
       <b>Icon size</b>
       <div class="segmented" role="group" aria-label="Default icon size">
-        {#each FILE_TILE_SIZES as size}<button class:active={app.filesSettings.thumbnailSize === size} onclick={() => app.updateFilesSettings({ thumbnailSize: size })}>{fileTileSizeLabel(size)}</button>{/each}
+        {#each FILE_TILE_SIZES as size}<button aria-pressed={app.filesSettings.thumbnailSize === size} onclick={() => app.updateFilesSettings({ thumbnailSize: size })}>{fileTileSizeLabel(size)}</button>{/each}
       </div>
     </div>
 
-    <label class="toggle">
-      <input type="checkbox" checked={app.filesSettings.showPreview} onchange={(event) => app.updateFilesSettings({ showPreview: event.currentTarget.checked })} />
-      <span><b>Preview sidebar</b><small>{app.browserWorkspace ? "Allow a preview sidebar when there is room beside the folder." : "Show previews and metadata beside the current folder."}</small></span>
-    </label>
-    <label class="toggle">
-      <input type="checkbox" checked={app.filesSettings.showHidden} onchange={(event) => app.updateFilesSettings({ showHidden: event.currentTarget.checked })} />
-      <span><b>Show hidden files</b><small>{app.browserWorkspace ? "Include names that start with a dot." : "Follow this device's native hidden-file attributes."}</small></span>
-    </label>
+    <div class="switches">
+      <SettingsSwitch title="Preview sidebar" checked={app.filesSettings.showPreview}
+        hint={app.browserWorkspace ? "Allow a preview when there’s room beside the folder." : "Show previews and metadata beside the current folder."}
+        change={showPreview => app.updateFilesSettings({ showPreview })} />
+      <SettingsSwitch title="Show hidden files" checked={app.filesSettings.showHidden}
+        hint={app.browserWorkspace ? "Include names that start with a dot." : "Use this device’s hidden-file attributes."}
+        change={showHidden => app.updateFilesSettings({ showHidden })} />
+    </div>
   </section>
 
   {#if !app.browserWorkspace}
@@ -63,19 +60,21 @@
 </div>
 
 <style>
-  .section { display: flex; flex-direction: column; gap: .9rem; }
-  h3 { margin: 0; font-size: 1.2rem; }
-  .lead, p { margin: 0; color: var(--ink-soft); font-size: .82rem; line-height: 1.5; }
-  .block { display: flex; flex-direction: column; gap: .8rem; padding: .9rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
-  .title { font-size: .82rem; font-weight: 750; color: var(--ink); }
-  .segmented { display: inline-flex; flex-wrap: wrap; align-self: flex-start; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
-  .segmented button { border: 0; border-radius: 6px; padding: .38rem .8rem; background: transparent; color: var(--ink-soft); }
-  .segmented button.active { background: var(--accent-soft); color: var(--accent-ink); }
-  .preference { display: grid; gap: .45rem; font-size: .8rem; }
-  .toggle { display: flex; align-items: flex-start; gap: .65rem; font-size: .82rem; }
-  .toggle input { margin-top: .15rem; }
-  .toggle span { display: grid; gap: .16rem; }
-  .toggle small, .muted { color: var(--ink-faint); font-size: .74rem; }
+  .section { container-type: inline-size; width: 100%; display: flex; flex-direction: column; gap: .9rem; }
+  h3 { margin: 0; font-size: 1rem; }
+  p { margin: 0; color: var(--ink-soft); font-size: .82rem; line-height: 1.5; }
+  .block { display: flex; flex-direction: column; gap: .8rem; padding: .9rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); }
+  .title { font-size: .96rem; font-weight: 700; color: var(--ink); }
+  .segmented { display: grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; background:var(--surface-2); padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
+  .preference .segmented { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  @container (min-width:39rem) {
+    .preference .segmented { grid-template-columns: repeat(6,minmax(0,1fr)); }
+  }
+  .segmented button { border: 0; border-radius: 6px; padding: .6rem .15rem; font-size:.87rem; cursor:pointer; background: transparent; color: var(--ink-soft); }
+  .segmented button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); }
+  .preference { display: grid;min-width:0; gap: .65rem; font-size: .96rem; }
+  .switches :global(label) {border-top:1px solid var(--line)}
+  .muted { color: var(--ink-faint); font-size: .74rem; }
   .stats { display: flex; flex-wrap: wrap; gap: .45rem; }
   .stats span { padding: .3rem .5rem; border-radius: 6px; background: var(--bg); color: var(--ink-soft); font-size: .72rem; }
   .danger-link { align-self: flex-start; border: 0; background: none; color: var(--danger); padding: 0; text-decoration: underline; cursor: pointer; font-size: .76rem; }

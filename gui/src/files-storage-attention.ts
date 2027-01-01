@@ -60,21 +60,21 @@ export function classifyFleetStorageAttention(
     return used > 0 ? {
       key: "no-allocation",
       title: "Fleetfiles has no configured storage",
-      message: `Fleetfiles contains ${bytesLabel(used)} of logical data, but no fleet storage is configured. Add a storage contribution in Files settings.`,
+      message: `Fleetfiles contains ${bytesLabel(used)} of logical data, but no fleet storage is configured. Add a storage contribution in Settings → Storage.`,
     } : null;
   }
   if (devices.size < replicas) {
     return {
       key: `insufficient-devices:${replicas}:${devices.size}`,
       title: "More storage devices are needed",
-      message: `Your storage plan requests ${replicas} copies on separate devices; ${devices.size} device${devices.size === 1 ? " has" : "s have"} storage configured. Add storage on another device or adjust the number of copies in Files settings.`,
+      message: `Your storage plan requests ${replicas} copies on separate devices; ${devices.size} device${devices.size === 1 ? " has" : "s have"} storage configured. Add storage on another device or adjust the number of copies in Settings → Storage.`,
     };
   }
   if (capacity > 0 && used >= capacity) {
     return {
       key: "capacity-full",
       title: "Configured Fleetfiles capacity is full",
-      message: `${bytesLabel(used)} of logical data uses all ${bytesLabel(capacity)} of configured protected capacity. Increase storage contributions or adjust the storage plan in Files settings.`,
+      message: `${bytesLabel(used)} of logical data uses all ${bytesLabel(capacity)} of configured protected capacity. Increase storage contributions or adjust the storage plan in Settings → Storage.`,
     };
   }
   const remaining = Math.max(0, capacity - used);
@@ -82,7 +82,7 @@ export function classifyFleetStorageAttention(
     return {
       key: "capacity-low",
       title: "Fleetfiles storage is running low",
-      message: `${bytesLabel(remaining)} of ${bytesLabel(capacity)} configured protected capacity remains. Increase storage contributions or adjust the storage plan in Files settings.`,
+      message: `${bytesLabel(remaining)} of ${bytesLabel(capacity)} configured protected capacity remains. Increase storage contributions or adjust the storage plan in Settings → Storage.`,
     };
   }
   return null;

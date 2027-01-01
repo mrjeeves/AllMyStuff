@@ -830,13 +830,16 @@ async function checkIconGestures(mobile) {
   await devices.waitFor();
   await click(p, "Done");
 
-  // Dragging a member past a folder's boundary dissolves a two-app folder.
+  // Dragging one app out preserves the folder and its remaining app.
   await click(grid, "Tools group");
   await lift(button(p.locator("dialog[open]"), "Terminal"));
   await drop({x: 12, y: 30});
   await button(grid, "Terminal").waitFor();
-  await button(grid, "Services").waitFor();
-  assert.equal(await button(grid, "Tools group").count(), 0);
+  await click(grid, "Tools group");
+  await button(p.locator("dialog[open]"), "Services").waitFor();
+  assert.equal(await button(p.locator("dialog[open]"), "Terminal").count(), 0);
+  await p.keyboard.press("Escape");
+  await p.locator("dialog[open]").waitFor({ state: "detached" });
   await launcherAction(p, "Arrange");
   await click(grid, "Remove Devices from Home");
   await click(p, "Cancel");
@@ -854,7 +857,7 @@ async function checkIconGestures(mobile) {
   await screenshot(p, "library-index-" + (mobile ? "mobile" : "desktop"));
   await library.getByRole("searchbox").fill("devi");
   await button(library, "Devices").waitFor();
-  assert.equal(await library.locator(".entry").count(), 1);
+  assert.equal(await library.locator(".shelf .entry").count(), 1);
   await screenshot(p, "library-" + (mobile ? "mobile" : "desktop"));
   await click(library, "Add Devices to Home");
   await click(p, "Back");
@@ -1013,6 +1016,117 @@ async function checkWidgets(mobile) {
   assert.equal(await p.locator(".pages .grid").count(), 1);
   assert.equal(await performance.count(), 1);
   assert.equal(await visible.locator(".tile").count(), 7);
+  await p.context().close();
+}
+
+async function checkStorage(mobile) {
+  const p = await view(mobile);
+  const label = mobile ? "phone" : "desktop";
+  if(!mobile) await p.setViewportSize({width:1160,height:1100});
+  await install(p, {format:"ams.app/v1",id:"test.notes",name:"Studio notes",visibility:"private",
+    view:"page",page:{html:"<p>Notes</p>"}});
+  await p.evaluate(async (mobile) => {
+    const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+    const {app}=await import("/src/store.svelte.ts");
+    const GiB=1024**3;
+    const devices=app.catalog.nodes;
+    devices[0].summary={...devices[0].summary,storage:[
+      {id:"data",kind:"ssd",name:"Studio SSD",total_bytes:512*GiB,available_bytes:232*GiB,removable:false}
+    ]};
+    const plan={
+      allocations:devices.slice(0,3).map((node,i)=>({device:node.id,volume:"data",quotaBytes:GiB*[40,32,28][i],enabled:true})),
+      deviceIntents:[],policy:{value:{replicas:2,reservePercent:10,pauseOnMetered:true,versionRetentionDays:30,rebalanceGibPerDay:50,attachmentLimitBytes:16*GiB}}
+    };
+    if(mobile) {
+      app.browserWorkspace={};
+      Object.defineProperty(navigator,"storage",{value:{estimate:async()=>({usage:3*GiB,quota:8*GiB})}});
+    }
+    let pinned=false,local=true;
+    registerBrowserBackend({
+      chat_action:()=>({used:GiB}),
+      fleet_storage_status:()=>({plan,profiles:[],logicalUsedBytes:27*GiB,attachmentUsedBytes:6*GiB,appReplicaBytes:2*GiB,protectedCapacityBytes:(plan.policy.value.replicas===2?45:25.2)*GiB}),
+      fleet_storage_set_allocation:({device,volume,quotaBytes,enabled})=>{
+        Object.assign(plan.allocations.find(a=>a.device===device && a.volume===volume),{quotaBytes,enabled});
+        window.changedVolume={volume,quotaBytes,enabled};
+      },
+      fleet_storage_set_policy:({policy})=>{plan.policy.value=policy;window.newPolicy=policy;},
+      fleetfiles_logical_list:({parent})=>({parent,entries:[
+        {path:parent+"/Project.mp4",name:"Project.mp4",kind:"file",size:GiB,materialized:local},
+        {path:"Desktop/Attachments",name:"Attachments",kind:"directory"}]}),
+      fleetfiles_activity:({paths})=>({active:[],queued:1,issues:[],waiting:[{path:"Desktop/Project.mp4",detail:"Preparing copy"}],goal:2,items:Object.fromEntries(paths.map(path=>[path,{state:pinned?"pinned":local?"local":"online",copies:1,pinned}]))}),
+      fleetfiles_storage_action:({action})=>{pinned=action==="pin";if(action==="free") local=false;return {completed:1};}
+    });
+  },mobile);
+  await click(p,"Settings");
+  const panel=p.getByRole("region",{name:"Settings",exact:true});
+  const sections=panel.getByRole("navigation",{name:"Settings sections"});
+  await click(sections,"Storage");
+  const content=panel.locator(".content");
+  const back=()=>click(panel.locator(":scope > header"),"Back");
+  const row=name=>content.getByRole("button",{name:new RegExp("^"+name)}).first().click();
+  await content.getByRole("img",{name:/used.*available/}).waitFor();
+  await screenshot(p,"storage-"+label);
+  assert.ok(await content.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  if(!mobile) {
+    assert.match(await content.innerText(),/21(\.0)? GB/);
+    await row("Distribution");
+    await content.getByLabel("Copies",{exact:true}).selectOption("3");
+    await p.waitForFunction(()=>window.newPolicy?.replicas===3);
+    assert.equal(await p.evaluate(()=>window.newPolicy.attachmentLimitBytes),16*1024**3);
+    await content.getByLabel("Copies",{exact:true}).selectOption("2");
+    await p.waitForFunction(()=>window.newPolicy?.replicas===2);
+    await content.getByText("Waiting for a copy").click();
+    await content.getByText(/Preparing copy/).waitFor();
+    await screenshot(p,"storage-copies");
+    await back();
+    await row("Devices");
+    await content.locator("summary").first().click();
+    const drive=content.getByRole("switch",{name:"Studio SSD"});
+    await drive.waitFor();
+    await screenshot(p,"storage-devices");
+    await drive.click();
+    await p.waitForFunction(()=>window.changedVolume?.enabled===false);
+    assert.equal(await p.evaluate(()=>window.changedVolume.quotaBytes),40*1024**3);
+    await drive.click();
+    await p.waitForFunction(()=>window.changedVolume.enabled);
+    await back();
+    await row("Files & folders");
+    await content.locator("summary").first().click();
+    assert.equal(await content.getByText("Attachments",{exact:true}).count(),0);
+    await click(content,"Keep offline");
+    await button(content,"Stop keeping offline").waitFor();
+    await screenshot(p,"storage-files");
+    await click(content,"Stop keeping offline");
+    await click(content,"Free up space");
+    await click(content,"Cancel");
+    await click(content,"Free up space");
+    await click(content,"Remove local copy");
+    await content.getByText(/1 confirmed.*Online only/).waitFor();
+    assert.equal(await button(content,"Free up space").count(),0);
+    await back();
+  }
+  await row("Chat attachments");
+  await content.getByLabel("Attachment storage",{exact:true}).waitFor();
+  await screenshot(p,"storage-attachments-"+label);
+  await back();
+  await row("Apps & downloads");
+  await button(content,"Clear unused packages").waitFor();
+  await content.getByText("Installed files",{exact:true}).waitFor();
+  await screenshot(p,"storage-packages-"+label);
+  await back();
+  await row("Synced app data");
+  await content.getByText(/Choose an app to review/).waitFor();
+  await row("Studio notes");
+  await content.locator("summary").filter({hasText:"App data"}).click();
+  await content.getByLabel("Limit in MiB",{exact:true}).waitFor();
+  await screenshot(p,"storage-apps-"+label);
+  await back();
+  if(mobile)await back();
+  await click(sections,"Apps");
+  await click(content,"Files & drives");
+  await content.getByRole("group",{name:"Default Files view"}).waitFor();
+  assert.equal(await content.getByText("Storage bins").count(),0);
+  await screenshot(p,"files-settings-"+label);
   await p.context().close();
 }
 
@@ -2644,6 +2758,8 @@ async function checkSeparateFlows(mobile) {
 
 try {
   await checkDesktopStartup();
+  await checkStorage(false);
+  await checkStorage(true);
   await checkIconGestures(false);
   await checkIconGestures(true);
   const securityPage = await view(false);

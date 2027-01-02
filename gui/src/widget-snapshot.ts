@@ -117,6 +117,12 @@ function visible(frame: HTMLIFrameElement) {
 }
 
 type Viewer = {record: Installation; library: AppLibrary};
+// One-way for this document. A media frame or a sensitive page may still
+// display private pixels after the microphone or camera has stopped.
+const privateFrames = new WeakSet<HTMLIFrameElement>();
+export function excludeWidgetFrame(frame:HTMLIFrameElement) {
+  privateFrames.add(frame);
+}
 export function watchWidget(frame: HTMLIFrameElement, initial: Viewer) {
   let viewer = initial;
   let epoch = 0;
@@ -131,7 +137,7 @@ export function watchWidget(frame: HTMLIFrameElement, initial: Viewer) {
     const {record, library} = viewer;
     const key = snapshotKey(record);
     const generation = epoch;
-    const pinned = () => library.ready && library.installed.includes(record) &&
+    const pinned = () => !privateFrames.has(frame) && library.ready && library.installed.includes(record) &&
       library.widgets?.some(w => w.pin.key === appKey(record.app.id)) && snapshotEnabled(record);
     if (!pinned() || !frame.contentWindow || document.hidden || (record.app.page && loads > 1)) return;
     const rect = visible(frame);

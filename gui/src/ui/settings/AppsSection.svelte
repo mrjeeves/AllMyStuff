@@ -5,6 +5,7 @@
   import type { Item } from "../tasks/catalog";
   import FilesSection from "./FilesSection.svelte";
   import AppConnections from "./AppConnections.svelte";
+  import AppPermissions from "./AppPermissions.svelte";
   import AppData from "./AppData.svelte";
   import { sharedFolders } from "../../app-folders";
   import { isMobile } from "../../tauri";
@@ -27,7 +28,7 @@
     type Mode,
   } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
-  import { appOptions, builtInKey } from "../../app-options.svelte";
+  import { appOptions, builtInKey, controlScope } from "../../app-options.svelte";
   import AppIcon from "../tasks/AppIcon.svelte";
   import Icon from "../tasks/Icon.svelte";
   import Security from "../Security.svelte";
@@ -101,6 +102,9 @@
   let problem = $state(""),
     busy = $state(false);
   const progress = $derived(record?.app.page && library.progress(record, app.fleetNetworkId, app.localId));
+  const controlKey = $derived(record?.app.page && controlScope(record, app.localId, app.fleetNetworkId));
+  const movedControls = $derived((["left", "right"] as const).filter(side =>
+    controlKey && appOptions.offset(controlKey, side) !== undefined));
   let revision = $state(0);
   const sync = $derived.by(() => {
     void revision;
@@ -195,7 +199,7 @@
       >
     </div>
   </div>
-  {#if !record || record.app.overview.recent || (record.app.overview.attention && record.app.view !== "room") || record.app.view === "checklist" || tab}
+  {#if !record || record.app.overview.recent || (record.app.overview.attention && record.app.view !== "room") || record.app.view === "checklist" || tab || movedControls.length}
     <h3>On this device</h3>
     <section>
       {#if !record || record.app.overview.recent}{@render toggle("Show in Recent", "recent")}{/if}
@@ -204,6 +208,14 @@
           "attention"
         )}{/if}
       {#if record?.app.view === "checklist"}{@render toggle("Show completed items", "completed")}{/if}
+      {#each movedControls as side (side)}
+        {@const group = side === "left" ? "Back and Refresh" : "Multiplayer and chat"}
+        <div class="row">
+          <span>{group}<small>Use the app’s suggested position again.</small></span>
+          <button class="btn small" aria-label={"Reset position of " + group}
+            onclick={() => appOptions.setOffset(controlKey!, side)}>Reset</button>
+        </div>
+      {/each}
       {#if tab}
         <button class="row" onclick={() => app.openSettings(tab)}
           ><span>{pages[builtin!]} settings</span><Icon name="next" size={17} /></button
@@ -295,6 +307,12 @@
     <PerformanceSection />
   {/if}
   {#if record}
+    {#if record.app.page}
+      <h3>App permissions</h3>
+      <section>
+        {#key record}<AppPermissions {library} {record}/>{/key}
+      </section>
+    {/if}
     <h3>{record.app.page ? "Saved progress" : "Connections"}</h3>
     <section>
       {#if record.app.page && sync}

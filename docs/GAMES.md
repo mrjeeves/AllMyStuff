@@ -6,6 +6,10 @@
 
 ## Play together
 
+If the AMS buttons cover your game’s toolbar, drag either group up or down.
+AMS remembers each side on this device. Game authors can [suggest starting
+positions](APP-REFERENCE.md#edge-controls).
+
 In a friend’s fleet Chat, open the share menu, choose **Play a game** and
 pick an installed multiplayer game. Or open **Play together** in the game
 and choose a friend. Online friends appear first. Use **More friends** to

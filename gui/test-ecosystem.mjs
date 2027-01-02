@@ -67,6 +67,81 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("App edge controls follow offsets until dragged on this device",async()=>{
+    const p=await device(true), id="test.offsets";
+    const install=async key=>p.evaluate(async key=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const html=`<button>Ready</button><script>
+        ams.controls.suggestOffsets({left:90,right:110});
+        ams.controls.suggestOffsets({left:0,right:144});
+      </script>`;
+      const app={format:"ams.app/v1",id:key,version:"1.0.0",name:"Offset test",visibility:"private",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:true}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    },key);
+    const left=p.locator(".page-app .edge"),right=p.locator(".page-app .room-tray");
+    const offsets=async(l,r)=>pollUntil(async()=>Promise.all([left,right].map(tab=>
+      tab.evaluate(el=>el.offsetTop-parseFloat(getComputedStyle(el.parentElement).paddingTop)))),
+      ([x,y])=>x===l&&y===r,"edge offsets "+[l,r]);
+    const suggest=values=>p.frameLocator('iframe[title="Offset test"]').locator("body")
+      .evaluate((_,v)=>window.ams.controls.suggestOffsets(v),values);
+    const drag=async(button,dy)=>{
+      const {x,y}=await button.boundingBox();
+      await p.mouse.move(x+10,y+14);
+      await p.mouse.down();
+      await p.mouse.move(x+10,y+14+dy,{steps:6});
+      await p.mouse.up();
+    };
+    await install(id);
+    await run(p,"launch",{id});
+    await offsets(0,144);
+    await suggest({});
+    await offsets(82,82);
+    await suggest({left:0,right:144});
+    await offsets(0,144);
+    await p.locator(".page-app").evaluate(el=>el.style.setProperty("--safe-top","24px"));
+    await offsets(0,144);
+    await drag(left.locator(".reload"),75);
+    await offsets(75,144);
+    await suggest({left:5,right:90});
+    await offsets(75,90);
+    await drag(right.locator(".room"),140);
+    await offsets(75,230);
+    await p.evaluate(async id=>{
+      const {appOptions,controlScope}=await import("/src/app-options.svelte.ts");
+      const record=window.testLibrary.installed.find(r=>r.app.id===id);
+      const scope=controlScope(record,window.demo.localId,window.demo.fleetNetworkId);
+      if(appOptions.offset(scope,"left")!==75 || appOptions.offset(scope,"right")!==230)
+        throw Error("Offsets must be relative to the safe area");
+      if(appOptions.offset(controlScope(record,"other-device",window.demo.fleetNetworkId),"left")!==undefined)
+        throw Error("Another device inherited the offset");
+    },id);
+    assert.equal(await p.locator("#game-room:popover-open").count(),0);
+    await p.setViewportSize({width:844,height:240});
+    await offsets(75,172);
+    await p.setViewportSize({width:390,height:844});
+    await suggest({left:40,right:15});
+    await offsets(75,230);
+    await left.locator(".back").click();
+    await left.waitFor({state:"detached"});
+    await run(p,"launch",{id});
+    await offsets(75,230);
+    await left.locator(".back").click();
+    await left.waitFor({state:"detached"});
+    await p.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    await p.getByRole("button",{name:"Reset position of Back and Refresh"}).click();
+    await run(p,"launch",{id});
+    await offsets(0,230);
+    await suggest({left:99999,right:0});
+    await offsets(await p.locator(".page-app").evaluate(el=>el.clientHeight-88),230);
+    await left.locator(".back").click();
+    await left.waitFor({state:"detached"});
+    await install("test.other");
+    await run(p,"launch",{id:"test.other"});
+    await offsets(0,144);
+    await p.close();
+  });
+
   await t.test("The host approves a named data feed once and keeps the page offline",async()=>{
     const p=await device(true),id="test.feed";
     let calls=0;
@@ -111,6 +186,137 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await frame.locator("button").click();
     await frame.getByText("2 / 13",{exact:true}).waitFor();
     assert.equal(calls,1);
+    await p.close();
+  });
+  for (const phone of [false,true]) await t.test("App input stays device-local and foreground-only on "+(phone?"phone":"desktop"),async()=>{
+    const p=await device(phone), id="test.inputs";
+    await syntheticGameAudio(p);
+    await p.evaluate(()=>{
+      const mic=navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia=async options=>{
+        if(options.audio) return mic();
+        const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
+        const stream=canvas.captureStream(12), track=stream.getVideoTracks()[0];
+        const timer=setInterval(()=>{
+          if(track.readyState==="ended")clearInterval(timer);
+          else ctx.fillRect(0,0,120,80);
+        },70);
+        window.captures.push(track);
+        return stream;
+      };
+    });
+    const html=`<style>body{padding-top:9rem}button{display:block;margin:.5rem}</style>
+      <button>Live microphone</button><button>Live camera</button>
+      <button>File microphone</button><button>File camera</button><output></output><script>
+      if(${phone})ams.privacy.hideFromWidgets().then(()=>document.body.dataset.privacy="ready");
+      const out=document.querySelector("output");
+      async function run(action) {
+        const [mode,input]=action.split(" ");
+        out.textContent="Waiting";
+        try{
+          if(mode==="File")out.textContent=(await ams.media.capture(input)).type;
+          else await ams.media.open(input,{
+            onFrame:f=>out.textContent=f.jpeg ? "Video" : "PCM "+f.rate,
+            onStop:()=>out.textContent="Ended"
+          });
+        }catch(e){out.textContent=e.message;}
+      }
+      for(const b of document.querySelectorAll("button"))b.onclick=()=>run(b.textContent);
+    </script>`;
+    await p.evaluate(async({id,html})=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const app={format:"ams.app/v1",id,version:"1.0.0",name:"Memo",visibility:"private",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    },{id,html});
+    await run(p,"widget",{id,size:"large"});
+    await run(p,"launch",{id});
+    const frame=p.frameLocator('iframe[title="Memo"]');
+    const click=async name=>{
+      const button=frame.getByText(name,{exact:true});
+      if(phone)await button.tap();
+      else await button.press("Enter");
+    };
+    const output=text=>frame.locator("output").filter({hasText:text}).waitFor();
+    const press=name=>p.getByRole("button",{name,exact:true}).click();
+    const ended=()=>p.waitForFunction(()=>window.captures.every(t=>t.readyState==="ended"));
+    await frame.locator("button").first().waitFor();
+    if(phone)await frame.locator('body[data-privacy="ready"]').waitFor();
+    assert.match(await p.locator('iframe[title="Memo"]').getAttribute("allow"),/camera 'none'; microphone 'none'/);
+    await frame.locator("button").first().evaluate(b=>b.click());
+    await output("Tap a button");
+    await click("Live microphone");
+    await p.getByRole("dialog",{name:/Allow Memo/}).waitFor();
+    assert.equal(await p.evaluate(()=>window.captures.length),0);
+    const excludedAt = await p.evaluate(()=>Date.now());
+    await press("Always allow on this device");
+    await output("PCM 24000");
+    await press("Stop microphone");
+    await output("Ended");await ended();
+    await click("Live microphone");
+    await output("PCM 24000");
+    await p.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
+    await output("Ended");await ended();
+    await click("Live camera");
+    await press("Block on this device");
+    await click("Live camera");
+    await output("blocked in App Settings");
+    assert.equal(await p.evaluate(()=>window.captures.length),2);
+    await click("File camera");
+    await press("Allow once");
+    await press("Take photo");
+    await ended();await output("Waiting");
+    await press("Use photo");await output("image/jpeg");
+    await click("File microphone");
+    await press("Allow once");
+    await press("Stop recording");
+    await ended();await output("Waiting");
+    await press("Use recording");await output("audio/wav");
+    await click("File microphone");
+    await press("Cancel");
+    await p.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    await p.getByText("Microphone & camera",{exact:false}).first().click();
+    const choices=p.locator("details.permissions select");
+    assert.deepEqual(await choices.evaluateAll(rows=>rows.map(r=>r.value)),["allow","ask","block","ask"]);
+    await choices.nth(2).selectOption("ask");
+    await p.evaluate(()=>window.demo.settingsOpen=false);
+    await run(p,"launch",{id});
+    await click("Live camera");
+    await press("Allow once");
+    await output("Video");
+    await click("Live microphone");
+    await p.getByRole("button",{name:"Stop microphone"}).waitFor();
+    await p.waitForFunction(()=>window.captures.at(-1).kind==="audio");
+    // A change from a different settings window must stop only the affected stream.
+    await p.evaluate(()=>{
+      const key=Object.keys(localStorage).find(k=>k.endsWith("/microphone/live"));
+      localStorage.setItem(key,"block");
+      window.dispatchEvent(new StorageEvent("storage",{key,newValue:"block"}));
+    });
+    await p.getByRole("button",{name:"Stop microphone"}).waitFor({state:"hidden"});
+    await p.waitForFunction(()=>window.captures.at(-1).readyState==="ended");
+    assert.equal(await p.evaluate(()=>window.captures.at(-2).readyState),"live");
+    await press("Stop camera");
+    await ended();
+    // Closing the app while the system picker is still up must stop a late track.
+    await p.evaluate(()=>{
+      const fake=navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia=options=>new Promise(resolve=>{
+        window.finishPicker=()=>resolve(fake(options));
+      });
+    });
+    await click("Live camera");
+    await press("Allow once");
+    await p.waitForFunction(()=>!!window.finishPicker);
+    await p.evaluate(()=>{window.dispatchEvent(new Event("pagehide"));window.finishPicker();});
+    await ended();
+    // Desktop stopped snapshots automatically on media input. The phone
+    // requested suppression before displaying any app content.
+    const capturedAt=await p.evaluate(async id=>{
+      const {readSnapshot}=await import("/src/widget-snapshot.ts");
+      return (await readSnapshot(window.testLibrary.installed.find(r=>r.app.id===id)))?.at;
+    },id);
+    assert.ok(!capturedAt || capturedAt < excludedAt);
     await p.close();
   });
   await t.test("Sharing opens the recipient in Chat, including a separate Chat window",async()=>{

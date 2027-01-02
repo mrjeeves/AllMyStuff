@@ -16,7 +16,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 <script>
 (() => {
   const handlers = new Map();
-  let port, session, social, rememberRoom=false, startCoEditing=false;
+  let port, session, social, rememberRoom=false, startCoEditing=false, controls;
   // Opaque frames cannot register workers. Make a normal feature check
   // safe for games that also support installation as standalone PWAs.
   try { void navigator.serviceWorker; }
@@ -41,6 +41,21 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   })});
   const pendingIO=new Map();
   let requestId=0;
+  const mediaSessions=new Map();
+  function inputRequest(media,input,options) {
+    if(!port || paused || pendingIO.size>=64)return Promise.reject(Error("Input unavailable."));
+    if(input!=="microphone" && input!=="camera")return Promise.reject(Error("Unknown input."));
+    if(media==="live" && typeof options?.onFrame!=="function")return Promise.reject(Error("Provide onFrame."));
+    return new Promise((resolve,reject)=>{
+      const id=++requestId, request={media,input,id};
+      pendingIO.set(id,{request,reject,resolve:value=>{
+        if(media==="capture")return resolve(value);
+        mediaSessions.set(id,options);
+        resolve(Object.freeze({stop:()=>port.postMessage({media:"stop",id})}));
+      }});
+      port.postMessage(request);
+    });
+  }
   function file(action,path,options={}) {
     if(paused)return Promise.reject(Error("Game transfer in progress."));
     return new Promise((resolve,reject)=>{
@@ -67,7 +82,29 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   ${databaseScript}
   amsDatabase.install(storage);
   window.ams = Object.freeze({
+    controls: Object.freeze({
+      suggestOffsets({left,right}={}) {
+        if ([left,right].some(v=>v!==undefined && (!Number.isFinite(v) || v<0)))
+          throw new TypeError("Use non-negative pixel offsets for left and right.");
+        controls={left,right};
+        if (port) port.postMessage({controls});
+      }
+    }),
     launchReason: ${handoff ? '"handoff"' : '"open"'},
+    privacy:Object.freeze({
+      hideFromWidgets(){
+        if(paused || pendingIO.size>=64)return Promise.reject(Error("Privacy request unavailable."));
+        return new Promise((resolve,reject)=>{
+          const id=++requestId, request={hideFromWidgets:true,id};
+          pendingIO.set(id,{resolve,reject,request});
+          if(port)port.postMessage(request);
+        });
+      }
+    }),
+    media:Object.freeze({
+      open:(input,options)=>inputRequest("live",input,options),
+      capture:input=>inputRequest("capture",input)
+    }),
     feeds: Object.freeze({
       read(feed,input,options) {
         if(paused || pendingIO.size>=64)return Promise.reject(Error("Feed busy."));
@@ -150,6 +187,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   addEventListener("message", e => {
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
+    if(controls)port.postMessage({controls});
     if(startCoEditing)port.postMessage({coedit:true});
     for(const entry of pendingIO.values())port.postMessage(entry.request);
     const ready = () => port.postMessage({ready:true,rememberRoom,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
@@ -158,6 +196,18 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
+      if(data.mediaFrame) {
+        const id=data.mediaFrame;
+        try { mediaSessions.get(id)?.onFrame(data.packet); }
+        finally { port.postMessage({media:"ack",id}); }
+        return;
+      }
+      if(data.mediaEnded) {
+        const session=mediaSessions.get(data.mediaEnded);
+        mediaSessions.delete(data.mediaEnded);
+        session?.onStop?.(data.reason);
+        return;
+      }
       if(data.event==="resume-play"){
         savingForMove=paused=undefined;
         if(hiddenForMove){

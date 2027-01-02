@@ -158,6 +158,31 @@ The CLI equivalent is `apps widget ID --size small`. For a web app, add
 `--snapshot off` to keep the icon or `--snapshot on` to resume automatic
 updates. `apps library --json` shows the preference on each eligible widget.
 
+### Edge controls
+
+In a self-contained page, leave room for your toolbar by suggesting where
+AMS should put its controls. The same call works in an inline page or a
+packaged folder on desktop and web.
+
+```js
+window.ams?.controls?.suggestOffsets({ left: 96, right: 136 });
+```
+
+Each value is the distance in CSS pixels from the top of the app’s usable
+area to the top of the group. AMS accounts for the device’s safe area.
+The left group holds Back and Refresh when present. The right group holds
+multiplayer or Co-Editing, chat and voice. Use finite, non-negative numbers.
+Zero aligns with the top. AMS keeps the controls on screen as the window changes.
+
+Call on startup and again when the layout changes. Each call replaces both
+suggestions. Omit a side to use the AMS default, or call `suggestOffsets()`
+to clear both. Older hosts ignore the optional call.
+
+Dragging a group overrides just that side for this installation on this
+device, including after updates. In **App Settings → On this device**,
+choose **Reset** beside the group to follow the current suggestion again.
+Positions stay outside app storage, fleet saves and shared navigation.
+
 ### Web app snapshots
 
 Web app widgets show a recent image when one is available. The camera
@@ -360,6 +385,50 @@ Open cached replicas first. Read missing ones in the background and merge
 edits when they arrive. Retrying a storage read should stay in the running
 frame. Browser-native form submission and page reloads are unsuitable for
 the isolated frame. See the adapter's local form helper.
+
+### Camera and microphone
+
+Call `window.ams.media` from a button in an installed page app. Check for
+`window.ams?.media` first and offer file import on older hosts. Keep the
+sandbox intact. AMS opens the device and handles the system prompt.
+
+For a single item, call `await ams.media.capture("camera")` for a JPEG or
+`await ams.media.capture("microphone")` for a WAV up to ten minutes long.
+The user previews the result in AMS. Only **Use photo** or **Use recording**
+delivers a Blob. Cancellation rejects the request.
+
+For a meter, live camera preview or an app with its own recording controls,
+request live input. For example, in a Record click handler:
+
+```js
+try {
+  const mic = await window.ams.media.open("microphone", {
+    onFrame({ samples, rate }) { drawMeter(samples, rate); },
+    onStop() { clearMeter(); }
+  });
+  stopButton.onclick = () => mic.stop();
+} catch (error) { showStatus(error.message); }
+```
+
+Audio arrives in mono Int16Array PCM frames with the sample rate in Hz.
+Camera frames have `jpeg` (Uint8Array), `width` and `height`. Process frames
+promptly. Slow apps may miss frames. AMS keeps Stop visible and ends input on
+lock, loss of focus, refresh, departure or revocation. The app must ask again
+from a new user action to restart. Chat and game voice use separate paths.
+
+**Settings → Apps → the app → App permissions** has four independent
+choices for live microphone, recordings, live camera and photos. Ask is the
+default. Allow once lasts for one request. Always allow and Block are stored
+locally per device, profile, fleet, installation and source. A browser clearing
+site data resets these choices. No app definition, CLI install, fleet sync or
+guest invite grants access. Browser and OS restrictions still apply.
+
+Requesting media also stops automatic Home widget snapshots for this open
+page. To protect other sensitive views, call
+`await window.ams.privacy.hideFromWidgets()` before rendering them. Check
+that this API exists before relying on it. The exclusion lasts until the
+page is reloaded or closed. It leaves previously saved previews alone and
+does not affect system screenshots or screen sharing.
 
 ### Built-in data feeds
 

@@ -371,6 +371,13 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     // Unverified sightings belong only in the directory. They must never
     // reach application routes or the authorized Fleetfiles peer list.
     const members = roster ? peers.filter(peer => !!proof?.roles[peer.id]) : [];
+    if (roster) {
+      roster.link_protection = {};
+      for (const {id, dataProtection} of members) {
+        if (dataProtection === "hybrid_tls") roster.link_protection[id] = "hybrid_tls";
+        if (dataProtection === "classical") roster.link_protection[id] = "classical_dtls";
+      }
+    }
     const pending = roster ? peers.filter(peer => !allowed(peer.id) && !proof?.removed.includes(canonical(peer.id)))
       .map(({ id, name }) => ({ id, name })) : [];
     events.devices(roster, currentAddress, members, certificate.proof.key, pending, roster ? fleetId : undefined);

@@ -377,8 +377,11 @@ test("layout records cannot inject styling or hide apps with invalid group metad
     assert.throws(() => setBackground({ photo }, layout));
 });
 
-test("an unset background uses Sunset without overriding a saved plain background", () => {
+test("an unset background uses Tideline and respects saved backgrounds, including the old default", () => {
   const layout = new Map();
+  assert.deepEqual(readBackground(layout), { preset: "Tideline" });
+  assert.equal(layout.size, 0);
+  update(layout, setBackground({ preset: "Sunset" }, layout));
   assert.deepEqual(readBackground(layout), { preset: "Sunset" });
   update(layout, setBackground({ preset: "Default" }, layout));
   assert.deepEqual(readBackground(layout), { preset: "Default" });

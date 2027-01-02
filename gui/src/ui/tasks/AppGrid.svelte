@@ -29,6 +29,7 @@
   import DownloadBadge from "./DownloadBadge.svelte";
   import HomeActions, { type HomeAction } from "./HomeActions.svelte";
   import { appDrag, type Drag, type Side } from "./app-drag";
+  import { positionFolder } from "./folder-panel";
   import type { AppTile as Tile } from "./catalog";
   type Folder = {
     key: string;
@@ -72,6 +73,7 @@
     input = $state<HTMLInputElement>();
   let opened = $state(""),
     editing = $state(false),
+    naming = $state(false),
     name = $state(""),
     selection = $state<string[]>([]);
   let original = $state.raw<AppGroup>(),
@@ -562,6 +564,10 @@
     goTo(page + direction);
   }
   function pageKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && previewing) {
+      dialog?.close();
+      return;
+    }
     if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && itemMenu(e)) return;
     if (
       e.key === "Escape" &&
@@ -732,12 +738,62 @@
     moving = notice = error = "";
     arranging = true;
   }
-  function open(group: AppGroup) {
+  let previewing = false;
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  function cancelHover() {
+    clearTimeout(hoverTimer);
+    hoverTimer = undefined;
+  }
+  onDestroy(cancelHover);
+  function hoverFolder(e: PointerEvent, group: AppGroup) {
+    if (e.pointerType !== "mouse" || e.buttons || hoverTimer || opened || active || menuOpen || busy ||
+        !matchMedia("(any-hover: hover)").matches) return;
+    const tile = e.currentTarget as HTMLElement;
+    hoverTimer = setTimeout(() => {
+      cancelHover();
+      if (tile.querySelector(".tile-face:hover") && !opened && !active && !menuOpen && !busy &&
+          !document.querySelector("dialog[open]") && !document.activeElement?.matches("input,textarea,[contenteditable]"))
+        open(group, true);
+    }, 350);
+  }
+  function leaveFolder() {
+    cancelHover();
+    if (!previewing) return;
+    hoverTimer = setTimeout(() => {
+      cancelHover();
+      if (previewing && !dialog?.matches(":hover")) dialog?.close();
+    }, 140);
+  }
+  function pinFolder() {
+    cancelHover();
+    if (!previewing || !dialog) return;
+    previewing = false;
+    // An intentional interaction gets normal dialog focus and dismissal.
+    dialog.open = false;
+    dialog.showModal();
+  }
+  function open(group: AppGroup, preview = false) {
+    cancelHover();
     error = "";
     editing = false;
     opened = group.id;
-    dialog?.showModal();
+    if (previewing && !preview) return pinFolder();
+    previewing = preview;
+    // Hover must not steal keyboard focus or make the rest of Home inert.
+    if (preview && dialog) dialog.open = true;
+    else dialog?.showModal();
   }
+  const expanded = $derived(!!opened && !editing && !naming);
+  const folderSize = $derived(contents.length);
+  $effect(() => {
+    if (!expanded || !dialog || !strip) return;
+    const icon = strip.querySelector<HTMLElement>(`[data-folder="${CSS.escape(opened)}"] .folder`);
+    if (!icon || !folderSize) {
+      dialog.close();
+      return;
+    }
+    return positionFolder(dialog, strip, icon, folderSize);
+  });
   async function edit(group?: AppGroup, members?: string[]) {
     original = group;
     name = group?.name ?? "New group";
@@ -831,8 +887,10 @@
       void save(group, group.name, [...group.members, from]);
     } else void makeFolder(to, from);
   }
-  let naming = $state(false);
   function dismiss() {
+    if (dialog?.open) return;
+    cancelHover();
+    previewing = false;
     if (arranging) setArranging(false);
     opened = "";
     editing = false;
@@ -1239,8 +1297,19 @@
 {/snippet}
 
 {#snippet folderArt(card: Folder)}
-  <span class="folder" class:many={card.items.length > 4}>
-    {#each card.items.slice(0, 9) as item}<AppIcon id={item.icon} size={card.items.length > 4 ? 14 : 21} />{/each}
+  {@const many = card.items.length >= 8}
+  {@const corner = card.items.length >= 5 && !many}
+  <span class="folder" class:many>
+    {#each card.items.slice(0, corner ? 3 : 9) as item}
+      <AppIcon id={item.icon} size={many ? 14 : 21} />
+    {/each}
+    {#if corner}
+      <span class="folder-corner">
+        {#each card.items.slice(3) as item}
+          <AppIcon id={item.icon} size={10} />
+        {/each}
+      </span>
+    {/if}
   </span>
 {/snippet}
 
@@ -1262,6 +1331,12 @@
       class:after={drag?.over === card.key && drag.side === "after"}
       class:held={drag?.key === card.key}
       aria-label={"group" in card ? card.title + " group" : card.title}
+      aria-haspopup={"group" in card ? "dialog" : undefined}
+      aria-expanded={"group" in card ? opened === card.key : undefined}
+      data-folder={"group" in card ? card.key : undefined}
+      onpointermove={"group" in card ? e => hoverFolder(e, card.group) : undefined}
+      onpointerleave={"group" in card ? leaveFolder : undefined}
+      onpointerdown={"group" in card ? cancelHover : undefined}
       aria-busy={job ? true : undefined}
       aria-describedby={"app-detail-" + card.key}
       data-app={local || pending ? undefined : card.key}
@@ -1324,7 +1399,9 @@
 {/snippet}
 {#if !opened}{@render ghost()}{/if}
 
-<dialog bind:this={dialog} aria-labelledby="group-title" onclose={dismiss} closedby="any">
+<dialog bind:this={dialog} aria-labelledby="group-title" onclose={dismiss} closedby="any"
+  class:expanded onpointerenter={cancelHover} onpointerleave={leaveFolder} onpointerdown={pinFolder}
+  onfocusin={pinFolder}>
   <div class="head">
     {#if naming && current}
       <form class="rename" onsubmit={e => {
@@ -1335,12 +1412,14 @@
         <button class="btn primary small" disabled={busy || !validGroupName(name)}>Done</button>
       </form>
     {:else}
-      <h2 id="group-title">{editing ? (original ? "Edit group" : "New group") : (current?.name ?? "App group")}</h2>
+      <h2 id="group-title" title={expanded ? current?.name : undefined}>
+        {editing ? (original ? "Edit group" : "New group") : (current?.name ?? "App group")}
+      </h2>
     {/if}
     <div class="actions">
       {#if current && !folder?.local && !editing && !arranging && !naming}{@render arrangeButton()}<button
-          class="btn small"
-          onclick={() => edit(current)}>Edit</button
+          class="btn small" aria-label="Edit" title="Edit group"
+          onclick={() => edit(current)}><Icon name="edit" size={16} /></button
         >{/if}
       <button class="btn small close" aria-label="Close group" onclick={() => dialog?.close()}>×</button>
     </div>
@@ -1395,7 +1474,7 @@
     </form>
   {:else if current}
     {#if folder?.local}<p>Saved on this device. Choose an app to review its connections or remove the shortcut.</p>{/if}
-    {#if arranging}{@render orderBar()}{/if}
+    {#if arranging && !drag}{@render orderBar()}{/if}
     <div
       class="grid inside"
       class:arranging
@@ -1439,11 +1518,11 @@
         </button>
       {/each}
     </div>
-    {#if arranging && !folder?.local && !library.automatic}
+    {#if arranging && !drag && !folder?.local && !library.automatic}
       {#if selected}
         <button class="btn small" disabled={busy} onclick={() => outsideFolder(moving)}>Move to Home</button>
       {:else}
-        <p class:outside={drag?.over === "outside"}>{drag?.over === "outside" ? "Release to move to Home" : "Drag an app outside this folder to move it to Home."}</p>
+        <p>Drag an app outside this folder to move it to Home.</p>
       {/if}
     {/if}
     {@render ghost()}
@@ -1783,6 +1862,12 @@
   }
   .folder.many {
     grid-template-columns: repeat(3, 14px);
+  }
+  .folder-corner {
+    display: grid;
+    grid-template-columns: repeat(2, 10px);
+    gap: 1px;
+    align-content: start;
   }
   .folder :global(svg) {
     pointer-events: none;
@@ -2253,6 +2338,92 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     font-size: 0.83rem;
   }
+  dialog.expanded {
+    position: fixed;
+    inset: var(--folder-y) auto auto var(--folder-x);
+    z-index: 50;
+    margin: 0;
+    box-sizing: border-box;
+    width: var(--folder-width);
+    max-width: none;
+    max-height: var(--folder-height);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 0 8px 8px;
+    border-color: #ffffff35;
+    /* A backdrop filter here would clip and displace the fixed drag preview. */
+    background: linear-gradient(150deg, #9891ff13, transparent 75%), var(--surface);
+    box-shadow: inset 0 1px 0 #ffffff13, 0 10px 32px #08071466, 0 2px 8px #08071430;
+  }
+  dialog.expanded::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+  dialog.expanded[open]:not(:has(.order)) {
+    display: flex;
+    flex-direction: column;
+  }
+  .expanded .inside:not(.arranging) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .expanded .head {
+    min-height: 48px;
+    margin: 0 0 0 6px;
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+  .expanded h2 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 1rem;
+    margin: 0;
+  }
+  .expanded .head .actions {
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+  .expanded .head .btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .expanded .head .btn span { display: none; }
+  .expanded .inside {
+    grid-template-columns: repeat(var(--folder-columns), minmax(0, 1fr));
+    gap: 0;
+  }
+  .expanded .tile-face {
+    box-sizing: border-box;
+    padding: 6px 2px 0;
+    gap: 6px;
+    min-height: 98px;
+  }
+  .expanded .art { margin: 0; }
+  .expanded .tile strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.2;
+    font-size: 1em;
+  }
+  dialog.expanded:global(.short-folder) { padding-bottom: 2px; }
+  .expanded:global(.short-folder) .head { min-height: 38px; }
+  .expanded:global(.short-folder) .tile-face { min-height: 68px; gap: 3px; padding-top: 2px; }
+  .expanded:global(.short-folder) .art { zoom: 0.8; }
+  .expanded:global(.short-folder) .tile strong { -webkit-line-clamp: 1; line-clamp: 1; }
+  dialog:not(.expanded) .inside.pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (max-width: 445px) {
+    dialog:not(.expanded) .inside { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .close {
     font-size: 1.2rem;
     height: 2.05rem;
@@ -2271,7 +2442,6 @@
     gap: 0.5rem;
   }
   .rename input { min-width: 0; }
-  .outside { color: var(--accent-ink); font-weight: 650; }
   dialog p {
     font-size: 0.9rem;
   }
@@ -2395,9 +2565,6 @@
       margin-bottom: 0.35em;
     }
   }
-  .inside.pair {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   @container launcher (width < 256px) {
     .page-controls button:not(.dot) {
       width: 34px;
@@ -2415,11 +2582,6 @@
     }
     .pages .grid {
       padding-block: 0;
-    }
-  }
-  @media (max-width: 445px) {
-    .inside {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
   /* Keep the measured strip independent of its row count on rotation. */

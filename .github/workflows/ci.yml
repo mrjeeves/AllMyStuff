@@ -273,6 +273,8 @@ jobs:
         run: cargo check --locked --no-default-features
       - name: test
         working-directory: node
+        env:
+          AMS_TEST_SCM: ${{ runner.os == 'Windows' && runner.environment == 'github-hosted' && '1' || '0' }}
         run: cargo test --locked
       - name: SMB dependency licenses and distribution notices
         working-directory: node

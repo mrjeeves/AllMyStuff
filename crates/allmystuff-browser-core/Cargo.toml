@@ -22,7 +22,7 @@ serde_json.workspace = true
 wasm-bindgen = "=0.2.122"
 
 allmystuff-peer = { path = "../allmystuff-peer" }
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "c525931b42a5f513dea3bdeb113db891ad794887", features = ["nostr"] }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb", features = ["nostr"] }
 
 [dev-dependencies]
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }

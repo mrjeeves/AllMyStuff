@@ -10,25 +10,44 @@ before changing it.
 1. Update every local client and service using the same profile. An older
    device across the network can remain on its current release. An older
    application reading converted files on this machine cannot.
-2. Check which account and profile directory the service uses. Stop AMS,
-   MyOwnMesh and their clients, then follow the
-   [MyOwnMesh enrollment steps](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SECRET-STORAGE.md).
-   Keep the recovery file and passphrase separately.
-3. Restart under the real service account. Check the device ID, owner,
-   fleet and Chat archive. Check the service logs for migration errors
-   before retiring old keys or moving devices.
-4. For a new backup, stop the services again and copy the whole protected
-   directory, including hidden files. Retain the header in `.secrets`,
-   `allmystuff-ownership.json`, `.secrets/ams-chat.key` and the Chat database.
-   The encrypted recovery file by itself cannot recreate these records.
+2. Confirm the service account and profile directory. Stop all profile
+   readers. Follow the [MyOwnMesh enrollment steps](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SECRET-STORAGE.md)
+   with `--backend auto`. Store the recovery file and passphrase separately.
+3. If verification is pending, start the installed services. The supervised
+   node and its paired MyOwnMesh executable must both open the proposed
+   key. Check `myownmesh identity storage`. If the check fails, keep the
+   active profile and use `myownmesh identity cancel-protection` before
+   retrying. A GUI launch alone cannot approve the change.
+4. Once verified, stop all profile readers, run
+   `myownmesh identity finish-protection`, then restart. Check the device
+   ID, owner, fleet and Chat archive before retiring the old backup.
+5. Stop the services before making a new backup. Include hidden files,
+   especially the header in `.secrets`, `allmystuff-ownership.json`,
+   `.secrets/ams-chat.key` and the Chat database. The recovery file alone
+   cannot recreate these records.
 
-For unattended Windows startup, machine DPAPI can be shared between the
-service and desktop. Restrict filesystem access to trusted users and the
-service. For unattended Linux startup, both services and maintenance tools
-need the same systemd credential. Login keyrings and user DPAPI are suitable
-only when all processes have access at startup. Rehearse a cold boot before
-relying on remote access. No internet connection or runtime passphrase is
-required with an available local provider.
+Always On checks the active profile before installing or restarting. Windows
+uses machine DPAPI. Restrict access to the profile to trusted users and the
+service. Linux system units use a host credential delivered by systemd.
+User units require systemd user credential support or a manually supplied
+credential. Keep portable storage on unsupported hosts, including macOS
+services that could require a login Keychain prompt. Per-user services
+retain their existing login requirements.
+
+### Unattended access release check
+
+Use a disposable machine with an independent way back in. Compare the same
+device before and after enrollment from a second, authorized device.
+
+- Reboot Windows and connect before local sign-in. Confirm the same device
+  ID and fleet permissions. Sign in through the normal OS screen.
+- Lock and reconnect. Exercise a UAC consent prompt, cancel it and check
+  that the desktop returns. Sign out, reconnect and sign in again.
+- Restart Always On with the GUI closed. Verify the same device comes
+  back without a credential prompt, including with internet access off
+  on a shared LAN. Confirm an unauthorized device still cannot connect.
+- On Linux, verify service startup and identity continuity without an
+  unlocked desktop keyring. Screen access still depends on the OS session.
 
 The node seals its ownership record, including the fleet key, roster and
 claim code, the first time it opens an enrolled profile. A locked or invalid

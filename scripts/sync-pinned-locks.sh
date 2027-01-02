@@ -74,7 +74,7 @@ sync_workspace() {
   local manifest="$1" lock="$2" package
   shift 2
   sync_manifest "$manifest" "$@"
-  if [[ "$lock" == "$ROOT/node/Cargo.lock" ]]; then
+  if [[ "$lock" == "$ROOT/node/Cargo.lock" || "$lock" == "$ROOT/Cargo.lock" || "$lock" == "$ROOT/gui/src-tauri/Cargo.lock" ]]; then
     set -- "$@" myownmesh-secrets
   fi
   if [[ "$MODE" == "sync" ]] && ! locked_source "$lock" >/dev/null; then
@@ -95,6 +95,7 @@ sync_workspace() {
   done
 }
 
+sync_manifest "$ROOT/crates/allmystuff-service/Cargo.toml" myownmesh-secrets
 # Update both manifests in the node workspace before Cargo resolves either one.
 sync_manifest "$ROOT/node/Cargo.toml" myownmesh-protocol myownmesh-secrets
 sync_workspace "$ROOT/node/lan/Cargo.toml" "$ROOT/node/Cargo.lock" \

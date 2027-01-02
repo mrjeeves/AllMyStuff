@@ -1310,6 +1310,21 @@ mod imp {
     // SAFETY: a process handle is valid from any thread of the process.
     unsafe impl Send for ConsoleAgent {}
 
+    fn console_session_changed(previous: u32, current: u32) -> bool {
+        current != NO_SESSION && current != previous
+    }
+
+    #[test]
+    fn console_handoff_preserves_lock_and_consent_desktops_until_a_new_session() {
+        // Lock, Winlogon and UAC change the desktop within the console session.
+        // WTS can also report NO_SESSION while the user is signing out.
+        let session = 2;
+        assert!(!console_session_changed(session, session));
+        assert!(!console_session_changed(session, NO_SESSION));
+        assert!(console_session_changed(session, 3));
+        assert!(console_session_changed(NO_SESSION, 3));
+    }
+
     impl ConsoleAgent {
         /// Launch and wrap. See [`launch_in_console_session`].
         pub fn launch(exe: &Path, args: &[&str]) -> Result<ConsoleAgent, String> {
@@ -1330,8 +1345,7 @@ mod imp {
         /// the one this agent was launched into — i.e. it is now on a desktop
         /// nobody is sitting at, and the supervisor should replace it.
         pub fn session_moved(&self) -> bool {
-            let now = active_console_session();
-            now != NO_SESSION && now != self.session
+            console_session_changed(self.session, active_console_session())
         }
 
         /// Stop the child. Terminating is correct here rather than harsh: the

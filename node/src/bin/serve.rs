@@ -559,6 +559,23 @@ async fn run<F: Future<Output = ()>>(
         }
     };
 
+    // Only the supervised owner of the control socket can confirm a trial.
+    // A new candidate must never block the active profile from starting.
+    let _lease = match (
+        wait_for_existing_owner,
+        allmystuff_protocol::myownmesh_state_dir(),
+    ) {
+        (true, Some(home)) => {
+            match daemon_spawn::verify_service_storage(&home.join(".secrets")).await {
+                Ok(lease) => lease,
+                Err(error) => {
+                    tracing::warn!(%error,"Unattended profile verification deferred. Keeping the active credentials.");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
     let ownership = match allmystuff_node::ownership::Ownership::try_load() {
         Ok(value) => value,
         Err(error) => {

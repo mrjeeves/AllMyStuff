@@ -7,8 +7,8 @@ license = "MIT"
 
 [dependencies]
 allmystuff-protocol = { path = "../../crates/allmystuff-protocol" }
-myownmesh-signaling = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "c525931b42a5f513dea3bdeb113db891ad794887" }
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "c525931b42a5f513dea3bdeb113db891ad794887" }
+myownmesh-signaling = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb" }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb" }
 anyhow = "1"
 data-encoding = "2"
 ed25519-dalek = "2"

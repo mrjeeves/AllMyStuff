@@ -3228,7 +3228,7 @@ dependencies = [
 [[package]]
 name = "myownmesh-protocol"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=ea3d3c801027647b9bd1a582c8871b4e23c213bb#ea3d3c801027647b9bd1a582c8871b4e23c213bb"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -3247,9 +3247,10 @@ dependencies = [
 [[package]]
 name = "myownmesh-secrets"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=ea3d3c801027647b9bd1a582c8871b4e23c213bb#ea3d3c801027647b9bd1a582c8871b4e23c213bb"
 dependencies = [
  "data-encoding",
+ "dirs",
  "fs2",
  "ring",
  "security-framework",
@@ -3262,7 +3263,7 @@ dependencies = [
 [[package]]
 name = "myownmesh-signaling"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=ea3d3c801027647b9bd1a582c8871b4e23c213bb#ea3d3c801027647b9bd1a582c8871b4e23c213bb"
 dependencies = [
  "async-trait",
  "bytes",

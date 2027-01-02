@@ -353,7 +353,10 @@
         requests++;
         const exporting=data.file.action==="saveAs";
         const available=()=>valid() && !error && !app.settingsOpen && !saving && !feedPrompt;
-        const operation=data.file.action==="saveDocument" || data.file.action==="saveFiles"
+        const operation=["importFile","readFile","forgetFile","showInFiles","chooseFile"].includes(data.file.action)
+          ? exporter.source(record.app.name,permissionKey,documentId,data.file,library.originals(record,app.fleetNetworkId),
+              ()=>available() && permissionKey===fileKey())
+          : data.file.action==="saveDocument" || data.file.action==="saveFiles"
           ? exporter.publish(record.app.name,permissionKey,documentId,data.file,()=>available() && permissionKey===fileKey())
           : exporting
           ? (typeof data.file.path==="string" && data.file.path.length<=1024 && data.file.data instanceof Blob && available()

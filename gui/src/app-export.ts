@@ -108,17 +108,27 @@ export function batchFiles(folder:string,group:string,files:{path:string;data:Bl
 
 // Trusted AMS code owns both the folder and the write. The app gets a
 // portable receipt, never a native path, a directory listing or a file handle.
-export async function publishFile(web:ReturnType<typeof webFleetFiles>|undefined,
-  output:Output,valid:()=>boolean):Promise<Receipt>{
-  const {folders,name,blob,expected}=output;
-  if([...folders,name].some(s=>!s || exportLeaf(s)!==s))throw Error(invalid);
+async function fingerprint(blob:Blob,valid:()=>boolean) {
   const check=()=>{if(!valid())throw Error("Save paused.")};
   const hash=sha.create();
   for(let i=0;i<blob.size;i+=1024*1024){
     check();
     hash.update(new Uint8Array(await blob.slice(i,i+1024*1024).arrayBuffer()));
   }
-  const sha256=bytesToHex(hash.digest());
+  check();
+  return bytesToHex(hash.digest());
+}
+
+export async function publishFile(web:ReturnType<typeof webFleetFiles>|undefined,
+  output:Output,valid:()=>boolean):Promise<Receipt>{
+  return writeOutput(web,output,valid,await fingerprint(output.blob,valid));
+}
+
+async function writeOutput(web:ReturnType<typeof webFleetFiles>|undefined,
+  output:Output,valid:()=>boolean,sha256:string):Promise<Receipt>{
+  const {folders,name,blob,expected}=output;
+  if([...folders,name].some(s=>!s || exportLeaf(s)!==s))throw Error(invalid);
+  const check=()=>{if(!valid())throw Error("Save paused.")};
   check();
   if(!web){
     const {invoke}=await import("@tauri-apps/api/core");
@@ -146,4 +156,114 @@ export async function publishFile(web:ReturnType<typeof webFleetFiles>|undefined
     }
   }
   return {name,sha256};
+}
+
+// Only the parent owns these records. Pages get a random handle and cannot
+// name a path or assert a digest to gain read access to someone else's file.
+export type Original={owner:string;path:string;sha256:string;size:number;type:string};
+type Web=ReturnType<typeof webFleetFiles>|undefined;
+type Head={path:string;size:number;sha256?:string|null;kind:string};
+type Page={entries:Head[];nextCursor?:string};
+export type Lookup=(query:string,cursor?:string)=>Promise<Page>;
+const missing="Original unavailable. Check Fleetfiles and try again.";
+export function validSource(path:string){
+  return typeof path==="string" && path.startsWith("Desktop/") && path.length<=3072 &&
+    path.split("/").every(s=>!!s && exportLeaf(s)===s);
+}
+export function original(value:unknown,owner:string):Original {
+  const ref=value as Original;
+  if(!ref || ref.owner!==owner || !validSource(ref.path) || !Number.isSafeInteger(ref.size) ||
+    ref.size<1 || ref.size>256*1024*1024 || typeof ref.type!=="string" || ref.type.length>120 ||
+    typeof ref.sha256!=="string" || !/^[0-9a-f]{64}$/.test(ref.sha256))throw Error(missing);
+  return ref;
+}
+
+export async function locate(ref:Original,search:Lookup,valid:()=>boolean){
+  // Prefer the original path. A rename is safe only if the bytes still
+  // match. Never follow a different file that replaced the user's original.
+  let cursor:string|undefined,found:string|undefined;
+  do{
+    if(!valid())throw Error("File access paused.");
+    const page=await search("sha256:"+ref.sha256,cursor);
+    for(const row of page.entries){
+      if(row.kind!=="file" || row.sha256!==ref.sha256 || row.size!==ref.size || !validSource(row.path))continue;
+      if(row.path===ref.path)return row.path;
+      found??=row.path;
+    }
+    cursor=page.nextCursor;
+  }while(cursor);
+  return found;
+}
+
+export async function importOriginal(web:Web,search:Lookup,folder:string,owner:string,
+  name:string,blob:Blob,valid:()=>boolean,selected?:Original):Promise<Original>{
+  if(typeof name!=="string" || name.length>1024 || !(blob instanceof Blob) || !blob.size)throw Error(invalid);
+  if(blob.size>(web?64:256)*1024*1024)throw Error(web?"Use a desktop for files over 64 MiB.":"Choose a file under 256 MiB.");
+  const leaf=exportLeaf(name);
+  const ext=leaf.match(/\.(?:wav|mp3|m4a|aac|webm|ogg|oga|opus|mp4|m4v|flac|mov|mkv|avif|heic|heif|jpg|jpeg|png|webp|gif|pdf|zip|txt|md|csv|json|docx|xlsx|pptx|odt|odp|ics|vcf)$/i)?.[0];
+  if(!ext)throw Error("Unsupported original file type.");
+  const sha256=await fingerprint(blob,valid);
+  const ref={owner,path:"Desktop/"+folder+"/"+leaf,sha256,size:blob.size,type:blob.type.slice(0,120)};
+  if(selected?.owner===owner && selected.sha256===sha256 && selected.size===blob.size &&
+    validSource(selected.path) && selected.path.endsWith("/"+leaf))ref.path=selected.path;
+  const existing=await locate(ref,search,valid);
+  if(existing)return {...ref,path:existing};
+  // First import keeps the original name. A same-name, different-content
+  // file is independent. Never supply a replacement digest for an original.
+  for(let n=1;n<=100;n++){
+    const candidate=n===1?leaf:exportLeaf(leaf.slice(0,-ext.length).slice(0,60)+" ("+n+")"+ext);
+    try{
+      await writeOutput(web,{folders:[folder],name:candidate,blob},valid,sha256);
+      return {...ref,path:"Desktop/"+folder+"/"+candidate};
+    }catch(e){
+      if(!(e instanceof Error) || e.message!==conflict)throw e;
+    }
+  }
+  throw Error("Choose another file name.");
+}
+
+async function nativeBody(path:string,size:number,valid:()=>boolean) {
+  const {invoke}=await import("@tauri-apps/api/core");
+  if(!valid())throw Error(missing);
+  let token:string;
+  try{token=await invoke("open_app_source",{path,size})}
+  catch{
+    // Newly written originals can be read locally before indexing. Remote
+    // originals use the normal Fleetfiles on-demand hydration path.
+    if(!valid())throw Error(missing);
+    await invoke("fleetfiles_materialize",{path});
+    if(!valid())throw Error(missing);
+    token=await invoke("open_app_source",{path,size});
+  }
+  const chunks:ArrayBuffer[]=[];
+  let total=0;
+  try{
+    while(total<size){
+      if(!valid())throw Error(missing);
+      const bytes=await invoke<ArrayBuffer>("read_app_source",{token,cancel:false});
+      if(!bytes.byteLength || bytes.byteLength>size-total)throw Error(missing);
+      total+=bytes.byteLength;
+      chunks.push(bytes);
+    }
+    return new Blob(chunks);
+  }finally{
+    if(total<size)await invoke("read_app_source",{token,cancel:true}).catch(()=>{});
+  }
+}
+
+export async function openOriginal(web:Web,search:Lookup,ref:Original,valid:()=>boolean){
+  async function read(path:string){
+    if(!valid() || !validSource(path))throw Error(missing);
+    const head=web?.index.get(path);
+    if(web && (!head || head.kind!=="file" || head.sha256!==ref.sha256 || head.size!==ref.size))throw Error(missing);
+    const blob=web?await web.read(head!):await nativeBody(path,ref.size,valid);
+    if(blob.size!==ref.size || await fingerprint(blob,valid)!==ref.sha256)throw Error(missing);
+    return {path,blob:blob.slice(0,blob.size,ref.type)};
+  }
+  try{return await read(ref.path)}
+  catch{
+    const path=await locate(ref,search,valid);
+    if(path && path!==ref.path)return read(path).catch(()=>{throw Error(missing)});
+    throw Error(missing);
+  }
 }

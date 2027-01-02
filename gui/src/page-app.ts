@@ -67,6 +67,14 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     });
   }
   const storage=Object.freeze({
+    importFile(name,data){
+      if(typeof name!=="string" || !(data instanceof Blob))return Promise.reject(TypeError("Choose a file."));
+      return file("importFile",name,{data});
+    },
+    readFile:ref=>file("readFile","",{ref}),
+    forgetFile:ref=>file("forgetFile","",{ref}),
+    showInFiles:(ref,document)=>file("showInFiles","",{ref,document}),
+    chooseFile:()=>file("chooseFile",""),
     saveDocument(key,name,data,previous){
       if(!(typeof data==="string" || data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)))
         return Promise.reject(TypeError("Write a string, Blob or bytes."));

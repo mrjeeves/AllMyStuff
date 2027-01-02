@@ -1888,6 +1888,7 @@
   }
 
   type WorkspaceWindowLocation =
+    | { kind: "fleet-file"; path: string; folder: boolean }
     | { kind: "fleet-home" }
     | { kind: "computer"; deviceId: string; deviceLabel: string }
     | { kind: "local-directory"; path: string }
@@ -1924,6 +1925,29 @@
       location = JSON.parse(target.slice("workspace:".length)) as WorkspaceWindowLocation;
     } catch {
       throw new Error("that Files window location is malformed");
+    }
+    if (location.kind === "fleet-file") {
+      const {validSource}=await import("../app-export");
+      if(!validSource(location.path))throw Error("Invalid Fleetfiles location.");
+      await web?.refresh();
+      const parent=location.folder?location.path:location.path.slice(0,location.path.lastIndexOf("/"));
+      fleetfilesNamespace="fleetfiles:"+app.fleetNetworkId;
+      await navigateLogicalDirectory(parent);
+      if(location.folder || logicalDirectory!==parent)return;
+      const target=()=>entries.find(e=>e.logicalPath===location.path);
+      while(!target() && nextCursor && logicalDirectory===parent){
+        const previous=nextCursor;
+        await loadMore();
+        if(nextCursor===previous)break;
+      }
+      if(logicalDirectory!==parent)return;
+      const file=target();
+      if(!file){app.toast("info","Waiting for this file to appear in Fleetfiles.");return;}
+      view="details";
+      void select(file);
+      await tick();
+      document.querySelector(`[data-files-entry-id="${CSS.escape(file.id)}"]`)?.scrollIntoView({block:"center"});
+      return;
     }
     if (location.kind === "fleet-home") {
       await navigateFleetHome();

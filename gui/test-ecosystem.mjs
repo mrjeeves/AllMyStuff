@@ -488,10 +488,15 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     });
     const denied=auto();
     const review=p.getByRole("dialog",{name:"Save to Fleetfiles"});
-    await review.getByText("Save your work automatically?").waitFor();
+    await review.getByText("Use Fleetfiles for this app?").waitFor();
     await review.getByRole("button",{name:"Block"}).click();
     assert.match(await denied,/blocked/);
     assert.match(await auto(),/blocked/);
+    const link=()=>frame.locator("body").evaluate(async()=>{
+      try{return await ams.storage.importFile("Project.txt",new Blob(["original"]))}
+      catch(e){return String(e)}
+    });
+    assert.match(await link(),/blocked/);
     const reset=()=>p.evaluate(()=>{
       const k=Object.keys(localStorage).find(s=>s.startsWith("ams.app-documents.v1/"));
       localStorage.removeItem(k);
@@ -545,6 +550,80 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(writes.length,5);
     assert.equal(writes[3][0],writes[4][0]);
     assert.deepEqual(writes.slice(3).map(x=>x[1]),["first","second"]);
+    // The sandbox may import bytes and ask the user to pick an existing file,
+    // but the host alone owns the filename binding and Fleetfiles paths.
+    const addPeer=async (ledger=[])=>{
+      const {digest}=await import("/src/widget-file.ts");
+      const app=window.demo,lookup=app.machineByAnyId.bind(app);
+      app.browserWorkspace={};
+      app.machineByAnyId=id=>id==="files-peer"?{id,online:true}:lookup(id);
+      app.webFleetPeers=["files-peer"];
+      window.sources=ledger;
+      app.webLedger={
+        index:async()=>window.sources,
+        read:async()=>new Blob(["original"]),
+        write:async(peer,actor,path,counter,file)=>{
+          const dir=file==="directory";
+          window.sources.push({operation:"src-"+counter,version:{actor,counter},path,
+            kind:dir?"directory":"file",size:dir?0:file.size,tombstone:false,
+            sha256:dir?null:digest(new Uint8Array(await file.arrayBuffer()))});
+        }
+      };
+    };
+    await p.evaluate(addPeer);
+    const ref=await link();
+    assert.match(ref,/^ff1-[a-f0-9]{32}$/);
+    const read=key=>frame.locator("body").evaluate(async (_,key)=>{
+      try{return await (await ams.storage.readFile(key)).text()}catch(e){return String(e)}
+    },key);
+    assert.equal(await read(ref),"original");
+    assert.match(await read("Desktop/Reports/Project.txt"),/reference/);
+    const choose=()=>frame.locator("body").evaluate(async()=>{
+      const file=await ams.storage.chooseFile();
+      return file && [file.name,await file.text(),await ams.storage.importFile(file.name,file)];
+    });
+    const picker=p.getByRole("dialog",{name:"Open from Fleetfiles"});
+    const cancelled=choose();
+    await picker.getByRole("button",{name:"Cancel"}).click();
+    assert.equal(await cancelled,null);
+    const selected=choose();
+    await picker.getByRole("button",{name:/Reports/}).click();
+    await picker.getByRole("button",{name:/Project.txt/}).click();
+    const [filename,body,second]=await selected;
+    assert.deepEqual([filename,body],["Project.txt","original"]);
+    assert.notEqual(ref,second);
+    await frame.locator("body").evaluate((_,ref)=>ams.storage.forgetFile(ref),ref);
+    assert.match(await read(ref),/unavailable/);
+    assert.equal(await read(second),"original");
+    assert.deepEqual(await p.evaluate(()=>window.sources.map(s=>s.path)),["Desktop/Reports","Desktop/Reports/Project.txt"]);
+    await frame.locator("body").evaluate((_,key)=>ams.storage.showInFiles(key),second);
+    const workspace=p.getByRole("dialog",{name:"Fleetfiles",exact:true});
+    await workspace.getByText("Project.txt",{exact:true}).first().waitFor();
+    await workspace.getByRole("button",{name:"Back to app"}).click();
+    assert.deepEqual(await frame.locator("body").evaluate(()=>ams.storage.list()),[]);
+    // A second device gets just the library records and its own connection
+    // to the same files. It still has to approve access on this device.
+    const phone=await device(true);
+    const snapshot=await p.evaluate(()=>({records:window.testLibrary.preview(),ledger:window.sources}));
+    await phone.evaluate(records=>{
+      localStorage.setItem("ams.apps.preview.v1",JSON.stringify(records));
+      window.dispatchEvent(new StorageEvent("storage",{key:"ams.apps.preview.v1"}));
+    },snapshot.records);
+    await phone.waitForFunction(id=>window.testLibrary.installed.some(r=>r.app.id===id),id);
+    await phone.evaluate(addPeer,snapshot.ledger);
+    await run(phone,"launch",{id});
+    const other=phone.frameLocator('iframe[title="Reports"]').locator("body");
+    const remoteRead=other.evaluate(async(_,key)=>(await ams.storage.readFile(key)).text(),second);
+    await phone.getByRole("dialog",{name:"Save to Fleetfiles"}).getByRole("button",{name:"Allow"}).click();
+    assert.equal(await remoteRead,"original");
+    assert.deepEqual(await other.evaluate(()=>ams.storage.list()),[]);
+    const working=await other.evaluate(async()=>{
+      const receipt=await ams.storage.saveDocument("note","Daily.txt","abc");
+      await ams.storage.showInFiles(undefined,{key:"note",...receipt});
+      return receipt.name;
+    });
+    await phone.getByRole("dialog",{name:"Fleetfiles",exact:true}).getByText(working,{exact:true}).first().waitFor();
+    await phone.close();
     await p.close();
   });
   await t.test("The host approves a named data feed once and keeps the page offline",async()=>{

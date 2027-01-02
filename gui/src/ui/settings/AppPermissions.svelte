@@ -80,7 +80,7 @@
 <div class="agent">
   <label>
     <span>Save work to Fleetfiles
-      <small>Let this app create and update its own files from this device. Existing files stay if you block access.</small>
+      <small>Create working files and read originals added to this app. Blocking access leaves your files in Fleetfiles.</small>
     </span>
     <select aria-label="Save work to Fleetfiles" value={autosave} onchange={e=>{
       const value=e.currentTarget.value;

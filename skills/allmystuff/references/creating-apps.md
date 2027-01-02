@@ -55,7 +55,16 @@ Review the preview's `installing` list, version and visibility. For an authorize
 
 For multiplayer, turn cards or private saves see the multiplayer and game storage guide. Public availability, distributed saves and who can join a game are independent choices.
 
-Save user work automatically in **Fleetfiles → app name**. On an edit, call
+For original media, PDFs or archives, use a file input or
+`await ams.storage.chooseFile()` and handle cancellation. Save
+`const ref = await ams.storage.importFile(file.name, file)` with the item.
+AMS reuses matching Fleetfiles content or copies an outside file once.
+Use `readFile(ref)` and `showInFiles(ref)` on the same storage API. Keep
+only the reference and editable state in the personal workspace. Exclude
+references from guest data. `forgetFile(ref)` removes the app link and
+leaves the original alone. Use Files & Drives for deliberate deletion.
+
+Save editable documents automatically in **Fleetfiles → app name**. On an edit, call
 `await ams.storage.saveDocument(id, "Report.docx", bytes, previous)` with a
 stable ID. Keep the returned receipt with the item and pass it as `previous`
 on subsequent edits. Debounce and retry interrupted saves. Respect the

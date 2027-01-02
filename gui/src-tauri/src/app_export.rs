@@ -85,6 +85,9 @@ static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) fn close(label: &str) {
+    if let Ok(mut readers) = READERS.lock() {
+        readers.remove(label);
+    }
     if let Ok(mut pending) = PENDING.lock() {
         pending.remove(label);
     }
@@ -350,6 +353,106 @@ pub(crate) async fn finish_app_export(
     .map_err(|_| FAILED)?
 }
 
+// A source is opened only in the local Fleetfiles tree. Do not expose a
+// native path to the page. The trusted parent checks the full content digest
+// before returning any bytes to the isolated app.
+const MISSING: &str = "Original unavailable. Check Fleetfiles and try again.";
+struct Reader {
+    token: String,
+    file: std::fs::File,
+    left: u64,
+}
+static READERS: LazyLock<Mutex<HashMap<String, Reader>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn source_file(desktop: &Path, path: &str, size: u64) -> Option<std::fs::File> {
+    let relative = path.strip_prefix("Desktop/")?;
+    if size == 0
+        || size > 256 * 1024 * 1024
+        || desktop.file_name()? != "Desktop"
+        || !plain(desktop, true)
+    {
+        return None;
+    }
+    let mut target = desktop.to_path_buf();
+    let mut parts = relative.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if !leaf(part) {
+            return None;
+        }
+        target.push(part);
+        if !plain(&target, parts.peek().is_some()) {
+            return None;
+        }
+    }
+    let file = std::fs::File::open(target).ok()?;
+    let meta = file.metadata().ok()?;
+    (meta.is_file() && meta.len() == size).then_some(file)
+}
+
+#[tauri::command]
+pub(crate) async fn open_app_source(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+    size: u64,
+) -> Result<String, String> {
+    let desktop = crate::fleetfiles_local_desktop(state)
+        .await
+        .ok()
+        .and_then(|r| r.get("path")?.as_str().map(PathBuf::from))
+        .ok_or(MISSING)?;
+    tokio::task::spawn_blocking(move || {
+        let file = source_file(&desktop, &path, size).ok_or(MISSING)?;
+        let token = uuid::Uuid::new_v4().to_string();
+        READERS.lock().map_err(|_| MISSING)?.insert(
+            window.label().to_owned(),
+            Reader {
+                token: token.clone(),
+                file,
+                left: size,
+            },
+        );
+        Ok(token)
+    })
+    .await
+    .map_err(|_| MISSING)?
+}
+
+#[tauri::command]
+pub(crate) async fn read_app_source(
+    window: tauri::WebviewWindow,
+    token: String,
+    cancel: bool,
+) -> Result<tauri::ipc::Response, String> {
+    use std::io::Read;
+    tokio::task::spawn_blocking(move || {
+        let label = window.label();
+        let mut readers = READERS.lock().map_err(|_| MISSING)?;
+        if !readers.get(label).is_some_and(|r| r.token == token) {
+            return Err(MISSING.into());
+        }
+        let mut r = readers.remove(label).ok_or(MISSING)?;
+        drop(readers);
+        if cancel {
+            return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+        }
+        let mut bytes = vec![0; r.left.min(1024 * 1024) as usize];
+        r.file.read_exact(&mut bytes).map_err(|_| MISSING)?;
+        r.left -= bytes.len() as u64;
+        if r.left > 0 {
+            READERS
+                .lock()
+                .map_err(|_| MISSING)?
+                .entry(label.to_owned())
+                .or_insert(r);
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|_| MISSING)?
+}
+
 const WIDGET_FOLDER: &str = "Widget snapshots";
 const WIDGET_LIMIT: u64 = 120_000;
 
@@ -449,6 +552,30 @@ async fn read_widget_body(state: &crate::AppState, name: String, digest: String)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fleet_sources_are_bounded_regular_files() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = root.path().join("Desktop");
+        std::fs::create_dir_all(desktop.join("Songs")).unwrap();
+        std::fs::write(desktop.join("Songs/Theme.wav"), b"abc").unwrap();
+        assert!(source_file(&desktop, "Desktop/Songs/Theme.wav", 3).is_some());
+        assert!(source_file(&desktop, "Desktop/Songs/Theme.wav", 4).is_none());
+        for bad in [
+            "Desktop/Songs",
+            "Desktop/../Desktop/Songs/Theme.wav",
+            "Desktop/Songs/../Songs/Theme.wav",
+            "Desktop//Songs/Theme.wav",
+            "Songs/Theme.wav",
+        ] {
+            assert!(source_file(&desktop, bad, 3).is_none());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(desktop.join("Songs"), desktop.join("Link")).unwrap();
+            assert!(source_file(&desktop, "Desktop/Link/Theme.wav", 3).is_none());
+        }
+    }
 
     #[test]
     fn widgets_read_only_the_matching_bounded_file() {

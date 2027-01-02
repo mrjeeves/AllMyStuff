@@ -271,6 +271,26 @@ export class AppLibrary {
   }
   private source: CanvasRecord[] = [];
   private saves = $state.raw<CanvasRecord[]>([]);
+  // References travel with the installation in the same namespace as saves.
+  // Never accept a path, digest or replacement record from the app frame.
+  originals(record:Installation, fleet:string|null) {
+    const epoch=this.generation;
+    const prefix=savePrefix+record.app.id+"/"+record.instance+"/original/";
+    const current=()=>!!fleet && !!record.instance && this.scope===fleet && this.ready && !this.error &&
+      this.generation===epoch && this.installed.includes(record);
+    const key=(ref:string)=>{
+      if(!current() || typeof ref!=="string" || !/^ff1-[a-f0-9]{32}$/.test(ref))throw Error("Invalid file reference.");
+      return prefix+ref;
+    };
+    return {
+      current,
+      get:(ref:string)=>{
+        const id=key(ref);
+        return this.saves.find(r=>r.kind==="preference" && r.id===id)?.value;
+      },
+      set:(ref:string,value:import("./app-export").Original|null)=>this.commit([change(key(ref),value)])
+    };
+  }
   data(record:Installation, fleet:string|null, device:string) {
     const epoch=this.generation;
     const current=()=>this.scope===(fleet??"") && this.ready && !this.error && this.generation===epoch &&

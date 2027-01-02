@@ -392,6 +392,8 @@ impl FleetfilesReplica {
                  );
                  CREATE INDEX IF NOT EXISTS path_versions_stamp
                    ON path_versions(counter, actor);
+                 CREATE INDEX IF NOT EXISTS path_versions_live_content
+                   ON path_versions(sha256,path) WHERE tombstone=0 AND kind='file';
                  DROP TRIGGER IF EXISTS fleetfiles_path_search_insert;
                  DROP TRIGGER IF EXISTS fleetfiles_path_search_delete;
                  DROP TRIGGER IF EXISTS fleetfiles_path_search_update;
@@ -970,9 +972,18 @@ impl FleetfilesReplica {
         let pattern = format!("%{escaped}%");
         let after = cursor.unwrap_or("");
         let limit = limit.clamp(1, 512);
+        // A content lookup follows a renamed original without walking the
+        // directory tree or materializing a single file. Only live heads count.
+        let digest = query
+            .strip_prefix("sha256:")
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
         let connection = self.connection.lock();
         let mut statement = connection
-            .prepare(
+            .prepare(if digest.is_some() {
+                "SELECT path,counter,actor,kind,size,sha256,updated_at
+                 FROM path_versions WHERE sha256=?1 AND kind='file'
+                   AND tombstone=0 AND path>?2 ORDER BY path LIMIT ?3"
+            } else {
                 "SELECT current.path,current.counter,current.actor,current.kind,
                         current.size,current.sha256,current.updated_at
                  FROM fleetfiles_path_search AS search
@@ -980,21 +991,24 @@ impl FleetfilesReplica {
                  WHERE search.path LIKE ?1 ESCAPE '\\'
                    AND current.tombstone=0 AND current.path>?2
                  ORDER BY current.path
-                 LIMIT ?3",
-            )
+                 LIMIT ?3"
+            })
             .map_err(|error| format!("prepare Fleetfiles logical search: {error}"))?;
         let rows = statement
-            .query_map(params![pattern, after, limit as u64 + 1], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, u64>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, u64>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, i64>(6)?,
-                ))
-            })
+            .query_map(
+                params![digest.unwrap_or(&pattern), after, limit as u64 + 1],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, u64>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, u64>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, i64>(6)?,
+                    ))
+                },
+            )
             .map_err(|error| format!("read Fleetfiles logical search: {error}"))?;
         let mut decoded = rows
             .collect::<Result<Vec<_>, _>>()
@@ -4059,6 +4073,13 @@ mod tests {
             .unwrap();
         assert_eq!(history.entries.len(), 2);
         assert_eq!(history.entries[0].version.counter, 2);
+        let by_hash = |v: &FleetfilesMetadata| {
+            replica
+                .search(&format!("sha256:{}", v.sha256.as_ref().unwrap()), None, 8)
+                .unwrap()
+        };
+        assert!(by_hash(&first).entries.is_empty());
+        assert_eq!(by_hash(&second).entries.len(), 2);
         let search = replica.search("REPORT", None, 1).unwrap();
         assert_eq!(search.entries.len(), 1);
         assert!(search.next_cursor.is_some());

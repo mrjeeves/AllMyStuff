@@ -624,6 +624,41 @@ installing a shared copy gets an empty namespace. Neither invitations nor app
 package exports include these files. A turn in Chat uses a separate, temporary
 context without access to the player's private files.
 
+### Open original files in Fleetfiles
+
+Use this for media, imported PDFs, ZIPs and similar originals. AMS locates
+the same content in Fleetfiles or saves one copy in the app folder under
+the original name. A different file with the same name gets a numbered
+suffix. Save the returned reference in the personal item alongside notes,
+playback position or annotations.
+
+```js
+const file = await ams.storage.chooseFile() // null if cancelled
+if (file) {
+  const ref = await ams.storage.importFile(file.name, file)
+  const blob = await ams.storage.readFile(ref)
+  // Use the Blob for playback or editing. Keep ref in the fleet workspace.
+  // On an explicit Show in Files action
+  await ams.storage.showInFiles(ref)
+}
+```
+
+An ordinary file input works too. Pass the chosen File or a generated Blob
+to `importFile`. Use common media, image, document or ZIP extensions. The
+limit is 256 MiB on desktop and 64 MiB in a browser with a fleet computer
+online. Check for `ams.storage.importFile` before offering these actions.
+
+AMS stores the reference with the installed app and checks the content
+fingerprint on read. A move or rename can be resolved after indexing.
+Replacement bytes need a new import. Retry if another device is still
+syncing the reference or the file. Keep references out of guest projections,
+invitations and packages. Respect the device's Fleetfiles permission.
+
+`await ams.storage.forgetFile(ref)` retires that link across the installation.
+Use this only after the last item using it has been removed. The file stays
+in Fleetfiles. To delete the file itself, use Files & Drives. Render a
+separate version with Save As when the user requests an export.
+
 ### Save user files in Fleetfiles
 
 Keep a normal file in **Files & Drives → Fleetfiles → app name** as the
@@ -640,7 +675,9 @@ const saved = await ams.storage.saveDocument(id, "Report.docx", bytes, previous)
 Use a stable document ID (1–128 letters, digits, underscores, dots, dashes
 or colons). Omit `previous` on creation. The receipt contains the portable
 filename and SHA-256. AMS adds a short identifier to separate namesakes.
-Pass the latest receipt back unchanged to update that file. If someone edited
+Pass the latest receipt back unchanged to update that file. Use
+`ams.storage.showInFiles(undefined, {key: id, ...saved})` to select it or
+`ams.storage.showInFiles()` for the app folder. If someone edited
 it outside the app, keep the draft and offer Save As. Deleting an app item
 leaves its Fleetfiles copy alone. The bridge cannot read unrelated files.
 Save only changed items in the personal workspace, debounce edits and retry

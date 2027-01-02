@@ -6882,6 +6882,8 @@ fn main() {
             pin_backup::save_pin_backup,
             app_export::choose_app_export,
             app_export::begin_fleet_export,
+            app_export::open_app_source,
+            app_export::read_app_source,
             app_export::read_widget_file,
             app_export::append_app_export,
             app_export::finish_app_export,

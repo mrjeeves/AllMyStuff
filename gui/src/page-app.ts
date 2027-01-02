@@ -227,6 +227,15 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
+      if(data.event==="resume-play"){
+        savingForMove=paused=undefined;
+        if(hiddenForMove){
+          hiddenForMove=false;
+          window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+        }
+        if(pending!==undefined){port.postMessage({save:pending});pending=undefined;}
+        return;
+      }
       if (data.agentCall) {
         const {id,action,input}=data.agentCall;
         const handler=agentActions?.get(action);
@@ -238,15 +247,6 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
           if(json.length>16384)throw Error();
           port.postMessage({agentResult:id,json});
         }).catch(()=>port.postMessage({agentResult:id,failed:true}));
-        return;
-      }
-      if(data.event==="resume-play"){
-        savingForMove=paused=undefined;
-        if(hiddenForMove){
-          hiddenForMove=false;
-          window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
-        }
-        if(pending!==undefined){port.postMessage({save:pending});pending=undefined;}
         return;
       }
       if(data.event==="checkpoint"){

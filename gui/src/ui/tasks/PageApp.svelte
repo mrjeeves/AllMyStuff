@@ -33,14 +33,9 @@
   import { PUBLIC_VENUE_ID } from "../../venues";
 
   import type { AppLibrary } from "../../app-library.svelte";
+  import AppSessionAccess from "./AppSessionAccess.svelte";
   import { watchWidget } from "../../widget-snapshot";
   import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
-  import AppSessionAccess from "./AppSessionAccess.svelte";
-  let appSession = $state<ReturnType<typeof AppSessionAccess>>();
-  $effect(()=>{
-    if (moving || !library.installed.includes(record)) appSession?.reset();
-    else if (deviceLock.locked) appSession?.cancel();
-  });
   let feedPrompt=$state.raw<FeedPrompt>();
   function finishFeed(choice:"allow"|"off"|"ask"){
     feedPrompt?.answer(choice);
@@ -66,6 +61,11 @@
     return page.bundle && canEmbedWebApp() ? openBundle(page.bundle, n => received=n) : undefined;
   });
   const page = $derived(record.app.page!);
+  let appSession = $state<ReturnType<typeof AppSessionAccess>>();
+  $effect(()=>{
+    if (closed || error || !library.installed.includes(record)) appSession?.reset();
+    else if (deviceLock.locked || moving) appSession?.cancel();
+  });
   const controlKey = $derived(controlScope(record, app.localId, app.fleetNetworkId));
   let suggestions = $state.raw<ControlOffsets>({});
   function tabOffset(side: ControlSide) {
@@ -266,9 +266,9 @@
   function attach(frame: HTMLIFrameElement, files?: Awaited<ReturnType<typeof openBundle>>) {
     // Bind only to the original srcdoc, never to a later navigation.
     if (frame !== currentFrame || closed) return;
-    appSession?.reset();
     if (attached === frame) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
     attached = frame;
+    appSession?.reset();
     suggestions = {};
     const channel = new MessageChannel();
     port = channel.port1;
@@ -280,7 +280,7 @@
     port.onmessage = ({data}) => {
       if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
       if (data?.unlock || data?.agentActions || data?.agentResult) {
-        appSession?.receive(data,channel.port1,scope,valid);
+        appSession?.receive(data,channel.port1,scope,()=>valid() && !error && !app.settingsOpen && !saving && !feedPrompt);
         return;
       }
       if (data?.controls) {
@@ -979,7 +979,6 @@
 </script>
 
 <section class="page-app">
-  <AppSessionAccess bind:this={appSession} name={record.app.name}/>
   {#if feedPrompt}
     <dialog class="feed" use:showFeed aria-labelledby="feed-title" oncancel={()=>finishFeed("ask")}>
       <small>AllMyStuff · Data feed</small>
@@ -992,6 +991,7 @@
       </div>
     </dialog>
   {/if}
+  <AppSessionAccess bind:this={appSession} name={record.app.name}/>
   {#if back}
     <div class="edge" use:movable={"left"} style:--tab-offset={tabOffset("left")}>
       <button class="float back" aria-label="Back" title="Back" disabled={saving} onclick={saveAndClose}>

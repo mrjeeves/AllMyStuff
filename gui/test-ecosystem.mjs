@@ -483,11 +483,38 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await dialog.getByText("Save to device").click();
     await frame.getByText("boolean:true").waitFor();
     assert.deepEqual(await p.evaluate(()=>window.written),[["Sample.docx","editable"]]);
+    const auto=()=>frame.locator("body").evaluate(async()=>{
+      try{return await ams.storage.saveDocument("note","Report.txt","body")}
+      catch(e){return String(e)}
+    });
+    const denied=auto();
+    const review=p.getByRole("dialog",{name:"Save to Fleetfiles"});
+    await review.getByText("Save your work automatically?").waitFor();
+    await review.getByRole("button",{name:"Block"}).click();
+    assert.match(await denied,/blocked/);
+    assert.match(await auto(),/blocked/);
+    const reset=()=>p.evaluate(()=>{
+      const k=Object.keys(localStorage).find(s=>s.startsWith("ams.app-documents.v1/"));
+      localStorage.removeItem(k);
+    });
+    await reset();
+    const consent=auto();
+    await review.getByRole("button",{name:"Allow"}).click();
+    // No fleet computer in this fixture. Check that the write waits,
+    // remembers consent and never falls through to a local download.
+    assert.match(await consent,/Waiting for a fleet computer/);
+    assert.match(await auto(),/Waiting for a fleet computer/);
+    assert.deepEqual(await p.evaluate(()=>window.written),[["Sample.docx","editable"]]);
+    const batch=frame.locator("body").evaluate(()=>ams.storage.saveFiles("Trip",[
+      {path:"A.txt",data:"hello"},{path:"Notes/B.txt",data:"world"}]));
+    await review.getByText("Trip/Notes/B.txt").waitFor();
+    await review.getByRole("button",{name:"Cancel"}).click();
+    assert.equal(await batch,false);
     assert.deepEqual(await frame.locator("body").evaluate(()=>ams.storage.list()),[]);
     // The real web ledger client creates the app folder on first use,
     // reuses it on later saves and refuses to overwrite a previous copy.
     const writes=await p.evaluate(async()=>{
-      const {saveToFleet}=await import("/src/app-export.ts");
+      const {saveToFleet,documentFile,publishFile}=await import("/src/app-export.ts");
       const {webFleetFiles}=await import("/src/browser/browser-fleetfiles.ts");
       const entries=[],writes=[];
       const ledger={
@@ -496,7 +523,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
           const dir=file==="directory";
           writes.push([path,dir?"dir":await file.text()]);
           entries.push({operation:String(counter),path,version:{actor,counter},kind:dir?"directory":"file",
-            size:dir?0:file.size,tombstone:false,sha256:dir?null:"a".repeat(64)});
+            size:dir?0:file.size,tombstone:false,sha256:dir?null:Array.from(new Uint8Array(
+              await crypto.subtle.digest("SHA-256",await file.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("")});
         }
       };
       const web=webFleetFiles(ledger,"phone","test-export",()=>["computer"],()=>{},()=>{},()=>{});
@@ -505,10 +533,19 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         await save("First.docx");await save("Second.docx");
         try{await save("First.docx");throw Error("Accepted duplicate");}
         catch(e){if(!e.message.includes("already in use"))throw e;}
+        const draft=async(body,old)=>publishFile(web,await documentFile("Docs","test","sample",
+          "Book.docx",new Blob([body]),old),()=>true);
+        const initial=await draft("first");
+        await draft("second",initial);
+        try{await draft("third",initial);throw Error("Overwrote changed file");}
+        catch(e){if(!e.message.includes("changed"))throw e;}
         return writes;
       }finally{web.close()}
     });
-    assert.deepEqual(writes,[["Desktop/Docs","dir"],["Desktop/Docs/First.docx","sample"],["Desktop/Docs/Second.docx","sample"]]);
+    assert.deepEqual(writes.slice(0,3),[["Desktop/Docs","dir"],["Desktop/Docs/First.docx","sample"],["Desktop/Docs/Second.docx","sample"]]);
+    assert.equal(writes.length,5);
+    assert.equal(writes[3][0],writes[4][0]);
+    assert.deepEqual(writes.slice(3).map(x=>x[1]),["first","second"]);
     await p.close();
   });
   await t.test("The host approves a named data feed once and keeps the page offline",async()=>{

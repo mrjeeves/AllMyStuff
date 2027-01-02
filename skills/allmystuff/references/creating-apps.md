@@ -88,12 +88,17 @@ Review the preview's `installing` list, version and visibility. For an authorize
 
 For multiplayer, turn cards or private saves see the multiplayer and game storage guide. Public availability, distributed saves and who can join a game are independent choices.
 
-For a user-facing **Export** button, check for `ams.storage.saveAs` and call
-`await ams.storage.saveAs("Report.pdf", bytes)`. AMS suggests the app’s
-Fleetfiles folder where available. Handle cancellation (`false`) and errors
-without claiming success. Keep working files in `ams.storage.write`. On older
-hosts, label a private `exports/` copy as app data so users know where to
-recover it. Verify cancellation and the saved file on desktop and web.
+Save user work automatically in **Fleetfiles → app name**. On an edit, call
+`await ams.storage.saveDocument(id, "Report.docx", bytes, previous)` with a
+stable ID. Keep the returned receipt with the item and pass it as `previous`
+on subsequent edits. Debounce and retry interrupted saves. Respect the
+device's App Settings permission. Keep guest workspaces separate.
+
+For **Save As**, use `await ams.storage.saveAs("Report.pdf", bytes)`.
+For a reviewed batch, use `await ams.storage.saveFiles("Trip", [{path:"Day 1/Map.png",data:blob}])`.
+Handle cancellation and errors. Check method availability on older AMS.
+Reserve `storage.write` for internal state, caches and editable recovery data.
+Verify a second edit updates the same file and an outside edit survives.
 
 ## Desktop windows and Settings
 

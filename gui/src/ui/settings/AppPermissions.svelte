@@ -4,6 +4,7 @@
   import {feedScope,permission,recipes,setPermission} from "../../app-feeds";
   import {agentScope,changed,decision,inputs,mediaScope,remember,type Input,type Use} from "../../app-media";
   import {agentAccess,agentChanged,saveAgentAccess} from "../../app-session";
+  import {documentAccess,documentScope,setDocumentAccess} from "../../app-media";
   import {sourceOf} from "../../domain-library";
   import Icon from "../tasks/Icon.svelte";
   import {app} from "../../store.svelte";
@@ -13,6 +14,9 @@
   const mediaKey=$derived(mediaScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin));
   const agentKey=$derived(agentScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin));
   const agent=$derived.by(()=>{ void revision; return agentAccess(agentKey); });
+  const documents=$derived(documentScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin));
+  const autosave=$derived.by(()=>{ void revision; return documentAccess(documents); });
+  let fileError=$state("");
   let agentError=$state("");
   function setAgentMode(mode:"ask"|"unset") {
     agentError="";
@@ -79,6 +83,23 @@
     {#if agentError}<p role="alert">{agentError}</p>{/if}
   </div>
 {/if}
+<div class="agent">
+  <label>
+    <span>Save work to Fleetfiles
+      <small>Let this app create and update its own files from this device. Existing files stay if you block access.</small>
+    </span>
+    <select aria-label="Save work to Fleetfiles" value={autosave} onchange={e=>{
+      const value=e.currentTarget.value;
+      if(value!=="ask" && value!=="block" && value!=="allow")return;
+      fileError="";
+      try{setDocumentAccess(documents,value)}
+      catch{fileError="Couldn’t save this choice.";revision++}
+    }}>
+      <option value="ask">Ask</option><option value="allow">Allow</option><option value="block">Block</option>
+    </select>
+  </label>
+  {#if fileError}<p role="alert">{fileError}</p>{/if}
+</div>
 <details class="permissions">
   <summary>Microphone &amp; camera <span>This device only</span></summary>
   <div class="controls">

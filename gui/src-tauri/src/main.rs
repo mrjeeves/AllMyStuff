@@ -6795,6 +6795,7 @@ fn main() {
             app_pin_status,
             pin_backup::save_pin_backup,
             app_export::choose_app_export,
+            app_export::begin_fleet_export,
             app_export::append_app_export,
             app_export::finish_app_export,
             app_library_snapshot,

@@ -584,7 +584,38 @@ installing a shared copy gets an empty namespace. Neither invitations nor app
 package exports include these files. A turn in Chat uses a separate, temporary
 context without access to the player's private files.
 
-### Save a user-visible copy
+### Save user files in Fleetfiles
+
+Keep a normal file in **Files & Drives → Fleetfiles → app name** as the
+user edits. The host creates the folder when needed. On first use AMS asks
+whether to allow automatic files from this app on this device. Change this
+under **App Settings → Save work to Fleetfiles**. A browser needs an online
+fleet computer. A refused or interrupted save leaves the editable draft intact.
+
+```js
+const saved = await ams.storage.saveDocument(id, "Report.docx", bytes, previous)
+// Store saved with the document for the next edit, including across devices.
+```
+
+Use a stable document ID (1–128 letters, digits, underscores, dots, dashes
+or colons). Omit `previous` on creation. The receipt contains the portable
+filename and SHA-256. AMS adds a short identifier to separate namesakes.
+Pass the latest receipt back unchanged to update that file. If someone edited
+it outside the app, keep the draft and offer Save As. Deleting an app item
+leaves its Fleetfiles copy alone. The bridge cannot read unrelated files.
+Save only changed items in the personal workspace, debounce edits and retry
+pending work after reconnecting. Avoid writing guest rooms or private settings.
+Use a normal document, image, archive or media format up to 256 MiB on
+desktop or 64 MiB per file through the browser Fleetfiles client.
+Scripts need Save As.
+
+For a folder export use
+`await ams.storage.saveFiles("Holiday", [{path:"Day 1/Beach.jpg", data:blob}])`.
+AMS shows the relative paths for review, then writes them under the app
+folder. Use up to 128 files and 128 MiB per batch. A partial error reports
+how many finished. Cancellation returns false.
+
+### Save As
 
 Use `await ams.storage.saveAs("Report.docx", bytes)` from an Export action.
 The browser or desktop host asks where to save a copy. The filename is a
@@ -595,8 +626,8 @@ Handle a rejected request separately. The app never learns the chosen path.
 Desktop suggests the app’s folder in Fleetfiles when available. Web users
 can choose Fleetfiles with an online storage host or save on this device.
 In Files & Drives, look under **Fleetfiles → app name**. Cancelling leaves
-the original intact. On hosts without `saveAs`, clearly label any private
-copy. Updated AMS can recover previous copies under **App Settings → App
+the original intact. If a save API is missing, explain that AMS needs an
+update. Updated AMS can recover previous copies under **App Settings → App
 data → exports → Save As**. Ordinary `write` calls stay private.
 
 ### Private file storage

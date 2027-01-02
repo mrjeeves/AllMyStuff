@@ -38,7 +38,7 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import { watchWidget, excludeWidgetFrame } from "../../widget-snapshot";
   import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
-  import { agentScope, mediaScope } from "../../app-media";
+  import { agentScope, mediaScope, documentScope } from "../../app-media";
   import { sourceOf } from "../../domain-library";
   import AppMedia from "./AppMedia.svelte";
   let media:AppMedia;
@@ -282,6 +282,9 @@
     port = channel.port1;
     const scope=feedScope(record,app.fleetNetworkId,app.localId);
     const accessKey=agentKey;
+    const fileKey=()=>documentScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin);
+    const permissionKey=fileKey();
+    const documentId=documentScope(record,app.fleetNetworkId,"",sourceOf(library,record)?.pin);
     const valid=()=>!closed && !deviceLock.locked && !turns && !moving && !blocked &&
       port===channel.port1 && frame===currentFrame && !document.hidden && library.installed.includes(record) &&
       scope===feedScope(record,app.fleetNetworkId,app.localId);
@@ -334,7 +337,9 @@
         requests++;
         const exporting=data.file.action==="saveAs";
         const available=()=>valid() && !error && !app.settingsOpen && !saving && !feedPrompt;
-        const operation=exporting
+        const operation=data.file.action==="saveDocument" || data.file.action==="saveFiles"
+          ? exporter.publish(record.app.name,permissionKey,documentId,data.file,()=>available() && permissionKey===fileKey())
+          : exporting
           ? (typeof data.file.path==="string" && data.file.path.length<=1024 && data.file.data instanceof Blob && available()
             ? exporter.save(record.app.name,data.file.path,data.file.data,available)
             : Promise.reject(Error("Save unavailable.")))

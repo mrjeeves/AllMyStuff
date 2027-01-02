@@ -1,5 +1,6 @@
-//! Export a copy from an isolated app. Only a native picker can supply a target.
+//! Save As uses a native picker. Automatic files stay inside Fleetfiles.
 //! The frame never receives the path, a filesystem handle or an IPC token.
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,68 @@ struct Pending {
     target: PathBuf,
     file: NamedTempFile,
     remaining: u64,
+    fleet: Option<FleetTarget>,
+}
+
+struct FleetTarget {
+    desktop: PathBuf,
+    folders: Vec<String>,
+    expected: Option<String>,
+    digest: String,
+}
+
+// Serialize the final check + replace across app windows. Never follow a
+// symlink, junction, or a path chosen by the isolated page.
+static COMMIT: Mutex<()> = Mutex::new(());
+
+fn plain(path: &Path, directory: bool) -> bool {
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    // Fleetfiles cloud placeholders are reparse points on Windows too.
+    // Compare the resolved child instead of rejecting every placeholder.
+    let Some(parent) = path.parent().and_then(|p| p.canonicalize().ok()) else {
+        return false;
+    };
+    let Some(leaf) = path.file_name() else {
+        return false;
+    };
+    if meta.is_symlink() || path.canonicalize().ok() != Some(parent.join(leaf)) {
+        return false;
+    }
+    if directory {
+        meta.is_dir()
+    } else {
+        meta.is_file()
+    }
+}
+
+impl FleetTarget {
+    fn resolve(&self, name: &str, create: bool) -> Result<PathBuf, String> {
+        if !leaf(name)
+            || self.folders.is_empty()
+            || self.folders.len() > 16
+            || !plain(&self.desktop, true)
+            || self.desktop.file_name() != Some("Desktop".as_ref())
+        {
+            return Err(INVALID.into());
+        }
+        let mut dir = self.desktop.clone();
+        for folder in &self.folders {
+            if !leaf(folder) {
+                return Err(INVALID.into());
+            }
+            let child = dir.join(folder);
+            if create && !child.exists() {
+                folder_in(&dir, folder).ok_or(FAILED)?;
+            }
+            if !plain(&child, true) {
+                return Err(INVALID.into());
+            }
+            dir = child;
+        }
+        Ok(dir.join(name))
+    }
 }
 
 static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> =
@@ -97,6 +160,9 @@ impl Pending {
         let dir = stage.as_deref().unwrap_or(parent);
         if dir != parent {
             std::fs::create_dir_all(dir).map_err(|_| FAILED)?;
+            if !plain(dir, true) {
+                return Err(FAILED.into());
+            }
         }
         let file = NamedTempFile::new_in(dir).map_err(|_| FAILED)?;
         Ok(Self {
@@ -104,6 +170,7 @@ impl Pending {
             target,
             file,
             remaining: bytes,
+            fleet: None,
         })
     }
 
@@ -121,9 +188,79 @@ impl Pending {
             return Err(FAILED.into());
         }
         self.file.as_file().sync_all().map_err(|_| FAILED)?;
+        if let Some(fleet) = self.fleet {
+            let _guard = COMMIT.lock().map_err(|_| FAILED)?;
+            let name = self
+                .target
+                .file_name()
+                .and_then(|v| v.to_str())
+                .ok_or(INVALID)?;
+            if fleet.resolve(name, false)? != self.target {
+                return Err(INVALID.into());
+            }
+            if self.target.symlink_metadata().is_ok() {
+                if !plain(&self.target, false) {
+                    return Err(INVALID.into());
+                }
+                let mut old = std::fs::File::open(&self.target).map_err(|_| FAILED)?;
+                let mut sha = Sha256::new();
+                std::io::copy(&mut old, &mut sha).map_err(|_| FAILED)?;
+                let current = format!("{:x}", sha.finalize());
+                if current == fleet.digest {
+                    return Ok(name.to_owned());
+                }
+                if fleet.expected.as_ref() != Some(&current) {
+                    return Err("FILE_CHANGED".into());
+                }
+                drop(old);
+                self.file.persist(&self.target).map_err(|_| FAILED)?;
+            } else {
+                self.file
+                    .persist_noclobber(&self.target)
+                    .map_err(|_| FAILED)?;
+            }
+            return Ok(name.to_owned());
+        }
         self.file.persist(&self.target).map_err(|_| FAILED)?;
         Ok(self.target.to_string_lossy().into_owned())
     }
+}
+
+#[tauri::command]
+pub(crate) async fn begin_fleet_export(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, crate::AppState>,
+    folders: Vec<String>,
+    name: String,
+    bytes: u64,
+    expected: Option<String>,
+    digest: String,
+) -> Result<String, String> {
+    let desktop = crate::fleetfiles_local_desktop(state)
+        .await
+        .ok()
+        .and_then(|r| r.get("path")?.as_str().map(PathBuf::from))
+        .ok_or(FAILED)?;
+    tokio::task::spawn_blocking(move || {
+        let fleet = FleetTarget {
+            desktop,
+            folders,
+            expected,
+            digest,
+        };
+        let target = fleet.resolve(&name, true)?;
+        let mut save = Pending::new(target, bytes, Some(&fleet.desktop))?;
+        save.fleet = Some(fleet);
+        let token = save.token.clone();
+        let mut pending = PENDING.lock().map_err(|_| FAILED)?;
+        if pending.contains_key(window.label()) {
+            return Err(FAILED.into());
+        }
+        pending.insert(window.label().to_owned(), save);
+        Ok(token)
+    })
+    .await
+    .map_err(|_| FAILED)?
 }
 
 #[tauri::command]
@@ -238,6 +375,41 @@ mod tests {
         let expected = root.path().join("Docs");
         assert_eq!(folder_in(root.path(), "Docs").unwrap(), expected);
         assert_eq!(folder_in(root.path(), "Docs").unwrap(), expected);
+    }
+
+    #[test]
+    fn automatic_files_only_replace_the_last_saved_version() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = root.path().join("Desktop");
+        std::fs::create_dir(&desktop).unwrap();
+        let mut dest = FleetTarget {
+            desktop: desktop.clone(),
+            folders: vec!["Docs".into(), "..".into()],
+            expected: None,
+            digest: String::new(),
+        };
+        assert!(dest.resolve("x.txt", true).is_err());
+        dest.folders.pop();
+        assert!(dest.resolve("../x", true).is_err());
+        let path = dest.resolve("Draft.txt", true).unwrap();
+        let save = |data: &[u8], prev: Option<&[u8]>| {
+            let mut p = Pending::new(path.clone(), data.len() as u64, Some(&desktop)).unwrap();
+            p.fleet = Some(FleetTarget {
+                desktop: desktop.clone(),
+                folders: vec!["Docs".into()],
+                expected: prev.map(|v| format!("{:x}", Sha256::digest(v))),
+                digest: format!("{:x}", Sha256::digest(data)),
+            });
+            p.append(data).unwrap();
+            p.commit()
+        };
+        save(b"draft", None).unwrap();
+        save(b"draft", None).unwrap();
+        assert!(save(b"other", None).is_err());
+        save(b"next", Some(b"draft")).unwrap();
+        std::fs::write(&path, b"external edit").unwrap();
+        assert!(save(b"new", Some(b"next")).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"external edit");
     }
 
     #[test]

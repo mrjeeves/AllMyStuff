@@ -1,21 +1,31 @@
 {
-  "version": "0.6.33",
+  "version": "0.6.34",
   "date": "2027-01-02",
   "items": [
     {
-      "icon": "apps",
-      "title": "Open an app you installed on another device",
-      "detail": "AMS now shows when it’s looking for a copy. If a device stops responding, AMS retries missing pieces and looks for another copy while you keep the app open."
+      "icon": "files",
+      "title": "Find your work in Fleetfiles",
+      "detail": "Compatible apps can save working files in their own folders, open originals in place and show you the file in Files. Use Save As for a separate export."
+    },
+    {
+      "icon": "bell",
+      "title": "Answer app requests from another device",
+      "detail": "Open the bell or App Library to answer a request from another computer or phone in your fleet. Check the device name first. Your answer applies there and clears the request across connected devices."
     },
     {
       "icon": "home",
-      "title": "See which app is downloading in a folder",
-      "detail": "Progress follows the app icon inside the folder. Open the folder to see its name and progress together. Icons wait until the folder finishes expanding on hover before accepting clicks."
+      "title": "Do more from Home",
+      "detail": "Apps can offer interactive widgets. Widget snapshots can follow a shared layout through Fleetfiles. On desktop, AMS can reopen your windows after a restart."
     },
     {
-      "icon": "shield",
-      "title": "Choose when your agent needs to ask",
-      "detail": "AMS remembers Allow or Deny for each app on this computer. Use Stop to end a session. In Settings → Apps, revoke access or turn on Ask every time.",
+      "icon": "apps",
+      "title": "Find apps by category",
+      "detail": "Browse categories with previews of the apps inside, search by tag and open an app link directly on its details page. Storage shows the largest apps first."
+    },
+    {
+      "icon": "terminal",
+      "title": "Give your agent a window into your apps",
+      "detail": "Agents can discover live commands, manage desktop windows and help run multiplayer sessions. Local agent access defaults to Allow, including for previous preview settings. Select Ask every time or Deny in App Settings.",
       "platform": "desktop"
     }
   ]

@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.6.33",
+    "date": "2027-01-02",
+    "items": [
+      {
+        "icon": "apps",
+        "title": "Open an app you installed on another device",
+        "detail": "AMS now shows when it’s looking for a copy. If a device stops responding, AMS retries missing pieces and looks for another copy while you keep the app open."
+      },
+      {
+        "icon": "home",
+        "title": "See which app is downloading in a folder",
+        "detail": "Progress follows the app icon inside the folder. Open the folder to see its name and progress together. Icons wait until the folder finishes expanding on hover before accepting clicks."
+      },
+      {
+        "icon": "shield",
+        "title": "Choose when your agent needs to ask",
+        "detail": "AMS remembers Allow or Deny for each app on this computer. Use Stop to end a session. In Settings → Apps, revoke access or turn on Ask every time.",
+        "platform": "desktop"
+      }
+    ]
+  },
+  {
     "version": "0.6.32",
     "date": "2027-01-02",
     "items": [

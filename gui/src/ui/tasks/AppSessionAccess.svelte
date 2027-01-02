@@ -3,11 +3,12 @@
   import { deviceLock } from "../../device-lock.svelte";
   import { desk } from "../../owner-desk.svelte";
   import { app } from "../../store.svelte";
-  import { eligiblePins, liveHost, type PinKind } from "../../app-session";
+  import { agentAccess, eligiblePins, liveHost, type PinKind } from "../../app-session";
   let { name }: { name:string } = $props();
   const labels = {fleet:"Fleet PIN", owner:"Owner PIN", manager:"Manager PIN"};
   let agent = $state<"off"|"pending"|"active">("off");
   let actions = $state.raw<string[]>([]);
+  let askEveryTime = $state(false), agentError = $state("");
   let host: ReturnType<typeof liveHost> | undefined;
   let prompt = $state.raw<{ reason:string; require:string; finish:(ok:boolean)=>void }>();
   let pin = $state(""), kind = $state<PinKind>("fleet"), busy = $state(false), error = $state("");
@@ -31,7 +32,11 @@
     host = undefined;
   }
   onDestroy(reset);
-  export function receive(data:any, port:MessagePort, scope:string, available:()=>boolean) {
+  function decide(allow:boolean) {
+    try { host?.decide(allow); }
+    catch { agentError = "Couldn’t save your choice on this computer. Try again or close this request."; }
+  }
+  export function receive(data:any, port:MessagePort, scope:string, key:string, available:()=>boolean) {
     if (data?.unlock && Number.isSafeInteger(data.id)) {
       const {require,reason} = data.unlock;
       const answer = (ok:boolean)=>port.postMessage({reply:data.id,value:ok && available()});
@@ -48,8 +53,14 @@
       host = undefined;
       actions = data.agentActions.slice(0,32).filter((a:unknown)=>typeof a==="string" && /^[a-z][a-z0-9_-]{0,39}$/.test(a));
       if (!actions.length || app.browserWorkspace || typeof BroadcastChannel === "undefined") return;
-      host = liveHost(scope, actions, ()=>available() && !prompt,
-        agentCall=>port.postMessage({agentCall}), next=>agent=next);
+      host = liveHost(scope, key, actions, ()=>available() && !prompt,
+        agentCall=>port.postMessage({agentCall}), next=>{
+          if (next === "pending") {
+            agentError = "";
+            askEveryTime = agentAccess(key).mode === "ask";
+          }
+          agent = next;
+        });
     } else if (typeof data?.agentResult==="string") host?.answer(data.agentResult,data.json);
   }
   async function verify(event:SubmitEvent) {
@@ -104,17 +115,21 @@
 {:else if agent==="pending"}
   <dialog use:show aria-labelledby="agent-title" oncancel={()=>host?.stop()}>
     <small>AllMyStuff · Local agent</small>
-    <h3 id="agent-title">Let an agent use {name}?</h3>
-    <p>An agent on this computer can use these actions until you stop it or close the app. Changes can sync to everyone editing.</p>
+    <h3 id="agent-title">Allow agents to use {name}?</h3>
+    <p>Local agents can use these actions while the app is open. Changes can sync to everyone editing.</p>
     <p class="actions">{#each actions as action}<span>{action}</span>{/each}</p>
+    <p>{askEveryTime ? "Ask every time is on. This choice applies to this connection only."
+      : "AMS remembers your choice on this computer. Change it in App Settings."}</p>
+    {#if agentError}<p role="alert">{agentError}</p>{/if}
     <footer>
-      <button class="btn" onclick={()=>host?.stop()}>Deny</button>
-      <button class="btn primary" onclick={()=>host?.approve()}>Allow this session</button>
+      {#if agentError}<button class="btn" onclick={()=>host?.stop()}>Close</button>{/if}
+      <button class="btn" onclick={()=>decide(false)}>Deny</button>
+      <button class="btn primary" onclick={()=>decide(true)}>Allow</button>
     </footer>
   </dialog>
 {:else if agent==="active"}
-  <aside aria-label="Live agent"><strong>Agent connected</strong>
-    <button class="btn small" onclick={()=>host?.stop()}>Stop</button>
+  <aside aria-label="Live agent"><strong role="status">Agent connected</strong>
+    <button class="btn small" title="End this connection. Change saved access in App Settings." onclick={()=>host?.stop()}>Stop</button>
   </aside>
 {/if}
 
@@ -129,10 +144,13 @@
   footer,aside { display:flex; gap:.6rem; align-items:center; justify-content:flex-end; }
   .actions { display:flex; flex-wrap:wrap; gap:.4rem; }
   .actions span { padding:.22rem .55rem; border-radius:.45rem; background:#8882; }
-  /* Keep Stop in AMS chrome, clear of the app's navigation and title. */
-  aside { order:1; flex:none; position:sticky; bottom:0; z-index:30;
-    border-width:1px 0 0; justify-content:space-between; padding:.3rem .7rem;
-    font-size:.85rem; }
+  /* AMS draws Stop above the sandbox without resizing the app. */
+  aside { position:absolute; z-index:30; left:50%; transform:translateX(-50%);
+    bottom:calc(.75rem + env(safe-area-inset-bottom)); border-radius:2rem;
+    width:max-content; max-width:calc(100% - 1rem); padding:.28rem .3rem .28rem 1rem;
+    font-size:.85rem; background:var(--surface); color:var(--ink); }
+  aside .btn { min-height:2.2rem; padding-inline:1rem; color:var(--accent); }
+  [role="alert"] {color:var(--warn)}
   strong { display:flex; align-items:center; gap:.55rem; }
   strong::before { content:""; width:.5rem; height:.5rem; border-radius:50%;
     background:var(--accent); box-shadow:0 0 0 4px #fb419324; }

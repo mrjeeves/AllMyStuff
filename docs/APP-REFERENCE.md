@@ -229,16 +229,27 @@ window.ams?.agent?.register({
 });
 ```
 
-The local CLI can list the actions with `allmystuff apps live ID --json`.
-`--action connect` requests consent in the app. Keep the returned session
-value private. Wait for **Allow this session** before using it with
+The local CLI lists actions and permission with `allmystuff apps live ID --json`.
+The first `--action connect` prompts for **Deny** or **Allow**. AMS remembers
+that choice for this installation on this computer. It applies to all local
+agents using the CLI. Additional actions require new approval. Changing the
+app source, device or fleet also requires a separate decision.
+
+In **Settings → Apps → [app] → Agent access**, **Revoke access** ends an
+active connection and clears the grant. **Reset decision** clears a denial.
+**Ask every time** starts off. Turning it on clears the saved choice and asks
+on every connection. Turning it off remembers the next decision.
+
+Each connection gets a fresh session value. Keep it private. If the result
+is `pending`, check status again. Wait for `active` before using that value with
 `--action view --session SESSION`. Send a change with `--action score`,
 `--session SESSION` and `--data` containing JSON. After a timeout check the
 actual board before trying again. Keep requests and replies below 16 KiB.
 Register up to 32 actions. The names `status`, `connect` and `stop` are reserved.
 
 **Stop**, another unlock prompt, locking AMS, re-registering actions or
-closing the app ends access. Work already applied stays saved. The agent
+closing the app ends that connection. A saved permission stays in place.
+Work already applied stays saved. The agent
 receives only the app's responses. A call or an image shared with the agent
 can inform a command without giving it access to AMS calls, chats or sensors.
 

@@ -17,14 +17,20 @@ export function isInput(value: unknown): value is Input {
 // This key never enters app storage, a synced preference, an export or a room.
 // Keep grants through updates from the same known source, never a source switch
 // (even a switch retaining the old app's save slot). Bind anonymous copies to content.
-export function mediaScope(record: Installation, fleet: string | null | undefined,
+function permissionId(record: Installation, fleet: string | null | undefined,
   device: string, pin?: {url:string; key:string; id:string}) {
   const page = record.app.page;
   const origin = pin ? [pin.url, pin.id, pin.key] :
     record.source === "own" || record.receivedFrom ? null : page?.bundle?.sha256 ?? page?.html;
   const identity = [fleet, device, record.app.id, record.instance, record.source,
     record.receivedFrom, record.originalSender, origin];
-  return "ams.app-media.v1/" + bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(identity))));
+  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(identity))));
+}
+export function mediaScope(...args: Parameters<typeof permissionId>) {
+  return "ams.app-media.v1/" + permissionId(...args);
+}
+export function agentScope(...args: Parameters<typeof permissionId>) {
+  return "ams.app-agent.v1/" + permissionId(...args);
 }
 const key = (scope:string, input:Input, use:Use) => scope + "/" + input + "/" + use;
 export function decision(scope:string, input:Input, use:Use): Decision {

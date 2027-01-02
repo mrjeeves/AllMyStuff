@@ -2,7 +2,8 @@
   import type {AppLibrary} from "../../app-library.svelte";
   import type {Installation} from "../../fleet-apps";
   import {feedScope,permission,recipes,setPermission} from "../../app-feeds";
-  import {changed,decision,inputs,mediaScope,remember,type Input,type Use} from "../../app-media";
+  import {agentScope,changed,decision,inputs,mediaScope,remember,type Input,type Use} from "../../app-media";
+  import {agentAccess,agentChanged,saveAgentAccess} from "../../app-session";
   import {sourceOf} from "../../domain-library";
   import Icon from "../tasks/Icon.svelte";
   import {app} from "../../store.svelte";
@@ -10,6 +11,14 @@
   const scope=$derived(feedScope(record,app.fleetNetworkId,app.localId));
   let revision=$state(0);
   const mediaKey=$derived(mediaScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin));
+  const agentKey=$derived(agentScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin));
+  const agent=$derived.by(()=>{ void revision; return agentAccess(agentKey); });
+  let agentError=$state("");
+  function setAgentMode(mode:"ask"|"unset") {
+    agentError="";
+    try { saveAgentAccess(agentKey,{mode}); }
+    catch { agentError="Couldn’t change agent access on this computer."; revision++; }
+  }
   const permissions=$derived.by(()=>{
     void revision;
     return (["microphone","camera"] as const).flatMap(input=>
@@ -30,10 +39,46 @@
     const refresh=()=>revision++;
     window.addEventListener("storage",refresh);
     window.addEventListener(changed,refresh);
+    window.addEventListener(agentChanged,refresh);
     window.addEventListener("focus",refresh);
-    return ()=>{window.removeEventListener("storage",refresh);window.removeEventListener("focus",refresh);window.removeEventListener(changed,refresh);};
+    return ()=>{
+      window.removeEventListener("storage",refresh);
+      window.removeEventListener("focus",refresh);
+      window.removeEventListener(changed,refresh);
+      window.removeEventListener(agentChanged,refresh);
+    };
   });
 </script>
+{#if !app.browserWorkspace}
+  <div class="agent">
+    <div class="access">
+      <div>
+        <strong>Agent access</strong>
+        <small>{agent.mode==="allow" ? "Allowed on this computer" : agent.mode==="deny" ? "Denied on this computer"
+          : agent.mode==="ask" ? "You decide each time an agent connects." : "AMS will ask the first time a local agent connects."}</small>
+      </div>
+      {#if agent.mode==="allow" || agent.mode==="deny"}
+        <button class="btn small" onclick={()=>setAgentMode("unset")}>
+          {agent.mode==="allow" ? "Revoke access" : "Reset decision"}
+        </button>
+      {/if}
+    </div>
+    {#if agent.mode==="allow"}<small class="actions">Allowed actions · {agent.actions.join(", ")}</small>{/if}
+    <label>
+      <span>Ask every time
+        <small>{agent.mode==="allow" || agent.mode==="deny"
+          ? "Clears your saved choice and stops any connected agent."
+          : "When off, AMS remembers your choice on this computer."}</small>
+      </span>
+      <input class="agent-switch" type="checkbox" role="switch" aria-label="Ask every time" checked={agent.mode==="ask"}
+        onchange={e=>{
+          setAgentMode(e.currentTarget.checked?"ask":"unset");
+          if (agentError) e.currentTarget.checked=agent.mode==="ask";
+        }}/>
+    </label>
+    {#if agentError}<p role="alert">{agentError}</p>{/if}
+  </div>
+{/if}
 <details class="permissions">
   <summary>Microphone &amp; camera <span>This device only</span></summary>
   <div class="controls">
@@ -74,6 +119,11 @@
   </div>
 {/if}
 <style>
+  .agent{border-bottom:1px solid var(--line)}
+  .agent small{display:block;margin-top:.2rem;line-height:1.4}
+  .access{display:flex;align-items:center;justify-content:space-between;gap:.65rem;flex-wrap:wrap;padding:.85rem 1rem}
+  .agent .actions{padding:0 1rem .8rem;overflow-wrap:anywhere}
+  .agent input{flex:none}
   summary,label{padding:.85rem 1rem}
   summary{cursor:pointer;font-weight:650}
   summary span,small{font-weight:400;color:var(--ink-soft);font-size:.88em}

@@ -11,6 +11,27 @@ type State = "off" | "pending" | "active";
 const channelName = (scope: string) => "ams.live.v1/" + scope;
 const name = /^[a-z][a-z0-9_-]{0,39}$/;
 
+// A saved decision applies to local CLI callers. Session tokens stay in memory.
+export type AgentAccess = {mode:"unset"|"ask"|"deny"} | {mode:"allow"; actions:string[]};
+export const agentChanged = "ams-agent-permission";
+export function agentAccess(key: string): AgentAccess {
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved === "ask" || saved === "deny") return {mode:saved};
+    if (saved) {
+      const actions = JSON.parse(saved);
+      if (Array.isArray(actions) && actions.length && actions.length <= 32 &&
+          actions.every(a => typeof a === "string" && name.test(a))) return {mode:"allow", actions};
+    }
+  } catch { /* Never infer permission from missing or unreadable data. */ }
+  return {mode:"unset"};
+}
+export function saveAgentAccess(key: string, access: AgentAccess) {
+  if (access.mode === "unset") localStorage.removeItem(key);
+  else localStorage.setItem(key, access.mode === "allow" ? JSON.stringify(access.actions) : access.mode);
+  window.dispatchEvent(new CustomEvent(agentChanged, {detail:key}));
+}
+
 export async function liveCommand(scope: string, request: LiveRequest, current: () => boolean) {
   const { action = "status", session, data } = request;
   if (!name.test(action) || (data?.length ?? 0) > 16384) throw Error("Invalid live app action.");
@@ -35,11 +56,12 @@ export async function liveCommand(scope: string, request: LiveRequest, current: 
   }
 }
 
-export function liveHost(scope: string, actions: string[], available: () => boolean,
+export function liveHost(scope: string, key: string, actions: string[], available: () => boolean,
   send: (call: {id:string; action:string; input:unknown}) => void,
   changed: (state: State) => void) {
   const channel = new BroadcastChannel(channelName(scope));
   let state: State = "off", token = "", pending = "";
+  let access = agentAccess(key);
   let consent: ReturnType<typeof setTimeout> | undefined;
   const fail = (reply:string, error:string) => channel.postMessage({reply,error});
   function stop() {
@@ -48,17 +70,50 @@ export function liveHost(scope: string, actions: string[], available: () => bool
     token = pending = "";
     changed(state = "off");
   }
+  function refresh() {
+    const next = agentAccess(key);
+    if (JSON.stringify(access) !== JSON.stringify(next)) {
+      access = next;
+      if (state !== "off") stop();
+    }
+  }
+  // Settings may be in this window or a separate one. Also check at the
+  // request and reply boundaries in case a storage event is still queued.
+  const events = new AbortController();
+  window.addEventListener("storage", refresh, {signal:events.signal});
+  window.addEventListener(agentChanged, refresh, {signal:events.signal});
+  function decide(allow: boolean) {
+    refresh();
+    if (state !== "pending" || !available()) return stop();
+    if (access.mode !== "ask") {
+      const prior = access;
+      access = allow ? {mode:"allow",actions} : {mode:"deny"};
+      try { saveAgentAccess(key, access); }
+      catch (error) {
+        access = prior;
+        throw error;
+      }
+    }
+    if (!allow) return stop();
+    clearTimeout(consent);
+    changed(state = "active");
+  }
   channel.onmessage = ({data})=>{
     const {id,action,session,input} = data ?? {};
     if (!id || !action) return;
+    refresh();
     const result = (value:unknown) => channel.postMessage({reply:id,result:value});
     if (!available()) return fail(id,"Open and unlock the app on this computer.");
-    if (action === "status") return result({state, actions});
+    const approved = access.mode === "allow" ? access.actions : [];
+    const allowed = actions.length > 0 && actions.every(a => approved.includes(a));
+    const permission = access.mode === "allow" && !allowed ? "unset" : access.mode;
+    if (action === "status") return result({state, actions, permission});
     if (action === "connect") {
       if (state !== "off") return fail(id,"An agent is already waiting or connected.");
+      if (access.mode === "deny") return fail(id,"Agent access denied. Change it in App Settings on this computer.");
       token = crypto.randomUUID();
-      changed(state = "pending");
-      consent = setTimeout(stop, 60000);
+      changed(state = allowed ? "active" : "pending");
+      if (!allowed) consent = setTimeout(stop, 60000);
       return result({state, session:token, actions});
     }
     if (!token || session !== token) return fail(id,"Session expired or unavailable.");
@@ -72,12 +127,9 @@ export function liveHost(scope: string, actions: string[], available: () => bool
     consent = setTimeout(stop, 4500);
   };
   return {
-    approve() {
-      if (state !== "pending" || !available()) return stop();
-      clearTimeout(consent);
-      changed(state = "active");
-    },
+    decide,
     answer(id: string, json?: string) {
+      refresh();
       if (!pending || pending !== id || state !== "active") return;
       clearTimeout(consent);
       pending = "";
@@ -87,6 +139,10 @@ export function liveHost(scope: string, actions: string[], available: () => bool
       } catch { fail(id,"The app could not complete that action. Check its current state."); }
     },
     stop,
-    close() { stop(); channel.close(); }
+    close() {
+      events.abort();
+      stop();
+      channel.close();
+    }
   };
 }

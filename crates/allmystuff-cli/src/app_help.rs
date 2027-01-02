@@ -66,7 +66,7 @@ Supply the full list for each changed group of slots. Binding grants no access."
 
 fn guidance(name: &str) -> &'static str {
     match name {
-        "live" => "Use --action connect and wait for approval in the running app. Use --session with an advertised action or stop. Never retry a score change without checking the result.",
+        "live" => "Status lists the running app's actions and local permission. Use --action connect. If pending, wait for Allow in AMS. Only act while active. Use --session with an advertised action or stop. Respect Deny and Stop. Never retry a score change without checking the result.",
         "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
         "make-mine" => "Choose your own original or an installed public copy. Defaults to requestable. Choose private for share cards only or public for free downloads. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
         "library" | "hide" | "show" | "widget" => "Use an ID from apps library. Verify the layout there after saving. Choose Make Widget on the Home icon for interactive placement.",

@@ -180,7 +180,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       assert.equal((await run(p,"window",{id})).open,false);
     }
   });
-  await t.test("Local agents remember consent and lose their session on Stop, revocation or AMS Unlock",async()=>{
+  await t.test("Local agents default to Allow and respect Ask, Deny, Stop and AMS Unlock",async()=>{
     const context=await browser.newContext(phoneOptions);
     const p=await device(true,context), id="test.live";
     await p.evaluate(async id=>{
@@ -214,14 +214,13 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(status.tools[0].inputSchema.properties.by.maximum,3);
     assert.equal(await frame.locator("output").innerText(),"0");
     await assert.rejects(run(p,"live",{action:"connect"}),/app ID/);
-    assert.equal((await preview()).requiresApproval,true);
+    assert.equal(status.permission,"allow");
+    assert.equal((await preview()).requiresApproval,false);
     const first=await live("connect");
-    assert.equal(first.state,"pending");
-    await assert.rejects(live("view",first.session),/approval/);
+    assert.equal(first.state,"active");
     const allow=p.getByRole("button",{name:"Allow",exact:true});
     const deny=p.getByRole("button",{name:"Deny",exact:true});
-    if(process.env.AMS_AGENT_SHOT) await p.screenshot({path:process.env.AMS_AGENT_SHOT+"-prompt.png"});
-    await allow.click();
+    assert.equal(await p.getByRole("dialog",{name:/Allow agents/}).count(),0);
     await assert.rejects(live("view","wrong"),/expired/);
     assert.equal(await live("score",first.session,'{"by":2}'),2);
     assert.equal(await live("view",first.session),2);
@@ -257,48 +256,48 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       await run(p,"launch",{id});
       await frame.locator("output").waitFor();
     };
-    const ask=p.getByRole("switch",{name:"Ask every time"});
+    const mode=page=>page.getByRole("combobox",{name:"Agent access"});
     // The desktop usually has Settings in its own window. Exercise the
     // browser's real storage event while the original app stays mounted.
     const other=await device(false,p.context());
     await other.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
-    const revoke=other.getByRole("button",{name:"Revoke access"});
-    await revoke.scrollIntoViewIfNeeded();
-    const toggle=other.getByRole("switch",{name:"Ask every time"});
-    assert.equal(await toggle.isChecked(),false);
-    assert.ok((await toggle.boundingBox()).width>=36);
+    await mode(other).scrollIntoViewIfNeeded();
+    assert.equal(await mode(other).inputValue(),"allow");
+    assert.deepEqual(await mode(other).locator("option").allTextContents(),["Allow","Ask every time","Deny"]);
     if(process.env.AMS_AGENT_SHOT) await other.screenshot({path:process.env.AMS_AGENT_SHOT+"-settings.png"});
-    await revoke.click();
+    await mode(other).selectOption("deny");
     await bar.waitFor({state:"hidden"});
     await other.close();
     await p.bringToFront();
     await assert.rejects(live("view",third.session),/expired/);
-    assert.equal((await live("connect")).state,"pending");
-    await deny.click();
+    assert.equal((await preview()).permission,"deny");
     await assert.rejects(live("connect"),/denied/);
     await settings();
-    await p.getByRole("button",{name:"Reset decision"}).click();
-    await ask.click();
-    assert.equal(await ask.isChecked(),true);
+    assert.equal(await mode(p).inputValue(),"deny");
+    await mode(p).selectOption("ask");
     await closeSettings();
+    assert.equal((await preview()).requiresApproval,true);
     const once=await live("connect");
     assert.equal(once.state,"pending");
+    await assert.rejects(live("view",once.session),/approval/);
+    await allow.waitFor();
+    if(process.env.AMS_AGENT_SHOT) await p.screenshot({path:process.env.AMS_AGENT_SHOT+"-prompt.png"});
     await allow.click();
+    assert.equal((await live("status")).state,"active");
     await live("stop",once.session);
     assert.equal((await live("connect")).state,"pending");
     await deny.click();
     assert.equal((await live("connect")).state,"pending");
     await p.keyboard.press("Escape");
     await settings();
-    assert.equal(await ask.isChecked(),true);
-    await ask.click();
+    assert.equal(await mode(p).inputValue(),"ask");
+    await mode(p).selectOption("allow");
     await closeSettings();
-    assert.equal((await live("connect")).state,"pending");
-    await allow.click();
+    assert.equal((await live("connect")).state,"active");
     await bar.getByRole("button",{name:"Stop"}).click();
     assert.equal((await live("connect")).state,"active");
     await settings();
-    await ask.click();
+    await mode(p).selectOption("ask");
     await closeSettings();
     assert.equal((await live("connect")).state,"pending");
     await p.keyboard.press("Escape");
@@ -347,8 +346,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.ok(rows.find(row=>row.id===id).actions.includes("create"));
     const catalog=await live("status");
     assert.equal(catalog.tools.length,catalog.actions.length);
-    const {session}=await live("connect");
-    await p.getByRole("button",{name:"Allow",exact:true}).click();
+    const {session,state}=await live("connect");
+    assert.equal(state,"active");
     const send=(action,data)=>live(action,session,data);
     const entry=await send("create",{title:"Agent test"});
     assert.ok(entry.id);

@@ -416,9 +416,10 @@ have no way to reach the app on your computer.
 
 Try asking your agent to **keep score as you call out points**. It can
 [discover the actions in your open app](../skills/allmystuff/references/controlling-apps.md)
-before asking for access. If the app supports scoring, the agent can read
-the board, add points and check the result. Use **Stop** to end that session.
-Manage saved access under **Settings → Apps → [app] → Agent access**.
+and use them to read the board, add points and check the result. Local agents
+can connect by default while the app is open and AMS is unlocked. Use **Stop**
+to end a session. To review or block connections, choose **Ask every time** or
+**Deny** under **Settings → Apps → [app] → Agent access** on that computer.
 
 **Already installed?** The desktop installer leaves existing copies alone.
 Use **Copy setup prompt** to compare the folder shown under **Agents** with

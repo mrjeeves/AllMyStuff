@@ -36,8 +36,9 @@ user's request. If they only asked what the app can do, stop at discovery.
 
 1. For work inside the app, run `apps live ID --action connect --json` once.
    Keep `result.session` private and in memory. Never print it in a transcript.
-   If `pending`, wait for the user's decision and check `apps live ID --json`
-   for `active`. A saved Allow can activate immediately. Never take over an
+   **Allow** is the default. Continue immediately if `active`. If `pending`,
+   wait for the user's decision and check `apps live ID --json` for `active`.
+   If denied, stop and explain the setting to the user. Never take over an
    existing connection, bypass a denial or reconnect after the user presses Stop.
 2. Pass `--session SESSION` on each handler call. On an older host that lists
    only names, use `--action describe` if advertised. Check the required inputs,
@@ -84,10 +85,9 @@ At the end of the game or when the user asks you to stop, run
 allmystuff apps live home.scoreboard --action stop --session SESSION --json
 ```
 
-**Stop** ends this connection. A saved Allow covers the approved actions
-for local CLI agents on this computer. New actions may require approval.
-The user can revoke access, reset a denial or enable **Ask every time** in
-**Settings → Apps → [app] → Agent access**. Leave those choices to them.
+**Stop** ends this connection. In **Settings → Apps → [app] → Agent access**,
+the user can choose **Allow**, **Ask every time** or **Deny** on this computer.
+Changing the setting ends the current session. Leave those choices to the user.
 
 ## Desktop windows and Settings
 

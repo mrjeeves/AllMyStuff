@@ -628,7 +628,7 @@ export async function appCommand(library: AppLibrary, req: Request) {
     if (preview) {
       const {permission}=await liveCommand(scope, {action:"status"}, current) as {permission:string};
       return { id:req.id, action, permission,
-        requiresApproval:action==="connect" && (permission==="unset" || permission==="ask") };
+        requiresApproval:action==="connect" && permission==="ask" };
     }
     return liveCommand(scope, {
       action, session:req.session, data:typeof req.data==="string" ? req.data : undefined,

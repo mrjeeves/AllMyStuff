@@ -11,24 +11,19 @@ type State = "off" | "pending" | "active";
 const channelName = (scope: string) => "ams.live.v1/" + scope;
 const name = /^[a-z][a-z0-9_-]{0,39}$/;
 
-// A saved decision applies to local CLI callers. Session tokens stay in memory.
-export type AgentAccess = {mode:"unset"|"ask"|"deny"} | {mode:"allow"; actions:string[]};
+// A device-local preference for CLI callers. Session tokens stay in memory.
+export type AgentAccess = {mode:"allow"|"ask"|"deny"};
 export const agentChanged = "ams-agent-permission";
 export function agentAccess(key: string): AgentAccess {
   try {
     const saved = localStorage.getItem(key);
+    if (saved === null || saved === "allow") return {mode:"allow"};
     if (saved === "ask" || saved === "deny") return {mode:saved};
-    if (saved) {
-      const actions = JSON.parse(saved);
-      if (Array.isArray(actions) && actions.length && actions.length <= 32 &&
-          actions.every(a => typeof a === "string" && name.test(a))) return {mode:"allow", actions};
-    }
-  } catch { /* Never infer permission from missing or unreadable data. */ }
-  return {mode:"unset"};
+  } catch { /* An unreadable preference could be a saved denial. */ }
+  return {mode:"deny"};
 }
 export function saveAgentAccess(key: string, access: AgentAccess) {
-  if (access.mode === "unset") localStorage.removeItem(key);
-  else localStorage.setItem(key, access.mode === "allow" ? JSON.stringify(access.actions) : access.mode);
+  localStorage.setItem(key, access.mode);
   window.dispatchEvent(new CustomEvent(agentChanged, {detail:key}));
 }
 
@@ -112,7 +107,7 @@ export function liveHost(scope: string, key: string, actions: string[], availabl
   }
   function refresh() {
     const next = agentAccess(key);
-    if (JSON.stringify(access) !== JSON.stringify(next)) {
+    if (access.mode !== next.mode) {
       access = next;
       if (state !== "off") stop();
     }
@@ -124,17 +119,8 @@ export function liveHost(scope: string, key: string, actions: string[], availabl
   window.addEventListener(agentChanged, refresh, {signal:events.signal});
   function decide(allow: boolean) {
     refresh();
-    if (state !== "pending" || !available()) return stop();
-    if (access.mode !== "ask") {
-      const prior = access;
-      access = allow ? {mode:"allow",actions} : {mode:"deny"};
-      try { saveAgentAccess(key, access); }
-      catch (error) {
-        access = prior;
-        throw error;
-      }
-    }
-    if (!allow) return stop();
+    if (state !== "pending") return;
+    if (!allow || !available()) return stop();
     clearTimeout(consent);
     changed(state = "active");
   }
@@ -144,16 +130,13 @@ export function liveHost(scope: string, key: string, actions: string[], availabl
     refresh();
     const result = (value:unknown) => channel.postMessage({reply:id,result:value});
     if (!available()) return fail(id,"Open and unlock the app on this computer.");
-    const approved = access.mode === "allow" ? access.actions : [];
-    const allowed = actions.length > 0 && actions.every(a => approved.includes(a));
-    const permission = access.mode === "allow" && !allowed ? "unset" : access.mode;
-    if (action === "status") return result({state, actions, permission, ...discovery});
+    if (action === "status") return result({state, actions, permission:access.mode, ...discovery});
     if (action === "connect") {
       if (state !== "off") return fail(id,"An agent is already waiting or connected.");
       if (access.mode === "deny") return fail(id,"Agent access denied. Change it in App Settings on this computer.");
       token = crypto.randomUUID();
-      changed(state = allowed ? "active" : "pending");
-      if (!allowed) consent = setTimeout(stop, 60000);
+      changed(state = access.mode === "ask" ? "pending" : "active");
+      if (access.mode === "ask") consent = setTimeout(stop, 60000);
       return result({state, session:token, actions});
     }
     if (!token || session !== token) return fail(id,"Session expired or unavailable.");

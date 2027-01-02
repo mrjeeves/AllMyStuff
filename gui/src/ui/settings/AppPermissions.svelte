@@ -18,10 +18,16 @@
   const autosave=$derived.by(()=>{ void revision; return documentAccess(documents); });
   let fileError=$state("");
   let agentError=$state("");
-  function setAgentMode(mode:"ask"|"unset") {
+  function setAgentMode(select:HTMLSelectElement) {
+    const mode=select.value;
+    if (mode!=="allow" && mode!=="ask" && mode!=="deny") return;
     agentError="";
     try { saveAgentAccess(agentKey,{mode}); }
-    catch { agentError="Couldn’t change agent access on this computer."; revision++; }
+    catch {
+      select.value=agent.mode;
+      agentError="Couldn’t change agent access on this computer.";
+      revision++;
+    }
   }
   const permissions=$derived.by(()=>{
     void revision;
@@ -55,30 +61,18 @@
 </script>
 {#if !app.browserWorkspace}
   <div class="agent">
-    <div class="access">
-      <div>
+    <label class="access">
+      <span>
         <strong>Agent access</strong>
-        <small>{agent.mode==="allow" ? "Allowed on this computer" : agent.mode==="deny" ? "Denied on this computer"
-          : agent.mode==="ask" ? "You decide each time an agent connects." : "AMS will ask the first time a local agent connects."}</small>
-      </div>
-      {#if agent.mode==="allow" || agent.mode==="deny"}
-        <button class="btn small" onclick={()=>setAgentMode("unset")}>
-          {agent.mode==="allow" ? "Revoke access" : "Reset decision"}
-        </button>
-      {/if}
-    </div>
-    {#if agent.mode==="allow"}<small class="actions">Allowed actions · {agent.actions.join(", ")}</small>{/if}
-    <label>
-      <span>Ask every time
-        <small>{agent.mode==="allow" || agent.mode==="deny"
-          ? "Clears your saved choice and stops any connected agent."
-          : "When off, AMS remembers your choice on this computer."}</small>
+        <small>{agent.mode==="allow" ? "Local agents can use this app’s live commands while it’s open."
+          : agent.mode==="ask" ? "Review each connection to this app on this computer."
+          : "Local agents can’t use this app’s live commands on this computer."}</small>
       </span>
-      <input class="agent-switch" type="checkbox" role="switch" aria-label="Ask every time" checked={agent.mode==="ask"}
-        onchange={e=>{
-          setAgentMode(e.currentTarget.checked?"ask":"unset");
-          if (agentError) e.currentTarget.checked=agent.mode==="ask";
-        }}/>
+      <select aria-label="Agent access" value={agent.mode} onchange={e=>setAgentMode(e.currentTarget)}>
+        <option value="allow">Allow</option>
+        <option value="ask">Ask every time</option>
+        <option value="deny">Deny</option>
+      </select>
     </label>
     {#if agentError}<p role="alert">{agentError}</p>{/if}
   </div>
@@ -142,9 +136,8 @@
 <style>
   .agent{border-bottom:1px solid var(--line)}
   .agent small{display:block;margin-top:.2rem;line-height:1.4}
-  .access{display:flex;align-items:center;justify-content:space-between;gap:.65rem;flex-wrap:wrap;padding:.85rem 1rem}
-  .agent .actions{padding:0 1rem .8rem;overflow-wrap:anywhere}
-  .agent input{flex:none}
+  .access{flex-wrap:wrap;border-top:0}
+  .access>span{flex:1 1 13rem}
   summary,label{padding:.85rem 1rem}
   summary{cursor:pointer;font-weight:650}
   summary span,small{font-weight:400;color:var(--ink-soft);font-size:.88em}

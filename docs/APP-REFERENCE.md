@@ -258,15 +258,15 @@ workspace, role and revision in app code. Descriptions and `mutates` are hints.
 Re-register when changing from personal data to a shared room.
 Use `ams.agent.register({})` to withdraw commands.
 
-The first `--action connect` prompts for **Deny** or **Allow**. AMS remembers
-that choice for this installation on this computer. It applies to all local
-agents using the CLI. Additional actions require new approval. Changing the
-app source, device or fleet also requires a separate decision.
+**Settings → Apps → [app] → Agent access** controls local CLI access on
+this computer. Each app starts on **Allow**. A local agent can connect
+immediately while the app is open and AMS is unlocked. This covers all
+registered live commands, including actions added in later updates.
 
-In **Settings → Apps → [app] → Agent access**, **Revoke access** ends an
-active connection and clears the grant. **Reset decision** clears a denial.
-**Ask every time** starts off. Turning it on clears the saved choice and asks
-on every connection. Turning it off remembers the next decision.
+Choose **Ask every time** to review each connection or **Deny** to block
+connections. Changing the setting ends the current session. The choice
+stays with this installation and source on this device in this fleet.
+App PIN checks and permissions for files, camera and microphone still apply.
 
 Each connection gets a fresh session value. Keep it private. If the result
 is `pending`, check status again. Wait for `active` before using that value with

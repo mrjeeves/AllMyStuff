@@ -27,13 +27,13 @@
   import { deviceLock } from "../../device-lock.svelte";
   import { inbox } from "../../chat.svelte";
   import { TurnSession, playTurns, opponents } from "../../turn-session.svelte";
+  import AppSessionAccess from "./AppSessionAccess.svelte";
   import { validTurnId } from "../../game-turns";
   import { canonicalNodeId } from "../../device-presence";
   import { meshCardText, shareableMesh } from "../../mesh-card";
   import { PUBLIC_VENUE_ID } from "../../venues";
 
   import type { AppLibrary } from "../../app-library.svelte";
-  import AppSessionAccess from "./AppSessionAccess.svelte";
   import { watchWidget } from "../../widget-snapshot";
   import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
   let feedPrompt=$state.raw<FeedPrompt>();

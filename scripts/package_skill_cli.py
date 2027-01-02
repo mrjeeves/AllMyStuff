@@ -40,6 +40,14 @@ def check(cli, archive, work):
         games = package.read(base + "multiplayer-and-game-storage.md").decode()
 
     commands = apps("--help", "--json")["commands"]
+    require(not commands["window"]["offline"] and "apps window --json" in creation,
+            "Desktop window recipe missing")
+    for action in ("refresh", "settings", "close"):
+        require(action in commands["window"]["usage"] and f"--action {action}" in creation,
+                f"Window recipe missing for {action}")
+    for action in ("show", "rejoin", "solo"):
+        require(action in commands["room"]["usage"] and f"--action {action}" in games,
+                f"Multiplayer recipe missing for {action}")
     require(commands["domain"]["offline"] and "apps domain build" in domains, "Missing publisher")
     for action in ("domains", "get", "link", "add", "unfollow", "remove-library"):
         require(action in commands["catalog"]["usage"] and "--action " + action in domains,

@@ -190,6 +190,25 @@ Choose **Use the main window when open** to open inside AMS instead.
 To change only this computer, go to **Settings → Apps**, select the app
 and change **Open in the main window when visible** under **When opening**.
 
+On an unlocked desktop, `allmystuff apps window --json` lists the windows an
+agent can control. Use `apps library` for app IDs, including built-ins.
+
+```sh
+allmystuff apps window builtin:settings --action open --tab storage
+allmystuff apps window ID --action open
+allmystuff apps window ID --action settings
+allmystuff apps window ID --action refresh
+allmystuff apps window home --action refresh
+```
+
+Refresh uses the toolbar action. Home refreshes all open AMS windows.
+Use `focus`, `minimize`, `maximize`, `fullscreen` or `restore` for the containing
+window. An exact `window:LABEL` also works for a terminal or remote console.
+Preview `close` with `--dry-run`, then confirm with `--yes`. Close by app ID
+to leave an inline app without closing Home. Native close requests still
+honor save prompts and tray preferences. External browsers and programs
+manage their own windows.
+
 Open a new private invitation from its original Chat. AMS checks the sender
 and intended recipient before offering review. The audience stays out of the
 installed app. Importing a definition from a file gives the recipient a copy

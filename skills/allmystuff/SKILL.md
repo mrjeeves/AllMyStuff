@@ -24,6 +24,7 @@ Read only the relevant guides, relative to this file. For an app task, `apps` be
 | Run a command, view a display, use a KVM or manage a device | Match the exact target in `amst --list` or `allmystuff devices list` | [Devices and remote control](references/devices-and-remote-control.md) |
 | Transfer files, keep a project offline, map a drive or reach a port | Identify the source and consumer account | [Files, Fleetfiles, drives and services](references/files-drives-and-services.md) |
 | Package a page, connect a program or set up Davinci | Check for an existing installation with `apps list` | [Creating apps](references/creating-apps.md) |
+| Open, refresh or arrange AMS windows, navigate Settings or drive a live app | Find the window with `apps window --json` | [Desktop controls in Creating apps](references/creating-apps.md) |
 | Publish a website library, follow a release or inspect a .amslib | Use `apps domain` for static files or `apps catalog --action domains` for saved sources | [Domain Libraries](references/domain-libraries.md) |
 | Browse, share, update or make an app your own | Use `apps catalog` for fleets, `apps catalog --action status` for live requests and downloads, `apps inbox` for Chat cards or `apps inspect ID` for **Make my own** | [Sharing and maintaining apps](references/sharing-and-maintaining-apps.md) |
 | Play together, use game chat or voice, relay turns or resume a save | Check the live room, audience and microphone state | [Multiplayer and game storage](references/multiplayer-and-game-storage.md) |

@@ -14,7 +14,7 @@
   import InviteCode from "./InviteCode.svelte";
   import RoomOptions from "./RoomOptions.svelte";
   import { gameSession, type connectRoom, type RoomState, type RoomRoute } from "../../app-room";
-  import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
+  import { pageDocument, roomAction, registerRoom, registerInlinePage, type RoomRequest } from "../../page-app";
   import { hash, type SaveChoice, type RoomReturn } from "../../page-saves";
   import { coEditors, concurrentLaunch } from "../../co-edit";
   import { gameHandoff, type Offer } from "../../game-handoff";
@@ -449,8 +449,28 @@
       else if (line.game) post("chat",line);
     });
   }
+  function recentRoom(action:"rejoin"|"solo"){
+    if(action==="rejoin"){
+      rejoin=storage.returnRoom();
+      if(!rejoin){previousRoom=undefined;error="The recent room has expired.";return false;}
+    }else{lastRoom=null;flush(null);}
+    previousRoom=undefined;
+    return true;
+  }
   function control(req: RoomRequest, preview = false, nearby: RoomRoute = false) {
     if((moving || offers.length || retryMove) && req.action!=="status")throw Error("Finish moving the game first.");
+    const decision = moving || offers.length || retryMove ? "takeover" : conflicts.length ? "file-conflict"
+      : choices?.length ? "save" : previousRoom && !target && !destination && !blocked ? "recent-room" : undefined;
+    if(req.action==="rejoin" || req.action==="solo"){
+      if(decision!=="recent-room" || saving || turns)throw Error("No recent room decision is waiting.");
+      if(!preview && !recentRoom(req.action))throw Error("The recent room has expired.");
+      return {action:req.action,requested:!preview};
+    }
+    if(req.action==="show"){
+      if(!controls || turns || blocked || decision)throw Error("Play together is not available yet.");
+      if(!preview && !controls.matches(":popover-open"))controls.showPopover();
+      return {action:req.action,visible:controls.matches(":popover-open")};
+    }
     if (turns) {
       const action=req.action ?? "status";
       const status=()=>({action,status:turns.status,connected:0,...turns.info});
@@ -523,7 +543,8 @@
     }
     return {action, status:room?.status ?? "Offline", connected:room?.lobby ? 0 : room?.connected ?? 0,
       ...(page.dropIn ? {dropIn:true,session:gameSession(room)} : {}),
-      ready:frameReady, supportsTurns, live, members:room?.members ?? 0, lobby:!!room?.lobby,
+      ready:frameReady, decision, blocked, panelOpen:!!controls?.matches(":popover-open"),
+      supportsTurns, live, members:room?.members ?? 0, lobby:!!room?.lobby,
       social:social?.snapshot(),
       players:participants.map(p=>({id:p.id,name:p.name,connected:p.connected})),
       waiting:active ? waiting.map(s=>s.title) : [], qr:room?.qr,
@@ -876,6 +897,11 @@
     });
   }
   let closeFailed=$state(false);
+  $effect(()=>back ? registerInlinePage(record,async()=>{
+    if(closed || moving || barrier || saving)throw Error("Wait for the current save or move to finish.");
+    await saveAndClose();
+    if(closeFailed)throw Error("The app could not save. Review it before closing.");
+  }) : undefined);
   async function saveAndClose(){
     if(!back || closed || moving || barrier || saving)return;
     if((!remember && !coEditing) || !port || !frameReady || blocked || turns)return back();
@@ -1249,8 +1275,8 @@
       <AppIcon id={appIcon(record.app)} size={50}/>
       <h3>Return to your game?</h3>
       <p>{record.app.name} · Request to join your last room if it’s still open.</p>
-      <button class="btn primary" onclick={()=>{rejoin=storage.returnRoom();previousRoom=undefined;}}>Rejoin room</button>
-      <button class="btn" onclick={()=>{previousRoom=undefined;lastRoom=null;flush(null);}}>Play solo</button>
+      <button class="btn primary" onclick={()=>recentRoom("rejoin")}>Rejoin room</button>
+      <button class="btn" onclick={()=>recentRoom("solo")}>Play solo</button>
     </section>
   {:else if canEmbedWebApp() && choices}
     {#await contents}

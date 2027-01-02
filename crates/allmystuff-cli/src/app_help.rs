@@ -31,11 +31,12 @@ const SECTIONS: &[Section] = &[
         ("program ID --file PATH --yes", "Select a trusted executable on this device."),
         ("setup ID --yes", "Remember local connection and launch choices on this device."),
         ("launch ID [--link AMS_LINK] [--connect]", "Open the app or a destination. --connect prepares mappings this time."),
+        ("window [ID] [--action list|status|open|settings|focus|refresh|minimize|maximize|fullscreen|restore|close] [--tab TAB] [--yes]", "Manage AMS windows on this desktop. No ID lists windows. Use home, a builtin:ID from apps library, an installed ID or an exact window:LABEL."),
     ]),
     ("Share or play", &[
         ("fleets", "Find recipient keys and verified fleet conversations."),
         ("share ID --fleet KEY --mode use-mine|run-their-own|join-me [--grant --yes]", "Send an invitation in Chat. Preview the audience with --dry-run."),
-        ("room ID --action invite|status|start|join|decline|leave|messages|chat|game-chat|voice|player|scene|chats|turns|move [options]", "Play with a Chat friend or find a match. See apps room --help for all actions."),
+        ("room ID --action status|show|host|invite|join|accept|decline|start|rejoin|solo|leave|messages|chat|game-chat|voice|player|scene|chats|turns|move [options]", "Drive the game in its existing window. Show opens Play together. Status reports pending decisions. Use rejoin or solo at a recent-room prompt."),
     ]),
     ("Maintain an installation", &[
         ("edit ID --file FILE [connections]", "Revise an original or independent copy at a newer version."),
@@ -66,6 +67,7 @@ Supply the full list for each changed group of slots. Binding grants no access."
 
 fn guidance(name: &str) -> &'static str {
     match name {
+        "window" => "Use apps window --json for exact targets. Open with --action open. Use builtin:settings --action open --tab storage, or ID --action settings for that app's settings. Tabs: device, fleet, networking, devices, notifications, font_size, apps, storage, always_on, updates, danger, dev_tools.\n  Refresh runs the normal AMS refresh. Refresh home for all windows. Minimize, maximize, fullscreen and restore affect the containing window. Restore returns to normal size. Close requests normal closure, including save prompts and tray preferences. Preview close with --dry-run and confirm with --yes. Check the list after closing.",
         "live" => "Status lists the running app's actions and local permission. Use --action connect. If pending, wait for Allow in AMS. Only act while active. Use --session with an advertised action or stop. Respect Deny and Stop. Never retry a score change without checking the result.",
         "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
         "make-mine" => "Choose your own original or an installed public copy. Defaults to requestable. Choose private for share cards only or public for free downloads. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
@@ -211,7 +213,8 @@ mod tests {
     fn focused_help_and_discovery_agree() {
         let index = render(None).unwrap();
         let entries = index["commands"].as_object().unwrap();
-        assert_eq!(entries.len(), 33);
+        assert_eq!(entries.len(), 34);
+        assert_eq!(entries["window"]["offline"], false);
         for (name, detail) in entries {
             let one = render(Some(name)).unwrap();
             assert_eq!(one["commands"][name], *detail);

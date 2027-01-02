@@ -95,6 +95,37 @@ without claiming success. Keep working files in `ams.storage.write`. On older
 hosts, label a private `exports/` copy as app data so users know where to
 recover it. Verify cancellation and the saved file on desktop and web.
 
+## Desktop windows and Settings
+
+Use the unlocked desktop's CLI. Run `apps window --help` first. Find IDs with
+`apps library --json`. Run `apps window --json` for open windows and the app
+shown inline in Home. Use `home`, a built-in such as `builtin:devices`, an
+installed ID, or an exact `window:LABEL` from the list. A window label can
+change when the app reopens. Check status before acting on an old label.
+For a custom app literally named by the ID `home` or `settings`, use
+`app:home` or `app:settings` to distinguish it from AMS itself.
+
+```sh
+allmystuff apps window builtin:settings --action open --tab storage --json
+allmystuff apps window ID --action settings --json
+allmystuff apps window ID --action open --json
+allmystuff apps window ID --action status --json
+allmystuff apps window ID --action refresh --json
+allmystuff apps window ID --action close --dry-run --json
+```
+
+Use `open` to launch or foreground the app and `focus` for an existing window.
+Use `minimize`, `maximize`, `fullscreen` and `restore` on the containing window.
+Restore returns to normal size. Refresh uses the AMS toolbar action including
+app hooks. Refresh `home` to include other windows. Opening an app's settings
+doesn't change permissions. Leave PIN entry and consent to the user.
+
+Close an inline app by app ID to keep Home running. Closing `home` or
+`window:main` can close AMS or send it to the tray. Confirm the intended scope
+and any live work first. Replace `--dry-run` with `--yes` for an authorized
+close. Check for save prompts and re-list windows before claiming success.
+For a game use [multiplayer commands](multiplayer-and-game-storage.md#start-a-game-with-a-friend).
+
 ## Drive a running app
 
 Use `apps live ID --json` to discover the running desktop app’s actions and

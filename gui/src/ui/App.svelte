@@ -211,8 +211,8 @@
     return ()=>{closed=true;stop?.();};
   });
   onMount(() => {
-    if (mainWindow && isTauri() && !isMobile()) {
-      void import("../app-commands").then(m => m.connectAppCommands(library))
+    if (isTauri() && !isMobile()) {
+      void import("../app-commands").then(m => mainWindow ? m.connectAppCommands(library) : m.connectWindowCommands(library))
         .catch(error => console.warn("App commands unavailable", error));
     }
   });

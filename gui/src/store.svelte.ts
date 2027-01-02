@@ -345,7 +345,7 @@ const CEC_ASK_NETWORK_ID = "cecsupport-asking";
 export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
-const settingsTabs = [
+export const settingsTabs = [
   "networking", "apps", "notifications", "device", "font_size", "devices", "fleet",
   "files", "always_on", "updates", "danger", "dev_tools",
 ] as const;
@@ -3007,16 +3007,15 @@ class AppStore {
       const launch = next.page === "performance" ? openPerformanceWindow()
         : launchAppView(next.page, next.filter, next.selected, next.page==="userApp"
           ? inline : appOptions.get(builtInKey(next.page),"inline",false));
-      void launch.catch(error => {
+      return launch.catch(error => {
         if (this.appWindow) this.toast("warn", String(error));
         else {
           this.toast("warn", "Couldn’t open a window. Showing it here instead.");
           this.showTask(next);
         }
       });
-      return;
     }
-    this.showTask(next);
+    return this.showTask(next);
   }
 
   // Receiving a window message only selects a view. It never dispatches
@@ -10012,13 +10011,12 @@ class AppStore {
     this.netMenuOpen = false;
     if (isTauri() && !isMobile() && !this.settingsOpen && this.appWindow !== "settings") {
       const inline = appOptions.get(builtInKey("settings"), "inline", false);
-      void launchAppView("settings", tab, section || target || undefined, inline).catch(() => {
+      return launchAppView("settings", tab, section || target || undefined, inline).catch(() => {
         this.toast("warn", "Couldn’t open a window. Showing Settings here instead.");
         this.showSettings(tab, section, target);
       });
-      return;
     }
-    this.showSettings(tab, section, target);
+    return this.showSettings(tab, section, target);
   }
 
   private showSettings(tab?: SettingsTab, section?: "connections" | "managers", target = "") {

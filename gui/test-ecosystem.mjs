@@ -68,6 +68,114 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("Agents drive a live game in its own window, including normal refresh",async t=>{
+    const profile=await browser.newContext();
+    t.after(()=>profile.close());
+    const home=await device(false,profile), peer=await device(true);
+    t.after(()=>peer.close());
+    const game=JSON.parse(await example("high-tide.json"));
+    game.page.html=await example("high-tide.html");
+    game.signal="ws://127.0.0.1:"+signal.address().port;
+    const {id}=game;
+    for(const p of [home,peer])await run(p,"create",{package:JSON.stringify(game)});
+    const popup=await device(false,profile);
+    await popup.evaluate(()=>{
+      window.demo.appWindow="userApp";
+      window.demo.backendConnected=true;
+    });
+    // Stand in for the OS window manager and private native channel only.
+    // Home and the mounted game have independent JS heaps and room registries.
+    let launches=0,stale=false;
+    const label="ams-app-userApp-test";
+    await home.exposeFunction("desktopInvoke",async(name,args)=>{
+      if(name==="desktop_windows" && args.action==="list")
+        return [{label:"main",app:"home"},...(launches?[{label,app:id}]:[])];
+      if(name==="launch_app_view"){
+        assert.equal(args.selected,id);
+        assert.equal(args.page,"userApp");
+        launches++;
+        await popup.evaluate(id=>window.demo.showTask({page:"userApp",selected:id}),id);
+        return;
+      }
+      if(name==="route_window_command"){
+        assert.equal(args.label,label);
+        return popup.evaluate(async message=>{
+          const {runWindowRequest}=await import("/src/app-commands.ts");
+          try{return {ok:true,result:await runWindowRequest(window.testLibrary,message)};}
+          catch(e){return {ok:false,error:e.message};}
+        },stale?{...args.request,scope:"another game"}:args.request);
+      }
+      throw Error("Unexpected desktop action "+name);
+    });
+    await home.evaluate(()=>{window.__TAURI_INTERNALS__={invoke:window.desktopInvoke};});
+    const cmd=(p,action,options={})=>run(p,"room",{id,action,...options});
+    const state=(p,field)=>pollUntil(()=>cmd(p,"status"),s=>!!s[field],field);
+    await cmd(home,"host",dry);
+    assert.equal(launches,0);
+    await cmd(home,"show");
+    assert.equal((await cmd(home,"status")).panelOpen,true);
+    await cmd(home,"host");
+    const hosted=await state(home,"code");
+    await cmd(peer,"join",{code:hosted.code});
+    for(const p of [home,peer]){
+      const {request}=await state(p,"request");
+      await cmd(p,"accept",{request});
+    }
+    for(const p of [home,peer])await state(p,"connected");
+    assert.equal(await home.locator('iframe[title="High Tide"]').count(),0);
+    assert.equal(launches,1);
+    stale=true;
+    await assert.rejects(cmd(home,"leave"),/changed/);
+    stale=false;
+    assert.equal((await cmd(home,"status")).connected,1);
+    const frame=popup.locator('iframe[title="High Tide"]');
+    const initial=await frame.elementHandle();
+    await popup.evaluate(async()=>{
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      registerBrowserBackend({network_reconnect:()=>window.reconnected=true});
+      window.demo.browserWorkspace={refreshDevice(){},refreshStorage(){},refreshCatalog(){},
+        updates:{current:"fixture",check:()=>({id:"fixture"})}};
+    });
+    await run(home,"window",{id,action:"refresh"});
+    await initial.waitForElementState("hidden");
+    await frame.waitFor();
+    assert.equal(await popup.evaluate(()=>window.reconnected),true);
+    assert.equal((await state(home,"ready")).connected,1);
+    await cmd(home,"leave");
+    assert.equal((await cmd(home,"status")).connected,0);
+    assert.equal(launches,1);
+  });
+  await t.test("A recent room stays a decision until an agent chooses rejoin or solo",async t=>{
+    const p=await device();
+    t.after(()=>p.close());
+    const game=JSON.parse(await example("high-tide.json"));
+    game.page={html:await example("high-tide.html"),multiplayer:true,dropIn:true};
+    const id=game.id;
+    await run(p,"create",{package:JSON.stringify(game)});
+    await p.evaluate(()=>{
+      // This isolated device has no fleet checkpoint. Substitute only the
+      // remembered-room lookup and leave real admission to the room tests.
+      const progress=window.testLibrary.progress.bind(window.testLibrary);
+      window.testLibrary.progress=(...args)=>({
+        ...progress(...args),returnRoom:()=>({code:"012345678",session:"fixture"})
+      });
+    });
+    const room=(action,extra={})=>run(p,"room",{id,action,...extra});
+    for(const action of ["solo","rejoin"]){
+      await run(p,"window",{id,action:"open"});
+      await p.getByRole("button",{name:"Rejoin room"}).waitFor();
+      assert.equal((await room("status")).decision,"recent-room");
+      await assert.rejects(room("host"),/rejoin or solo/);
+      assert.equal((await room(action,dry)).requested,false);
+      assert.equal((await room("status")).decision,"recent-room");
+      assert.equal((await room(action)).requested,true);
+      await p.locator('iframe[title="High Tide"]').waitFor();
+      assert.equal((await room("status")).decision,undefined);
+      await run(p,"window",{id,action:"close",yes:true});
+      await p.locator('iframe[title="High Tide"]').waitFor({state:"detached"});
+      assert.equal((await run(p,"window",{id})).open,false);
+    }
+  });
   await t.test("Local agents remember consent and lose their session on Stop, revocation or AMS Unlock",async()=>{
     const context=await browser.newContext(phoneOptions);
     const p=await device(true,context), id="test.live";

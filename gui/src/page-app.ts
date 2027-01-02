@@ -333,7 +333,7 @@ export type RoomRequest = {
   lobby?: boolean;
   mode?: string;
   action?: Action | SocialAction | "accept" | "decline" | "leave" | "status" | "send" | "chats" | "turns" | "move"
-    | "invite" | "start" | "nearby" | "browse" | "choose" | "local" | "offline-host" | "offline-join" | "scan";
+    | "show" | "rejoin" | "solo" | "invite" | "start" | "nearby" | "browse" | "choose" | "local" | "offline-host" | "offline-join" | "scan";
   fleet?: string;
   yes?: boolean;
   code?: string;
@@ -361,11 +361,23 @@ export function roomAction(req: RoomRequest, room: RoomState | undefined) {
 }
 
 type Control = (request: RoomRequest, preview: boolean) => unknown;
-// The authenticated local CLI can drive the main window. Never open a
-// second session behind a popout, or forward commands to an earlier install.
+// Each renderer controls only its mounted instance. The main window verifies
+// the destination before forwarding a command to the owning renderer.
 const rooms = new Map<Installation, Control>();
 export function registerRoom(record: Installation, control: Control) {
   rooms.set(record,control);
   return () => { if (rooms.get(record) === control) rooms.delete(record); };
 }
 export function activeRoom(record: Installation) { return rooms.get(record); }
+
+const inlinePages = new Map<Installation, () => Promise<void>>();
+export function registerInlinePage(record:Installation,close:()=>Promise<void>){
+  inlinePages.set(record,close);
+  return ()=>{if(inlinePages.get(record)===close)inlinePages.delete(record);};
+}
+export async function closeInlinePage(record:Installation){
+  const close=inlinePages.get(record);
+  if(!close)return false;
+  await close();
+  return true;
+}

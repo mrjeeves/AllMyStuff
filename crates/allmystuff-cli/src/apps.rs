@@ -65,6 +65,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                         | "sync"
                         | "data"
                         | "room"
+                        | "window"
                         | "catalog"
                         | "make-mine"
                 ) =>
@@ -87,6 +88,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("data", "action" | "limit-mib" | "mode" | "use" | "path" | "out" | "file")
                     | ("sync", "mode" | "use")
                     | ("live", "action" | "session" | "data")
+                    | ("window", "action" | "tab")
                     | ("widget", "size" | "snapshot")
                     | (
                         "catalog",
@@ -121,6 +123,36 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
     }
     match op {
+        "window" => {
+            let action = req["action"].as_str().unwrap_or(if positional.is_some() {
+                "status"
+            } else {
+                "list"
+            });
+            let valid = match action {
+                "list" => positional.is_none(),
+                "open" | "settings" | "status" | "focus" | "refresh" | "minimize" | "maximize"
+                | "fullscreen" | "restore" | "close" => positional.is_some(),
+                _ => false,
+            };
+            let preview = req["dry-run"] == true;
+            let confirmed = req["yes"] == true;
+            if !valid
+                || (req["tab"].is_string()
+                    && (action != "open"
+                        || !matches!(positional, Some("settings" | "builtin:settings"))))
+                || (confirmed && (preview || action != "close"))
+            {
+                return Err("Check target and action. See apps window --help.".into());
+            }
+            if action == "close" && !preview && !confirmed {
+                return Err("Preview close with --dry-run or confirm with --yes.".into());
+            }
+            req["action"] = json!(action);
+            if let Some(id) = positional {
+                req["id"] = json!(id);
+            }
+        }
         "catalog" => {
             let action = req["action"].as_str().unwrap_or("browse");
             if req["stop-checks"] == true && action != "remove-library" {
@@ -457,7 +489,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
             Some("accept" | "decline") if req["request"].is_string() => {}
             Some(
                 "host" | "match" | "leave" | "status" | "start" | "browse" | "nearby" | "local"
-                | "offline-host" | "offline-join",
+                | "offline-host" | "offline-join" | "show" | "rejoin" | "solo",
             ) => {}
             Some("send") => {
                 let raw = req["data"]
@@ -970,6 +1002,50 @@ mod tests {
         assert!(command("make-mine --yes").is_err());
         assert!(command("make-mine game --visibility global --yes").is_err());
         assert!(command("make-mine game --service host --yes").is_err());
+    }
+
+    #[test]
+    fn desktop_window_commands() {
+        assert_eq!(command("window").unwrap()["action"], "list");
+        assert_eq!(command("window home").unwrap()["action"], "status");
+        assert_eq!(
+            command("window builtin:settings --action open --tab storage").unwrap()["tab"],
+            "storage"
+        );
+        for action in [
+            "open",
+            "settings",
+            "focus",
+            "minimize",
+            "maximize",
+            "restore",
+            "fullscreen",
+            "refresh",
+        ] {
+            assert!(command(&format!("window games.sunwake --action {action}")).is_ok());
+        }
+        for args in [
+            "window window:main --action close --dry-run",
+            "window builtin:devices --action close --yes",
+            "room a --action show",
+            "room a --action rejoin",
+            "room a --action solo",
+        ] {
+            assert!(command(args).is_ok(), "{args}");
+        }
+        for args in [
+            "window --action close --yes",
+            "window home --action close",
+            "window home --action close --dry-run --yes",
+            "window home --action refresh --yes",
+            "window home --action open --tab apps",
+            "window --action maximize",
+            "window home --action list",
+            "window home --action eval",
+            "room a --action rejoin --code 123456789",
+        ] {
+            assert!(command(args).is_err(), "{args}");
+        }
     }
 
     #[test]

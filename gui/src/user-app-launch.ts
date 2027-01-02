@@ -113,7 +113,7 @@ export async function launchUserApp(
       }
     }
   }
-  app.openTask(
+  await app.openTask(
     "userApp", link, def.id,
     appOptions.get(appKey(def.id), "inline", def.desktop === "main-if-open")
   );

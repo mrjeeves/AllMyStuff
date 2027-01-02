@@ -82,6 +82,7 @@ mod webview_memory;
 #[cfg(windows)]
 mod widget_snapshot;
 mod window_behavior;
+mod window_commands;
 mod window_frame;
 mod window_routes;
 
@@ -6435,6 +6436,9 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
     if matches!(event, tauri::WindowEvent::Destroyed) {
         app_export::close(window.label());
+        if let Some(commands) = window.try_state::<window_commands::WindowCommands>() {
+            commands.remove(window.label());
+        }
         let Some(state) = window.try_state::<AppState>() else {
             return;
         };
@@ -6660,6 +6664,7 @@ fn main() {
         .manage(behavior)
         .manage(app_commands::Commands::default())
         .manage(main_window::MainWindow::load())
+        .manage(window_commands::WindowCommands::default())
         .manage(performance_window::PerformanceWindow::load())
         .manage(console_window::ConsoleWindows::load())
         .on_window_event(handle_window_event)
@@ -6668,6 +6673,10 @@ fn main() {
             app_commands::app_package_stage,
             app_commands::connect_app_commands,
             app_commands::finish_app_command,
+            window_commands::desktop_windows,
+            window_commands::connect_window_commands,
+            window_commands::route_window_command,
+            window_commands::finish_window_command,
             agent_skills::agent_skill_integrations,
             agent_skills::agent_skill_install,
             scan_self,

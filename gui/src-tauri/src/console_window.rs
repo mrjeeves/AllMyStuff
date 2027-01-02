@@ -133,6 +133,15 @@ fn app_key(label: &str) -> Option<&str> {
 }
 
 impl ConsoleWindows {
+    pub(crate) fn app_key(&self, label: &str) -> Option<String> {
+        let state = self.state.lock();
+        let window = state.live.get(label)?;
+        match &window.kind {
+            ConsoleWindow::App { key } if window.opened => Some(key.clone()),
+            _ => None,
+        }
+    }
+
     /// Only an opened instance can receive another launch. A closed
     /// WebView can still be in Tauri's registry after its native window
     /// has disappeared. Its eventual Destroyed event names that instance.
@@ -440,8 +449,11 @@ mod tests {
         // CloseRequested can precede native teardown by an arbitrary delay.
         windows.closed(first);
         assert_eq!(windows.live_app_label(key), None);
+        assert_eq!(windows.app_key(first), None);
         windows.attach(second, app());
+        assert_eq!(windows.app_key(second), None);
         windows.opened(second);
+        assert_eq!(windows.app_key(second).as_deref(), Some(key));
         windows.closed(first);
         windows.record(first, Some(test_frame(999, 110)), false, false, None);
         assert_eq!(windows.live_app_label(key).as_deref(), Some(second));
@@ -452,6 +464,7 @@ mod tests {
         );
         windows.detach(second);
         assert_eq!(windows.live_app_label(key), None);
+        assert_eq!(windows.app_key(second), None);
     }
 
     #[test]

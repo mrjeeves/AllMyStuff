@@ -46,6 +46,52 @@ async function renderer(t, search = "") {
   };
 }
 
+test("CLI targets exact AMS windows and never closes Home for an inline app",async t=>{
+  const {app,server,calls}=await renderer(t);
+  const {windowCommand}=await server.ssrLoadModule("/src/app-windows.ts");
+  const rows=[{label:"main",app:"home"},{label:"ams-app-devices-1",app:"builtin:devices"},
+    {label:"terminal-abc",app:null},{label:"ams-app-userApp-1",app:"home"}];
+  window.__TAURI_INTERNALS__.invoke=async(name,args)=>{
+    if(name==="desktop_windows"&&args.action==="list")return rows;
+    calls.push({name,args});
+    if(name==="route_window_command")return {ok:true,result:{requested:true}};
+  };
+  const run=(id,action,options={})=>windowCommand({id,action,...options},[{app:{id:"home"}}],()=>true,()=>assert.fail("unexpected launch"));
+  assert.equal((await run()).length,4);
+  assert.equal((await run("app:home")).window,"window:ams-app-userApp-1");
+  assert.equal((await run("home")).window,"window:main");
+  assert.equal((await run("builtin:devices")).state.label,"ams-app-devices-1");
+  await run("builtin:devices","close",{"dry-run":true});
+  await assert.rejects(run("home","close"),/--yes/);
+  await assert.rejects(run("window:gone","refresh"),/not open/);
+  await assert.rejects(run("settings","open",{tab:"wrong"}),/Unknown Settings/);
+  assert.equal(calls.length,0);
+  await run("settings","open",{tab:"storage"});
+  assert.equal(calls.at(-1).args.filter,"files");
+  await run("builtin:rooms","settings");
+  assert.equal(calls.at(-1).args.selected,"feature:rooms");
+  await run("builtin:devices","open");
+  assert.equal(calls.at(-1).args.action,"focus");
+  for(const action of ["minimize","maximize","fullscreen","restore","focus","close"]){
+    await run("window:terminal-abc",action,{yes:action==="close"});
+    assert.deepEqual(calls.at(-1),{name:"desktop_windows",args:{label:"terminal-abc",action}});
+  }
+  await run("builtin:devices","refresh");
+  const {label,request}=calls.at(-1).args;
+  assert.equal(label,"ams-app-devices-1");
+  assert.equal(request.op,"refresh");
+  const refresh=[];
+  app.restartNetwork=async all=>{refresh.push(all);};
+  app.showTask({page:"agents"});
+  await run("builtin:agents","refresh");
+  await run("home","refresh");
+  assert.deepEqual(refresh,[false,true]);
+  const count=calls.length;
+  await run("builtin:agents","close",{yes:true});
+  assert.equal(app.taskLocation.page,"home");
+  assert.equal(calls.length,count);
+});
+
 test("Networking shortcuts, native messages and saved tasks share the Settings panel", async t => {
   const { app, calls } = await renderer(t);
   app.showTask({page:"agents"});

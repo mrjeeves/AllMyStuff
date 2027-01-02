@@ -7,6 +7,8 @@ import { app } from "./store.svelte";
 import { deviceLock } from "./device-lock.svelte";
 import { feedScope } from "./app-feeds";
 import { liveCommand } from "./app-session";
+import { hash } from "./page-saves";
+import { forward, refreshHere, secondaryFor, windowCommand } from "./app-windows";
 import { catalog } from "./ui/tasks/catalog";
 import { appServers, serviceBinding } from "./app-host";
 import { sharedFolders } from "./app-folders";
@@ -42,6 +44,7 @@ import { newerOriginal, previewListings } from "./app-catalog";
 import { fleetLabel } from "./claim-destinations";
 
 type Request = RoomRequest & MineOptions & {
+  tab?:string;
   session?: string;
   domain?:boolean; library?:string; file?:string; url?:string; review?:string;
   path?:string; bytes?:number; inputPath?:string;
@@ -179,17 +182,19 @@ async function share(record: Installation, req: Request, current: () => boolean)
     throw Error("Choose a fleet and sharing mode.");
   const target = select(fleets(), req.fleet, "fleet");
   const join = req.mode === "join-me";
-  const roomLink = () => (activeRoom(record)?.({action:"status"},true) as {link?:string}|undefined)?.link;
-  const link = join ? roomLink() : undefined;
+  const owner = join ? await secondaryFor(record.app.id) : undefined;
+  const room = (request:RoomRequest, preview:boolean) => owner
+    ? remoteRoom(owner,record,request,preview,current)
+    : activeRoom(record)?.(request,preview);
+  const link = join ? (await room({action:"status"},true) as {link?:string}|undefined)?.link : undefined;
   if (join && (!record.app.page?.multiplayer || !link)) throw Error("Host a live app room before inviting a player.");
   const type = choices(record).find(option => (option === "copy") === (join || req.mode === "run-their-own"));
   if (!type) throw Error("Sharing mode unavailable. Check the app’s origin, visibility and connections.");
   if (req.grant && (type === "copy" || (!req["dry-run"] && !req.yes)))
     throw Error("Only a confirmed service invitation can grant access.");
   if (join) {
-    const control=activeRoom(record);
-    if (!control || !current()) throw Error("Host the game again.");
-    const result=await control({action:"invite",fleet:target.key,yes:true},!!req["dry-run"]) as
+    if ((!owner && !activeRoom(record)) || !current()) throw Error("Host the game again.");
+    const result=await room({action:"invite",fleet:target.key,yes:true},!!req["dry-run"]) as
       {sent:boolean;packageBytes?:number};
     return {id:record.app.id,fleet:target.key,recipient:target.label,delivery:type,link,
       packageBytes:result.packageBytes,resources:[],grants:[],sent:result.sent};
@@ -231,6 +236,68 @@ function accessible(library: AppLibrary) {
     library.securityScope === (app.fleetNetworkId ?? "");
 }
 
+// Resolve invitations and their Chat authors in Home. Only the renderer
+// holding the live room may act on the verified request.
+function roomScope(record:Installation){
+  return hash(JSON.stringify([feedScope(record,app.fleetNetworkId,app.localId),record.mode,
+    record.app.version,record.app.page]));
+}
+
+const waitTick=()=>new Promise(resolve=>setTimeout(resolve,50));
+async function runRoom(record:Installation, req:RoomRequest, preview:boolean, current:()=>boolean){
+  await tick();
+  for(let i=0;i<160 && current() && !activeRoom(record);i++)await waitTick();
+  const control=activeRoom(record);
+  if(!current() || !control)throw Error("Check the open game and its save prompts.");
+  if(!preview && ["show","turns","invite","host","join","match","nearby","local","browse","offline-host","offline-join"].includes(req.action??"")){
+    for(let i=0;i<160;i++){
+      if(!current() || activeRoom(record)!==control)throw Error("Reopen the current game.");
+      const status=control({action:"status"},true) as {ready?:boolean;decision?:string};
+      if(status.decision==="recent-room")throw Error("Choose rejoin or solo for the recent room first.");
+      if(status.decision)throw Error("Resolve the "+status.decision+" prompt before starting multiplayer.");
+      if(status.ready)break;
+      if(i===159)throw Error("Wait for the game to load and choose a save if needed.");
+      await waitTick();
+    }
+  }
+  if(!current() || activeRoom(record)!==control)throw Error("The open game changed.");
+  return control(req,preview);
+}
+
+async function remoteRoom(label:string,record:Installation,request:RoomRequest,preview:boolean,current:()=>boolean){
+  if(!current())throw Error("The installed game changed.");
+  const result=await forward(label,{op:"room",id:record.app.id,scope:roomScope(record),request,preview});
+  if(!current())throw Error("The game changed. Check status before retrying.");
+  return result;
+}
+
+type Delivery = {op:"refresh";expires:number} |
+  {op:"room";id:string;expires:number;scope:string;request:RoomRequest;preview:boolean};
+
+export async function runWindowRequest(library:AppLibrary, message:Delivery){
+  if(Date.now()>message.expires || deviceLock.locked)throw Error("Unlock AMS and retry.");
+  if(message.op==="refresh")return refreshHere(false);
+  if(message.op!=="room" || app.appWindow!=="userApp")throw Error("Wrong window.");
+  for(let i=0;i<160 && !deviceLock.locked && (!library.ready || !app.taskLocation.selected);i++)await waitTick();
+  const record=library.installed.find(r=>r.app.id===message.id);
+  const current=()=>app.backendConnected && accessible(library) && app.taskLocation.selected===message.id &&
+    !!record && library.installed.includes(record);
+  if(!current() || !record?.app.page?.multiplayer || roomScope(record)!==message.scope)
+    throw Error("The open game or fleet changed. Check the current installation.");
+  return runRoom(record,message.request,message.preview,current);
+}
+
+export async function connectWindowCommands(library:AppLibrary){
+  const channel=new Channel<{id:string;request:Delivery}>();
+  channel.onmessage=async({id,request})=>{
+    let reply;
+    try{reply={ok:true,result:await runWindowRequest(library,request)};}
+    catch(e){reply={ok:false,error:e instanceof Error?e.message:String(e)};}
+    await invoke("finish_window_command",{id,reply}).catch(()=>console.warn("Expired window request"));
+  };
+  await invoke("connect_window_commands",{channel});
+}
+
 export async function appCommand(library: AppLibrary, req: Request) {
   if (!accessible(library)) throw Error("Unlock AMS and wait for the current fleet to finish loading.");
   const preview = req["dry-run"] === true;
@@ -238,6 +305,18 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const fleet = app.fleetNetworkId, device = app.localId;
   const active = () => accessible(library) && fleet === app.fleetNetworkId && device === app.localId;
   const find = (id?: string) => library.installed.find(entry => entry.app.id === id);
+  if(op==="window" || (op==="launch" && req.id?.startsWith("builtin:"))){
+    if(req.link || req.connect)throw Error("Use apps launch with a custom app for links or connections.");
+    return windowCommand(op==="window" ? req : {id:req.id,action:"open","dry-run":preview},library.installed,active,async id=>{
+      const record=find(id);
+      if(!record)throw Error("Choose an installed app.");
+      if(preview)return inspectDevice(record,library,false);
+      const launched=await launchUserApp(library,record,resources,undefined,
+        {current:()=>active() && find(id)===record,connect:false});
+      if(!launched)throw Error("Check the app’s device requirements.");
+      return {id,action:"open",launched};
+    });
+  }
   if (op === "storage") {
     if (req.clean && req["limit-mib"] !== undefined) throw Error("Choose either --clean or --limit-mib.");
     const limit = Number(req["limit-mib"]);
@@ -660,30 +739,23 @@ export async function appCommand(library: AppLibrary, req: Request) {
         req={...req,fleet:target.key};
         friend(record,target.key);
         if(!preview && !req.yes)throw Error("Confirm sending the invitation with --yes.");
-        if(preview && !activeRoom(record))return {action:"invite",id:record.app.id,thread:target.key,recipient:target.label,
+        if(preview && !activeRoom(record) && !await secondaryFor(record.app.id))return {action:"invite",id:record.app.id,thread:target.key,recipient:target.label,
           createsRoom:true,included:true,grants:[],sent:false};
       }
     }
-    let control = activeRoom(record);
-    if (!control) {
-      const action = ["invite","turns","browse","nearby","local","offline-host","offline-join"].includes(req.action??"")
+    const owner=await secondaryFor(record.app.id);
+    if(owner)return remoteRoom(owner,record,req,preview,current);
+    if(!current())throw Error("The app changed.");
+    if (!activeRoom(record)) {
+      const action = ["show","invite","turns","browse","nearby","local","offline-host","offline-join"].includes(req.action??"")
         ? req.action : roomAction(req,undefined);
       if (action==="status" || preview) return {action,status:"Offline",connected:0};
-      app.showTask({page:"userApp",selected:record.app.id});
-      await tick();
-      for (let i=0;i<40 && current() && !activeRoom(record);i++) await new Promise(resolve=>setTimeout(resolve,50));
-      control=activeRoom(record);
+      await app.openTask("userApp",undefined,record.app.id,
+        appOptions.get(appKey(record.app.id),"inline",record.app.desktop==="main-if-open"));
+      const opened=await secondaryFor(record.app.id);
+      if(opened)return remoteRoom(opened,record,req,preview,current);
     }
-    if (!current() || !control) throw Error("Open the current app in the main AMS window.");
-    if(!preview && ["turns","invite","host","join","match","nearby","local","browse","offline-host","offline-join"].includes(req.action??"")) {
-      for(let i=0;i<160;i++){
-        if(!current() || activeRoom(record)!==control)throw Error("Reopen the current game.");
-        if((control({action:"status"},true) as {ready?:boolean}).ready)break;
-        if(i===159)throw Error("Wait for the game to load and choose a save if needed.");
-        await new Promise(resolve=>setTimeout(resolve,50));
-      }
-    }
-    return control(req,preview);
+    return runRoom(record,req,preview,current);
   }
   if (op === "setup") {
     const binary = offersBinary(record) && (record.app.setup?.launch ?? "client")==="client";

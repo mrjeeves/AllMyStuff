@@ -3,7 +3,7 @@
   import { onAmsRefresh } from "../../window-refresh";
   import { appOptions, controlOffset, controlScope, type ControlOffsets, type ControlSide } from "../../app-options.svelte";
   import Icon from "./Icon.svelte";
-  import { appIcon, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
+  import { appIcon, appKey, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
   import GameChat from "./GameChat.svelte";
   import type { GameSocial } from "../../game-social";
   import PlayFriends from "./PlayFriends.svelte";
@@ -36,7 +36,7 @@
   import { PUBLIC_VENUE_ID } from "../../venues";
 
   import type { AppLibrary } from "../../app-library.svelte";
-  import { watchWidget, excludeWidgetFrame } from "../../widget-snapshot";
+  import { watchWidget, excludeWidgetFrame, widgetPublisher, snapshotEnabled } from "../../widget-snapshot";
   import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
   import { agentScope, mediaScope, documentScope } from "../../app-media";
   import { sourceOf } from "../../domain-library";
@@ -221,6 +221,16 @@
   let currentFrame = $state<HTMLIFrameElement>();
   let attached: HTMLIFrameElement | undefined;
   const blocked = $derived(deviceLock.locked);
+  // A user can pin the app or change layouts while this popout stays open.
+  const widgetSlot=$derived(library.widgets?.find(w=>w.pin.key===appKey(record.app.id))?.id);
+  $effect(()=>{
+    if(!widgetSlot || !snapshotEnabled(record) || blocked || turns || !currentFrame)return;
+    void library.activeLayout;
+    const refresh=()=>{if(!document.hidden)port?.postMessage({widgetRequest:true});};
+    refresh();
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>document.removeEventListener("visibilitychange",refresh);
+  });
   function post(event:string,value:unknown) { port?.postMessage({event,value}); }
   let supportsTurns = $state(false);
   let live = $state(true);
@@ -289,8 +299,14 @@
       port===channel.port1 && frame===currentFrame && !document.hidden && library.installed.includes(record) &&
       scope===feedScope(record,app.fleetNetworkId,app.localId);
     const readFeed=feedReader(scope,valid,prompt=>feedPrompt=prompt);
+    const publishCard=widgetPublisher(frame,{record,library},channel.port1,
+      ()=>valid() && !error && !app.settingsOpen && !saving && !feedPrompt);
     port.onmessage = ({data}) => {
       if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
+      if (data?.widget) {
+        publishCard(data.widget);
+        return;
+      }
       if (data?.unlock || data?.agentActions || data?.agentResult) {
         appSession?.receive(data,channel.port1,scope,accessKey,()=>valid() && accessKey===agentKey &&
           !error && !app.settingsOpen && !saving && !feedPrompt);

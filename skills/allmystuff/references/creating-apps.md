@@ -41,6 +41,14 @@ AMS pauses Home widget snapshots for the page when it requests media.
 For other sensitive content, wait for `ams.privacy.hideFromWidgets()`
 before displaying it. Mask sensitive values on older hosts.
 
+For a Home widget, publish a bounded view when the app state changes.
+`window.ams?.widget?.publish({kind:"calendar",dates:["2028-02-29"]})`
+marks a day without sending an event title. Other templates are `clock`,
+`weather` and `score`. A score callback must recheck the active game before
+applying a point. Pin with `apps widget ID --size large` and open the app.
+Check both sizes, offline display, disabled previews and the ordinary
+fallback on older hosts. Widget data is local. Screenshots can be shared.
+
 For public data, check for `window.ams?.feeds`. The built-in Weather feed
 accepts numeric city coordinates with
 `ams.feeds.read("weather", {latitude, longitude}, {prompt: true})`.

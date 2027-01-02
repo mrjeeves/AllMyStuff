@@ -281,6 +281,38 @@ Work already applied stays saved. The agent
 receives only the app's responses. A call or an image shared with the agent
 can inform a command without giving it access to AMS calls, chats or sensors.
 
+### Custom Home widgets
+
+Self-contained apps can publish a small view of their current state. Home
+draws it to fit the tile. Use **Make Widget**, choose **Large** for more
+controls, then open the app. On older hosts the optional call is a no-op.
+
+```js
+window.ams?.widget?.publish({
+  kind: "clock", zones: ["America/New_York", "Europe/London", "Asia/Tokyo"]
+})
+```
+
+| Kind | Supply | Home behavior |
+| --- | --- | --- |
+| `clock` | `zones` with up to 12 valid time zone names | Local time, up to three cities and an hour offset for comparing times |
+| `calendar` | `dates` with up to 100 ISO dates (YYYY-MM-DD) | Month navigation and dots on the supplied dates |
+| `weather` | `place`, `at` in Unix milliseconds, `now` in Celsius, `summary`, WMO `code`, `fahrenheit` boolean and 1–7 `days` with `date`, `summary`, `code`, `low`, `high` in Celsius | Last reported conditions, unit switch and up to five selectable days |
+| `score` | `period` from 1–99 and two `teams` with `name` and integer `score` from 0–999 | Side-by-side totals and optional live +1 controls |
+
+For a score widget, pass a second argument to `publish`, a function receiving
+`{team}` with index 0 or 1. Verify the current game, score and editing rights,
+apply the point through the app's normal editing path and publish the result.
+The action goes only to the visible, unlocked app on this device. It never
+starts an app in the background or queues a point. Omit the callback for
+display-only or guest views. Replacing the view retires the old callback.
+
+Publish on state changes. Send `null` to return to the ordinary preview.
+Only supply values appropriate for Home. The structured data stays in
+this device's preview cache for this installation, version and layout.
+The separate screenshot feature below can still share visible app pixels.
+Call `ams.privacy.hideFromWidgets()` before showing sensitive content.
+
 ### Web app snapshots
 
 Web app widgets show a recent image when one is available. The camera
@@ -293,7 +325,7 @@ can show the latest preview without opening the app. They keep a local
 copy for offline use. Chat invitations and app packages omit the image.
 
 **Anyone with access to the folder can see the screenshots.** In **Add
-widget** or **Edit widget**, turn off **Automatically update snapshot**
+widget** or **Edit widget**, turn off **Automatically update snapshot and widget**
 and save to hide previews, stop capture and clear the local cache for
 that app on this device. Other devices keep their own settings. Existing
 Fleetfiles images remain until you remove them in Files & Drives.

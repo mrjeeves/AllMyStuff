@@ -6,6 +6,7 @@ import { app } from "./store.svelte";
 import { isTauri } from "./tauri";
 import { webFleetFiles } from "./browser/browser-fleetfiles";
 import { publishFile } from "./app-export";
+import { readCard, type CardPreview } from "./widget-card";
 import { decodeJPEG, digest, encodeJPEG, jpegPrefix, validJPEG, widgetFile, widgetFolder, type ImageRef } from "./widget-file";
 
 // A widget can move between pages or be duplicated. All copies of the same
@@ -258,8 +259,108 @@ type Viewer = {record: Installation; library: AppLibrary};
 // One-way for this document. A media frame or a sensitive page may still
 // display private pixels after the microphone or camera has stopped.
 const privateFrames = new WeakSet<HTMLIFrameElement>();
+const cardCleanup = new WeakMap<HTMLIFrameElement,()=>void>();
 export function excludeWidgetFrame(frame:HTMLIFrameElement) {
   privateFrames.add(frame);
+  cardCleanup.get(frame)?.();
+}
+
+// The small structured view stays on this device alongside the JPEG cache.
+// Only an existing, opted-in pin may receive it. The usual snapshot remains
+// the portable fallback on devices that have never opened the app.
+export function widgetPublisher(frame:HTMLIFrameElement, viewer:Viewer, port:MessagePort, ready:()=>boolean) {
+  const valid=()=>!disposed && !privateFrames.has(frame) && ready();
+  let disposed=false, live:BroadcastChannel|undefined, generation=0;
+  let last=0, timer:ReturnType<typeof setTimeout>|undefined;
+  let pending:{card:unknown;interactive:boolean;revision:number}|undefined;
+  function stopLive(){
+    live?.postMessage("offline");
+    live?.close();
+    live=undefined;
+  }
+  cardCleanup.set(frame,()=>{
+    disposed=true;
+    clearTimeout(timer);
+    stopLive();
+    cardCleanup.delete(frame);
+  });
+  async function write(){
+    timer=undefined;
+    last=Date.now();
+    const packet=pending;
+    pending=undefined;
+    if(!packet || !valid())return;
+    const view=viewerState(viewer.record,viewer.library);
+    if(!view.valid())return;
+    const {revision,interactive}=packet;
+    const card=readCard(packet.card);
+    if(!card && packet.card!==null)return;
+    const token=++generation;
+    const current=()=>token===generation && valid() && view.valid();
+    stopLive();
+    const db=await open();
+    if(!current())return;
+    let channel:string|undefined;
+    if(card?.kind==="score" && interactive===true && typeof BroadcastChannel!=="undefined"){
+      channel="ams-widget-"+crypto.randomUUID();
+      const bus=live=new BroadcastChannel(channel);
+      bus.onmessage=({data})=>{
+        if(!current() || bus!==live){bus.postMessage("offline");return;}
+        if(data==="ping")bus.postMessage("online");
+        else if(data===0 || data===1)port.postMessage({widgetAction:{team:data,revision}});
+      };
+    }
+    const key=view.key+"/card";
+    const tx=db.transaction("images","readwrite");
+    const store=tx.objectStore("images");
+    if(card)store.put({card,channel,at:Date.now(),pin:view.id,revision:view.file.revision},key);
+    else store.delete(key);
+    tx.oncomplete=()=>{
+      if(typeof BroadcastChannel==="undefined")return;
+      const bus=new BroadcastChannel(cache);
+      bus.postMessage(key);
+      bus.close();
+    };
+  }
+  return (packet:typeof pending)=>{
+    if(!packet || !Number.isSafeInteger(packet.revision) || !valid() ||
+      !viewer.library.widgets?.some(w=>w.pin.key===appKey(viewer.record.app.id)))return;
+    pending=packet;
+    if(!timer){
+      const run=()=>void write().catch(()=>stopLive());
+      if(Date.now()-last>=200)run();
+      else timer=setTimeout(run,200);
+    }
+  };
+}
+
+export function followCard(record:Installation,library:AppLibrary,show:(preview?:CardPreview)=>void){
+  const view=viewerState(record,library);
+  if(!view.valid()){show();return;}
+  const key=view.key+"/card";
+  let stopped=false, generation=0;
+  async function read(){
+    const token=++generation;
+    const current=()=>!stopped && token===generation && view.valid();
+    try{
+      const db=await open();
+      if(!current())return;
+      const request=db.transaction("images").objectStore("images").get(key);
+      request.onsuccess=()=>{
+        if(!current())return;
+        const entry=request.result;
+        const card=entry?.pin===view.id && entry.revision===view.file.revision && readCard(entry.card);
+        if(!card || !Number.isSafeInteger(entry.at)){show();return;}
+        const channel=typeof entry.channel==="string" && /^ams-widget-[a-f0-9-]{36}$/.test(entry.channel)
+          ? entry.channel : undefined;
+        show({card,channel,at:entry.at});
+      };
+    }catch{ /* Keep the standard widget when storage is unavailable. */ }
+  }
+  const stop=observeSnapshot(key,read);
+  window.addEventListener("focus",read);
+  void read();
+  return ()=>{stopped=true;stop?.();window.removeEventListener("focus",read);};
 }
 export function watchWidget(frame: HTMLIFrameElement, initial: Viewer) {
   let viewer = initial;
@@ -319,6 +420,7 @@ export function watchWidget(frame: HTMLIFrameElement, initial: Viewer) {
     },
     destroy() {
       epoch++;
+      cardCleanup.get(frame)?.();
       clearTimeout(timer);
       frame.removeEventListener("load", loaded);
       document.removeEventListener("visibilitychange", start);

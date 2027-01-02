@@ -92,6 +92,23 @@ test("CLI targets exact AMS windows and never closes Home for an inline app",asy
   assert.equal(calls.length,count);
 });
 
+test("Home draws app widget values as text, keeps launch separate, and saves controls for large sizes", async t => {
+  const { server } = await renderer(t);
+  const { render } = await server.ssrLoadModule("svelte/server");
+  const { default: Face } = await server.ssrLoadModule("/src/ui/tasks/CardFace.svelte");
+  const face = (card,large=true) => render(Face, { props: {
+    title:"Example", icon:"calendar", large, preview:{card,at:Date.now()}, open() {}
+  }}).body;
+  const calendar = {kind:"calendar",dates:[]};
+  assert.match(face(calendar), /aria-label="Next month"/);
+  assert.doesNotMatch(face(calendar,false), /aria-label="Next month"/);
+  assert.match(face({kind:"clock",zones:["Europe/London"]}), /One hour later/);
+  const score=face({kind:"score",teams:[{name:"<canvas>",score:5},{name:"South",score:0}],period:1});
+  assert.match(score, /aria-label="Open Example"/);
+  assert.match(score, /&lt;canvas/);
+  assert.doesNotMatch(score, /<canvas>|Add a point/);
+});
+
 test("Always On defaults to reopening windows independently of Start with computer", async t => {
   const { app, server, calls } = await renderer(t);
   const { render } = await server.ssrLoadModule("svelte/server");

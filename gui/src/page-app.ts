@@ -17,6 +17,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 (() => {
   const handlers = new Map();
   let port, session, social, rememberRoom=false, startCoEditing=false, controls;
+  let widget, widgetAction, widgetRevision=0;
   // Opaque frames cannot register workers. Make a normal feature check
   // safe for games that also support installation as standalone PWAs.
   try { void navigator.serviceWorker; }
@@ -160,6 +161,13 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
         advertiseActions();
       }
     }),
+    widget: Object.freeze({
+      publish(card, onAction) {
+        widgetAction=typeof onAction==="function" ? onAction : undefined;
+        widget={card,interactive:!!widgetAction,revision:++widgetRevision};
+        if(port)port.postMessage({widget});
+      }
+    }),
     controls: Object.freeze({
       suggestOffsets({left,right}={}) {
         if ([left,right].some(v=>v!==undefined && (!Number.isFinite(v) || v<0)))
@@ -266,6 +274,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
     if(controls)port.postMessage({controls});
+    if(widget)port.postMessage({widget});
     advertiseActions();
     if(startCoEditing)port.postMessage({coedit:true});
     for(const entry of pendingIO.values())port.postMessage(entry.request);
@@ -275,6 +284,15 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
+      if(data.widgetRequest){
+        if(widget && !paused)port.postMessage({widget});
+        return;
+      }
+      if(data.widgetAction){
+        const {revision,team}=data.widgetAction;
+        if(!paused && revision===widgetRevision && (team===0 || team===1))widgetAction?.({team});
+        return;
+      }
       if(data.mediaFrame) {
         const id=data.mediaFrame;
         try { mediaSessions.get(id)?.onFrame(data.packet); }

@@ -203,6 +203,18 @@ Large for more detail. Add **Performance** for a resource preview or **Recent**
 to reopen the last two items on this device, up to six with Large. **Clear**
 empties the local history and keeps the widget in place.
 
+Choose **Large** for shortcuts inside **Devices**, **Settings**, **Remote
+control**, **Files & drives**, **Services** and **App Library**. Use the arrows
+to browse and the title to open the full app. A remote device opens its
+chooser. You decide when to connect.
+
+After pinning Calendar, Clock, Weather or Scoreboard, open the updated app
+on this device to populate the widget. Browse months, compare city times,
+switch forecast units or add a point while the scoreboard is open.
+Large checklist widgets let you check items off directly on Home. Changes
+go through the same list as the full app. The controls adapt to the
+available space. **Arrange** disables them.
+
 **Fleet updates** appears in **App Status** when an online fleet computer
 has an available AMS update. Select it to open **Devices**, then choose a
 highlighted button to ask that computer to update and restart. Offline

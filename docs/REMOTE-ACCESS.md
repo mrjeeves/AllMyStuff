@@ -161,6 +161,12 @@ everything is green.
   or **Start service** and look for **Running**.
 - **Start with computer** opens the desktop app when you sign in.
   Turning it off leaves a running service available.
+- **Reopen windows** is on by default for this computer. When AllMyStuff
+  starts, it brings back the app windows you left open in their saved
+  positions. If you start minimized, open AllMyStuff from the tray or menu
+  bar first. A locked desktop waits for unlock. Remote sessions, terminal
+  sessions, calls and invitations require a fresh action. Turning this off
+  leaves **Start with computer** and the background service unchanged.
 - **Keep running when I close the window** hides the app in the tray or
   menu bar. Choose **Quit** there to exit the app.
 

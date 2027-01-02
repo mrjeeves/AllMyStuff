@@ -11306,6 +11306,7 @@ class AppStore {
       close_to_tray: false,
       minimize_to_tray: false,
       start_minimized: false,
+      reopen_windows: true,
       system_title_bars: false,
     };
     const next = { ...base, ...patch };

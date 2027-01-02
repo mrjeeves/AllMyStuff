@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { alwaysOnStatus } from "../../always-on";
-  import { isTauri } from "../../tauri";
+  import { isMobile, isTauri } from "../../tauri";
   import AlwaysOnIllustration from "./AlwaysOnIllustration.svelte";
   import Icon from "../tasks/Icon.svelte";
 
@@ -181,6 +181,13 @@
 
     <section class="window">
       <h4>Window behavior</h4>
+      {#if !isMobile()}
+      <label class="row">
+        <span>Reopen windows<span class="hint">Restore the app windows you left open when AllMyStuff restarts on this computer. Calls and remote sessions stay closed.</span></span>
+        <input type="checkbox" role="switch" aria-label="Reopen windows" checked={wb?.reopen_windows ?? true} disabled={!wb}
+          onchange={e => app.setWindowBehavior({ reopen_windows: e.currentTarget.checked })} />
+      </label>
+      {/if}
       <label class="row" class:disabled={!startup}>
         <span>Start minimized<span class="hint">{startup ? "Open quietly in the " + tray + "." : "Turn on Start with computer to use this."}</span></span>
         <input type="checkbox" role="switch" aria-label="Start minimized" checked={wb?.start_minimized ?? false} disabled={!wb || !startup}

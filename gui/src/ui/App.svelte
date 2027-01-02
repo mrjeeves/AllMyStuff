@@ -7,6 +7,7 @@
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import { onAmsRefresh, windowRefresh } from "../window-refresh";
+  import { onDesktopShown, rememberInstallation, restartTargets, restartToken } from "../window-restart";
   import WindowBar from "./WindowBar.svelte";
   import RefreshButton from "./RefreshButton.svelte";
   import { onMount, setContext, untrack } from "svelte";
@@ -174,6 +175,26 @@
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
   onMount(()=>desk.connect(library,mainWindow));
+  const canRestore = $derived(isTauri() && !isMobile() && app.backendConnected &&
+    app.localId !== "this" && !!app.ownedFleet && library.ready && !library.error &&
+    library.securityScope === (app.fleetNetworkId ?? "") &&
+    library.policy === deviceLock.policy && !deviceLock.locked);
+  $effect(()=>{
+    if (!mainWindow || !canRestore) return;
+    return untrack(()=>onDesktopShown(()=>canRestore
+      ? restartTargets(library.installed,app.localId,app.fleetNetworkId) : undefined));
+  });
+  let rememberedInstallation = "";
+  $effect(()=>{
+    if (appTarget !== "userApp" || !canRestore) return;
+    const record=library.installed.find(item=>item.app.id===app.taskLocation.selected);
+    const token=record && restartToken(record,app.localId,app.fleetNetworkId);
+    if (!record || !token || token===rememberedInstallation) return;
+    rememberedInstallation=token;
+    void rememberInstallation(record.app.id,token).catch(error=>{
+      console.warn("Couldn’t remember this app window",error);
+    });
+  });
   $effect(()=>{
     if(!mainWindow || !isTauri() || !library.ready || deviceLock.locked)return;
     let closed=false,stop:(()=>void)|undefined;

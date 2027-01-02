@@ -146,6 +146,7 @@ against both Tauri and the node dispatcher.
 | Native | Reveal a downloaded picture | Browsers cannot check a download path or select the file in Finder or File Explorer. | `chat_download_exists` |
 | Native | Local bridge status | Computers report host and standby roles. Browsers show their own discovery state and peer count. | `lan_bridge_status` |
 | Native | App window icon | The browser owns its taskbar identity. | `set_app_window_icon` |
+| Native | Reopen windows | The desktop remembers app windows on this computer. The browser manages its own tabs and startup. | `remember_app_installation`, `restore_app_windows` |
 | Adapted | Call views | Open the shared call panel and chat in the tab. | `open_room_window`, `open_chat_window` |
 | Connected | Remote Toolbox | Authorized peer requests with matching request, identity and active session checks. The remote peer executes tools. | `toolbox` |
 | Adapted | Toolbox workspace | Open the shared Toolbox in the tab, including approved Support sessions with control access. | `open_toolbox_window` |

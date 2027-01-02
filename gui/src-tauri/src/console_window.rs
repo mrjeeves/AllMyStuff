@@ -1,7 +1,7 @@
 //! Local layouts for Remote Control and app windows. Persist the windowed frame
 //! separately from fullscreen and maximize so either mode can be exited.
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     time::Duration,
 };
@@ -26,7 +26,8 @@ pub(crate) struct VideoWindow {
 #[derive(Clone)]
 pub(crate) enum ConsoleWindow {
     Main,
-    /// Remember geometry only. Opening a console must never relaunch an app.
+    /// Only Home app windows can opt into desktop restart. A console
+    /// reopening its own monitors is a separate operation.
     App {
         key: String,
     },
@@ -40,6 +41,10 @@ pub(crate) enum ConsoleWindow {
 #[serde(default)]
 struct SavedWindow {
     open: bool,
+    /// Empty for built-ins, an installation fingerprint for user apps.
+    /// Never persist launch arguments, invitations or a session URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen: Option<String>,
     frame: Option<Frame>,
     maximized: bool,
     fullscreen: bool,
@@ -82,6 +87,8 @@ struct State {
     live: HashMap<String, LiveWindow>,
     dirty: bool,
     exiting: bool,
+    restore_started: bool,
+    pending_restart: BTreeSet<String>,
 }
 
 pub(crate) struct ConsoleWindows {
@@ -208,6 +215,82 @@ impl ConsoleWindows {
             .collect()
     }
 
+    pub(crate) fn restore_started(&self) -> bool {
+        self.state.lock().restore_started
+    }
+
+    /// Called once by the unlocked Home renderer. Consume the previous
+    /// session, never the windows the user opened during startup. A failed
+    /// launch must not put the desktop in a restart loop.
+    pub(crate) fn take_restart_apps(
+        &self,
+        eligible: &BTreeMap<String, String>,
+    ) -> Option<Vec<String>> {
+        let mut state = self.state.lock();
+        if state.exiting || state.restore_started {
+            return None;
+        }
+        state.restore_started = true;
+        let mut apps = Vec::new();
+        let State {
+            saved,
+            live,
+            dirty,
+            pending_restart,
+            ..
+        } = &mut *state;
+        for (key, entry) in saved.iter_mut() {
+            if entry.reopen.is_none()
+                || live.values().any(|w| {
+                    matches!(
+                        &w.kind, ConsoleWindow::App { key: k } if k == key
+                    )
+                })
+            {
+                continue;
+            }
+            let token = entry.reopen.take();
+            *dirty = true;
+            if let Some(page) = key.strip_prefix("ams-app-") {
+                if eligible.get(page) == token.as_ref() {
+                    pending_restart.insert(key.clone());
+                    apps.push(page.to_owned());
+                }
+            }
+        }
+        self.flush(&mut state);
+        Some(apps)
+    }
+
+    /// Called under the per-app launch lock. A manual open (even if the
+    /// window has since closed) takes precedence over the startup queue.
+    pub(crate) fn claim_restart(&self, key: &str) -> bool {
+        let mut state = self.state.lock();
+        !state.exiting && state.pending_restart.remove(key)
+    }
+
+    /// Only the live app renderer can confirm which installation it loaded.
+    pub(crate) fn remember_installation(&self, label: &str, id: &str, token: String) {
+        if token.len() != 64 || !token.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return;
+        }
+        let mut state = self.state.lock();
+        let key = format!("ams-app-userApp-{id}");
+        if state.exiting
+            || !state.live.get(label).is_some_and(|w| {
+                w.opened && matches!(&w.kind, ConsoleWindow::App {key:k} if k == &key)
+            })
+        {
+            return;
+        }
+        let entry = state.saved.entry(key).or_default();
+        if entry.reopen.as_ref() != Some(&token) {
+            entry.reopen = Some(token);
+            state.dirty = true;
+            self.flush(&mut state);
+        }
+    }
+
     pub(crate) fn should_launch(&self, label: &str, window: &ConsoleWindow) -> bool {
         let state = self.state.lock();
         if state.exiting {
@@ -286,7 +369,14 @@ impl ConsoleWindows {
         let video = match &binding.kind {
             ConsoleWindow::App { key } => {
                 let key = key.clone();
-                state.saved.entry(key).or_default();
+                state.pending_restart.remove(&key);
+                let builtin = key.starts_with("ams-app-") && !key.starts_with("ams-app-userApp-");
+                let entry = state.saved.entry(key).or_default();
+                if builtin && entry.reopen.is_none() {
+                    entry.reopen = Some(String::new());
+                    state.dirty = true;
+                    self.flush(&mut state);
+                }
                 return;
             }
             ConsoleWindow::Main => None,
@@ -381,10 +471,17 @@ impl ConsoleWindows {
 
     fn closed(&self, label: &str) {
         let mut state = self.state.lock();
-        if state.live.remove(label).is_none() || state.exiting {
+        let Some(binding) = state.live.remove(label) else {
+            return;
+        };
+        if state.exiting {
             return;
         }
-        if let Some(saved) = state.saved.get_mut(label).filter(|saved| saved.open) {
+        if let ConsoleWindow::App { key } = binding.kind {
+            if let Some(saved) = state.saved.get_mut(&key) {
+                state.dirty |= saved.reopen.take().is_some();
+            }
+        } else if let Some(saved) = state.saved.get_mut(label).filter(|saved| saved.open) {
             saved.open = false;
             state.dirty = true;
         }
@@ -468,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn app_frames_are_local_independent_and_never_auto_open() {
+    fn closed_app_frames_keep_geometry_without_reopening() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("popouts.json");
         let windows = ConsoleWindows::load_from(Some(path.clone()));
@@ -504,6 +601,7 @@ mod tests {
             let saved = &state.saved[key];
             assert_eq!(saved.frame, Some(test_frame(x, 110)));
             assert!(saved.maximized && !saved.open && saved.video.is_none());
+            assert!(saved.reopen.is_none());
         }
         let tool = "video-app-cap_host_application_event_viewer";
         assert_eq!(app_key(tool), Some(tool));
@@ -515,6 +613,112 @@ mod tests {
         assert_eq!(app_key("console-desktop"), None);
         assert_eq!(app_key("video-cap-desk_display_1"), None);
         assert_eq!(app_key("performance"), None);
+    }
+
+    #[test]
+    fn restart_restores_only_open_home_apps_once_and_keeps_manual_closures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        let windows = ConsoleWindows::load_from(Some(path.clone()));
+        let token = "a".repeat(64);
+        let eligible = BTreeMap::from([
+            ("devices".into(), String::new()),
+            ("settings".into(), String::new()),
+            ("userApp-home.docs".into(), token.clone()),
+            ("userApp-reinstalled".into(), "b".repeat(64)),
+            ("userApp-other".into(), token.clone()),
+        ]);
+        for page in [
+            "devices",
+            "settings",
+            "userApp-home.docs",
+            "userApp-reinstalled",
+            "userApp-removed",
+            "userApp-other",
+            "library",
+        ] {
+            let key = format!("ams-app-{page}");
+            windows.attach(page, ConsoleWindow::App { key });
+            windows.opened(page);
+            if let Some(id) = page.strip_prefix("userApp-") {
+                if id != "other" {
+                    windows.remember_installation(page, id, token.clone());
+                }
+            }
+        }
+        windows.remember_installation("userApp-home.docs", "other", token.clone());
+        windows.attach(
+            "terminal-a",
+            ConsoleWindow::App {
+                key: "terminal".into(),
+            },
+        );
+        windows.opened("terminal-a");
+        windows.closed("settings");
+        // Open markers survive a process loss even before the normal exit hook.
+        assert_eq!(
+            ConsoleWindows::load_from(Some(path.clone()))
+                .state
+                .lock()
+                .saved["ams-app-devices"]
+                .reopen
+                .as_deref(),
+            Some("")
+        );
+        windows.begin_exit();
+        windows.closed("devices");
+        windows.closed("userApp-home.docs");
+        let restarted = ConsoleWindows::load_from(Some(path.clone()));
+        assert_eq!(
+            restarted.take_restart_apps(&eligible).unwrap(),
+            ["devices", "userApp-home.docs"]
+        );
+        assert!(restarted.take_restart_apps(&eligible).is_none());
+        assert!(restarted.claim_restart("ams-app-devices"));
+        assert!(!restarted.claim_restart("ams-app-devices"));
+        restarted.attach(
+            "manual",
+            ConsoleWindow::App {
+                key: "ams-app-userApp-home.docs".into(),
+            },
+        );
+        restarted.opened("manual");
+        restarted.closed("manual");
+        assert!(!restarted.claim_restart("ams-app-userApp-home.docs"));
+        assert!(ConsoleWindows::load_from(Some(path))
+            .take_restart_apps(&eligible)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn disabled_restart_drops_pending_apps_without_closing_live_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        let windows = ConsoleWindows::load_from(Some(path.clone()));
+        let app = || ConsoleWindow::App {
+            key: "ams-app-rooms".into(),
+        };
+        windows.attach("first", app());
+        windows.opened("first");
+        let restarted = ConsoleWindows::load_from(Some(path.clone()));
+        restarted.attach("second", app());
+        restarted.opened("second");
+        let eligible = BTreeMap::from([("rooms".into(), String::new())]);
+        assert!(restarted.take_restart_apps(&eligible).unwrap().is_empty());
+        assert_eq!(
+            restarted.live_app_label("ams-app-rooms").as_deref(),
+            Some("second")
+        );
+        let disabled = ConsoleWindows::load_from(Some(path.clone()));
+        assert!(disabled
+            .take_restart_apps(&BTreeMap::new())
+            .unwrap()
+            .is_empty());
+        assert!(ConsoleWindows::load_from(Some(path))
+            .take_restart_apps(&eligible)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

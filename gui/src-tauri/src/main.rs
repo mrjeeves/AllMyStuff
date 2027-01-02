@@ -476,6 +476,68 @@ async fn launch_app_view(
     selected: Option<String>,
     inline: bool,
 ) -> Result<(), String> {
+    show_app_view(app, page, filter, selected, inline, false).await
+}
+
+#[tauri::command]
+fn remember_app_installation(
+    window: tauri::WebviewWindow,
+    windows: State<'_, console_window::ConsoleWindows>,
+    id: String,
+    token: String,
+) {
+    windows.remember_installation(window.label(), &id, token);
+}
+
+#[tauri::command]
+async fn restore_app_windows(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    mut eligible: std::collections::BTreeMap<String, String>,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Only Home can restore desktop windows.".into());
+    }
+    // A login item can run entirely in the tray until the user opens Home.
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
+        return Ok(false);
+    }
+    let behavior = app.state::<window_behavior::WindowBehavior>();
+    if !behavior.get().reopen_windows {
+        eligible.clear();
+    }
+    let Some(pages) = app
+        .state::<console_window::ConsoleWindows>()
+        .take_restart_apps(&eligible)
+    else {
+        return Ok(true);
+    };
+    restore_performance_window(&app);
+    // Launch serially so restoring a large workspace doesn't start every
+    // renderer and package read simultaneously. A failed app can't block others.
+    for entry in pages {
+        if !behavior.get().reopen_windows || !window.is_visible().unwrap_or(false) {
+            break;
+        }
+        let (page, selected) = match entry.strip_prefix("userApp-") {
+            Some(id) => ("userApp".to_owned(), Some(id.to_owned())),
+            None => (entry, None),
+        };
+        if let Err(error) = show_app_view(app.clone(), page, None, selected, false, true).await {
+            tracing::warn!(%error, "couldn't reopen an app window");
+        }
+    }
+    Ok(true)
+}
+
+async fn show_app_view(
+    app: tauri::AppHandle,
+    page: String,
+    filter: Option<String>,
+    selected: Option<String>,
+    inline: bool,
+    restoring: bool,
+) -> Result<(), String> {
     let (title, identity) = match page.as_str() {
         "rooms" => ("Chat", "works.allmystuff.inbox"),
         "files" => ("Files & drives", AUMID_FILES),
@@ -517,6 +579,14 @@ async fn launch_app_view(
     let _launch = launch.lock().await;
     let windows = app.state::<console_window::ConsoleWindows>();
     let mut destination = None;
+    // Never redirect Home or change an already open window's selection.
+    if restoring
+        && (title.is_empty()
+            || !windows.claim_restart(&key)
+            || windows.live_app_label(&key).is_some())
+    {
+        return Ok(());
+    }
     if let Some(label) = windows.live_app_label(&key) {
         if let Some(existing) = app.get_webview_window(&label) {
             if reveal_secondary_window(&existing).await {
@@ -545,12 +615,13 @@ async fn launch_app_view(
         "main".to_string()
     } else {
         let label = format!("ams-app-{page}-{}", uuid::Uuid::new_v4().simple());
-        let placement = windows.placement(
+        let mut placement = windows.placement(
             &app,
             &key,
             (990.0, 720.0),
             console_window::ConsoleWindow::App { key: key.clone() },
         );
+        placement.focus = !restoring;
         open_secondary_window(
             &app,
             &label,
@@ -607,6 +678,13 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
 
 fn restore_performance_window(app: &tauri::AppHandle) {
     if app.try_state::<AppState>().is_none()
+        || !app
+            .state::<console_window::ConsoleWindows>()
+            .restore_started()
+        || !app
+            .state::<window_behavior::WindowBehavior>()
+            .get()
+            .reopen_windows
         || !app
             .state::<performance_window::PerformanceWindow>()
             .should_restore()
@@ -5863,13 +5941,17 @@ fn window_behavior_set(
     minimize_to_tray: bool,
     start_minimized: bool,
     system_title_bars: bool,
-) -> Value {
-    behavior_json(wb.set_startup_behavior(
+    reopen_windows: bool,
+) -> Result<Value, String> {
+    wb.set_startup_behavior(
         close_to_tray,
         minimize_to_tray,
         start_minimized,
         system_title_bars,
-    ))
+        reopen_windows,
+    )
+    .map(behavior_json)
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -5893,6 +5975,7 @@ fn behavior_json(b: window_behavior::Behavior) -> Value {
         "close_to_tray": b.close_to_tray,
         "minimize_to_tray": b.minimize_to_tray,
         "start_minimized": b.start_minimized,
+        "reopen_windows": b.reopen_windows,
         "system_title_bars": b.system_title_bars,
     })
 }
@@ -6620,6 +6703,7 @@ fn main() {
     reconcile_desktop_commands(false);
 
     let behavior = window_behavior::WindowBehavior::load();
+    let reopen_windows = behavior.get().reopen_windows;
     let frame = window_frame::Frame::new(behavior.get().system_title_bars);
     let mut context = tauri::generate_context!();
     for window in &mut context.config_mut().app.windows {
@@ -6665,7 +6749,7 @@ fn main() {
         .manage(app_commands::Commands::default())
         .manage(main_window::MainWindow::load())
         .manage(window_commands::WindowCommands::default())
-        .manage(performance_window::PerformanceWindow::load())
+        .manage(performance_window::PerformanceWindow::load(reopen_windows))
         .manage(console_window::ConsoleWindows::load())
         .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
@@ -6727,6 +6811,8 @@ fn main() {
             open_performance_window,
             take_library_intent,
             launch_app_view,
+            restore_app_windows,
+            remember_app_installation,
             set_app_window_icon,
             app_client::local_client,
             #[cfg(windows)]

@@ -92,6 +92,81 @@ test("CLI targets exact AMS windows and never closes Home for an inline app",asy
   assert.equal(calls.length,count);
 });
 
+test("Always On defaults to reopening windows independently of Start with computer", async t => {
+  const { app, server, calls } = await renderer(t);
+  const { render } = await server.ssrLoadModule("svelte/server");
+  const { default: Section } = await server.ssrLoadModule("/src/ui/settings/AlwaysOnSection.svelte");
+  const checked = /aria-label="Reopen windows"[^>]*checked/;
+  assert.match(render(Section).body, checked);
+  assert.doesNotMatch(render(Section, { props: { serviceOnly: true } }).body, /Reopen windows/);
+  await app.setWindowBehavior({ reopen_windows: false });
+  assert.doesNotMatch(render(Section).body, checked);
+  await app.setWindowBehavior({ close_to_tray: true });
+  assert.equal(calls.at(-1).name, "window_behavior_set");
+  assert.equal(calls.at(-1).args.reopenWindows, false);
+  assert.equal(calls.at(-1).args.closeToTray, true);
+  assert.equal(calls.some(c => c.name.includes("autostart")), false);
+});
+
+test("restart targets respect inline preferences and identify the same installation across updates", async t => {
+  const { server } = await renderer(t);
+  const { restartTargets, restartToken } = await server.ssrLoadModule("/src/window-restart.ts");
+  const { appOptions } = await server.ssrLoadModule("/src/app-options.svelte.ts");
+  const docs = { app: { id: "home.docs" }, instance: "one" };
+  const inline = { app: { id: "home.notes", desktop: "main-if-open" }, instance: "two" };
+  const token = restartToken(docs, "pc", "fleet");
+  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.equal(restartToken({ ...docs, app: { ...docs.app, version: "2.0" } }, "pc", "fleet"), token);
+  assert.notEqual(restartToken({ ...docs, instance: "new" }, "pc", "fleet"), token);
+  assert.notEqual(restartToken(docs, "pc", "other"), token);
+  assert.notEqual(restartToken(docs, "laptop", "fleet"), token);
+  appOptions.set("feature:rooms", "inline", true);
+  const targets = restartTargets([docs, inline, { app: { id: "legacy" } }], "pc", "fleet");
+  assert.equal(targets.devices, "");
+  assert.equal(targets.rooms, undefined);
+  assert.equal(targets.performance, undefined);
+  assert.equal(targets["userApp-home.docs"], token);
+  assert.equal(targets["userApp-home.notes"], undefined);
+  assert.equal(targets["userApp-legacy"], undefined);
+});
+
+test("desktop restart waits for unlock and a visible window and handles duplicate focus events", async t => {
+  const { server, calls } = await renderer(t);
+  const { onDesktopShown } = await server.ssrLoadModule("/src/window-restart.ts");
+  const previous = globalThis.document;
+  globalThis.document = Object.assign(new EventTarget(), { hidden: true });
+  const events = new EventTarget();
+  window.addEventListener = events.addEventListener.bind(events);
+  window.removeEventListener = events.removeEventListener.bind(events);
+  let unlocked = false, visible = false;
+  window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+    calls.push({ name, args });
+    return visible;
+  };
+  const focus = () => events.dispatchEvent(new Event("focus"));
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const stop = onDesktopShown(() => unlocked ? { devices: "" } : undefined);
+  t.after(() => {
+    stop();
+    if (previous) globalThis.document = previous;
+    else delete globalThis.document;
+  });
+  focus();
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(calls.length, 0);
+  unlocked = true;
+  focus();
+  await tick();
+  assert.deepEqual(calls, [{ name: "restore_app_windows", args: { eligible: { devices: "" } } }]);
+  visible = true;
+  focus();
+  focus();
+  await tick();
+  focus();
+  assert.equal(calls.length, 2);
+});
+
 test("Networking shortcuts, native messages and saved tasks share the Settings panel", async t => {
   const { app, calls } = await renderer(t);
   app.showTask({page:"agents"});

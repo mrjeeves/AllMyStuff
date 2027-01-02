@@ -158,6 +158,31 @@ The CLI equivalent is `apps widget ID --size small`. For a web app, add
 `--snapshot off` to keep the icon or `--snapshot on` to resume automatic
 updates. `apps library --json` shows the preference on each eligible widget.
 
+### Edge controls
+
+In a self-contained page, leave room for your toolbar by suggesting where
+AMS should put its controls. The same call works in an inline page or a
+packaged folder on desktop and web.
+
+```js
+window.ams?.controls?.suggestOffsets({ left: 96, right: 136 });
+```
+
+Each value is the distance in CSS pixels from the top of the app’s usable
+area to the top of the group. AMS accounts for the device’s safe area.
+The left group holds Back and Refresh when present. The right group holds
+multiplayer or Co-Editing, chat and voice. Use finite, non-negative numbers.
+Zero aligns with the top. AMS keeps the controls on screen as the window changes.
+
+Call on startup and again when the layout changes. Each call replaces both
+suggestions. Omit a side to use the AMS default, or call `suggestOffsets()`
+to clear both. Older hosts ignore the optional call.
+
+Dragging a group overrides just that side for this installation on this
+device, including after updates. In **App Settings → On this device**,
+choose **Reset** beside the group to follow the current suggestion again.
+Positions stay outside app storage, fleet saves and shared navigation.
+
 ### Web app snapshots
 
 Web app widgets show a recent image when one is available. The camera

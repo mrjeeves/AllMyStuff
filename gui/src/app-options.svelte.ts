@@ -7,8 +7,21 @@ import { readChatColors, type ChatColors } from "./chat-colors";
 export const builtInKey = (id: string) => "feature:" + (id === "remote" ? "remote-control" : id);
 type Option = "recent" | "attention" | "inline" | "completed" | "native" | "external" | "map" | "mount" | "launch" | "snapshot";
 const key = "ams.app-options.v1";
-type Preferences = Partial<Record<Option, boolean>> & { chatColors?: ChatColors; previousProgram?: string };
+export type ControlSide = "left" | "right";
+export type ControlOffsets = Partial<Record<ControlSide, number>>;
+type Preferences = Partial<Record<Option, boolean>> & { chatColors?: ChatColors; previousProgram?: string } & ControlOffsets;
 type Choices = Record<string, Preferences>;
+
+// A package update keeps its installation identity. A copy, reinstall, or
+// second device gets its own controls, even when the app shares its saves.
+export function controlScope(record: Installation, device: string, fleet: string | null) {
+  return JSON.stringify(["controls/v1", device, fleet, record.app.id, record.instance]);
+}
+
+export function controlOffset(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.min(Math.round(value), 1000000) : undefined;
+}
 function read(): Choices {
   try {
     const value = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -29,6 +42,12 @@ class Options {
   }
   set(id: string, option: Option, value: boolean) {
     this.patch(id, { [option]: value });
+  }
+  offset(scope: string, side: ControlSide) {
+    return controlOffset(this.values[scope]?.[side]);
+  }
+  setOffset(scope: string, side: ControlSide, value?: number) {
+    this.patch(scope, { [side]: controlOffset(value) });
   }
   setup(key:string, map:boolean, mount:boolean, launch:boolean) {
     this.patch(key,{map,mount,launch});

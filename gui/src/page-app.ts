@@ -16,7 +16,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 <script>
 (() => {
   const handlers = new Map();
-  let port, session, social, rememberRoom=false, startCoEditing=false;
+  let port, session, social, rememberRoom=false, startCoEditing=false, controls;
   // Opaque frames cannot register workers. Make a normal feature check
   // safe for games that also support installation as standalone PWAs.
   try { void navigator.serviceWorker; }
@@ -67,6 +67,14 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   ${databaseScript}
   amsDatabase.install(storage);
   window.ams = Object.freeze({
+    controls: Object.freeze({
+      suggestOffsets({left,right}={}) {
+        if ([left,right].some(v=>v!==undefined && (!Number.isFinite(v) || v<0)))
+          throw new TypeError("Use non-negative pixel offsets for left and right.");
+        controls={left,right};
+        if (port) port.postMessage({controls});
+      }
+    }),
     launchReason: ${handoff ? '"handoff"' : '"open"'},
     feeds: Object.freeze({
       read(feed,input,options) {
@@ -150,6 +158,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   addEventListener("message", e => {
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
+    if(controls)port.postMessage({controls});
     if(startCoEditing)port.postMessage({coedit:true});
     for(const entry of pendingIO.values())port.postMessage(entry.request);
     const ready = () => port.postMessage({ready:true,rememberRoom,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});

@@ -4,28 +4,38 @@
   import { isMobile, openExternal } from "../tauri";
   import { releaseItems, releaseKey, releasesUrl, releaseVersion } from "../whats-changed";
   import Icon from "./tasks/Icon.svelte";
+  let { embedded = false }: { embedded?: boolean } = $props();
 
   const items = releaseItems(app.browserWorkspace ? "web" : isMobile() ? "mobile" : "desktop");
   let timeline = $state(false);
-  let dialog: HTMLDialogElement;
+  let dialog = $state<HTMLDialogElement>();
 
   onMount(() => {
-    dialog.showModal();
+    dialog?.showModal();
     try { localStorage.setItem(releaseKey, "seen"); } catch { /* Settings still works. */ }
   });
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="changes-title" onclose={() => app.whatsChangedOpen = false}>
+{#if embedded}
+  <section aria-label="What’s Changed">{@render releases()}</section>
+{:else}
+  <dialog bind:this={dialog} aria-labelledby="changes-title" onclose={() => app.whatsChangedOpen = false}>
+    {@render releases()}
+  </dialog>
+{/if}
+{#snippet releases()}
   <header>
     <div>
       <strong>AllMyStuff {releaseVersion}</strong>
-      <h2 id="changes-title">What’s changed</h2>
+      {#if !embedded}<h2 id="changes-title">What’s changed</h2>{/if}
     </div>
     <div class="views" role="group" aria-label="Release notes">
       <button aria-pressed={!timeline} onclick={() => timeline = false}>This release</button>
       <button aria-pressed={timeline} onclick={() => timeline = true}><Icon name="recent" size={17}/>Timeline</button>
     </div>
-    <button class="close" aria-label="Close" onclick={() => dialog.close()}><Icon name="close" size={20}/></button>
+    {#if !embedded}
+      <button class="close" aria-label="Close" onclick={() => dialog?.close()}><Icon name="close" size={20}/></button>
+    {/if}
   </header>
   {#if timeline}
     {#await import("./ReleaseTimeline.svelte")}
@@ -51,9 +61,9 @@
     <button class="details" onclick={() => openExternal(timeline ? releasesUrl : releasesUrl + "/tag/v" + releaseVersion)}>
       {timeline ? "Releases on GitHub" : "Full release notes"} <Icon name="popout" size={15}/>
     </button>
-    <button class="btn primary" onclick={() => dialog.close()}>Got it</button>
+    {#if !embedded}<button class="btn primary" onclick={() => dialog?.close()}>Got it</button>{/if}
   </footer>
-</dialog>
+{/snippet}
 
 <style>
   dialog {

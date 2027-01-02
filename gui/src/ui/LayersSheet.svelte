@@ -2,11 +2,12 @@
   import { onMount } from "svelte";
   import { openExternal } from "../tauri";
   import HelpTips from "./HelpTips.svelte";
+  import WhatsChanged from "./WhatsChanged.svelte";
 
   let { onclose, onsetup }: { onclose: () => void; onsetup: () => void } = $props();
   let dialog: HTMLDialogElement;
   let tipsButton: HTMLButtonElement;
-  let tips = $state(true);
+  let page = $state<"tips" | "how" | "changes">("tips");
   let network = $state<"internet" | "local">("internet");
   let backdropPressed = false;
 
@@ -32,11 +33,14 @@
   <div class="guide">
     <button class="btn close" aria-label="Close help" onclick={() => dialog.close()}>×</button>
     <div class="pages" role="group" aria-label="Help pages">
-      <button class="btn" aria-pressed={tips} bind:this={tipsButton} onclick={() => tips = true}>Help & tips</button>
-      <button class="btn" aria-pressed={!tips} onclick={() => tips = false}>How it works</button>
+      <button class="btn" aria-pressed={page === "tips"} bind:this={tipsButton} onclick={() => page = "tips"}>Help & tips</button>
+      <button class="btn" aria-pressed={page === "how"} onclick={() => page = "how"}>How it works</button>
+      <button class="btn" aria-pressed={page === "changes"} onclick={() => page = "changes"}>What’s Changed</button>
     </div>
-    {#if tips}
+    {#if page === "tips"}
       <HelpTips close={() => dialog.close()} />
+    {:else if page === "changes"}
+      <WhatsChanged embedded />
     {:else}
     <header class="intro">
       <div class="intro-copy">
@@ -393,6 +397,25 @@
     .intro, .concepts, .details { grid-template-columns: 1fr; }
     h1 { max-width: none; }
     .close { top: 0.5rem; margin-top: 0.5rem; margin-bottom: -2.65rem; }
+  }
+  @media (max-width: 520px) {
+    .close { top: .9rem; margin-block: .9rem -3.05rem; }
+    .pages {
+      display: grid;
+      grid-template-columns: 1fr 1.13fr 1.41fr;
+      gap: .3rem;
+      padding: .65rem 3.15rem .65rem .6rem;
+    }
+    .pages .btn {
+      min-width: 0;
+      min-height: 2.65rem;
+      justify-content: center;
+      padding: .3rem .16rem;
+      font-size: calc(.77 * var(--ui-font-unit, 1rem));
+      line-height: 1.15;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+    }
   }
   @media (max-width: 440px) {
     dialog { width: calc(100% - 1rem); }

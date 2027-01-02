@@ -67,6 +67,81 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("App edge controls follow offsets until dragged on this device",async()=>{
+    const p=await device(true), id="test.offsets";
+    const install=async key=>p.evaluate(async key=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const html=`<button>Ready</button><script>
+        ams.controls.suggestOffsets({left:90,right:110});
+        ams.controls.suggestOffsets({left:0,right:144});
+      </script>`;
+      const app={format:"ams.app/v1",id:key,version:"1.0.0",name:"Offset test",visibility:"private",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:true}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    },key);
+    const left=p.locator(".page-app .edge"),right=p.locator(".page-app .room-tray");
+    const offsets=async(l,r)=>pollUntil(async()=>Promise.all([left,right].map(tab=>
+      tab.evaluate(el=>el.offsetTop-parseFloat(getComputedStyle(el.parentElement).paddingTop)))),
+      ([x,y])=>x===l&&y===r,"edge offsets "+[l,r]);
+    const suggest=values=>p.frameLocator('iframe[title="Offset test"]').locator("body")
+      .evaluate((_,v)=>window.ams.controls.suggestOffsets(v),values);
+    const drag=async(button,dy)=>{
+      const {x,y}=await button.boundingBox();
+      await p.mouse.move(x+10,y+14);
+      await p.mouse.down();
+      await p.mouse.move(x+10,y+14+dy,{steps:6});
+      await p.mouse.up();
+    };
+    await install(id);
+    await run(p,"launch",{id});
+    await offsets(0,144);
+    await suggest({});
+    await offsets(82,82);
+    await suggest({left:0,right:144});
+    await offsets(0,144);
+    await p.locator(".page-app").evaluate(el=>el.style.setProperty("--safe-top","24px"));
+    await offsets(0,144);
+    await drag(left.locator(".reload"),75);
+    await offsets(75,144);
+    await suggest({left:5,right:90});
+    await offsets(75,90);
+    await drag(right.locator(".room"),140);
+    await offsets(75,230);
+    await p.evaluate(async id=>{
+      const {appOptions,controlScope}=await import("/src/app-options.svelte.ts");
+      const record=window.testLibrary.installed.find(r=>r.app.id===id);
+      const scope=controlScope(record,window.demo.localId,window.demo.fleetNetworkId);
+      if(appOptions.offset(scope,"left")!==75 || appOptions.offset(scope,"right")!==230)
+        throw Error("Offsets must be relative to the safe area");
+      if(appOptions.offset(controlScope(record,"other-device",window.demo.fleetNetworkId),"left")!==undefined)
+        throw Error("Another device inherited the offset");
+    },id);
+    assert.equal(await p.locator("#game-room:popover-open").count(),0);
+    await p.setViewportSize({width:844,height:240});
+    await offsets(75,172);
+    await p.setViewportSize({width:390,height:844});
+    await suggest({left:40,right:15});
+    await offsets(75,230);
+    await left.locator(".back").click();
+    await left.waitFor({state:"detached"});
+    await run(p,"launch",{id});
+    await offsets(75,230);
+    await left.locator(".back").click();
+    await left.waitFor({state:"detached"});
+    await p.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    await p.getByRole("button",{name:"Reset position of Back and Refresh"}).click();
+    await run(p,"launch",{id});
+    await offsets(0,230);
+    await suggest({left:99999,right:0});
+    await offsets(await p.locator(".page-app").evaluate(el=>el.clientHeight-88),230);
+    await left.locator(".back").click();
+    await left.waitFor({state:"detached"});
+    await install("test.other");
+    await run(p,"launch",{id:"test.other"});
+    await offsets(0,144);
+    await p.close();
+  });
+
   await t.test("The host approves a named data feed once and keeps the page offline",async()=>{
     const p=await device(true),id="test.feed";
     let calls=0;

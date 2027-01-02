@@ -427,11 +427,11 @@ export class AppLibrary {
       if(!valid())return;
       const blob=await sharedBlock(scope,localId,area,id);
       return valid()?blob:undefined;
-    }, async ref=>{
+    }, async (ref,progress)=>{
       const record=this.installed.find(r=>r.app.page?.bundle?.sha256===ref.sha256);
       const receipt=record && sourceOf(this,record);
       if(!this.ready || !receipt?.follow || !record) return;
-      return recoverArchive(record,receipt);
+      return recoverArchive(record,receipt,progress);
     });
     this.domains=readSources([]);
     this.localDevice = localId;

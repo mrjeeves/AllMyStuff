@@ -738,7 +738,42 @@ async function checkFolderPreviews(mobile) {
     else await page.keyboard.press("Escape");
     await panel.waitFor({ state: "hidden" });
   }
-  if (mobile) {
+  if (!mobile) {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.mouse.move(1, 1);
+    await folder.hover();
+    await panel.waitFor();
+    assert.ok(await button(panel, "Devices").isVisible());
+    await page.mouse.move(1, 1);
+    await panel.waitFor({state:"hidden"});
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // Freeze the real hover expansion with an app directly under the mouse.
+    // Playwright's locator.click() would normally wait until motion stops.
+    await page.locator('dialog[aria-labelledby="group-title"]').evaluate(el => {
+      el.animate = function (...args) {
+        delete this.animate;
+        const animation = this.animate(...args);
+        animation.pause();
+        animation.currentTime = 85;
+        return animation;
+      };
+    });
+    await folder.hover();
+    await panel.waitFor();
+    const tile = panel.locator(".inside .tile").first();
+    const box = await tile.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    assert.ok(await panel.evaluate(el => el.matches(":modal")));
+    // A press that starts during expansion must not launch on release either.
+    await page.mouse.down();
+    await panel.evaluate(el => el.getAnimations()[0].finish());
+    await button(panel, "Devices").waitFor();
+    await page.mouse.up();
+    assert.ok(await panel.isVisible());
+    await button(panel, "Devices").click();
+    await panel.waitFor({state:"hidden"});
+  } else {
     // A large folder should scroll its own icons, including across rotation.
     await page.evaluate(async () => {
       const { AppLibrary } = await import("/src/app-library.svelte.ts");

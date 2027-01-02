@@ -1,0 +1,5 @@
+{
+  "icon": "home",
+  "title": "See which app is downloading in a folder",
+  "detail": "Progress follows the app icon inside the folder. Open the folder to see its name and progress together. Icons wait until the folder finishes expanding on hover before accepting clicks."
+}

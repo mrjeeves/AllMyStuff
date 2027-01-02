@@ -41,8 +41,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   const browser=await chromium.launch({channel:process.env.AMS_TEST_BROWSER||"chrome"});
   t.after(()=>browser.close());
   const errors=[];
-  async function device(phone=false) {
-    const p=await browser.newPage(phone?{viewport:{width:390,height:844},isMobile:true,hasTouch:true,userAgent:"Android Mobile"}:{});
+  const phoneOptions={viewport:{width:390,height:844},isMobile:true,hasTouch:true,userAgent:"Android Mobile"};
+  async function device(phone=false,context) {
+    const p=context?await context.newPage():await browser.newPage(phone?phoneOptions:{});
     await p.route("**/src/app-library.svelte.ts*",async route=>{
       const response=await route.fetch();
       const body=await response.text();
@@ -67,8 +68,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
-  await t.test("A local agent needs consent and loses access on Stop or AMS Unlock",async()=>{
-    const p=await device(true), id="test.live";
+  await t.test("Local agents remember consent and lose their session on Stop, revocation or AMS Unlock",async()=>{
+    const context=await browser.newContext(phoneOptions);
+    const p=await device(true,context), id="test.live";
     await p.evaluate(async id=>{
       const {parsePackage}=await import("/src/fleet-apps.ts");
       const html=`<style>body{margin:0}header{height:64px}</style><header>Scoreboard</header><output>0</output><script>
@@ -87,21 +89,29 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const left=p.locator(".page-app .edge");
     await pollUntil(()=>left.evaluate(el=>el.style.getPropertyValue("--tab-offset")),v=>v==="72px","header clearance");
     const live=(action,session,data)=>run(p,"live",{id,action,session,data});
+    const preview=()=>run(p,"live",{id,action:"connect",...dry});
+    assert.equal((await preview()).requiresApproval,true);
     const first=await live("connect");
     assert.equal(first.state,"pending");
     await assert.rejects(live("view",first.session),/approval/);
-    await p.getByRole("button",{name:"Allow this session"}).click();
+    const allow=p.getByRole("button",{name:"Allow",exact:true});
+    const deny=p.getByRole("button",{name:"Deny",exact:true});
+    if(process.env.AMS_AGENT_SHOT) await p.screenshot({path:process.env.AMS_AGENT_SHOT+"-prompt.png"});
+    await allow.click();
     await assert.rejects(live("view","wrong"),/expired/);
     assert.equal(await live("score",first.session,'{"by":2}'),2);
     assert.equal(await live("view",first.session),2);
     const bar=p.getByRole("complementary",{name:"Live agent"});
     const frameBox=await p.locator('iframe[title="Live test"]').boundingBox();
-    assert.ok((await bar.boundingBox()).y >= frameBox.y + frameBox.height - 1);
+    const overlay=await bar.boundingBox();
+    if(process.env.AMS_AGENT_SHOT) await p.screenshot({path:process.env.AMS_AGENT_SHOT+"-stop.png"});
+    assert.ok(overlay.y > frameBox.y && overlay.y + overlay.height <= frameBox.y + frameBox.height);
     await bar.getByRole("button",{name:"Stop"}).click();
     await assert.rejects(live("score",first.session,'{"by":2}'),/expired/);
+    assert.equal((await preview()).requiresApproval,false);
     const second=await live("connect");
     assert.notEqual(second.session,first.session);
-    await p.getByRole("button",{name:"Allow this session"}).click();
+    assert.equal(second.state,"active");
     await frame.locator("output").evaluate(el=>{
       window.ams.unlock({require:"owner"}).then(ok=>el.dataset.unlocked=String(ok));
     });
@@ -112,6 +122,62 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await frame.locator('output[data-unlocked="false"]').waitFor();
     await assert.rejects(live("view",second.session),/expired/);
     assert.equal(await frame.locator("output").innerText(),"2");
+    const third=await live("connect");
+    assert.equal(third.state,"active");
+    const settings=async()=>{
+      await p.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+      await p.getByText("Agent access",{exact:true}).waitFor();
+    };
+    const closeSettings=async()=>{
+      await p.evaluate(()=>window.demo.settingsOpen=false);
+      await run(p,"launch",{id});
+      await frame.locator("output").waitFor();
+    };
+    const ask=p.getByRole("switch",{name:"Ask every time"});
+    // The desktop usually has Settings in its own window. Exercise the
+    // browser's real storage event while the original app stays mounted.
+    const other=await device(false,p.context());
+    await other.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
+    const revoke=other.getByRole("button",{name:"Revoke access"});
+    await revoke.scrollIntoViewIfNeeded();
+    const toggle=other.getByRole("switch",{name:"Ask every time"});
+    assert.equal(await toggle.isChecked(),false);
+    assert.ok((await toggle.boundingBox()).width>=36);
+    if(process.env.AMS_AGENT_SHOT) await other.screenshot({path:process.env.AMS_AGENT_SHOT+"-settings.png"});
+    await revoke.click();
+    await bar.waitFor({state:"hidden"});
+    await other.close();
+    await p.bringToFront();
+    await assert.rejects(live("view",third.session),/expired/);
+    assert.equal((await live("connect")).state,"pending");
+    await deny.click();
+    await assert.rejects(live("connect"),/denied/);
+    await settings();
+    await p.getByRole("button",{name:"Reset decision"}).click();
+    await ask.click();
+    assert.equal(await ask.isChecked(),true);
+    await closeSettings();
+    const once=await live("connect");
+    assert.equal(once.state,"pending");
+    await allow.click();
+    await live("stop",once.session);
+    assert.equal((await live("connect")).state,"pending");
+    await deny.click();
+    assert.equal((await live("connect")).state,"pending");
+    await p.keyboard.press("Escape");
+    await settings();
+    assert.equal(await ask.isChecked(),true);
+    await ask.click();
+    await closeSettings();
+    assert.equal((await live("connect")).state,"pending");
+    await allow.click();
+    await bar.getByRole("button",{name:"Stop"}).click();
+    assert.equal((await live("connect")).state,"active");
+    await settings();
+    await ask.click();
+    await closeSettings();
+    assert.equal((await live("connect")).state,"pending");
+    await p.keyboard.press("Escape");
     // A general prompt can use a configured Fleet PIN with idle locking off.
     // Verify through the real guard in this disposable demo profile.
     await p.evaluate(async()=>{
@@ -1268,9 +1334,17 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(await tile.getAttribute("data-app"),key);
     await p.evaluate(key=>window.testLibrary.saveGroup(undefined,"Games",[key,"devices"]),key);
     const folder=p.locator('.pages button[aria-label="Games group"]');
-    await folder.locator(partial).waitFor();
+    await folder.locator(".group-progress").locator(partial).waitFor();
+    await folder.locator(".mini-art").locator(partial).waitFor();
     await folder.click();
-    await p.locator(".inside").locator(partial).waitFor();
+    const member=p.locator(".inside .tile").filter({hasText:"Card Table"});
+    await member.locator(partial).waitFor();
+    await member.getByText("Downloading 62%",{exact:true}).waitFor();
+    assert.equal(await p.locator(".inside .tile").filter({hasText:"Devices"}).locator("[data-activity]").count(),0);
+    await popout.evaluate(()=>window.download.update("Downloading",7,8));
+    await member.locator('[data-activity="Downloading"][data-percent="87"]').waitFor();
+    await popout.evaluate(()=>window.download.update("Downloading",5,8));
+    await member.locator(partial).waitFor();
     await p.keyboard.press("Escape");
     await p.evaluate(key=>window.testLibrary.pin(0,key),key);
     await p.locator(".dock").locator(partial).waitFor();
@@ -1732,7 +1806,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const samples=[];
       const watch=done=>{
         const job=activities.get("user:cards:phone");
-        samples.push(job?.phase==="Downloading" && job.percent===Math.floor(done*100/ref.bytes));
+        samples.push(done ? job?.phase==="Downloading" && job.percent===Math.floor(done*100/ref.bytes)
+          : job?.phase==="Finding copy" && job.percent===undefined);
       };
       const [result,second]=await Promise.all([window.cache.openBundle(ref,watch),window.cache.openBundle(ref,watch)]);
       if (second.html!==result.html || second.assets===result.assets) throw Error("Invalid concurrent launch");
@@ -1778,6 +1853,60 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       });
       assert.deepEqual(result,{status:{confirmed:1,total:2,checked:2},restored:"meeting",chunks:1});
     } finally {await phone.close();}
+  });
+  await t.test("One launch survives a cold fleet and a silent first package source",async()=>{
+    const p=await device();
+    const results=await p.evaluate(async()=>{
+      const {packAssets,MiB}=await import("/src/app-bundle.ts");
+      const {connectBundles,openBundle}=await import("/src/bundle-cache.ts");
+      const {activities}=await import("/src/app-activity.ts");
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      const results=[];
+      for(const large of [false,true]){
+        const file=new Blob(Array.from({length:large?20:2},()=>crypto.getRandomValues(new Uint8Array(64000))));
+        const {archive,ref}=await packAssets([{path:"index.html",file:new Blob(["Ready"])},
+          {path:"test.bin",file}],2*MiB);
+        const records=[{app:{id:"test.retry",page:{bundle:ref}},instance:"copy"}];
+        // The first subscription can fail while a desktop window starts.
+        const listen=window.addEventListener;
+        window.addEventListener=function(type,...args){
+          if(type==="ams-app-bundle"){
+            window.addEventListener=listen;
+            throw Error("Event bridge starting");
+          }
+          return listen.call(this,type,...args);
+        };
+        const stop=connectBundles("fleet","client",()=>records,false);
+        let probes=0, misses=0, earlyProgress=false, cold=false, lostChunk=false;
+        registerBrowserBackend({app_bundle_send:async({scope,peer,packet})=>{
+          const respond=(from,data)=>window.dispatchEvent(new CustomEvent("ams-app-bundle",
+            {detail:{scope,peer:from,packet:{...packet,data}}}));
+          if(!peer){
+            probes++;
+            if(probes===1)throw Error("Fleet unavailable");
+            if(probes===2)return; // No peers yet.
+            respond(probes===3?"asleep":"desktop","ready");
+          } else if(peer==="asleep")misses++;
+          else {
+            if(packet.index===0 && !lostChunk){lostChunk=true;throw Error("Route changed");}
+            const offset=packet.index*32768;
+            const body=await archive.slice(offset,offset+32768).arrayBuffer();
+            respond(peer,btoa(String.fromCharCode(...new Uint8Array(body))));
+          }
+        }});
+        try {
+          const files=await openBundle(ref,done=>{
+            const job=activities.get("user:test.retry:copy");
+            if(!done && !probes)cold=job?.phase==="Finding copy" && job.percent===undefined;
+            if(done>0 && done<Math.min(ref.bytes,MiB) && job?.phase==="Downloading")earlyProgress=true;
+          });
+          results.push([files.html,ref.bytes>=MiB,cold,earlyProgress,misses>0,lostChunk,activities.size]);
+        } finally {stop();}
+      }
+      return results;
+    });
+    assert.deepEqual(results,[["Ready",false,true,true,true,true,0],["Ready",true,true,true,true,true,0]]);
+    await p.close();
   });
   await t.test("Retry a short chunk and fail over from a broken replica without mixing packages",async()=>{
     const frank=await device();

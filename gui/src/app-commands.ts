@@ -523,9 +523,16 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const current = () => active() && find(req.id) === record;
   if (op === "live") {
     if (!record.app.page) throw Error("Choose a self-contained app.");
-    if (preview) return { id:req.id, action:req.action ?? "status", requiresApproval:true };
-    return liveCommand(feedScope(record,fleet,device), {
-      action:req.action, session:req.session, data:typeof req.data==="string" ? req.data : undefined,
+    const scope=feedScope(record,fleet,device);
+    // Live apps supply their own action names beyond the built-in room verbs.
+    const action:string=req.action ?? "status";
+    if (preview) {
+      const {permission}=await liveCommand(scope, {action:"status"}, current) as {permission:string};
+      return { id:req.id, action, permission,
+        requiresApproval:action==="connect" && (permission==="unset" || permission==="ask") };
+    }
+    return liveCommand(scope, {
+      action, session:req.session, data:typeof req.data==="string" ? req.data : undefined,
     }, current);
   }
   if(op==="data"){

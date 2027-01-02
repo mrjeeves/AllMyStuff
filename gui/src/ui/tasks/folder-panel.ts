@@ -1,7 +1,11 @@
 // Keep the icon as the expansion origin even when the finished panel has
 // to shift away from a corner. Only the dialog participates in the resize.
-export function positionFolder(panel: HTMLDialogElement, strip: HTMLElement, icon: HTMLElement, count: number) {
+export function positionFolder(panel: HTMLDialogElement, strip: HTMLElement, icon: HTMLElement, count: number, preview: boolean) {
   let animation: Animation | undefined;
+  const icons = preview ? panel.querySelector<HTMLElement>(".inside") : null;
+  function enableIcons() {
+    if (icons) icons.inert = false;
+  }
   function position() {
     if (!panel.open) return;
     const area = strip.getBoundingClientRect();
@@ -42,6 +46,12 @@ export function positionFolder(panel: HTMLDialogElement, strip: HTMLElement, ico
       const start = `translate(${cx - x - w / 2}px, ${cy - y - h / 2}px) scale(${anchor.width / w}, ${anchor.height / h})`;
       animation = panel.animate([{ transform: start, opacity: 0.4 }, { transform: "none", opacity: 1 }],
         { duration: 190, easing: "cubic-bezier(.2,.8,.25,1)" });
+      // A click meant for the group can land on an app sliding under the
+      // pointer. Let the panel receive that press and pin the group instead.
+      if (icons) {
+        icons.inert = true;
+        animation.onfinish = animation.oncancel = enableIcons;
+      }
     }
   }
 
@@ -56,6 +66,10 @@ export function positionFolder(panel: HTMLDialogElement, strip: HTMLElement, ico
     observer.disconnect();
     window.removeEventListener("resize", position);
     window.removeEventListener("scroll", position, true);
-    animation?.cancel();
+    if (animation) {
+      animation.onfinish = animation.oncancel = null;
+      animation.cancel();
+      enableIcons();
+    }
   };
 }

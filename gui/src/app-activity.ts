@@ -1,7 +1,7 @@
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 
-const phases = ["Checking", "Installing", "Updating", "Downloading", "Uploading", "Transferring", "Verifying", "Removing", "Opening", "Connecting"] as const;
+const phases = ["Checking", "Installing", "Updating", "Finding copy", "Downloading", "Uploading", "Transferring", "Verifying", "Removing", "Opening", "Connecting"] as const;
 export type Phase = typeof phases[number];
 export type Activity = {
   key: string;
@@ -129,6 +129,7 @@ export function activityLabel(job: Activity) {
 
 export function compactLabel(job: Activity) {
   if (job.percent !== undefined) return job.percent + "%";
+  if (job.phase === "Finding copy") return "Finding…";
   if (job.phase === "Downloading") return "Loading…";
   if (job.phase === "Connecting") return "Opening…";
   if (job.phase === "Transferring") return "Transfer…";

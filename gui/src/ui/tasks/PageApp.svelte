@@ -36,7 +36,7 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import { watchWidget, excludeWidgetFrame } from "../../widget-snapshot";
   import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
-  import { mediaScope } from "../../app-media";
+  import { agentScope, mediaScope } from "../../app-media";
   import { sourceOf } from "../../domain-library";
   import AppMedia from "./AppMedia.svelte";
   let media:AppMedia;
@@ -66,6 +66,7 @@
   });
   const page = $derived(record.app.page!);
   let appSession = $state<ReturnType<typeof AppSessionAccess>>();
+  const agentKey = $derived(agentScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin));
   $effect(()=>{
     if (closed || error || !library.installed.includes(record)) appSession?.reset();
     else if (deviceLock.locked || moving) appSession?.cancel();
@@ -278,6 +279,7 @@
     const channel = new MessageChannel();
     port = channel.port1;
     const scope=feedScope(record,app.fleetNetworkId,app.localId);
+    const accessKey=agentKey;
     const valid=()=>!closed && !deviceLock.locked && !turns && !moving && !blocked &&
       port===channel.port1 && frame===currentFrame && !document.hidden && library.installed.includes(record) &&
       scope===feedScope(record,app.fleetNetworkId,app.localId);
@@ -285,7 +287,8 @@
     port.onmessage = ({data}) => {
       if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
       if (data?.unlock || data?.agentActions || data?.agentResult) {
-        appSession?.receive(data,channel.port1,scope,()=>valid() && !error && !app.settingsOpen && !saving && !feedPrompt);
+        appSession?.receive(data,channel.port1,scope,accessKey,()=>valid() && accessKey===agentKey &&
+          !error && !app.settingsOpen && !saving && !feedPrompt);
         return;
       }
       if (data?.controls) {
@@ -1243,6 +1246,7 @@
     {#await contents}
       <p role="status">
         {#if received === undefined || !page.bundle}Opening {record.app.name}…
+        {:else if received === 0}Looking for a copy of {record.app.name}…
         {:else if received === page.bundle.bytes}Verifying {record.app.name}…
         {:else}Downloading {record.app.name}… {bytesLabel(received)} of {bytesLabel(page.bundle.bytes)}{/if}
       </p>

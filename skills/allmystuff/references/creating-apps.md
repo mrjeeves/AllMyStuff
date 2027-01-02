@@ -90,10 +90,12 @@ For multiplayer, turn cards or private saves see the multiplayer and game storag
 
 ## Drive a running app
 
-Use `apps live ID --json` to discover the running app’s actions. For a live
-scoreboard on this computer, open the board, run `apps live ID --action connect --json`
-and wait for the user to choose **Allow this session** in AMS. Keep the returned
-session value private. A pending request grants no access. Check status again.
+Use `apps live ID --json` to discover the running desktop app’s actions and
+local permission. For a live scoreboard, open the board and run
+`apps live ID --action connect --json`. Keep the returned session value private.
+If the state is `pending`, wait for the user to choose **Allow** in AMS and
+check status again. A saved choice can return `active` immediately. Only send
+actions while active. After **Deny** or **Stop**, wait for the user to ask again.
 
 ```sh
 allmystuff apps live home.scoreboard --action view --session SESSION --json
@@ -104,7 +106,10 @@ allmystuff apps live home.scoreboard --action stop --session SESSION --json
 Read the board first. If the user sends a photo or narrates the score, confirm
 which side is which and apply only the change you can identify. Check the
 returned score before continuing. After a timeout, read again before acting.
-The user can press **Stop** at any time. Never ask for, record or enter a PIN.
+End your connection with `stop` when finished. **Stop** ends the connection
+and leaves saved access unchanged. The user can revoke access or turn on
+**Ask every time** in **Settings → Apps → [app] → Agent access**. Never ask
+for, record or enter a PIN.
 
 App authors can register a small set of actions with `ams.agent.register`
 and gate a view with `await ams.unlock({require:"any"})`. Only open the

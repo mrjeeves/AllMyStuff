@@ -292,8 +292,8 @@ export function mayLink(current:Installation,entry:Installation){
   if(current.source!=="copy" || current.receivedFrom || current.customizedFrom || !sameInvitation(current,entry) ||
     JSON.stringify(current.app)!==JSON.stringify(entry.app))throw Error("Choose the exact unmodified release to link this copy.");
 }
-export async function recoverArchive(record:Installation,receipt:Receipt){
-  const file=await verifiedFile(receipt.pin,receipt.file);
+export async function recoverArchive(record:Installation,receipt:Receipt,progress?:(percent:number)=>void){
+  const file=await verifiedFile(receipt.pin,receipt.file,progress);
   const data=await splitBundle(file);
   if(!data || parsePackage(data.body).app.page?.bundle?.sha256!==record.app.page?.bundle?.sha256)
     throw Error("The site no longer has the installed version.");

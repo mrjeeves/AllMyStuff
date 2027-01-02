@@ -1,0 +1,6 @@
+{
+  "icon": "shield",
+  "title": "Choose when your agent needs to ask",
+  "detail": "AMS remembers Allow or Deny for each app on this computer. Use Stop to end a session. In Settings → Apps, revoke access or turn on Ask every time.",
+  "platform": "desktop"
+}

@@ -206,6 +206,7 @@ dependencies = [
  "memchr",
  "ml-dsa",
  "myownmesh-protocol",
+ "myownmesh-secrets",
  "nokhwa",
  "notify",
  "openh264",
@@ -3227,7 +3228,7 @@ dependencies = [
 [[package]]
 name = "myownmesh-protocol"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -3244,9 +3245,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "myownmesh-secrets"
+version = "0.4.15"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
+dependencies = [
+ "data-encoding",
+ "fs2",
+ "ring",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "myownmesh-signaling"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4706,6 +4722,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4387882333d3aa8cb20530a17c69a3752e97837832f34f6dccc760e715001d9"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "security-framework"
+version = "3.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
+dependencies = [
+ "bitflags 2.13.0",
+ "core-foundation 0.10.1",
+ "core-foundation-sys 0.8.7",
+ "libc",
+ "security-framework-sys",
+]
+
+[[package]]
+name = "security-framework-sys"
+version = "2.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
+dependencies = [
+ "core-foundation-sys 0.8.7",
+ "libc",
 ]
 
 [[package]]

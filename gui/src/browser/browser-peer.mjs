@@ -1,6 +1,8 @@
 import { localCallDescription, nativeCallDescription } from "./browser-call-sdp.mjs";
 import { recordFrame } from "./browser-traffic";
 import { base32 } from "./browser-identity.mjs";
+import { createBrowserTls } from "./browser-tls.mjs";
+import { signChallenge } from "./device-signer.mjs";
 import { CAP_TAG_ALLMYSTUFF } from "../types";
 import { AMS_PRESENCE_CHANNEL, browserCapabilities, browserPresence } from "./browser-presence";
 
@@ -260,7 +262,8 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
       // Once the signed offer verifies, even approval and keepalive must
       // be authenticated records. No plaintext fallback on any TLS error.
       if (typeof data === "string") throw new Error("Unprotected mesh frame.");
-      data = tls.open(new Uint8Array(data));
+      data = await tls.open(new Uint8Array(data));
+      if (closed) return;
       sendRecords(tls.flight());
       if (!verified && tls.ready()) approve();
       if (!data || closed) return;
@@ -272,23 +275,24 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
     switch (frame.kind) {
       case "hello": {
         if (!handshake) throw new Error("Unexpected hello.");
-        const secret = new Uint8Array(await crypto.subtle.exportKey("pkcs8", identity.privateKey));
-        try {
-          if (closed) return;
-          const response = handshake.answer(JSON.stringify(frame), fingerprint(pc.localDescription), secret);
-          peerLabel = label(frame.label);
-          readCapabilities(frame.capabilities);
-          send(JSON.parse(response));
-        } finally { secret.fill(0); }
+        const proofs = await signChallenge(handshake, identity.privateKey,
+          JSON.stringify(frame), fingerprint(pc.localDescription));
+        if (closed) return;
+        const response = handshake.answer(...proofs);
+        peerLabel = label(frame.label);
+        readCapabilities(frame.capabilities);
+        send(JSON.parse(response));
         break;
       }
       case "auth_response": {
         if (!handshake) throw new Error("Unexpected authentication response.");
-        tls = handshake.verify(JSON.stringify(frame), fingerprint(pc.remoteDescription),
-          pc.localDescription.type === "offer");
+        const hybrid = handshake.verify(JSON.stringify(frame), fingerprint(pc.remoteDescription));
         handshake.free();
         handshake = undefined;
-        if (!tls) { approve(); break; }
+        if (!hybrid) { approve(); break; }
+        const link = await createBrowserTls(identity, peerId, pc.localDescription.type === "offer");
+        if (closed) { link.free(); return; }
+        tls = link;
         peerApproved = false;
         sendRecords(tls.flight());
         break;

@@ -257,6 +257,7 @@ dependencies = [
  "memchr",
  "ml-dsa",
  "myownmesh-protocol",
+ "myownmesh-secrets",
  "nokhwa",
  "notify",
  "openh264",
@@ -4331,7 +4332,7 @@ dependencies = [
 [[package]]
 name = "myownmesh-protocol"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -4348,9 +4349,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "myownmesh-secrets"
+version = "0.4.15"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
+dependencies = [
+ "data-encoding",
+ "fs2",
+ "ring",
+ "security-framework 3.7.0",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "myownmesh-signaling"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "async-trait",
  "bytes",

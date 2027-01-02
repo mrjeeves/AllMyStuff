@@ -2450,6 +2450,23 @@ pub(crate) mod mesh_catalog;
 
 impl Mesh {
     pub fn new(client: Arc<ControlClient>, sink: Arc<dyn UiSink>) -> Arc<Self> {
+        #[cfg(test)]
+        let ownership = Ownership::memory();
+        #[cfg(not(test))]
+        let ownership = Ownership::load();
+        Self::with_ownership(client, sink, ownership)
+    }
+
+    pub fn with_ownership(
+        client: Arc<ControlClient>,
+        sink: Arc<dyn UiSink>,
+        ownership: Ownership,
+    ) -> Arc<Self> {
+        if let Some(dir) = ownership.profile_dir() {
+            if let Err(error) = chat::protect_existing(dir) {
+                tracing::error!(%error, "Chat key migration failed. Keep the original archive and key on this device until migration succeeds.");
+            }
+        }
         // Shallow queues both: at most a few frames in flight, so a slow
         // link sheds load by dropping captures rather than growing latency.
         // Audio's 8 buffers are ~160 ms of slack.
@@ -2571,7 +2588,7 @@ impl Mesh {
                 client_id: None,
                 profile: None,
             }),
-            ownership: Arc::new(Ownership::load()),
+            ownership: Arc::new(ownership),
             fleet_authorized: Mutex::new(std::collections::HashSet::new()),
             fleet_limited: Mutex::new(std::collections::HashSet::new()),
             fleet_auth_refresh: tokio::sync::Mutex::new(None),

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { build } from "vite";
+import { buildTls } from "./build-browser-tls.mjs";
 
 const gui = dirname(fileURLToPath(import.meta.url));
 const root = dirname(gui);
@@ -33,6 +34,7 @@ writeFileSync(join(dist, "assets/releases.json"),
   JSON.stringify([readChanges("current.json"), ...readChanges("history.json")]) + "\n");
 await build({ root: gui, configFile: join(gui, "vite.browser.config.ts") });
 const wasm = join(metadata.target_directory, target, "release", "allmystuff_browser_core.wasm");
+buildTls({root,cargo,target,bindgen,output});
 execFileSync(bindgen, [wasm, "--target", "web", "--no-typescript", "--out-dir", output, "--out-name", "ams-browser-core"],
   { cwd: gui, stdio: "inherit" });
 
@@ -58,7 +60,7 @@ execFileSync(bindgen, [join(chat, "target", target, "release", "browser_chat_v2.
 // launch page itself so the updater checks the build that will actually load.
 const digest = createHash("sha256");
 // Only files shipped with this build are eligible for offline use. Include
-// icons, illustrations, release data and lazy imports as well as both WASMs.
+// icons, illustrations, release data, lazy imports and all WASM modules.
 const shipped = readdirSync(dist, { recursive: true }).sort().filter(file =>
   /\.(html|js|css|wasm|webmanifest|png|svg|webp|mp4|json|woff2?|txt)$/.test(file));
 for (const file of shipped) {

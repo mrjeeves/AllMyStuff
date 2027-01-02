@@ -1,4 +1,5 @@
-import { useIdentityStore } from "./browser-identity.mjs";
+import { useIdentityStore } from "./identity-store.mjs";
+import { openRecord, sealRecord } from "./credential-vault.ts";
 
 const historyKey = "mesh-history";
 const maxRememberedPeers = 128;
@@ -7,9 +8,70 @@ export function browserMeshKey({ mesh, relay }) {
   return JSON.stringify([relay, mesh]);
 }
 
+function binding(entry) {
+  return JSON.stringify(["ams-ice/1",entry.mesh,entry.relay,entry.relays]);
+}
+
+function needsProtection(entry) {
+  return entry?.iceServers?.some(server => server.credential);
+}
+
+async function protectAddress(entry) {
+  if (!needsProtection(entry)) return entry;
+  const { iceServers, ...address } = entry;
+  return { ...address, protectedIce:await sealRecord(binding(entry),iceServers) };
+}
+
+async function openAddress(entry) {
+  if (!entry?.protectedIce) return entry;
+  const { protectedIce, ...address } = entry;
+  return { ...address, iceServers:await openRecord(binding(entry),protectedIce) };
+}
+
+function mapHistory(history, transform) {
+  return {
+    ...history, active:transform(history.active), last:transform(history.last),
+    enabled:enabledMeshes(history).map(transform), meshes:history.meshes.map(transform),
+  };
+}
+
+// A selection can be referenced by several lists. Preserve those references
+// and keep async WebCrypto calls outside the readwrite transaction.
+async function openHistory(history) {
+  const entries = new Set([history.active, history.last, ...enabledMeshes(history), ...history.meshes]);
+  const values = new Map(await Promise.all(Array.from(entries,async e => [e,await openAddress(e)])));
+  return mapHistory(history,entry => values.get(entry));
+}
+
+async function migrateHistory(history) {
+  const plain = new Set([history.active, history.last, ...enabledMeshes(history), ...history.meshes].filter(needsProtection));
+  if (!plain.size) return;
+  const key = e => JSON.stringify([binding(e),e.iceServers]);
+  const replacements = new Map(await Promise.all(Array.from(plain,async e => [key(e),(await protectAddress(e)).protectedIce])));
+  await useIdentityStore("readwrite",store => {
+    const request = store.get(historyKey);
+    request.onsuccess = () => {
+      if (!request.result) return;
+      // Only convert exact matches still present. A concurrent rename,
+      // removal or credential update must win.
+      const updated = mapHistory(request.result, entry => {
+        const protectedIce = needsProtection(entry) && replacements.get(key(entry));
+        if (!protectedIce) return entry;
+        const { iceServers, ...rest } = entry;
+        return {...rest, protectedIce};
+      });
+      store.put(updated,historyKey);
+    };
+    return request;
+  });
+}
+
 export async function loadBrowserMeshHistory() {
   const history = await useIdentityStore("readonly", store => store.get(historyKey));
-  if (history) return { ...history, enabled: enabledMeshes(history) };
+  if (history) {
+    await migrateHistory(history);
+    return openHistory(history);
+  }
 
   // Older previews only remembered the last address, even after an explicit leave.
   const last = await useIdentityStore("readonly", store => store.get("last-mesh"));
@@ -21,7 +83,7 @@ function enabledMeshes(history) {
 }
 
 export async function saveBrowserMeshSelection({ mesh, label, relay, iceServers, relays, publicFallback, denylist }, active) {
-  const selected = { mesh, ...(label ? {label} : {}), relay, iceServers, relays, publicFallback, denylist };
+  const selected = await protectAddress({ mesh, ...(label ? {label} : {}), relay, iceServers, relays, publicFallback, denylist });
   const legacy = await loadBrowserMeshHistory();
   let history;
   await useIdentityStore("readwrite", store => {
@@ -40,7 +102,7 @@ export async function saveBrowserMeshSelection({ mesh, label, relay, iceServers,
     };
     return request;
   });
-  return history;
+  return openHistory(history);
 }
 
 export async function forgetBrowserMesh(config) {

@@ -6,11 +6,17 @@ import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import {
-  BrowserHandshake, BrowserRouteSession, BrowserTls, browser_chat, browser_chat_channel, browser_chat_proof, browser_chat_relay,
+  BrowserHandshake, BrowserRouteSession, browser_chat, browser_chat_channel, browser_chat_proof, browser_chat_relay,
   browser_fleet_network, browser_fleet_prepare, browser_verify_fleet,
   browser_peer_command, browser_device_support_reply,
   browser_chat_thread, browser_incoming_key, browser_profile, initSync, mesh_display_id,
 } from "./dist-browser/app/runtime/ams-browser-core.js";
+
+import { signChallenge } from "./src/browser/device-signer.mjs";
+import { makeBinding } from "./dist-browser/app/runtime/ams-tls.js";
+import { createBrowserTls } from "./src/browser/browser-tls.mjs";
+const runtime = {makeBinding, module: await WebAssembly.compile(await readFile(
+  new URL("./dist-browser/app/runtime/ams-tls_bg.wasm", import.meta.url)))};
 
 import { signFleetChange } from "./src/browser/fleet-signing.ts";
 import { restoreBrowserFleet } from "./src/browser/restore-fleet.ts";
@@ -190,9 +196,9 @@ function deviceId(bytes) {
 }
 
 async function identity() {
-  const key = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey));
-  return { id: deviceId(raw), pkcs8: new Uint8Array(await crypto.subtle.exportKey("pkcs8", key.privateKey)) };
+  return { id: deviceId(raw), privateKey:key.privateKey };
 }
 
 const [alice, bob, other] = await Promise.all([identity(), identity(), identity()]);
@@ -202,38 +208,38 @@ test("existing browser device IDs keep their display suffix", () => {
   assert.equal(mesh_display_id(alice.id), alice.id + "-" + suffix);
 });
 
-function exchange(t) {
+async function exchange(t) {
   const a = new BrowserHandshake(alice.id, bob.id, deviceId(new Uint8Array(32).fill(1)));
   const b = new BrowserHandshake(bob.id, alice.id, deviceId(new Uint8Array(32).fill(2)));
   t.after(() => { a.free(); b.free(); });
   const hello = b.hello("Bob", "123456", "{}", false);
-  const response = b.answer(a.hello("Alice", "234567", "{}", false), "fingerprint-b", bob.pkcs8.slice());
+  const response = b.answer(...await signChallenge(b, bob.privateKey, a.hello("Alice", "234567", "{}", false), "fingerprint-b"));
   return { a, hello, response };
 }
 
-test("the browser binds authentication to the expected peer and DTLS channel", t => {
-  const { a, hello, response } = exchange(t);
+test("the browser binds authentication to the expected peer and DTLS channel", async t => {
+  const { a, hello, response } = await exchange(t);
   const wrong = { ...JSON.parse(hello), device_id: other.id };
-  assert.throws(() => a.answer(JSON.stringify(wrong), "fingerprint-a", alice.pkcs8.slice()));
-  a.answer(hello, "fingerprint-a", alice.pkcs8.slice());
-  assert.throws(() => a.verify(response, "different-channel", true));
+  assert.throws(() => a.challenge(JSON.stringify(wrong), "fingerprint-a"));
+  a.answer(...await signChallenge(a, alice.privateKey, hello, "fingerprint-a"));
+  assert.throws(() => a.verify(response, "different-channel"));
 });
 
-test("a peer advertising hybrid cannot fall back to a classical proof", t => {
-  const { a, hello, response } = exchange(t);
-  a.answer(hello, "fingerprint-a", alice.pkcs8.slice());
+test("a peer advertising hybrid cannot fall back to a classical proof", async t => {
+  const { a, hello, response } = await exchange(t);
+  a.answer(...await signChallenge(a, alice.privateKey, hello, "fingerprint-a"));
   const proof = JSON.parse(response);
   assert.ok(proof.hybrid_signature);
   delete proof.hybrid_signature;
-  assert.throws(() => a.verify(JSON.stringify(proof), "fingerprint-b", true), /Missing hybrid proof/);
+  assert.throws(() => a.verify(JSON.stringify(proof), "fingerprint-b"), /Missing hybrid proof/);
 });
 
-function pair(t, server = bob) {
-  const client = new BrowserTls(alice.pkcs8.slice(), bob.id, true);
-  const host = new BrowserTls(server.pkcs8.slice(), alice.id, false);
+async function pair(t, server = bob) {
+  const client = await createBrowserTls(alice, bob.id, true, runtime);
+  const host = await createBrowserTls(server, alice.id, false, runtime);
   t.after(() => { client.free(); host.free(); });
   assert.equal(client.ready(), false);
-  assert.equal(host.open(client.flight()), undefined);
+  assert.equal(await host.open(client.flight()), undefined);
   assert.equal(host.ready(), false);
   return { client, host };
 }
@@ -249,7 +255,7 @@ test("the compiled browser advertises this AMS release", async () => {
 });
 
 async function signedFleet() {
-  const key = await crypto.subtle.importKey("pkcs8", alice.pkcs8, "Ed25519", false, ["sign"]);
+  const key = alice.privateKey;
   const secret = "ab".repeat(32);
   const network = browser_fleet_network(secret);
   let at = 100;
@@ -267,7 +273,7 @@ async function signedFleet() {
 
 test("a signed manager can manage members and other managers but cannot change an owner or itself", async () => {
   const { network, first, change } = await signedFleet();
-  const key = await crypto.subtle.importKey("pkcs8", bob.pkcs8, "Ed25519", false, ["sign"]);
+  const key = bob.privateKey;
   async function asBob(proof, action, target = other.id) {
     return signFleetChange(key, browser_fleet_prepare(network, bob.id, JSON.stringify(proof), action, target, 200));
   }
@@ -308,7 +314,7 @@ test("independent promotions converge and a different founder cannot replace the
   assert.deepEqual(result, JSON.parse(merge(right, left)));
   assert.equal(result.roles[bob.id], "controller");
   assert.equal(result.roles[other.id], "controller");
-  const key = await crypto.subtle.importKey("pkcs8", bob.pkcs8, "Ed25519", false, ["sign"]);
+  const key = bob.privateKey;
   const foreign = await signFleetChange(key, browser_fleet_prepare(network, bob.id, undefined, "found", "", 100));
   assert.equal(merge(result.proof, JSON.parse(foreign).proof), undefined);
 });
@@ -443,16 +449,65 @@ test("dismissals follow the desktop resource key across console grants and resta
   assert.notEqual(key("storage", "folder:A"), key("storage", "folder:B"));
 });
 
-test("hybrid TLS rejects a device with a different signing key", t => {
-  const { client, host } = pair(t, other);
-  assert.throws(() => client.open(host.flight()));
+test("legacy peers without a hybrid offer keep classical authentication", async t => {
+  const { a, hello, response } = await exchange(t);
+  const older = { ...JSON.parse(hello), features: [] };
+  const proof = JSON.parse(response);
+  delete proof.hybrid_signature;
+  a.answer(...await signChallenge(a,alice.privateKey,JSON.stringify(older),"fingerprint-a"));
+  assert.equal(a.verify(JSON.stringify(proof),"fingerprint-b"),false);
+});
+
+test("local proof generation fails for a different device's private key", async t => {
+  const {a,hello} = await exchange(t);
+  const proofs = await signChallenge(a,other.privateKey,hello,"fingerprint-a");
+  assert.throws(()=>a.answer(...proofs));
+});
+
+test("simultaneous hybrid handshakes isolate signing operations", async t => {
+  await Promise.all([alice,bob,other,alice].map(async (local,i)=>{
+    const remote = local === bob ? other : bob;
+    const client = await createBrowserTls(local,remote.id,true,runtime);
+    const host = await createBrowserTls(remote,local.id,false,runtime);
+    t.after(()=>{client.free();host.free();});
+    await host.open(client.flight());
+    await client.open(host.flight());
+    await host.open(client.flight());
+    assert.ok(client.ready() && host.ready());
+    const bytes = Uint8Array.of(i,42);
+    assert.deepEqual(await host.open(client.seal(bytes)),bytes);
+  }));
+});
+
+test("closing during a WebCrypto signature rejects the pending flight", async t => {
+  const client = await createBrowserTls(alice,bob.id,true,runtime);
+  const host = await createBrowserTls(bob,alice.id,false,runtime);
+  t.after(()=>{client.free();host.free();});
+  const pending = host.open(client.flight());
+  host.free();
+  await assert.rejects(pending);
+  await assert.rejects(host.open(new Uint8Array()),/Unavailable/);
+});
+
+test("a failed WebCrypto signature cannot produce a TLS reply", async t => {
+  const wrongKey = await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt"]);
+  const client = await createBrowserTls(alice,bob.id,true,runtime);
+  const host = await createBrowserTls({...bob,privateKey:wrongKey},alice.id,false,runtime);
+  t.after(()=>{client.free();host.free();});
+  await assert.rejects(host.open(client.flight()));
+  assert.equal(host.ready(),false);
+});
+
+test("hybrid TLS rejects a device with a different signing key", async t => {
+  const { client, host } = await pair(t, other);
+  await assert.rejects(client.open(host.flight()));
   assert.equal(client.ready(), false);
 });
 
-test("hybrid TLS carries fragmented frames in both directions and rejects tampering", t => {
-  const { client, host } = pair(t);
-  client.open(host.flight());
-  host.open(client.flight());
+test("hybrid TLS carries fragmented frames in both directions and rejects tampering", async t => {
+  const { client, host } = await pair(t);
+  await client.open(host.flight());
+  await host.open(client.flight());
   assert.ok(client.ready() && host.ready());
   const prefix = Uint8Array.of(0, 77, 79, 77, 84, 76, 83, 1);
   const data = new Uint8Array(256 * 1024).fill(65);
@@ -465,14 +520,14 @@ test("hybrid TLS carries fragmented frames in both directions and rejects tamper
       assert.deepEqual(packet.slice(0, prefix.length), prefix);
       assert.equal(Buffer.from(packet).includes(data.subarray(0, 128)), false);
       assert.equal(received, undefined);
-      received = receiver.open(packet);
+      received = await receiver.open(packet);
     }
     assert.ok(count > 1);
     assert.deepEqual(received, data);
   }
   const altered = client.seal(data.subarray(0, 128));
   altered[altered.length - 1] ^= 1;
-  assert.throws(() => host.open(altered));
+  await assert.rejects(host.open(altered));
 });
 
 const workerCode = await readFile(new URL("./dist-browser/app/notifications-sw.js", import.meta.url), "utf8");

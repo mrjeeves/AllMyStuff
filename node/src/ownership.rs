@@ -165,18 +165,36 @@ impl Ownership {
     /// `ALLMYSTUFF_CLAIMABLE` flag seeds claim mode for this run, but only
     /// while the device is still unowned.
     pub fn load() -> Self {
-        Self::load_from(store_path())
+        Self::try_load().expect("cannot open the existing ownership record")
     }
 
-    fn load_from(path: Option<PathBuf>) -> Self {
-        // Missing file → blank record; corrupt file → quarantined aside +
-        // blank, loudly (never silently: a blank record here means "unowned",
-        // and an owner forgotten without a trace is how a device ends up
-        // claimable by whoever's fastest).
-        let persisted: Persisted = path
-            .as_ref()
-            .map(|p| crate::persist::load_json(p))
-            .unwrap_or_default();
+    pub fn try_load() -> anyhow::Result<Self> {
+        let path = store_path().ok_or_else(|| anyhow::anyhow!("ownership storage unavailable"))?;
+        Self::load_from(Some(path))
+    }
+
+    pub(crate) fn profile_dir(&self) -> Option<&std::path::Path> {
+        self.path.as_deref()?.parent()
+    }
+
+    fn load_from(path: Option<PathBuf>) -> anyhow::Result<Self> {
+        // A missing file is first use. A locked, corrupt or incomplete record
+        // must not turn an owned machine into a new claimable device.
+        let mut migrate = false;
+        let persisted: Persisted = if let Some(p) = &path {
+            let profile = profile_for(p)?;
+            match std::fs::read(p) {
+                Ok(bytes) => {
+                    migrate = profile.protected() && !myownmesh_secrets::Store::is_record(&bytes);
+                    let plain = profile.decode("ams/ownership/v1", &bytes)?;
+                    serde_json::from_slice(&plain)?
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Persisted::default(),
+                Err(e) => return Err(e.into()),
+            }
+        } else {
+            Persisted::default()
+        };
         // Resolve `minted`, migrating a legacy file (no field): an existing
         // un-owned key-holder is assumed to be its own minter, so the real
         // founder keeps founding, while any future *adopted* key (which sets the
@@ -197,15 +215,21 @@ impl Ownership {
             fleet_members: persisted.fleet_members,
             claim_code: persisted.claim_code,
         };
-        // The runtime never honors a stored grant, even on a read-only
-        // disk. Retry the migration on next start if the write fails.
-        if persisted.public_claims && !persist(&path, &inner) {
+        // A protected profile must commit the migration before serving.
+        // Portable profiles can defer retiring a legacy public grant on a
+        // read-only disk. The runtime never honors that grant.
+        if migrate {
+            anyhow::ensure!(
+                persist(&path, &inner),
+                "cannot protect the existing ownership record"
+            );
+        } else if persisted.public_claims && !persist(&path, &inner) {
             tracing::warn!("could not retire legacy public claiming on disk");
         }
-        Ownership {
+        Ok(Ownership {
             path,
             inner: Mutex::new(inner),
-        }
+        })
     }
 
     /// The recorded owner's node id, if any.
@@ -827,22 +851,25 @@ fn persist(path: &Option<PathBuf>, inner: &Inner) -> bool {
         public_claims: false,
         claim_code: inner.claim_code.clone(),
     };
-    match serde_json::to_string_pretty(&persisted) {
-        Ok(json) => write_private(path, json.as_bytes()),
-        Err(_) => false,
+    let Ok(plain) = serde_json::to_vec_pretty(&persisted) else {
+        return false;
+    };
+    let plain = zeroize::Zeroizing::new(plain);
+    let result = profile_for(path)
+        .and_then(|profile| profile.encode("ams/ownership/v1", &plain))
+        .and_then(|bytes| crate::persist::write_atomic(path, &bytes));
+    if let Err(error) = result {
+        tracing::error!(%error,"cannot save ownership record");
+        return false;
     }
+    true
 }
 
-/// Write `bytes` to `path`, owner-only on Unix (mode 0600). This file holds the
-/// plaintext fleet key, so a secret at rest mustn't be left world-readable
-/// under the umask — the audit's AMS-08. The atomic writer creates its temp
-/// file 0600 from the start and replaces the old file wholesale via rename,
-/// so the key never lands in a file other local users can read *and* a power
-/// cut mid-write can't truncate the ownership record (which would load back
-/// as "unowned"). (A full at-rest fix wraps the key in the OS keychain; this
-/// is the cheap, always-on floor.)
-fn write_private(path: &Path, bytes: &[u8]) -> bool {
-    crate::persist::write_atomic(path, bytes).is_ok()
+fn profile_for(path: &Path) -> std::io::Result<myownmesh_secrets::Store> {
+    let home = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("missing profile directory"))?;
+    myownmesh_secrets::Store::load(&home.join(".secrets"))
 }
 
 /// `~/.myownmesh/allmystuff-ownership.json`, honouring `MYOWNMESH_HOME` —
@@ -921,6 +948,50 @@ mod tests {
     }
 
     #[test]
+    fn invalid_ownership_is_never_replaced_by_claimable_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ownership.json");
+        for invalid in ["broken", "mom:protected:1:AA", "mom:protected:9:invalid"] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(Ownership::load_from(Some(path.clone())).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sealed_ownership_survives_restart_and_recovery_and_fails_closed() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("ownership.json");
+        let secrets = dir.path().join(".secrets");
+        let backup = dir.path().join("backup");
+        let pass = b"test only passphrase";
+        let load = || Ownership::load_from(Some(path.clone()));
+        std::fs::write(
+            &path,
+            r#"{"owner":"boss","fleet_key":"previous-fleet-key","claim_code":"123456"}"#,
+        )?;
+        let legacy = load()?;
+        myownmesh_secrets::Store::provision(&secrets, "windows-machine", &backup, pass)?;
+        let current = load()?;
+        assert_eq!(legacy.owner(), current.owner());
+        assert_eq!(current.fleet_key().as_deref(), Some("previous-fleet-key"));
+        assert!(!current.claimable());
+        let saved = std::fs::read_to_string(&path)?;
+        assert!(myownmesh_secrets::Store::is_record(saved.as_bytes()));
+        assert!(!saved.contains("previous-fleet-key"));
+        myownmesh_secrets::Store::recover(&secrets, "windows-user", &backup, pass)?;
+        assert_eq!(load()?.fleet_key(), legacy.fleet_key());
+        std::fs::write(&path, format!("{saved}A"))?;
+        assert!(load().is_err());
+        std::fs::write(&path, &saved)?;
+        std::fs::remove_file(secrets.join("profile-key.json"))?;
+        assert!(load().is_err());
+        assert_eq!(std::fs::read_to_string(path)?, saved);
+        Ok(())
+    }
+
+    #[test]
     fn upgrade_retires_permanent_permission_without_losing_fleet() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ownership.json");
@@ -929,7 +1000,7 @@ mod tests {
             r#"{"owner":"boss","fleet_key":"k","public_claims":true}"#,
         )
         .unwrap();
-        let o = Ownership::load_from(Some(path.clone()));
+        let o = Ownership::load_from(Some(path.clone())).unwrap();
         assert!(!o.claimable());
         assert_eq!(o.fleet_key().as_deref(), Some("k"));
         let saved: Persisted = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();

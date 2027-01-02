@@ -10,6 +10,71 @@ import { chromium } from "playwright-core";
 import { WebSocketServer } from "ws";
 import { checkAttachmentRelays } from "./test-chat-transfer.mjs";
 
+test("offline browser upgrade preserves the IndexedDB device and signs both TLS roles", async t => {
+  const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome", headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({serviceWorkers:"block"});
+  // No loopback server, sockets or external network. Serve the shipped WASM
+  // bindings from memory with the same paths as the offline app.
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "https://offline.invalid") return route.abort();
+    if (url.pathname === "/") return route.fulfill({
+      contentType:"text/html",body:'<!doctype html><html data-ams-build="offline"></html>',
+    });
+    const file = url.pathname.match(/^\/app\/runtime\/([\w.-]+\.(?:m?js|wasm))$/)?.[1];
+    if (!file) return route.abort();
+    const path = file === "browser-tls.mjs" ? "./src/browser/" : "./dist-browser/app/runtime/";
+    return route.fulfill({
+      body:await readFile(new URL(path + file,import.meta.url)),
+      contentType:file.endsWith(".wasm") ? "application/wasm" : "text/javascript",
+    });
+  });
+  await page.goto("https://offline.invalid/");
+  const initial = await page.evaluate(async () => {
+    const sdk = await import("/app/runtime/ams-browser.js");
+    const legacy = {name:"Studio", ...await crypto.subtle.generateKey("Ed25519",true,["sign","verify"])};
+    await new Promise((resolve,reject)=>{
+      const request = indexedDB.open("allmystuff-browser",1);
+      request.onupgradeneeded = () => request.result.createObjectStore("identity");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const tx = request.result.transaction("identity","readwrite");
+        tx.objectStore("identity").put(legacy,"current");
+        tx.oncomplete = () => { request.result.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+    const before = await sdk.describeBrowserIdentity(legacy);
+    const upgraded = await sdk.loadBrowserIdentity();
+    if (upgraded.privateKey.extractable) throw Error("Still exportable");
+    return before;
+  });
+  await page.reload();
+  const restored = await page.evaluate(async () => {
+    const sdk = await import("/app/runtime/ams-browser.js");
+    const { createBrowserTls } = await import("/app/runtime/browser-tls.mjs");
+    const local = await sdk.loadBrowserIdentity();
+    const remote = {name:"Peer", ...await crypto.subtle.generateKey("Ed25519",false,["sign","verify"])};
+    if (local.privateKey.extractable) throw Error("Migration did not persist");
+    const me = await sdk.describeBrowserIdentity(local);
+    const peer = await sdk.describeBrowserIdentity(remote);
+    for (const [a,b] of [[{...local,...me},{...remote,...peer}],[{...remote,...peer},{...local,...me}]]) {
+      const client = await createBrowserTls(a,b.id,true);
+      const server = await createBrowserTls(b,a.id,false);
+      try {
+        await server.open(client.flight());
+        await client.open(server.flight());
+        await server.open(client.flight());
+        const bytes = await client.open(server.seal(Uint8Array.of(42)));
+        if (bytes?.[0] !== 42) throw Error("Protected record failed");
+      } finally { client.free(); server.free(); }
+    }
+    return me;
+  });
+  assert.deepEqual(restored,initial);
+});
+
 test("Chat fetches an attachment through one or both fleets", { timeout: 45_000 }, async t => {
   const { browser } = await fixture(t);
   await checkAttachmentRelays(browser);
@@ -464,7 +529,7 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   assert.equal(page.url(), origin + "/app/");
   assert.deepEqual(await saved(), before);
   for (const file of ["ams-app.js", "ams-app.css", "ams-browser-core.js", "ams-browser-core_bg.wasm",
-    "ams-chat-v2.js", "ams-chat-v2_bg.wasm"]) assert.ok(assets.has(file), file);
+    "ams-tls.js", "ams-tls_bg.wasm", "ams-chat-v2.js", "ams-chat-v2_bg.wasm"]) assert.ok(assets.has(file), file);
 
   // Use the same settings form as desktop, with the browser's signed roster.
   await button("Back").click();

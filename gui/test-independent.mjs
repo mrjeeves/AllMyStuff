@@ -961,7 +961,8 @@ test("two cold offline PWAs pair by QR, using cached assets and real data channe
       const name=(await caches.keys()).find(n=>n.startsWith("ams-shell-"));
       return (await (await caches.open(name)).keys()).map(r=>new URL(r.url).pathname);
     });
-    for (const path of ["/assets/releases.json","/app/icon-512.png","/app/runtime/ams-chat-v2_bg.wasm","/app/runtime/ams-browser-core_bg.wasm"])
+    for (const path of ["/assets/releases.json","/app/icon-512.png","/app/runtime/ams-chat-v2_bg.wasm",
+      "/app/runtime/ams-tls.js","/app/runtime/ams-tls_bg.wasm","/app/runtime/ams-browser-core_bg.wasm"])
       assert.ok(names.includes(path),path);
     await (await context.newCDPSession(page)).send("Network.clearBrowserCache");
     await page.close();

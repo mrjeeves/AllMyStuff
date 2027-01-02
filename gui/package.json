@@ -39,6 +39,7 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^4",
     "@tauri-apps/cli": "^2",
+    "binaryen": "123.0.0",
     "esbuild": "0.25.12",
     "fake-indexeddb": "6.2.9",
     "playwright-core": "1.66.1",

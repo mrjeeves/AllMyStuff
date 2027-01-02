@@ -559,6 +559,14 @@ async fn run<F: Future<Output = ()>>(
         }
     };
 
+    let ownership = match allmystuff_node::ownership::Ownership::try_load() {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(%error,"Unable to unlock the ownership record. Check profile credentials before restarting.");
+            return ExitCode::FAILURE;
+        }
+    };
+    let claimable = ownership.claimable();
     let client = match ControlClient::new() {
         Ok(c) => Arc::new(c),
         Err(e) => {
@@ -606,7 +614,7 @@ async fn run<F: Future<Output = ()>>(
         }),
         event_tx,
     );
-    let mesh = Mesh::new(client.clone(), Arc::new(sink));
+    let mesh = Mesh::with_ownership(client.clone(), Arc::new(sink), ownership);
     // Share the park store with the mesh so a switched-off local claim
     // network stays off across ownership checks (it can't be left, so the
     // park store is its only off switch).
@@ -661,7 +669,7 @@ async fn run<F: Future<Output = ()>>(
              is the daemon up? (the event pump will keep retrying)"
         ),
     }
-    if allmystuff_node::ownership::Ownership::load().claimable() {
+    if claimable {
         tracing::info!(
             "claim mode is on (ALLMYSTUFF_CLAIMABLE) — one of your machines can adopt this one"
         );

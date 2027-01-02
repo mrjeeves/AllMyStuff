@@ -222,6 +222,7 @@ dependencies = [
  "memchr",
  "ml-dsa",
  "myownmesh-protocol",
+ "myownmesh-secrets",
  "notify",
  "openh264",
  "opus",
@@ -3254,7 +3255,7 @@ dependencies = [
 [[package]]
 name = "interceptor"
 version = "0.14.0"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3860,7 +3861,7 @@ dependencies = [
 [[package]]
 name = "myownmesh"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "anyhow",
  "clap",
@@ -3870,22 +3871,25 @@ dependencies = [
  "interprocess",
  "libc",
  "myownmesh-core",
+ "myownmesh-secrets",
  "myownmesh-services",
  "myownmesh-signaling",
  "myownmesh-updater",
  "parking_lot",
+ "rpassword",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "winresource",
+ "zeroize",
 ]
 
 [[package]]
 name = "myownmesh-core"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3900,6 +3904,7 @@ dependencies = [
  "hmac 0.12.1",
  "if-addrs",
  "myownmesh-protocol",
+ "myownmesh-secrets",
  "myownmesh-signaling",
  "parking_lot",
  "pin-project-lite",
@@ -3918,12 +3923,13 @@ dependencies = [
  "tokio-util",
  "tracing",
  "webrtc",
+ "zeroize",
 ]
 
 [[package]]
 name = "myownmesh-protocol"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -3941,9 +3947,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "myownmesh-secrets"
+version = "0.4.15"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
+dependencies = [
+ "data-encoding",
+ "fs2",
+ "ring",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "myownmesh-services"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "async-trait",
  "myownmesh-core",
@@ -3963,7 +3984,7 @@ dependencies = [
 [[package]]
 name = "myownmesh-signaling"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3991,7 +4012,7 @@ dependencies = [
 [[package]]
 name = "myownmesh-updater"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "hex",
  "minisign-verify",
@@ -5360,6 +5381,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpassword"
+version = "7.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464"
+dependencies = [
+ "libc",
+ "rtoolbox",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rtcp"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5368,6 +5400,16 @@ dependencies = [
  "bytes",
  "thiserror 1.0.69",
  "webrtc-util",
+]
+
+[[package]]
+name = "rtoolbox"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fb768b4677f3225ac2d5817e9402bcac0e377ddb2c709013ff1e9728aa46c03"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5614,6 +5656,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4387882333d3aa8cb20530a17c69a3752e97837832f34f6dccc760e715001d9"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "security-framework"
+version = "3.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
+dependencies = [
+ "bitflags 2.13.0",
+ "core-foundation",
+ "core-foundation-sys",
+ "libc",
+ "security-framework-sys",
+]
+
+[[package]]
+name = "security-framework-sys"
+version = "2.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
 ]
 
 [[package]]
@@ -7187,7 +7252,7 @@ dependencies = [
 [[package]]
 name = "turn"
 version = "0.10.0"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7753,7 +7818,7 @@ dependencies = [
 [[package]]
 name = "webrtc-mdns"
 version = "0.9.0"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "log",
  "socket2 0.5.10",
@@ -7819,7 +7884,7 @@ dependencies = [
 [[package]]
 name = "webrtc-util"
 version = "0.11.0"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.15#d7423b27ac4790cfa076de8dfa43181555e4c95c"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=c525931b42a5f513dea3bdeb113db891ad794887#c525931b42a5f513dea3bdeb113db891ad794887"
 dependencies = [
  "async-trait",
  "bitflags 1.3.2",

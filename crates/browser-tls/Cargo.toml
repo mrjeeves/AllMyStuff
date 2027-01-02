@@ -1,0 +1,24 @@
+[package]
+name = "browser-tls"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Private WASM instance per connection. Only this small component needs a
+# suspendable stack while rustls obtains the TLS CertificateVerify signature.
+[workspace]
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "c525931b42a5f513dea3bdeb113db891ad794887", features = ["browser-tls"] }
+wasm-bindgen = "=0.2.122"
+bytes = "1"
+data-encoding = "2"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring","std"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

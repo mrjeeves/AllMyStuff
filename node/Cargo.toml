@@ -98,7 +98,8 @@ host = [
 audio-io = ["dep:cpal"]
 
 [dependencies]
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.15" }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "c525931b42a5f513dea3bdeb113db891ad794887" }
+myownmesh-secrets = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "c525931b42a5f513dea3bdeb113db891ad794887" }
 allmystuff-lan = { path = "lan", optional = true }
 # Hardware H.264 (and later HEVC/AV1) encode across every vendor behind one
 # API — `h264_nvenc` is real NVENC, plus AMF/QSV/VideoToolbox/VA-API. Optional

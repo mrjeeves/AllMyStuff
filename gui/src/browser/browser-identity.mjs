@@ -1,7 +1,8 @@
 import { loadBrowserCore } from "./browser-presence";
+import { protectIdentity } from "./device-signer.mjs";
+import { useIdentityStore } from "./identity-store.mjs";
+export { useIdentityStore };
 
-const databaseName = "allmystuff-browser";
-const storeName = "identity";
 const identityKey = "current";
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 
@@ -21,31 +22,10 @@ export function base32(bytes) {
   return output;
 }
 
-function openIdentityDatabase() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-  });
-}
-
-export async function useIdentityStore(mode, operation) {
-  const database = await openIdentityDatabase();
-  try {
-    return await new Promise((resolve, reject) => {
-      const transaction = database.transaction(storeName, mode);
-      const request = operation(transaction.objectStore(storeName));
-      transaction.oncomplete = () => resolve(request.result);
-      transaction.onabort = () => reject(request.error ?? transaction.error);
-    });
-  } finally {
-    database.close();
-  }
-}
-
-export function loadBrowserIdentity() {
-  return useIdentityStore("readonly", store => store.get(identityKey));
+export async function loadBrowserIdentity() {
+  const identity = await useIdentityStore("readonly", store => store.get(identityKey));
+  if (!identity) return undefined;
+  return protectIdentity(identity, useIdentityStore, identityKey);
 }
 
 export async function describeBrowserIdentity(identity) {
@@ -79,9 +59,7 @@ export async function createBrowserIdentity(name, { suggested = false } = {}) {
   const existing = await loadBrowserIdentity();
   if (existing) return existing;
 
-  // IndexedDB stores CryptoKey objects directly. Keep the signing key exportable
-  // so a later, explicit backup can carry this identity to another browser.
-  const { publicKey, privateKey } = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const { publicKey, privateKey } = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const identity = { name, publicKey, privateKey, suggested };
   try {
     await useIdentityStore("readwrite", store => store.add(identity, identityKey));

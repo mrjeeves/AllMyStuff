@@ -539,36 +539,11 @@ impl Mesh {
 
     async fn signed_roles(&self, home: &Contact) -> Result<Roles, String> {
         let network = self.fleet_network_id().ok_or(STALE)?;
-        let data = self
-            .client
-            .request(&Request::GovernanceState {
-                network: network.clone(),
-            })
-            .await
-            .ok()
-            .filter(|r| r.ok)
-            .and_then(|r| r.data)
-            .ok_or(STALE)?;
-        let state = &data["state"];
-        if state["network_id"] != network
-            || state["kind"] != "closed"
-            || self.manager_home()? != *home
-        {
+        let data = self.fleet_governance(&network).await.ok_or(STALE)?;
+        if self.manager_home()? != *home {
             return Err(STALE.into());
         }
-        let mut roles = Roles::new();
-        for (device, level) in state["roles"].as_object().ok_or(STALE)? {
-            if roles
-                .insert(
-                    pubkey_part(device).to_string(),
-                    level.as_str().ok_or(STALE)?.into(),
-                )
-                .is_some()
-            {
-                return Err(STALE.into());
-            }
-        }
-        Ok(roles)
+        Ok(SignedFleet::read(&network, &data).ok_or(STALE)?.roles())
     }
 
     async fn send_management(
@@ -1360,13 +1335,12 @@ impl Mesh {
         let mut devices = BTreeMap::new();
         for row in data["roster"].as_array().ok_or(STALE)? {
             let device = pubkey_part(row["device_id"].as_str().ok_or(STALE)?);
-            let level = role(roles, device)
-                .or_else(|| row["role"].as_str())
-                .unwrap_or("member");
+            // RosterList supplies labels only. It may still contain a
+            // local approval that has no corresponding signed role.
+            let Some(level) = roles.get(device) else {
+                continue;
+            };
             let label = row["label"].as_str().unwrap_or("");
-            if !matches!(level, "member" | "controller" | "owner") {
-                return Err(STALE.into());
-            }
             devices.insert(device.to_string(), (label.to_string(), level.to_string()));
         }
         for (peer, level) in roles {

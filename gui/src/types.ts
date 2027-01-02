@@ -530,12 +530,29 @@ export interface TurnEntry {
   credential: string;
 }
 
+export type LinkProtection = "negotiating_hybrid" | "classical_dtls" | "hybrid_tls";
+export interface FleetNetworkSecurity {
+  owner_approval: boolean;
+  recovery_owners: number;
+  public_fallback: boolean;
+  require_hybrid: boolean;
+  peers: Record<string, {
+    membership_v2: boolean | null;
+    private_routes: boolean | null;
+    hybrid_capable: boolean | null;
+    approval_key: boolean;
+    last_match: number | null;
+    last_report_matched: boolean;
+  }>;
+}
+
 /** A live peer on a network (from `mesh_peers`). We only surface the bits the
  *  approvals UI needs; `status === "pending_approval"` is the one to act on.
  *  The suffix + the two verification codes are the four cells of the approval
  *  code grid; `local_approve_sent` / `remote_approve_seen` drive the
  *  fresh / waiting-for-peer / confirm states (mirrors the daemon's PeerInfo). */
 export interface PeerInfo {
+  data_protection?: LinkProtection | null;
   device_id: string;
   label: string;
   status: string;
@@ -592,6 +609,9 @@ export interface OwnedMember {
  *  roster** — authenticated membership, not gossip. An empty `key` means you
  *  haven't claimed anything yet. */
 export interface OwnedRoster {
+  /** Diagnostics only. Never consulted for access or ownership. */
+  network_security?: FleetNetworkSecurity;
+  link_protection?: Record<string, LinkProtection>;
   supports_limited?: boolean;
   claim_requests?: {
     id: string; requester: string; approver: string; device: string; label: string;

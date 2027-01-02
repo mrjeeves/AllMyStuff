@@ -540,6 +540,28 @@ test("Fleet switches at every venue require an owner and confirm global changes 
   assert.deepEqual(errors,[]);
 });
 
+test("Network status separates active fleet protection from advertised capabilities", async t => {
+  const {page, errors} = await desktopDemo(t);
+  await page.getByRole("button", {name:"Settings",exact:true}).first().click();
+  const settings = page.getByRole("region", {name:"Settings"});
+  await settings.getByRole("button", {name:"Fleet",exact:true}).click();
+  const summary = settings.locator("summary").filter({hasText:"Network status"});
+  assert.equal(await summary.count(), 0);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const device = app.ownedFleet.members.find(m => !app.isMe(m.device)).device;
+    app.ownedFleet = {...app.ownedFleet, link_protection:{[device]:"classical_dtls"},
+      network_security:{owner_approval:true,recovery_owners:2,public_fallback:false,require_hybrid:false,
+        peers:{[device]:{hybrid_capable:true,private_routes:null,membership_v2:true,last_match:null}}}};
+  });
+  await summary.click();
+  const panel = summary.locator("..");
+  await panel.locator("summary").filter({hasText:"Standard DTLS"}).click();
+  assert.match(await panel.innerText(), /Hybrid TLS\s+Supported/);
+  assert.match(await panel.innerText(), /Private routes\s+Unknown/);
+  assert.deepEqual(errors, []);
+});
+
 test("Fleet Venues keeps multiple choices together and reconnects only on save", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);

@@ -33,9 +33,9 @@ locked_source() {
   ' "$lock"
 }
 
-sync_workspace() {
-  local manifest="$1" lock="$2" package
-  shift 2
+sync_manifest() {
+  local manifest="$1" package
+  shift
   if [[ "$MODE" == "sync" ]]; then
     tmp="${manifest}.tmp.$$"
     trap 'rm -f "$tmp"' EXIT
@@ -54,6 +54,12 @@ sync_workspace() {
       END { exit !found }
     ' "$manifest" || fail "$manifest does not pin $package to .myownmesh-rev ($PIN)"
   done
+}
+
+sync_workspace() {
+  local manifest="$1" lock="$2" package
+  shift 2
+  sync_manifest "$manifest" "$@"
   if [[ "$MODE" == "sync" ]] && ! locked_source "$lock" >/dev/null; then
     # Cargo updates all crates from the same Git source together.
     cargo update --manifest-path "$manifest" -p "$1"
@@ -72,6 +78,8 @@ sync_workspace() {
   done
 }
 
+# Update both manifests in the node workspace before Cargo resolves either one.
+sync_manifest "$ROOT/node/Cargo.toml" myownmesh-protocol
 sync_workspace "$ROOT/node/lan/Cargo.toml" "$ROOT/node/Cargo.lock" \
   myownmesh-signaling myownmesh-protocol
 sync_workspace "$ROOT/gui/src-tauri/Cargo.toml" "$ROOT/gui/src-tauri/Cargo.lock" \

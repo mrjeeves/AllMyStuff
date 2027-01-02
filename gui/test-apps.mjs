@@ -178,7 +178,7 @@ async function checkFleetChanges() {
         lib.shortcuts[0] !== "settings" ||
         lib.shortcuts[3] !== "remote" ||
         lib.widgets !== null ||
-        lib.background.preset !== "Sunset" ||
+        lib.background.preset !== "Tideline" ||
         lib.installed.length
       )
         throw Error("Standalone layout was not reset");
@@ -244,7 +244,8 @@ async function checkFleetChanges() {
 
 async function checkArtwork() {
   const p = await view(true);
-  await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
+  const seafoam = p.locator(".workspace-wallpaper > [data-art=tideline] img[data-preset=Tideline]");
+  await seafoam.evaluate(img => img.decode());
   await screenshot(p, "Home");
   await click(p, "Launcher menu");
   await screenshot(p, "Home-menu");
@@ -370,8 +371,8 @@ async function checkFrame(p) {
   await tap("Lagoon", background);
   await tap("Apply to layout", background);
   await background.waitFor({ state: "hidden" });
-  const wallpaper = p.locator(".workspace-wallpaper > [data-preset]");
-  assert.equal(await wallpaper.getAttribute("data-preset"), "Sunset");
+  const wallpaper = p.locator(".workspace-wallpaper [data-preset]");
+  assert.equal(await wallpaper.getAttribute("data-preset"), "Tideline");
   assert.deepEqual(await dockKeys(), originalDock);
   await menu("Arrange");
   await tap("Change shortcut 2, Support");

@@ -98,10 +98,12 @@ mod direct;
 mod toolbox_mesh;
 
 mod bulk;
+mod fleet_access;
 mod fleetfiles_sync;
 mod hub_observations;
 mod inventory_cache;
 mod live_paths;
+use fleet_access::SignedFleet;
 mod management;
 mod phone_pairing;
 mod route_traffic;
@@ -329,7 +331,7 @@ pub struct Mesh {
     /// it's currently offering itself for adoption (claim mode).
     ownership: Arc<Ownership>,
     /// Canonical pubkeys authorised to control this device — the fleet's
-    /// **closed-network signed roster**, cached from the daemon (`RosterList`
+    /// **closed-network signed roles**, cached from the daemon (`GovernanceState`
     /// for `ownership.fleet_network_id()`). [`Mesh::sender_may_control`] trusts
     /// THIS alone: membership is established by the owner founding a genuinely
     /// closed network (founder self-election) and admitting members into the
@@ -340,13 +342,13 @@ pub struct Mesh {
     // Membership does not imply authority to initiate control.
     fleet_limited: Mutex<std::collections::HashSet<String>>,
     /// Serializes [`Mesh::refresh_fleet_authorization`]. The refresh awaits a
-    /// `RosterList` and then assigns [`Mesh::fleet_authorized`] wholesale, so
+    /// `GovernanceState` and then assigns [`Mesh::fleet_authorized`] wholesale, so
     /// two overlapping refreshes resolve in completion order rather than the
     /// order they were asked — letting a slower reply carrying an older,
     /// still-converging roster clobber a newer complete one, and deny a
     /// legitimate controller until the next refresh happens to fix it. An
     /// async mutex because it is held across that request.
-    fleet_auth_refresh: tokio::sync::Mutex<()>,
+    fleet_auth_refresh: tokio::sync::Mutex<Option<String>>,
     /// Canonical pubkeys of devices THIS node has sent an ownership `Claim` to
     /// and is awaiting a `Claimed` confirmation from. An inbound
     /// `OwnershipControl::Claimed` is honoured only when its authenticated
@@ -2572,7 +2574,7 @@ impl Mesh {
             ownership: Arc::new(Ownership::load()),
             fleet_authorized: Mutex::new(std::collections::HashSet::new()),
             fleet_limited: Mutex::new(std::collections::HashSet::new()),
-            fleet_auth_refresh: tokio::sync::Mutex::new(()),
+            fleet_auth_refresh: tokio::sync::Mutex::new(None),
             pending_claims: Mutex::new(HashMap::new()),
             code_claim: Default::default(),
             phone_pairing: Default::default(),
@@ -12384,10 +12386,14 @@ impl Mesh {
         // owner and must see owner actions (evict, promote, …), not be gated out
         // as a second-class member.
         let is_owner_flag = self.can_edit_fleet_venues().await;
-        let governed_topology = match network.as_deref() {
-            Some(n) => self.fleet_governed_topology(n).await.unwrap_or(Value::Null),
-            None => Value::Null,
-        };
+        let governance = match network.as_deref() {
+            Some(n) => self
+                .fleet_governance(n)
+                .await
+                .filter(|reply| reply["state"]["network_id"] == n),
+            None => None,
+        }
+        .unwrap_or(Value::Null);
         let mut value = serde_json::to_value(roster).unwrap_or_else(|_| empty_owned());
         if let Some(obj) = value.as_object_mut() {
             // Whether this device may take owner actions (signed owner or the
@@ -12423,7 +12429,10 @@ impl Mesh {
             // network-wide shape the fleet runs, or null when ungoverned
             // (or the daemon predates it). The Fleet pane's infra-hub
             // toggles render from this.
-            obj.insert("topology".into(), governed_topology);
+            obj.insert("topology".into(), governance["state"]["topology"].clone());
+            if let Some(security) = governance.get("security").filter(|s| s.is_object()) {
+                obj.insert("network_security".into(), security.clone());
+            }
             // Stamp each member with its governance role for the drawer's
             // grant/withdraw controls.
             if let Some(arr) = obj.get_mut("members").and_then(|v| v.as_array_mut()) {
@@ -13802,33 +13811,7 @@ impl Mesh {
     /// one is to recover). `me` is matched in bare-pubkey form, as the roles
     /// map keys it.
     async fn is_fleet_founded(self: &Arc<Self>, network: &str) -> bool {
-        let Some(me) = self.local_node_id() else {
-            return false;
-        };
-        let me = pubkey_part(&me).to_string();
-        let data = match self
-            .client
-            .request(&Request::GovernanceState {
-                network: network.to_string(),
-            })
-            .await
-        {
-            Ok(r) if r.ok => r.data.unwrap_or(Value::Null),
-            _ => return false,
-        };
-        let state = data.get("state").unwrap_or(&Value::Null);
-        let closed = state.get("kind").and_then(|v| v.as_str()) == Some("closed");
-        let i_am_owner = state
-            .get("roles")
-            .and_then(|v| v.as_object())
-            .and_then(|roles| {
-                roles
-                    .iter()
-                    .find(|(k, _)| pubkey_part(k) == me)
-                    .map(|(_, v)| v.as_str() == Some("owner"))
-            })
-            .unwrap_or(false);
-        closed && i_am_owner
+        self.is_fleet_owner_signed(network).await
     }
 
     /// Whether this device holds a custody (TOTP) lock on `network`'s
@@ -13855,32 +13838,22 @@ impl Mesh {
         }
     }
 
-    /// A device's **signed** governance role in `network` — `"owner"`,
-    /// `"controller"`, or `"member"` — or `None` if it holds none / the state
-    /// can't be read. This is the authoritative answer for who may advance a
-    /// Files epoch: transport identity alone is deliberately insufficient.
-    async fn fleet_role_for(&self, network: &str, device: &str) -> Option<String> {
-        let device = pubkey_part(device).to_string();
-        let data = match self
+    async fn fleet_governance(&self, network: &str) -> Option<Value> {
+        let reply = self
             .client
             .request(&Request::GovernanceState {
-                network: network.to_string(),
+                network: network.to_owned(),
             })
             .await
-        {
-            Ok(r) if r.ok => r.data.unwrap_or(Value::Null),
-            _ => return None,
-        };
-        data.get("state")
-            .and_then(|v| v.get("roles"))
-            .and_then(|v| v.as_object())
-            .and_then(|roles| {
-                roles
-                    .iter()
-                    .find(|(k, _)| pubkey_part(k) == device)
-                    .and_then(|(_, v)| v.as_str())
-                    .map(str::to_string)
-            })
+            .ok()?;
+        reply.ok.then_some(reply.data).flatten()
+    }
+
+    async fn fleet_role_for(&self, network: &str, device: &str) -> Option<String> {
+        let data = self.fleet_governance(network).await?;
+        SignedFleet::read(network, &data)?
+            .role(device)
+            .map(str::to_owned)
     }
 
     /// This device's signed fleet role. Owners are owners; there is no
@@ -13895,31 +13868,6 @@ impl Mesh {
             self.fleet_role_for(network, peer).await.as_deref(),
             Some("owner" | "controller")
         )
-    }
-
-    /// The fleet network's governed topology — the owner-signed,
-    /// network-wide shape (daemon ≥ 0.2.36) — as the raw snapshot JSON
-    /// (`{"kind":"hubs","hubs":[…],"spoke_redundancy":…}` etc). `None`
-    /// when the network isn't governed, the daemon predates governed
-    /// topology (no `topology` key in the snapshot), or the state can't
-    /// be read — callers treat all three as "no governed shape".
-    async fn fleet_governed_topology(&self, network: &str) -> Option<Value> {
-        let data = match self
-            .client
-            .request(&Request::GovernanceState {
-                network: network.to_string(),
-            })
-            .await
-        {
-            Ok(r) if r.ok => r.data.unwrap_or(Value::Null),
-            _ => return None,
-        };
-        let topo = data.get("state")?.get("topology")?.clone();
-        if topo.is_null() {
-            None
-        } else {
-            Some(topo)
-        }
     }
 
     /// True if this device is a **signed owner** of `network` — granted the
@@ -13948,20 +13896,10 @@ impl Mesh {
         self: &Arc<Self>,
         network: &str,
     ) -> std::collections::HashSet<String> {
-        let data = match self
-            .client
-            .request(&Request::GovernanceState {
-                network: network.to_string(),
-            })
+        self.fleet_governance(network)
             .await
-        {
-            Ok(r) if r.ok => r.data.unwrap_or(Value::Null),
-            _ => return std::collections::HashSet::new(),
-        };
-        data.get("state")
-            .and_then(|s| s.get("roles"))
-            .and_then(|v| v.as_object())
-            .map(|roles| roles.keys().map(|k| pubkey_part(k).to_string()).collect())
+            .and_then(|data| SignedFleet::read(network, &data))
+            .map(|fleet| fleet.roles().into_keys().collect())
             .unwrap_or_default()
     }
 
@@ -13992,81 +13930,28 @@ impl Mesh {
         eviction_stamps(&data)
     }
 
-    /// Refresh the authorised-controller cache ([`Mesh::fleet_authorized`])
-    /// from the fleet's closed-network **signed roster** (`RosterList`).
-    ///
-    /// Exactly one thing empties this cache: not being in a fleet at all. Every
-    /// other outcome keeps whatever we last knew, because on a joined closed
-    /// network there is no such thing as a truthful empty roster — the signed
-    /// roster always lists at least this device. An empty read therefore means
-    /// the roster is momentarily *unreadable* (the closed network mid-(re)join),
-    /// never that the fleet emptied, and installing it would deny every
-    /// legitimate controller on the strength of an answer that isn't one.
-    ///
-    /// This is the same resilience [`Mesh::fleet_roster_value`] already gives
-    /// the roster the GUI renders, via `fleet_roster_cache` — the difference
-    /// being that when the *display* flickers you see the wrong member list for
-    /// a moment, and when this flickers keyboard and mouse stop working. Only
-    /// the display path had it, which is what produced "the picture is fine but
-    /// control is refused, and the far side says I'm not in the fleet roster":
-    /// media is authorized once at the offer ([`Self::media_access`])
-    /// and so survives the gap, while input is authorized *per frame*
-    /// ([`Self::drive_access`]) and dies inside it.
-    ///
-    /// A non-empty read always replaces the cache, so an eviction still bites
-    /// the instant the roster is readable again — a removed member is never
-    /// resurrected.
-    ///
-    /// **Serialized**, because a dozen call sites fire this from inbound events
-    /// (a peer approval, each claim-status check, every fleet edit) and two can
-    /// easily overlap. Each awaits its own `RosterList` and then assigns the
-    /// cache wholesale, so without a lock the *last to return* wins rather than
-    /// the last to be asked — and a slower reply carrying an older, still-
-    /// converging roster silently clobbers a newer complete one. That reads
-    /// exactly like the field report it came from: control refused as "not in
-    /// the fleet roster", intermittently, on a fleet whose roster is fine.
+    /// Serialize refreshes so a slower, older reply cannot restore an evicted
+    /// peer. A transient IPC failure keeps the last projection of this same
+    /// fleet. A successful response without a closed, signed role grants nothing.
     async fn refresh_fleet_authorization(self: &Arc<Self>) {
-        let Some(network) = self.ownership.fleet_network_id() else {
+        let mut previous_network = self.fleet_auth_refresh.lock().await;
+        let network = self.ownership.fleet_network_id();
+        if *previous_network != network || network.is_none() {
             self.fleet_authorized.lock().clear();
             self.fleet_limited.lock().clear();
             self.direct_membership_changed();
+            *previous_network = network.clone();
+        }
+        let Some(network) = network else { return };
+        let Some(data) = self.fleet_governance(&network).await else {
             return;
-        };
-        // Held across the request so the read and the assignment are one
-        // step; concurrent callers queue and the last one to *start* is the
-        // last one to finish.
-        let _serialize = self.fleet_auth_refresh.lock().await;
-        let data = match self
-            .client
-            .request(&Request::RosterList {
-                network: network.clone(),
-            })
-            .await
-        {
-            Ok(r) if r.ok => r.data.unwrap_or(Value::Null),
-            // Daemon unreachable — keep the prior cache rather than briefly
-            // denying a legitimate controller.
-            _ => return,
         };
         if self.ownership.fleet_network_id().as_deref() != Some(&network) {
             return;
         }
-        let (set, limited) = Self::roster_access(&data);
-        if set.is_empty() && limited.is_empty() {
-            // Loud, because the alternative is a machine that silently refuses
-            // every keystroke: this is the one state where the roster and the
-            // fleet disagree, and it's worth seeing in a log when someone asks
-            // why control stopped.
-            if self.diag_ok("fleet-auth-empty") {
-                tracing::warn!(
-                    "signed fleet roster read back empty — the closed network is likely \
-                     mid-(re)join; keeping the {} device(s) already authorized rather than \
-                     refusing them",
-                    self.fleet_authorized.lock().len()
-                );
-            }
-            return;
-        }
+        let (set, limited) = SignedFleet::read(&network, &data)
+            .map(|fleet| fleet.controllers())
+            .unwrap_or_default();
         let mut current = self.fleet_authorized.lock();
         let changed = {
             let mut previous = self.fleet_limited.lock();
@@ -20231,7 +20116,11 @@ impl Mesh {
         if self.limited_peer(sender) {
             return false;
         }
-        if self.ownership.owner().as_deref().map(pubkey_part) == Some(canon) {
+        // A newly claimed device can still be waiting for its fleet key.
+        // Once joined, only current signed membership grants fleet access.
+        if self.ownership.fleet_network_id().is_none()
+            && self.ownership.owner().as_deref().map(pubkey_part) == Some(canon)
+        {
             return true;
         }
         // An owner may still have a local claim record for a Limited peer.
@@ -20241,31 +20130,6 @@ impl Mesh {
 
     fn limited_peer(&self, peer: &str) -> bool {
         self.fleet_limited.lock().contains(pubkey_part(peer))
-    }
-
-    fn roster_access(
-        data: &Value,
-    ) -> (
-        std::collections::HashSet<String>,
-        std::collections::HashSet<String>,
-    ) {
-        let mut authorized = std::collections::HashSet::new();
-        let mut limited = std::collections::HashSet::new();
-        for e in data["roster"].as_array().into_iter().flatten() {
-            if let Some(id) = e["device_id"].as_str() {
-                let peer = pubkey_part(id).to_string();
-                match e.get("role").and_then(Value::as_str) {
-                    None | Some("owner" | "controller" | "member") => {
-                        authorized.insert(peer);
-                    }
-                    _ => {
-                        limited.insert(peer);
-                    }
-                }
-            }
-        }
-        authorized.retain(|p| !limited.contains(p));
-        (authorized, limited)
     }
 
     fn access_source(
@@ -27637,11 +27501,8 @@ mod tests {
         m.ownership = Arc::new(Ownership::memory());
         m.cec = crate::cec::Cec::new(None);
         m.shares = Arc::new(Shares::load_at(None));
-        let (allowed, limited) = Mesh::roster_access(
-            &json!({"roster":[{"device_id":"desk","role":"member"},{"device_id":"rack","role":"limited"}]}),
-        );
-        *m.fleet_authorized.lock() = allowed;
-        *m.fleet_limited.lock() = limited;
+        m.fleet_authorized.lock().insert("desk".into());
+        m.fleet_limited.lock().insert("rack".into());
         assert!(m.sender_may_control("desk"));
         assert!(!m.sender_may_control("rack"));
         assert_eq!(m.drive_access("rack", DrivePlane::Terminal, || false), None);

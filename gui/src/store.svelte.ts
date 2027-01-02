@@ -1247,6 +1247,7 @@ class AppStore {
   /** The shared key + members linking the devices you've claimed. Members are
    *  the fleet's closed-network signed roster — authenticated, not gossip. */
   ownedFleet = $state<OwnedRoster | null>(null);
+  fleetLinks = $state.raw<{ network: string; links: NonNullable<OwnedRoster["link_protection"]> }>();
 
   /** The fleet's display name ("Casey"), empty when unnamed. */
   fleetName = $derived.by(() => this.ownedFleet?.name?.trim() ?? "");
@@ -2258,6 +2259,8 @@ class AppStore {
       }
     >();
     const rosterAll: RosterPeer[] = [];
+    const fleetNetwork = this.fleetNetworkId;
+    const fleetLinks: NonNullable<OwnedRoster["link_protection"]> = {};
     const joins: PendingJoin[] = [];
     // Which networks each machine is seen on (canonical pubkey → network
     // names), so the graph can show that you're on several networks and a
@@ -2299,6 +2302,11 @@ class AppStore {
       let roster: RosterPeer[] = [];
       try {
         peers = await meshPeers(net.config_id);
+        if (fleetNetwork && net.network_id === fleetNetwork) {
+          for (const peer of peers) {
+            if (peer.data_protection) fleetLinks[canonicalNodeId(peer.device_id)] = peer.data_protection;
+          }
+        }
       } catch {
         peersLoaded = false;
       }
@@ -2407,6 +2415,9 @@ class AppStore {
       else this.devicePresence.delete(canon);
     }
     if (!sameMeshSnapshot(this.pendingJoins, joins)) this.pendingJoins = joins;
+    if (this.fleetNetworkId === fleetNetwork) {
+      this.fleetLinks = fleetNetwork ? { network: fleetNetwork, links: fleetLinks } : undefined;
+    }
     // Forget declines for devices that are no longer pending (approved or
     // gone), so a device that comes back later nudges afresh.
     const pendingCanon = new Set(joins.map((j) => canonicalNodeId(j.peer.device_id)));

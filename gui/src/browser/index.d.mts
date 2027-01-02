@@ -18,6 +18,7 @@ export interface BrowserIdentityInfo {
   displayId: string;
 }
 export interface BrowserDevice {
+  dataProtection?: "hybrid_tls" | "classical";
   id: string;
   name: string;
   hostname?: string;

@@ -18,6 +18,7 @@
   import JoinByNumber from "../JoinByNumber.svelte";
   import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetConnections from "./FleetConnections.svelte";
+  import FleetNetworkStatus from "./FleetNetworkStatus.svelte";
   import FleetDiagram from "../FleetDiagram.svelte";
   import { connectionType } from "../../fleet-hubs";
   import { canonicalNodeId } from "../../device-presence";
@@ -577,6 +578,9 @@
 
     <h4 class="group-title">Connections</h4>
     <div class="options">
+      {#if fleet && (fleet.network_security || fleet.link_protection)}
+        <FleetNetworkStatus {fleet} {memberName} />
+      {/if}
       <FleetOption ownerOnly icon="sites" tint="#338ff8" title="Fleet Venues"
         description="Where your devices find each other." status={venueStatus}
         ontoggle={open => { if (open && fleetMesh && !config) void app.loadNetworkConfigs(); }}>

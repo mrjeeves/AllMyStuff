@@ -1,21 +1,43 @@
 {
-  "version": "0.6.31",
-  "date": "2027-01-01",
+  "version": "0.6.32",
+  "date": "2027-01-02",
   "items": [
     {
       "icon": "apps",
-      "title": "Work in the same app on two devices",
-      "detail": "Supported Co-Editing apps open together without a takeover prompt. Edit on both devices, turn Follow off to keep your own place, or invite someone to work on a selected item."
-    },
-    {
-      "icon": "apps",
-      "title": "Pick up your work after your phone sleeps",
-      "detail": "Fleetfiles computers can keep private copies of app packages and synced files. Check app data settings to see whether another computer has confirmed your save."
+      "title": "Explore 39 apps in the AllMyStuff Domain Library",
+      "detail": "Browse the collection at allmystuff.works/library. Choose an app to review in AMS, or save the library to your fleet and come back later."
     },
     {
       "icon": "home",
-      "title": "See which apps are ready to download",
-      "detail": "A cloud marks fleet apps that download the first time you open them here. Home folders can now hold just one app."
+      "title": "Open folders without shifting Home",
+      "detail": "Folders expand over nearby icons and fit the space on screen. New layouts start with Tideline. Drag either group of edge controls in a supported app to remember its position on this device."
+    },
+    {
+      "icon": "shield",
+      "title": "Choose what each app can use",
+      "detail": "Allow or block the microphone and camera separately on each device. Supported apps can ask AMS to check a PIN before opening a sensitive view. The app only receives the result."
+    },
+    {
+      "icon": "apps",
+      "title": "Let your agent help in a running app",
+      "detail": "Apps can offer actions to a local agent. Review the actions, allow one session and press Stop whenever you want to take over.",
+      "platform": "desktop"
+    },
+    {
+      "icon": "files",
+      "title": "See what uses your fleet storage",
+      "detail": "Open Settings → Storage to explore space used by Fleetfiles and choose how much to offer. Find file browsing and drive preferences in Settings → Apps → Files & Drives."
+    },
+    {
+      "icon": "mesh",
+      "title": "Check how your devices connect",
+      "detail": "Fleet settings now show connection protection and compatibility details from MyOwnMesh 0.4.15. Supported apps can also refresh approved data feeds, including weather forecasts."
+    },
+    {
+      "icon": "settings",
+      "title": "Keep one previous version after updating",
+      "detail": "Desktop updates clean up older versions and retain a previous copy for recovery. This release also fixes an issue opening shared apps on Mac.",
+      "platform": "desktop"
     }
   ]
 }

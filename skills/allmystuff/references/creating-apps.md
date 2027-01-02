@@ -1,6 +1,6 @@
 # Build an app or connect a client
 
-Use `allmystuff apps` under the desktop user's account. Use `apps help pack` or the verb's `--help` for installed options. A minimized desktop works. To revise an installed app, use the maintenance guide before creating another copy.
+Use `allmystuff apps` under the desktop user's account. Use `apps help pack` or the verb's `--help` for installed options. A minimized desktop works. To change the current item in an app, use [live commands](controlling-apps.md). To revise the installed software, use [app maintenance](sharing-and-maintaining-apps.md).
 
 To list an app on a website, choose Public deliberately and follow [Domain Libraries](domain-libraries.md). Keep Requestable and Private releases in the existing fleet and Chat flows.
 
@@ -28,40 +28,7 @@ Give the app up to 12 short tags such as `"tags":["Games","Flying","Multiplayer"
 
 ## Build a self-contained app
 
-For camera or microphone input, check for `window.ams?.media`. Offer file
-import on older hosts. From a user click use `await ams.media.capture("camera")`
-or `await ams.media.capture("microphone")` for one reviewed photo or recording.
-Use `ams.media.open(input, {onFrame, onStop})` only for live input. Stop the
-returned session when done and handle AMS stopping it on exit. Keep raw input
-out of shared state. The four permissions are separate in **Settings → Apps →
-the app → App permissions**. Each device remembers its own choices. Never
-pre-grant access during installation. Test with synthetic input, including
-Block, revoke, cancel, leaving the app and reopening it.
-AMS pauses Home widget snapshots for the page when it requests media.
-For other sensitive content, wait for `ams.privacy.hideFromWidgets()`
-before displaying it. Mask sensitive values on older hosts.
-
-For public data, check for `window.ams?.feeds`. The built-in Weather feed
-accepts numeric city coordinates with
-`ams.feeds.read("weather", {latitude, longitude}, {prompt: true})`.
-Request access only on an explicit action. Leave out the prompt option
-for refreshes. Keep a dated offline copy, respect a refusal and show
-Open-Meteo attribution. Check provider terms before distribution.
-For currency use `ams.feeds.read("exchange-rates", {}, {prompt: true})`
-on explicit refresh. Convert locally from the returned ECB rates per EUR,
-display the reference date, and keep amounts and pairs out of feed requests.
-Keep direct network access disabled. Verify an offline launch, the
-one-time approval and the off switch in App settings on desktop and web.
-
-If AMS controls would cover your toolbar, call
-`window.ams?.controls?.suggestOffsets({left: 96, right: 136})` in the page
-before packing. Pass CSS pixels below the safe top for Back and Refresh
-on the left and room controls on the right. Repeat after layout changes.
-Each call replaces both defaults. A drag overrides just that side on that
-device until reset in App Settings. Test with a narrow screen and a fresh
-device preference.
-
-Keep the source and editable manifest outside the bundle. Start with an unused output path.
+Plan [live commands](#give-the-app-live-commands) for the main tasks as you build. Keep the source and editable manifest outside the bundle. Start with an unused output path.
 
 ```sh
 allmystuff apps template page --out game.json
@@ -88,32 +55,122 @@ Review the preview's `installing` list, version and visibility. For an authorize
 
 For multiplayer, turn cards or private saves see the multiplayer and game storage guide. Public availability, distributed saves and who can join a game are independent choices.
 
-## Drive a running app
+For original media, PDFs or archives, use a file input or
+`await ams.storage.chooseFile()` and handle cancellation. Save
+`const ref = await ams.storage.importFile(file.name, file)` with the item.
+AMS reuses matching Fleetfiles content or copies an outside file once.
+Use `readFile(ref)` and `showInFiles(ref)` on the same storage API. Keep
+only the reference and editable state in the personal workspace. Exclude
+references from guest data. `forgetFile(ref)` removes the app link and
+leaves the original alone. Use Files & Drives for deliberate deletion.
 
-Use `apps live ID --json` to discover the running desktop app’s actions and
-local permission. For a live scoreboard, open the board and run
-`apps live ID --action connect --json`. Keep the returned session value private.
-If the state is `pending`, wait for the user to choose **Allow** in AMS and
-check status again. A saved choice can return `active` immediately. Only send
-actions while active. After **Deny** or **Stop**, wait for the user to ask again.
+Save editable documents automatically in **Fleetfiles → app name**. On an edit, call
+`await ams.storage.saveDocument(id, "Report.docx", bytes, previous)` with a
+stable ID. Keep the returned receipt with the item and pass it as `previous`
+on subsequent edits. Debounce and retry interrupted saves. Respect the
+device's App Settings permission. Keep guest workspaces separate.
 
-```sh
-allmystuff apps live home.scoreboard --action view --session SESSION --json
-allmystuff apps live home.scoreboard --action score --session SESSION --data '{"game":"base","side":"Home","by":2,"expected":8}' --json
-allmystuff apps live home.scoreboard --action stop --session SESSION --json
+For **Save As**, use `await ams.storage.saveAs("Report.pdf", bytes)`.
+For a reviewed batch, use `await ams.storage.saveFiles("Trip", [{path:"Day 1/Map.png",data:blob}])`.
+Handle cancellation and errors. Check method availability on older AMS.
+Reserve `storage.write` for internal state, caches and editable recovery data.
+Verify a second edit updates the same file and an outside edit survives.
+
+## Give the app live commands
+
+Design the agent controls alongside the UI. For each common request, expose
+a read action and a focused action that uses the same validation, permissions,
+save path and Co-Editing updates as a click. Changing a document should never
+require rebuilding the app. For an existing app, first check the commands it
+already offers in [Live commands and windows](controlling-apps.md).
+
+Register handlers with `ams.agent.register(handlers, tools)`. For example, in
+a checklist app with `readList` and `setDoneIfCurrent` provided by the app,
+use the current item's ID and revision to guard an edit.
+
+```js
+const schema = properties => ({
+  type: "object", properties, required: Object.keys(properties),
+  additionalProperties: false
+})
+window.ams?.agent?.register({
+  view: () => readList(),
+  complete: input => setDoneIfCurrent(input)
+}, {
+  view: {
+    description: "Read current items, IDs and revisions.",
+    mutates: false, inputSchema: schema({})
+  },
+  complete: {
+    description: "Mark an item done if its revision still matches.",
+    mutates: true, inputSchema: schema({
+      id: {type: "string"}, revision: {type: "integer"}
+    })
+  }
+})
 ```
 
-Read the board first. If the user sends a photo or narrates the score, confirm
-which side is which and apply only the change you can identify. Check the
-returned score before continuing. After a timeout, read again before acting.
-End your connection with `stop` when finished. **Stop** ends the connection
-and leaves saved access unchanged. The user can revoke access or turn on
-**Ask every time** in **Settings → Apps → [app] → Agent access**. Never ask
-for, record or enter a PIN.
+- Keep descriptions static. Discovery is visible before approval. Return
+  private content only from authorized handlers. Validate input again inside
+  the app, including the active item, workspace, role and revision. Return the
+  changed state or an explicit conflict.
+- Register up to 32 actions. AMS reserves `status`, `connect` and `stop`.
+  Keep the catalog below 16 KiB. Use flat object schemas with up to 16 fields
+  of type string, integer, number or boolean. Include `required` even if empty.
+  Older hosts may list action names only. Consider a read-only `describe`
+  handler returning the same schemas.
+- Withdraw actions with `ams.agent.register({})` when locking or changing
+  workspaces. Re-register only the actions for the new audience. For a
+  sensitive screen and its commands, require an explicit `true` from
+  `await ams.unlock({require:"any"})`. Use `owner` or `manager` for an
+  exclusive check. Never collect a PIN in app code.
+- On a test item run `apps live ID --json`, check the advertised schemas,
+  then follow the [control guide](controlling-apps.md) to read, change,
+  verify and stop. Test a stale revision, a denied request and a reopen.
+  For shared apps verify the edit from a second device.
 
-App authors can register a small set of actions with `ams.agent.register`
-and gate a view with `await ams.unlock({require:"any"})`. Only open the
-view on an explicit `true`. Use `owner` or `manager` for an exclusive check.
+## Optional host features
+
+For camera or microphone input, check for `window.ams?.media`. Offer file
+import on older hosts. From a user click use `await ams.media.capture("camera")`
+or `await ams.media.capture("microphone")` for one reviewed photo or recording.
+Use `ams.media.open(input, {onFrame, onStop})` only for live input. Stop the
+returned session when done and handle AMS stopping it on exit. Keep raw input
+out of shared state. The four permissions are separate in **Settings → Apps →
+the app → App permissions**. Each device remembers its own choices. Never
+pre-grant access during installation. Test with synthetic input, including
+Block, revoke, cancel, leaving the app and reopening it.
+AMS pauses Home widget snapshots for the page when it requests media.
+For other sensitive content, wait for `ams.privacy.hideFromWidgets()`
+before displaying it. Mask sensitive values on older hosts.
+
+For a Home widget, publish a bounded view when the app state changes.
+`window.ams?.widget?.publish({kind:"calendar",dates:["2028-02-29"]})`
+marks a day without sending an event title. Other templates are `clock`,
+`weather` and `score`. A score callback must recheck the active game before
+applying a point. Pin with `apps widget ID --size large` and open the app.
+Check both sizes, offline display, disabled previews and the ordinary
+fallback on older hosts. Widget data is local. Screenshots can be shared.
+
+For public data, check for `window.ams?.feeds`. The built-in Weather feed
+accepts numeric city coordinates with
+`ams.feeds.read("weather", {latitude, longitude}, {prompt: true})`.
+Request access only on an explicit action. Leave out the prompt option
+for refreshes. Keep a dated offline copy, respect a refusal and show
+Open-Meteo attribution. Check provider terms before distribution.
+For currency use `ams.feeds.read("exchange-rates", {}, {prompt: true})`
+on explicit refresh. Convert locally from the returned ECB rates per EUR,
+display the reference date, and keep amounts and pairs out of feed requests.
+Keep direct network access disabled. Verify an offline launch, the
+one-time approval and the off switch in App settings on desktop and web.
+
+If AMS controls would cover your toolbar, call
+`window.ams?.controls?.suggestOffsets({left: 96, right: 136})` in the page
+before packing. Pass CSS pixels below the safe top for Back and Refresh
+on the left and room controls on the right. Repeat after layout changes.
+Each call replaces both defaults. A drag overrides just that side on that
+device until reset in App Settings. Test with a narrow screen and a fresh
+device preference.
 
 ## Connect an existing service or program
 

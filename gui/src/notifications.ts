@@ -3,7 +3,7 @@ import type { ChatLine } from "./chat";
 // Only a random, device-local reference is saved. A notification is never
 // authority to send a copy or to install anything.
 export type AppNotice = {
-  kind:"app"; event:"request"|"ready"|"declined"|"failed"|"updates";
+  kind:"app"; event:"permission"|"request"|"ready"|"declined"|"failed"|"updates";
   id:string; syncId?:string; sender:string; name:string; version?:string; count?:number; approved?:boolean;
 };
 export type Notice =
@@ -95,6 +95,8 @@ export function content(event: Notice, preview: boolean) {
   switch (event.kind) {
     case "app": {
       const label=clean(event.name,48)+(event.version?" v"+clean(event.version,40):"");
+      if (event.event==="permission") return {title:"App permission request",
+        body:preview ? label+" · Review on behalf of "+name : "Open App Library for details."};
       if (event.event==="updates") {
         const count=event.count??1;
         return {title:count===1?"App update available":count+" app updates available",

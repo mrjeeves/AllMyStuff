@@ -76,7 +76,7 @@ export function webFleetFiles(
     }
     throw failure;
   }
-  async function publish(path: string, file: File | "directory" | Entry) {
+  async function publish(path: string, file: File | "directory" | Entry, expected?:string) {
     if (writing) throw new Error("Wait for the current transfer to finish.");
     if (!path.startsWith("Desktop/") || !validPath(path)) throw new Error("Choose a valid file or folder name.");
     writing = true;
@@ -89,7 +89,9 @@ export function webFleetFiles(
       const peer = hosts().includes(preferred) ? preferred : "";
       if (!peer) throw new Error("Bring a fleet computer online to save files.");
       const restore = file !== "directory" && !(file instanceof File);
-      if (!restore && index.get(path)) throw new Error("That name is already in use.");
+      const old=index.get(path);
+      if (!restore && old && !(expected && file instanceof File && old.kind==="file" &&
+        old.sha256===expected && reported.has(old.operation))) throw new Error("That name is already in use.");
       const content = restore ? await read(file) : file;
       signal.throwIfAborted();
       await ledger.write(peer,device.split("-")[0],path,index.counter + 1,content,signal);

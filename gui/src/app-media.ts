@@ -30,7 +30,23 @@ export function mediaScope(...args: Parameters<typeof permissionId>) {
   return "ams.app-media.v1/" + permissionId(...args);
 }
 export function agentScope(...args: Parameters<typeof permissionId>) {
-  return "ams.app-agent.v1/" + permissionId(...args);
+  // Start all installations on Allow. v1 held preview-only per-action decisions.
+  return "ams.app-agent.v2/" + permissionId(...args);
+}
+export function documentScope(...args: Parameters<typeof permissionId>) {
+  return "ams.app-documents.v1/" + permissionId(...args);
+}
+export function documentAccess(scope:string):Decision {
+  try{
+    const v=localStorage.getItem(scope);
+    if(v==="allow" || v==="block")return v;
+  }catch{}
+  return "ask";
+}
+export function setDocumentAccess(scope:string,choice:Decision) {
+  if(choice==="ask")localStorage.removeItem(scope);
+  else localStorage.setItem(scope,choice);
+  window.dispatchEvent(new CustomEvent(changed,{detail:scope}));
 }
 const key = (scope:string, input:Input, use:Use) => scope + "/" + input + "/" + use;
 export function decision(scope:string, input:Input, use:Use): Decision {

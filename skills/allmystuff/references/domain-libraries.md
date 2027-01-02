@@ -20,16 +20,26 @@ In App Library → Fleet libraries → Yours, choose Publish a library to export
 6. With publication authorization, upload only the staged public files to the specified HTTPS directory, preserving bytes and existing releases. Include the generated `.blocks.json` files for large packages. Enable public CORS reads and byte ranges. A `206` response lets AMS resume transfers and skip unchanged blocks. A server returning `200` sends the whole file. Package media as separate files so a small edit can reuse it. Upload the signed root last. Run `apps domain check https://example.org/libraries/featured.amslib --json` and compare the key to the local build.
 7. For an update keep the same source, key and app ID. Increase the app version, increase the root revision, renew expiry and build into an empty folder. Renew before expiry even if the software is unchanged. A lost or changed key pauses updates.
 
+### Optional screenshots
+
+Host `screens/index.json` beside the root library. Map each package’s lowercase SHA-256 hex digest to an ordered array of `{"href":"screens/docs.png","bytes":12345,"sha256":"…"}` objects. Use the actual byte length and SHA-256 of each image. Publish only screenshots intended for everyone, with example data. Use PNG, JPEG or WebP on the library’s own HTTPS origin, up to six images, 2 MiB each, 8 MiB total per app. Keep the index within 256 KiB. Enable public CORS reads. AMS looks up pictures only on an app’s detail page. These are website illustrations outside the signed package.
+
 ## Browse, install and update
+
+**Open in AMS** on Library Online opens App Library details. An installed
+ID shows the local copy first. Choose **View online listing** there to
+compare the signed release or review an update. A new ID goes directly
+to its signed listing. Opening a link alone does not run or install the app.
 
 Use `apps catalog --action domains --json` to list saved libraries and installed sources. For an unsaved site use `apps catalog --url URL --json`. Substitute `--file featured.amslib` for local intake. File intake still checks the live site. Confirm the origin before contacting it.
 
-- **Save a library.** Preview `apps catalog --action add --url URL --dry-run --json`. With approval run `apps catalog --action add --review REVIEW --yes --json`. The result includes the library key. Saving installs nothing.
+- **Show one app.** Open its app link, or use `apps catalog --url APP_LINK --json` for the specific listing. An AllMyStuff page such as `https://allmystuff.works/library/games.sunwake/` also works. Viewing an app leaves both the library and package uninstalled.
+- **Save a library.** When asked to add it, run `apps catalog --action add --url URL --json`. This verifies and saves the library for the fleet and returns its key. No app is installed. For a read-only check, omit `--action add`.
 - **Find a specific game.** Run `apps catalog --library KEY --path games --json`. Use the returned category IDs separated by slashes. Cached listings are read-only until reconnected. Omit the path for root apps. The direct app web link works as a URL without saving the library.
 - **Review a download.** Run `apps catalog games.sunwake --action get --library KEY --path games --dry-run --json`. Check the site, version, hash and update status. For a one-off install use `--url URL` instead of a library key. Confirm with `apps catalog --action get --review REVIEW --yes --json` to receive a ready request token.
 - **Install after review.** Run `apps catalog --action install --request TOKEN --dry-run --json`. Check the app, existing version and possible local edits. Only with authorization repeat with `--yes` instead of `--dry-run`. A successful install leaves the app closed. Verify `apps inspect games.sunwake --json` and use `apps cache games.sunwake` to prepare this device for offline use.
 - **Update.** Run `apps catalog --action updates --library KEY --json`. Repeat get and install for the exact newer release. Keep original and Chat-connected copies on their original source. For a matching manual copy only, preview `apps catalog ID --action link --url URL --dry-run --json` and confirm with a fresh review token. Never infer provenance from ID alone.
-- **Share.** Copy the web link from the listing, or use Chat → Library. The recipient previews it. Confirm the audience before sending any message. Links transfer no access.
+- **Share.** Use Copy app link for one listing and Copy library link to offer the collection. In Chat the recipient chooses View app or Add library. Confirm the audience before sending any message. Links transfer no access.
 - **Stop checks or disconnect.** Preview `apps catalog ID --action unfollow --dry-run --json`, `apps catalog ID --action follow --dry-run --json` or `apps catalog --action remove-library --library KEY --dry-run --json`. Confirm the same action with `--review REVIEW --yes`. Removing a library keeps installed apps and their update checks. To stop them at the same time add `--stop-checks` to the removal preview, then confirm its review token. Fleet uninstall is a separate action.
 
 Review and download tokens expire after ten minutes or a desktop restart. On a timeout inspect the installation before retrying. A signature identifies continuity with a site’s pinned key. It cannot establish the author’s identity or the safety of the code. Stop on a key, hash or source mismatch.

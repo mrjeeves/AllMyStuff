@@ -134,9 +134,11 @@ into new originals this way. The same workflow is available from
 ### Organize and publish apps
 
 Use **Tags** to describe an app with up to twelve comma-separated labels,
-each up to 32 characters. For example, *Games, Flying, Multiplayer* appears
-under its most common category on that shelf. Choose any tag in a fleet
-to find all matching apps. Tags leave Home folders and layouts alone.
+each up to 32 characters. Put the category first. For example, *Games, Flying,
+Co-Editing* appears under **Games**. App Library skips the Co-Editing feature
+tag when choosing a category. Search by any tag or select one in a fleet
+library to find matching apps across categories. Tags leave Home folders and
+layouts alone.
 
 The catalog supplies independent copies. A download excludes installation
 bindings, private saves and service or drive access. Check the definition
@@ -189,6 +191,25 @@ copies keep their private sharing rules.
 Choose **Use the main window when open** to open inside AMS instead.
 To change only this computer, go to **Settings → Apps**, select the app
 and change **Open in the main window when visible** under **When opening**.
+
+On an unlocked desktop, `allmystuff apps window --json` lists the windows an
+agent can control. Use `apps library` for app IDs, including built-ins.
+
+```sh
+allmystuff apps window builtin:settings --action open --tab storage
+allmystuff apps window ID --action open
+allmystuff apps window ID --action settings
+allmystuff apps window ID --action refresh
+allmystuff apps window home --action refresh
+```
+
+Refresh uses the toolbar action. Home refreshes all open AMS windows.
+Use `focus`, `minimize`, `maximize`, `fullscreen` or `restore` for the containing
+window. An exact `window:LABEL` also works for a terminal or remote console.
+Preview `close` with `--dry-run`, then confirm with `--yes`. Close by app ID
+to leave an inline app without closing Home. Native close requests still
+honor save prompts and tray preferences. External browsers and programs
+manage their own windows.
 
 Open a new private invitation from its original Chat. AMS checks the sender
 and intended recipient before offering review. The audience stays out of the

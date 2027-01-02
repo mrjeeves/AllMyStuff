@@ -1,5 +1,9 @@
 # Multiplayer and game storage
 
+For actions inside a game, such as keeping score, check the game's
+[live commands](controlling-apps.md). Use `apps room` for AMS multiplayer
+controls. A live connection gives no permission to join a room or invite players.
+
 Choose the unit that should travel. **Play now** exchanges live messages. **Play by turns** delivers a shared board through Chat. **Save sync** moves one installation's private progress between the user's own devices. Sending someone the game gives them none of the user's saves.
 
 Use `allmystuff apps` on an unlocked desktop. Before running a room action check `apps room --help` on the installed CLI. Preview changes and use `--yes` when required. A game invitation sends a message.
@@ -40,7 +44,17 @@ and Enter inside AMS. The sandbox requires local handlers for form actions.
 
 In a fleet or group Chat, open the share menu and choose **Play a game**. Groups play by turns. In a game, open **Play together** and pick a friend. If the game supports both modes, choose **Play now** or **Play by turns**. Live invites include the game. Turns start with the first confirmed move.
 
-Use the main AMS window for CLI sessions. `apps list --json` shows multiplayer games. `apps fleets --json` shows Chat keys and online hints. Confirm the intended game and conversation before sending anything.
+Use `apps list --json` for multiplayer games and `apps fleets --json` for Chat keys and online hints. Confirm the intended game and conversation before sending anything.
+
+Check `apps window --json` and `apps room ID --action status --json`. Commands
+use the game in its own window or in Home. Host, join and invite can open the
+game if needed. Use `apps room ID --action show` to display **Play together**
+without inviting anyone. If status reports `decision: recent-room`, use
+`apps room ID --action rejoin` to request the previous room or
+`apps room ID --action solo` to leave that prompt and play alone. Confirm
+the intended choice first. Check status again for admission and connection.
+Pause for save conflicts, takeover or consent. Never silently abandon a save.
+Use `apps live ID` for actions inside a game that exposes live controls.
 
 1. Preview `apps room ID --action invite --fleet KEY --dry-run --json`. With permission to send the game, replace `--dry-run` with `--yes`. AMS opens the game, hosts privately if needed and sends one Chat invitation. Repeat for another friend in the same room.
 2. On receipt, get the original card key from `apps inbox --json`. Review `apps receive CARD --dry-run` and confirm with `--yes` only if installation or an update is needed and authorized. Use `apps room ID --action join --request CARD --dry-run` then `--yes` to join. Use `decline` instead of `join` to dismiss the card without installing.
@@ -71,7 +85,7 @@ Use `apps room ID` with these actions. Only send authorized moves with `--action
 
 Live multiplayer pages get **Game chat** next to **Play together** on desktop and web. No code change is needed for the standard overlay. A turn card uses its existing Chat thread. Voice starts off. Joining lets you listen. Only unmute when the user explicitly asks to speak to the current audience.
 
-Start with `apps room ID --action status --json` in the main window. Match `players[].name` to the current room ID in `players[].id`. Check `social.players` for readiness, voice and moderation. Use the current ID even if you recognize the player. These IDs can change on rejoin.
+Start with `apps room ID --action status --json`. Match `players[].name` to the current room ID in `players[].id`. Check `social.players` for readiness, voice and moderation. Use the current ID even if you recognize the player. These IDs can change on rejoin.
 
 Use `apps room ID` with the actions below. For each change preview with `--dry-run --json`, verify the audience, then replace `--dry-run` with `--yes` when authorized.
 

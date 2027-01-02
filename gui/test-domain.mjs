@@ -2,6 +2,7 @@
 // downloads and demo profiles are local. No requests reach the fleet or site.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {createServer} from "vite";
 import {chromium} from "playwright-core";
 const [previous,current]=process.argv.slice(2);
@@ -20,6 +21,15 @@ try {
     releases.push(files);
   }
   const catalogs=new Map(), requests=[];
+  const digest=body=>createHash("sha256").update(body).digest("hex");
+  const screens={};
+  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+  const ref={href:"screens/shot.png",sha256:digest(png),bytes:png.length};
+  catalogs.set(new URL(ref.href,url).href,new Blob([png]));
+  for(const files of releases)for(const [name,file] of files)if(name.endsWith(".amsapp")){
+    screens[digest(Buffer.from(await file.arrayBuffer()))]=[ref,{...ref,sha256:"0".repeat(64)}];
+  }
+  catalogs.set(new URL("screens/index.json",url).href,new Blob([JSON.stringify(screens)]));
   const art=["book:indigo","bolt:sunset","music:berry","camera:lagoon","film:graphite"];
   async function shelf(site,title,icon,apps,categories=[]){
     const url="https://"+site+".example.org/apps.amslib";
@@ -33,7 +43,8 @@ try {
   }
   const sites=[
     await shelf("studio","Studio tools","brush:orchid",["0","1"]),
-    await shelf("arcade","Arcade",undefined,["0"],[{id:"more",title:"More",apps:["0","1","2","3","4"]}]),
+    await shelf("arcade","Arcade",undefined,["0"],[{id:"more",title:"More",apps:["0","1","2","3","4"],
+      categories:[{id:"board",title:"Board games",apps:["1","2"]}]}]),
     await shelf("duo","Two apps",undefined,["1","2"])
   ];
   let index=0,offline=false;
@@ -93,9 +104,27 @@ try {
     const addCard=addLibrary.filter({hasText:".amslib"});
     await addCard.waitFor();
     assert.equal(await addLibrary.count(),1);
+    const listing=domain.getByRole("region",{name:"App details"});
+    const link="ams://library/add?"+new URLSearchParams({url,path:"games",app:"games.sunwake"});
+    const openLink=()=>p.evaluate(async link=>{
+      const {app}=await import("/src/store.svelte.ts");
+      app.openTask("library","domain:"+link);
+    },link);
+    await openLink();
+    await listing.getByRole("heading",{name:"Sunwake",exact:true}).waitFor();
+    await listing.getByRole("button",{name:"Sunwake screenshot 1"}).click();
+    await button(dialog,"Done").click();
+    assert.equal(await listing.locator(".shot").count(),1);
+    assert(!requests.some(s=>s.endsWith(".amsapp")));
+    assert.equal(await p.evaluate(()=>window.testLibrary.domains.sites.length),0);
+    await button(domain,"‹ Games").click();
+    await button(domain,"View Sunwake").click();
+    await button(listing,"Get").waitFor();
+    await button(domain,"‹ Games").click();
+    await button(domain,"‹ Featured apps").click();
+    await button(domain,"‹ App Library").click();
     await addCard.click();
     await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
-    await button(domain,"Preview").click();
     await button(domain,"Add library").click();
     await pane.getByText("Library added.",{exact:false}).waitFor();
     assert.equal(await p.evaluate(()=>window.testLibrary.installed.some(i=>i.app.id==="games.sunwake")),false);
@@ -104,33 +133,67 @@ try {
     await saved.locator('img[data-app-icon="custom"]').waitFor();
     assert.equal(requests.some(s=>s.endsWith(".amsapp")),false);
     await saved.click();
-    await domain.getByText("Games ›").click();
+    const gamesCard=domain.getByRole("region",{name:"Games",exact:true});
+    const title=await gamesCard.locator(".contents button").first().innerText();
+    assert.match(title,/Sunwake/i);
+    await gamesCard.locator('img[data-app-icon="custom"]').waitFor();
+    assert(!requests.some(s=>s.endsWith(".amsapp")));
+    const reads=requests.filter(s=>!s.includes("/screens/")).length;
+    await button(gamesCard,title).click();
+    await button(domain,"Get").waitFor();
+    await button(domain,"‹ Games").click();
+    await button(domain,"‹ Featured apps").click();
+    await button(domain,"Games").click();
+    assert.equal(requests.filter(s=>!s.includes("/screens/")).length,reads,"Opening a previewed category fetched its listing again");
     await button(domain,"Get").click();
     await button(dialog,"Install").click();
     await button(dialog,"Open").waitFor();
     await button(dialog,"Close").click();
     const first=await receipt();assert.equal(first.site,url);assert.equal(first.ids.length,1);
+    // The same native link now selects the installed detail even if the
+    // catalog is offline, and a repeat visit must not launch or reinstall.
+    const local=pane.getByRole("region",{name:"App details"});
+    const networkStart=requests.length;
+    offline=true;
+    await openLink();
+    await button(local,"App settings").waitFor();
+    await local.getByRole("heading",{name:"Sunwake",exact:true}).waitFor();
+    await button(local,"Open").waitFor();
+    assert.equal(await domain.count(),0);
+    assert.equal(await p.locator('iframe[title="Sunwake"]').count(),0);
+    assert.deepEqual(await receipt(),first);
+    assert(!requests.slice(networkStart).some(s=>/\.ams(lib|app)$/.test(s)));
+    await button(pane,"‹ App Library").click();
+    await pane.getByLabel("Search App Library").fill("Does not match");
+    await openLink();
+    await button(local,"App settings").waitFor();
+    offline=false;
     index=1;
     await p.setViewportSize({width:390,height:844});
+    assert.equal(await local.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+    await button(local,"View online listing").click();
+    await button(listing,"Update").waitFor();
+    await button(domain,"‹ Games").click();
     await domain.getByText("‹ Featured apps").click();
     await domain.getByText("‹ App Library").click();
     await addLibrary.waitFor();
     assert.equal(await addCard.count(),0);
     await pane.getByText("Featured apps",{exact:true}).first().click();
-    await domain.getByText("Games ›").click();
+    await button(domain,"Games").click();
     await button(domain,"Update").waitFor();
     await domain.getByText("‹ Featured apps").click();
     await domain.getByText("‹ App Library").click();
     offline=true;
     await pane.getByText("Featured apps",{exact:true}).first().click();
-    await domain.getByText("Games ›").click();
+    await button(gamesCard,title).waitFor();
+    await button(domain,"Games").click();
     await domain.getByText("Offline · Last checked",{exact:false}).waitFor();
     assert(await button(domain,"Update").isDisabled());
     offline=false;
     await domain.getByText("‹ Featured apps").click();
     await domain.getByText("‹ App Library").click();
     await pane.getByText("Featured apps",{exact:true}).first().click();
-    await domain.getByText("Games ›").click();
+    await button(domain,"Games").click();
     if(readFileSync(current).length>2*1048576){
       interrupt=true;
       await assert.rejects(p.evaluate(async url=>{
@@ -156,6 +219,13 @@ try {
     await addCard.waitFor();
     assert.equal(await addLibrary.count(),1);
     assert.deepEqual(await receipt(),result);
+    await pane.getByText(/App update sources/).click();
+    await pane.getByRole("button",{name:/Sunwake allmystuff\.works/}).click();
+    await button(listing,"Open").waitFor();
+    assert.equal(await p.evaluate(()=>window.testLibrary.domains.sites.length),0);
+    await button(domain,"‹ Games").click();
+    await button(domain,"‹ Featured apps").click();
+    await button(domain,"‹ App Library").click();
     const cli=await p.evaluate(async url=>{
       const l=window.testLibrary,id="games.sunwake";
       const {domainCommand}=await import("/src/domain-commands.ts");
@@ -166,7 +236,9 @@ try {
         return call({action,review:plan.review,yes:true});
       };
       await l.remove(id);
-      const {library}=await confirm("add",{url});
+      const direct=await call({action:"browse",url:"https://allmystuff.works/library/games.sunwake/"});
+      if(direct.path.join("/")!=="games" || direct.apps.length!==1 || direct.apps[0].id!==id || l.domains.sites.length)throw Error("Wrong app page.");
+      const {library}=await call({action:"add",url});
       const {apps}=await call({action:"browse",library,path:"games"});
       if(apps[0].action!=="Get")throw Error("Expected Get.");
       const {request}=await confirm("get",{id,library,path:"games"});
@@ -208,10 +280,9 @@ try {
     });
     assert.equal(other.receipt,false);
     await addCard.click();
-    await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
-    await button(domain,"Preview").click();
-    await domain.getByText("Games ›").click();
-    await button(domain,"Add library").click();
+    await domain.locator('input[type="file"]').setInputFiles({name:"featured.amslib",mimeType:"application/json",
+      buffer:Buffer.from(await releases[index].get("featured.amslib").arrayBuffer())});
+    await button(domain,"Games").click();
     await button(domain,"Remove library").waitFor();
     await domain.getByText("Installed · Received copy",{exact:true}).waitFor();
     await whilePaused(".amsapp",async()=>{
@@ -245,6 +316,13 @@ try {
       const entry=await fetchEntry({page,item:page.body.apps[0]});
       return lib.install({...entry,app:{...entry.app,description:"Local draft"}});
     },url);
+    await openLink();
+    await local.getByText("Local draft",{exact:true}).waitFor();
+    await button(local,"App settings").waitFor();
+    assert.equal((await receipt()).site,undefined);
+    await button(local,"View online listing").click();
+    await button(listing,"Review").waitFor();
+    await button(domain,"‹ Games").click();
     await button(domain,"Review").click();
     assert(await change.getByRole("radio",{name:/Keep data/}).isChecked());
     await button(change,"Cancel").click();
@@ -279,6 +357,16 @@ try {
     const square=await pane.getByRole("button",{name:/Two apps/}).locator(".quad").boundingBox();
     assert.equal(square.width,square.height);
     await saved.locator('img[data-app-icon="custom"]').waitFor();
+    await pane.getByRole("button",{name:/Arcade/}).click();
+    const more=domain.getByRole("region",{name:"More",exact:true});
+    await more.getByText("5 apps",{exact:true}).waitFor();
+    const folder=button(more,"Browse Board games");
+    assert.deepEqual(await folder.locator("[data-app-icon]").evaluateAll(els=>els.map(e=>e.dataset.appIcon)),art.slice(1,3));
+    await folder.click();
+    await domain.getByRole("heading",{name:"Board games",exact:true}).waitFor();
+    await button(domain,"‹ More").click();
+    await button(domain,"‹ Arcade").click();
+    await button(domain,"‹ App Library").click();
     assert(!requests.slice(start).some(s=>s.endsWith(".amsapp")));
     offline=true;
     await saved.click();

@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { onAmsRefresh } from "../../window-refresh";
   import { visibleRoutes } from "../../fleet-library.svelte";
+  import AppPermissionCard from "./AppPermissionCard.svelte";
   import { libraryView as actions } from "../../library-window.svelte";
   const store = $derived(actions.current);
   import { app } from "../../store.svelte";
@@ -13,6 +14,7 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import { memberKey } from "../../app-layout";
   import type { AppTile } from "./catalog";
+  import LibraryAppDetail from "./LibraryAppDetail.svelte";
   import PublishLibrary from "./PublishLibrary.svelte";
   import IconProgress from "./IconProgress.svelte";
   import AppIcon from "./AppIcon.svelte";
@@ -22,6 +24,7 @@
     tiles:AppTile[];
     library:AppLibrary;install:LibraryInstaller;term:string;show:boolean;showUpdates:boolean;selected:string;
   }=$props();
+  let detailId=$state("");
   let tag=$state(""),error=$state("");
   const routes=$derived(JSON.stringify(visibleRoutes()));
   // "own" is excluded from remote routes. Preview entries have no sender,
@@ -30,6 +33,7 @@
     apps:previewListings(library.installed).map(item=>({item}))});
   const preview=$derived(selected==="own");
   const fleet=$derived(preview ? own : store.fleets.find(f=>f.thread===selected));
+  const detail=$derived(fleet?.apps.find(a=>a.item.id===detailId));
   const downloads=$derived(store.jobs.map(j=>({...j})));
   const matches=(a:Listing)=>[a.name,a.description,a.id,...a.tags].some(v=>v?.toLocaleLowerCase().includes(term));
   const fleets=$derived(store.fleets.filter(f=>f.title.toLocaleLowerCase().includes(term) || f.apps.some(a=>matches(a.item))));
@@ -55,9 +59,11 @@
     return copy && tiles.find(tile=>tile.key===memberKey(copy));
   }
   let waiting = $state.raw<Offer>();
-  function choose(thread:string) {waiting=undefined;selected=thread;tag=error="";}
+  function choose(thread:string) {waiting=undefined;selected=thread;detailId=tag=error="";}
+  $effect(()=>{ if (!selected && detailId) choose(""); });
   export function back() {
     if (!selected) return false;
+    if(detailId){detailId=error="";return true;}
     choose("");
     return true;
   }
@@ -125,30 +131,14 @@
   });
 </script>
 
-{#snippet appRow(row:Row, publisher?:string)}
+{#snippet appRow(row:Row, publisher?:string, full=false)}
   {@const a="availability" in row ? row : undefined}
   {@const job=a && downloads.find(j=>sameRelease(j,a))}
   {@const ask=row.item.visibility==="requestable"}
   {@const info=a?.availability}
   {@const busy=a && libraryActivity(a.item.id)}
   {@const checking=a && (store.checking.includes(a.device) || !library.ready)}
-  <article class="row" tabindex="-1" id={publisher && job ? "library-alert-"+job.ref : undefined}>
-    <AppIcon id={row.item.icon??"code:lagoon"} size={54}/>
-    <div class="info"><strong>{row.item.name}</strong>
-      {#if publisher}<small>{publisher}</small>
-      {:else if row.item.description}<small>{row.item.description}</small>{/if}
-      {#if info?.state==="update"}
-        <small>{info.replacesEdits?"Edited copy":"v"+info.from} → v{row.item.version}</small>
-        {#if publisher && job && (job.error || job.state==="Declined")}
-          <small role="status">{job.error || job.state}</small>
-        {/if}
-      {:else}
-        <small>{ask?"Approval required":"Public"} · v{row.item.version}</small>
-        {#if info?.state==="conflict" && (job?.error || job?.state==="Declined")}
-          <small role="status">{job.error || "Request declined"}</small>
-        {/if}
-      {/if}
-    </div>
+  {#snippet controls()}
     {#if !a || !info}
       <span class="pill sample" class:yes={!ask}>{ask?"Request":"Get"}</span>
     {:else if busy}<LibraryProgress job={busy}/>
@@ -186,11 +176,52 @@
       {@const label=info.state==="update" ? (ask?"Request update":"Update") : (ask?"Request":"Get")}
       <button class="pill" class:yes={!ask} onclick={()=>run(()=>actions.request(a))}>{job?.error ? "Retry" : label}</button>
     {/if}
+  {/snippet}
+  {#if full}
+    <LibraryAppDetail item={row.item} icon={row.item.icon??"code:lagoon"} source={fleet?.title??""}>
+      {@render controls()}
+      {#if job?.error}<small role="status">{job.error}</small>{/if}
+    </LibraryAppDetail>
+  {:else}
+  <article class="row" tabindex="-1" id={publisher && job ? "library-alert-"+job.ref : undefined}>
+    <button class="identity" aria-label={"View "+row.item.name} onclick={()=>{
+      if(publisher && a)choose(a.thread);
+      detailId=row.item.id;
+    }}>
+    <AppIcon id={row.item.icon??"code:lagoon"} size={54}/>
+    <span class="info"><strong>{row.item.name}</strong>
+      {#if publisher}<small>{publisher}</small>
+      {:else if row.item.description}<small>{row.item.description}</small>{/if}
+      {#if info?.state==="update"}
+        <small>{info.replacesEdits?"Edited copy":"v"+info.from} → v{row.item.version}</small>
+        {#if publisher && job && (job.error || job.state==="Declined")}
+          <small role="status">{job.error || job.state}</small>
+        {/if}
+      {:else}
+        <small>{ask?"Approval required":"Public"} · v{row.item.version}</small>
+        {#if info?.state==="conflict" && (job?.error || job?.state==="Declined")}
+          <small role="status">{job.error || "Request declined"}</small>
+        {/if}
+      {/if}
+    </span>
+    </button>
+    {@render controls()}
   </article>
+  {/if}
 {/snippet}
 
 {#if error}<p role="alert">{error}</p>{/if}
-{#if !preview && store.requests.length}
+{#if !detailId && !preview && store.permissions.length}
+  <section aria-label="Fleet app permissions">
+    <h2>App permissions <small>{store.permissions.length}</small></h2>
+    {#each store.permissions as request (request.ref)}
+      <div id={"library-alert-"+request.ref} tabindex="-1">
+        <AppPermissionCard {request} respond={choice=>run(()=>actions.respond(request.ref,choice))}/>
+      </div>
+    {/each}
+  </section>
+{/if}
+{#if !detailId && !preview && store.requests.length}
   <section aria-label="App requests">
     <h2>Requests <small>{store.requests.length}</small></h2>
     {#each store.requests as r}
@@ -207,7 +238,7 @@
     {/each}
   </section>
 {/if}
-{#if !preview && separateDownloads.length}
+{#if !detailId && !preview && separateDownloads.length}
   <section aria-label="App downloads">
     <h2>Downloads</h2>
     {#each separateDownloads as j (j.nonce)}
@@ -236,9 +267,12 @@
 {/if}
 {#if selected}
   <section class="detail" aria-label="Fleet apps">
-    <button class="back" onclick={back}>‹ All fleets</button>
-    {#if fleet}
-      {#if preview}<div class="preview"><b class="yours">Yours</b> Preview for connected fleets</div><PublishLibrary {library}/>{/if}
+    <button class="back" onclick={back}>‹ {detailId && fleet?fleet.title:"All fleets"}</button>
+    {#if fleet && detailId}
+      {#if detail}{@render appRow(detail,undefined,true)}
+      {:else}<p role="status">This app is no longer listed.</p>{/if}
+    {:else if fleet}
+      {#if preview}<div class="preview"><b class="yours">Yours</b> Visible to connected fleets</div><PublishLibrary {library}/>{/if}
       <div class="title"><h2>{fleet.title}</h2><small>{fleet.apps.length} {fleet.apps.length===1?"app":"apps"}</small></div>
       {#if tags.length}
         <div class="tags" aria-label="Categories">
@@ -281,7 +315,7 @@
           <span class="info">
             {#if f.thread==="own"}<b class="yours">Yours</b>{/if}
             <strong>{f.title}</strong>
-            <small>{!f.apps.length?"Preview your library":[f.apps.length>ask?(f.apps.length-ask)+" public":"",ask?ask+" by request":""].filter(Boolean).join(" · ")}</small>
+            <small>{!f.apps.length?"No published apps":[f.apps.length>ask?(f.apps.length-ask)+" public":"",ask?ask+" by request":""].filter(Boolean).join(" · ")}</small>
           </span>
           <span class="arrow" aria-hidden="true">›</span>
         </button>
@@ -322,6 +356,8 @@
   .pair>span+span {justify-self:end;align-self:end;filter:drop-shadow(-2px -2px 4px #10102477)}
   .art.single {display:grid;grid-template-columns:56px;grid-auto-rows:56px;place-items:center}
   .arrow {font-size:1.65rem;color:var(--link)}
+  .identity {display:flex;align-items:center;gap:.72rem;flex:1;min-width:0;padding:0;background:none;text-align:left}
+  .identity:hover strong {color:var(--link)}
   .info {flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.3}
   .info strong {font-size:1.02rem;letter-spacing:-.017em}
   small {color:var(--ink-soft);font-size:.84rem;display:block;margin-top:.22rem}

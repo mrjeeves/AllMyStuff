@@ -552,7 +552,7 @@
   button.row:hover {
     background: var(--surface-2);
   }
-  .row input, section :global(input.agent-switch) {
+  .row input {
     appearance: none;
     cursor: pointer;
     width: 2.8em;
@@ -563,10 +563,10 @@
     padding: 0.18em;
     font: inherit;
   }
-  .row input:checked, section :global(input.agent-switch:checked) {
+  .row input:checked {
     background: var(--accent);
   }
-  .row input::before, section :global(input.agent-switch)::before {
+  .row input::before {
     content: "";
     display: block;
     background: white;
@@ -574,7 +574,7 @@
     height: 100%;
     aspect-ratio: 1;
   }
-  .row input:checked::before, section :global(input.agent-switch:checked)::before {
+  .row input:checked::before {
     margin-left: auto;
   }
   small,

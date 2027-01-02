@@ -95,8 +95,11 @@ export function changeHistory(db: IDBDatabase, change: HistoryChange, limit: num
       if (!cursor) return;
       const item: HistoryItem = cursor.value;
       if (change.action === "resetApps") {
-        // Catalog transfers live only for the current device session.
-        if (item.kind==="app") cursor.delete();
+        // Transfers and permission prompts belong to the previous AMS session.
+        if (item.kind==="app") {
+          if (item.bannerId!=null) affected.push(item);
+          cursor.delete();
+        }
       } else if (change.action === "fleet") {
         const action=change.lookup(item);
         if (action==="clear" || (action==="read" && !item.read)) {

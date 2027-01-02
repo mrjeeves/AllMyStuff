@@ -8,6 +8,7 @@ Start from the receiver's account and intended outcome. Record a short reproduct
 | Fleet request never arrives | Confirm the Connect Number, recipient's Home and pending requests in Sharing or Chat | Distinguish sending from receipt on updated clients. Check both versions and try a known route |
 | Visible but missing action | Target device, KVM attachment, platform and advertised capability | Effective access and the bridge or consent covering that action |
 | Drive or service waiting | Open the source folder or test the listener on its host | Check the grant, client mapping, free port or letter and account |
+| Live action missing or unavailable | Check `allmystuff apps --help --json`, then `apps live ID --json` on the desktop running the app | Check the exact installation, advertised actions, lock and permission. Follow [live command discovery](controlling-apps.md) before requesting access |
 | Icon present but app won't run | `apps inspect ID --json` and `apps launch ID --dry-run` | Local executable, bindings, cached package and a reachable device holding the version |
 | Saved progress missing | Exact installation instance and storage type | Check `apps sync ID` for checkpoints and `apps data ID` for files. Check conflicts before writing |
 | Alert missing | Check the actual Chat conversation | Distinguish message delivery from the closed-browser push route |

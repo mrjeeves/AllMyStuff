@@ -5,6 +5,9 @@
   import { activities, activityLabel } from "../../app-activity";
   import { canPreview, snapshotEnabled, snapshotKey, setSnapshot, clearSnapshot } from "../../widget-snapshot";
   import WidgetSnapshot from "./WidgetSnapshot.svelte";
+  import AppWidget from "./AppWidget.svelte";
+  import ChecklistWidget from "./ChecklistWidget.svelte";
+  import WorkspaceWidget from "./WorkspaceWidget.svelte";
   import AppBadge from "./AppBadge.svelte";
   import { directions, type AppDirection, type AppSharing } from "../../app-relationships";
   import { onMount, tick, untrack, type Snippet } from "svelte";
@@ -284,8 +287,8 @@
       <label class="automatic">
         <input type="checkbox" role="switch" checked={automatic ?? snapshotEnabled(previewApp)}
           onchange={e => automatic = e.currentTarget.checked} />
-        <span>Automatically update snapshot
-          <small>Shows the app’s contents on Home when available. Updates while you use it on this device. Turn off to clear the image.</small>
+        <span>Automatically update snapshot and widget
+          <small>Open the app to show its latest details here. Snapshots go to Fleetfiles → Desktop → Widget snapshots. Anyone with folder access can see them. Turn off to stop capture and hide previews here.</small>
         </span>
       </label>
     {/if}
@@ -363,24 +366,31 @@
           {@const entry = sharing.get(def.id)}
           {@const large = w.size === "large"}
           {@const job = activities.get(memberKey(record))}
-          <button class="shortcut" aria-busy={job ? true : undefined} aria-label={job && item.title + ", " + activityLabel(job)}
-            title={job && activityLabel(job)} onclick={() => go(item,true)}>
-            {#if !item.warning && canPreview(record) && ((draft === w ? automatic : undefined) ?? snapshotEnabled(record))}
-              <WidgetSnapshot {record} />
-            {/if}
-            <span class="app-art">
-              <AppIcon id={appIcon(def)} size={large ? 52 : 36} />
-              {#if job}<IconProgress {job}/>{/if}
-              {#if entry?.kind}<AppBadge kind={entry.kind} caption={entry.caption} corner size={18}/>{/if}
-            </span>
-            <span class="copy">
-              <strong>{item.title}</strong>
-              <small>{job ? activityLabel(job) : item.warning || (record.binding && app.machineByAnyId(record.binding.host)?.label
-                ? "Hosted on " + app.machineByAnyId(record.binding.host)?.label : item.status)}</small>
-              {#if entry?.kind}<span class="connection">{entry.caption}</span>{/if}
-              {#if large}<small>{def.overview.large || def.description}</small>{/if}
-            </span>
-          </button>
+          {@const preview = !item.warning && canPreview(record) && ((draft === w ? automatic : undefined) ?? snapshotEnabled(record))}
+          {#if def.view==="checklist" && !job}
+            <ChecklistWidget {record} {library} {large} open={() => go(item,true)}/>
+          {:else}
+            <AppWidget {record} {library} {large} enabled={preview && !job} open={() => go(item,true)}>
+              <button class="shortcut" aria-busy={job ? true : undefined} aria-label={job && item.title + ", " + activityLabel(job)}
+                title={job && activityLabel(job)} onclick={() => go(item,true)}>
+                {#if preview}
+                  <WidgetSnapshot {record} {library} />
+                {/if}
+                <span class="app-art">
+                  <AppIcon id={appIcon(def)} size={large ? 52 : 36} />
+                  {#if job}<IconProgress {job}/>{/if}
+                  {#if entry?.kind}<AppBadge kind={entry.kind} caption={entry.caption} corner size={18}/>{/if}
+                </span>
+                <span class="copy">
+                  <strong>{item.title}</strong>
+                  <small>{job ? activityLabel(job) : item.warning || (record.binding && app.machineByAnyId(record.binding.host)?.label
+                    ? "Hosted on " + app.machineByAnyId(record.binding.host)?.label : item.status)}</small>
+                  {#if entry?.kind}<span class="connection">{entry.caption}</span>{/if}
+                  {#if large}<small>{def.overview.large || def.description}</small>{/if}
+                </span>
+              </button>
+            </AppWidget>
+          {/if}
           {#if mayShare(record)}
             <button class="widget-share" aria-label="Share" title="Share app" onclick={() => shareApp(def.id)}>
               <span><Icon name="sharing" size={14}/></span>
@@ -432,6 +442,8 @@
             <PerformancePreview history={performanceMonitor.history} temperatures={performanceMonitor.temperatures}
               scope={performanceMonitor.scope} />
           </button>
+        {:else if item.shortcut && ["devices","settings","remote-control","files","sites","library"].includes(item.shortcut.id)}
+          <WorkspaceWidget {item} {items} large={w.size==="large"} {go} />
         {:else if item.page === "remote" && item.node}
           {@const node = item.node}
           {@const access = app.consoleAccess(node)}
@@ -504,6 +516,7 @@
   .app-art { display:flex; position:relative; flex:none; }
   .connection { font-size:.82em; font-weight:600; line-height:1.25; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   article .shortcut:has(+ .widget-share) { padding-right:2.8rem; }
+  article:has(:global(.card-face),:global(.checklist)) .widget-share { top:.3rem; bottom:auto; z-index:2; }
   .widget-share {
     position:absolute; right:.35rem; bottom:.35rem; display:grid; place-items:center;
     width:2.15rem; height:2.15rem; padding:0; border:0; border-radius:50%; background:none; cursor:pointer;
@@ -512,7 +525,7 @@
     display:grid; place-items:center; width:1.6rem; height:1.6rem; border-radius:50%;
     color:var(--accent-ink); background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--line);
   }
-  .shortcut:has(:global(.snapshot)) + .widget-share span { color:white; background:#ffffff20; box-shadow:inset 0 0 0 1px #ffffff35; }
+  article:has(:global(.snapshot)) .widget-share span { color:white; background:#ffffff20; box-shadow:inset 0 0 0 1px #ffffff35; }
   article .widget-share:is(:hover,:focus-visible) span { background:var(--accent); color:white; }
   .sharing-summary button { display:flex; align-items:center; gap:.5em; font:inherit; font-weight:600; border:0; background:none; color:inherit; cursor:pointer; }
   .sharing-summary { display:grid; padding:.6em .9em; height:100%; }

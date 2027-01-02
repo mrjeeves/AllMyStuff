@@ -5,7 +5,7 @@ import { agentScope, mediaScope } from "./app-media.ts";
 
 function preferences(t) {
   const values = new Map();
-  globalThis.localStorage = {getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+  globalThis.localStorage = {getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
   globalThis.window = new EventTarget();
   t.after(()=>{delete globalThis.localStorage;delete globalThis.window;});
   return values;
@@ -22,8 +22,8 @@ test("general unlock offers configured PINs and restricted prompts never fall ba
   assert.deepEqual(eligiblePins("unknown", true, ["manager"]), []);
 });
 
-test("approval binds one agent session and revocation drops in-flight replies", async t => {
-  preferences(t);
+test("default Allow binds one local session and Stop drops in-flight replies", async t => {
+  const saved=preferences(t);
   const scope = crypto.randomUUID();
   const calls = [];
   let available = true;
@@ -35,11 +35,10 @@ test("approval binds one agent session and revocation drops in-flight replies", 
   t.after(() => host.close());
   const run = (action, session) => liveCommand(scope, {action, session}, () => true);
   const {session} = await run("connect");
-  assert.equal(state, "pending");
-  assert.deepEqual(await run("status"), {state:"pending", actions:["score"], permission:"unset"});
-  await assert.rejects(run("score", session), /approval/);
+  assert.equal(state, "active");
+  assert.deepEqual(await run("status"), {state:"active", actions:["score"], permission:"allow"});
+  assert.equal(saved.size,0);
   await assert.rejects(run("connect"), /already/);
-  host.decide(true);
   await assert.rejects(run("score", "stale"), /expired/);
   await assert.rejects(run("settings", session), /offered/);
   available = false;
@@ -62,7 +61,7 @@ test("approval binds one agent session and revocation drops in-flight replies", 
   assert.equal(calls.length, 1);
 });
 
-test("remember grants across host restarts, never session tokens or extra actions",async t=>{
+test("Allow covers newly advertised actions after a restart, never old session tokens",async t=>{
   const saved = preferences(t);
   const scope = crypto.randomUUID();
   const run = (action,session)=>liveCommand(scope,{action,session},()=>true);
@@ -70,9 +69,9 @@ test("remember grants across host restarts, never session tokens or extra action
   let host = open(["score","view"]);
   t.after(()=>host.close());
   const first = await run("connect");
-  host.decide(true);
+  assert.equal(first.state,"active");
   host.close();
-  assert.deepEqual([...saved.values()],['["score","view"]']);
+  assert.equal(saved.size,0);
   host = open(["view","score"]);
   const next = await run("connect");
   assert.equal(next.state,"active");
@@ -80,15 +79,16 @@ test("remember grants across host restarts, never session tokens or extra action
   await assert.rejects(run("score",first.session),/expired/);
   host.close();
   host = open(["view","score","delete"]);
-  assert.equal((await run("connect")).state,"pending");
-  host.decide(false);
+  assert.equal((await run("connect")).state,"active");
+  saveAgentAccess("key",{mode:"deny"});
+  assert.equal((await run("status")).state,"off");
   host.close();
   host = open(["view"]);
   await assert.rejects(run("connect"),/denied/);
-  saveAgentAccess("key",{mode:"unset"});
-  assert.equal((await run("connect")).state,"pending");
+  saveAgentAccess("key",{mode:"allow"});
+  assert.equal((await run("connect")).state,"active");
   host.stop();
-  assert.equal(agentAccess("key").mode,"unset");
+  assert.equal(agentAccess("key").mode,"allow");
 });
 
 test("revoking in Settings invalidates an in-flight reply and Ask never saves a decision",async t=>{
@@ -100,52 +100,80 @@ test("revoking in Settings invalidates an in-flight reply and Ask never saves a 
   const host = liveHost(scope,"key",["view"],()=>true,sent,()=>{});
   t.after(()=>host.close());
   const {session} = await run("connect");
-  host.decide(true);
   const waiting = assert.rejects(run("view",session),/stopped/);
   const {id} = await delivered;
   // Simulate another window writing before the storage event arrives.
-  saved.delete("key");
+  saved.set("key","deny");
   host.answer(id,"42");
   await waiting;
   await assert.rejects(run("view",session),/expired/);
   saveAgentAccess("key",{mode:"ask"});
   for(const allow of [true,false,true]){
-    assert.equal((await run("connect")).state,"pending");
+    const pending=await run("connect");
+    assert.equal(pending.state,"pending");
+    await assert.rejects(run("view",pending.session),/approval/);
     host.decide(allow);
     assert.equal((await run("status")).state,allow?"active":"off");
     assert.equal(agentAccess("key").mode,"ask");
     host.stop();
   }
-  saveAgentAccess("key",{mode:"unset"});
-  assert.equal((await run("connect")).state,"pending");
-  host.decide(true);
+  saveAgentAccess("key",{mode:"allow"});
+  assert.equal((await run("connect")).state,"active");
   saved.set("key","deny");
   window.dispatchEvent(new Event("storage"));
   assert.equal((await run("status")).state,"off");
 });
 
-test("agent decisions are isolated from media, other devices, fleets, installs and publishers",t=>{
-  preferences(t);
+test("preview decisions reset once and new preferences stay local to each installation",t=>{
+  const saved=preferences(t);
   const app = {app:{id:"test.app",page:{html:"one"}},instance:"a",source:"copy"};
   const pin = {url:"https://example.org",id:"apps",key:"key"};
   const key = agentScope(app,"fleet","pc",pin);
-  saveAgentAccess(key,{mode:"allow",actions:["score"]});
+  assert.match(key,/^ams\.app-agent\.v2\//);
+  for (const old of ["ask","deny",'["score"]']) {
+    saved.set(key.replace(".v2/",".v1/"),old);
+    assert.equal(agentAccess(key).mode,"allow");
+  }
+  saveAgentAccess(key,{mode:"deny"});
+  assert.equal(agentAccess(agentScope(app,"fleet","pc",pin)).mode,"deny");
   for(const other of [agentScope(app,"fleet","phone",pin),agentScope(app,"other","pc",pin),
     agentScope({...app,instance:"b"},"fleet","pc",pin),agentScope(app,"fleet","pc",{...pin,key:"other"}),
     agentScope(app,"fleet","pc"),mediaScope(app,"fleet","pc",pin)])
-    assert.equal(agentAccess(other).mode,"unset");
+    assert.equal(agentAccess(other).mode,"allow");
 });
 
-test("a failed save cannot grant access",async t=>{
+test("live discovery projects only bounded schemas for registered names without calling the app",async t=>{
+  preferences(t);
+  const scope=crypto.randomUUID();
+  const score={description:"Add points",mutates:true,private:"omit",inputSchema:{
+    type:"object",properties:{by:{type:"integer",enum:[1,2],private:"omit"}},required:["by"]
+  }};
+  const host=liveHost(scope,"key",["score","view"],()=>true,
+    ()=>assert.fail("discovery must not run app code"),()=>{},{
+      score, hidden:score,view:{...score,description:"x".repeat(201)}
+    });
+  t.after(()=>host.close());
+  const status=await liveCommand(scope,{},()=>true);
+  assert.equal(status.state,"off");
+  assert.deepEqual(status.actions,["score","view"]);
+  assert.deepEqual(status.tools,[{name:"score",description:"Add points",mutates:true,inputSchema:{
+    type:"object",properties:{by:{type:"integer",enum:[1,2]}},required:["by"],additionalProperties:false
+  }}]);
+  await assert.rejects(liveCommand(scope,{action:"score"},()=>true),/session/);
+});
+
+test("unreadable preferences and failed saves cannot override Deny",async t=>{
   const saved=preferences(t);
   const scope=crypto.randomUUID();
   saved.set("key","invalid");
   const host=liveHost(scope,"key",["score"],()=>true,()=>assert.fail(),()=>{});
   t.after(()=>host.close());
   const run=(action,session)=>liveCommand(scope,{action,session},()=>true);
-  const first=await run("connect");
-  assert.equal(first.state,"pending");
+  await assert.rejects(run("connect"),/denied/);
+  saved.set("key","deny");
   localStorage.setItem=()=>{throw Error("disk full");};
-  assert.throws(()=>host.decide(true),/disk full/);
-  await assert.rejects(run("score",first.session),/approval/);
+  assert.throws(()=>saveAgentAccess("key",{mode:"allow"}),/disk full/);
+  await assert.rejects(run("connect"),/denied/);
+  localStorage.getItem=()=>{throw Error("unavailable");};
+  await assert.rejects(run("connect"),/denied/);
 });

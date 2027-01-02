@@ -1158,9 +1158,18 @@ async function checkStorage(mobile) {
   if(!mobile) await p.setViewportSize({width:1160,height:1100});
   await install(p, {format:"ams.app/v1",id:"test.notes",name:"Studio notes",visibility:"private",
     view:"page",page:{html:"<p>Notes</p>"}});
+  for(const [id,name] of [["test.archive","Archive"],["test.sketch","Sketchbook"],["test.docs","Docs"]]){
+    await install(p,{format:"ams.app/v1",id,name,visibility:"private",view:"page",page:{html:"<p>Document</p>"}});
+  }
   await p.evaluate(async (mobile) => {
     const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
     const {app}=await import("/src/store.svelte.ts");
+    const {appData}=await import("/src/app-data.ts");
+    for(const [id,bytes] of [["test.notes",1024],["test.sketch",16384],["test.docs",1024]]){
+      const record=JSON.parse(localStorage.getItem("ams.apps.preview.v1")).find(r=>r.id===id).value;
+      const volume=appData(record,app.fleetNetworkId??"",app.localId,{actor:"test",records:()=>[]},()=>true);
+      await volume.request({action:"write",path:"sample",data:new Blob([new Uint8Array(bytes)])});
+    }
     const GiB=1024**3;
     const devices=app.catalog.nodes;
     devices[0].summary={...devices[0].summary,storage:[
@@ -1249,10 +1258,24 @@ async function checkStorage(mobile) {
   await back();
   await row("Synced app data");
   await content.getByText(/Choose an app to review/).waitFor();
+  const sizes=content.locator("button.app .size");
+  await sizes.filter({hasText:"16.0 KB"}).waitFor();
+  assert.deepEqual(await content.locator("button.app b").allTextContents(),["Sketchbook","Docs","Studio notes","Archive"]);
+  assert.deepEqual((await sizes.allTextContents()).map(s=>s.trim()),["16.0 KB","1.0 KB","1.0 KB","0 B"]);
+  const search=content.getByLabel("Find an app",{exact:true});
+  await search.fill("o");
+  assert.deepEqual(await content.locator("button.app b").allTextContents(),["Sketchbook","Docs","Studio notes"]);
+  await search.fill("");
+  assert.ok(await content.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await screenshot(p,"storage-sizes-"+label);
   await row("Studio notes");
   await content.locator("summary").filter({hasText:"App data"}).click();
   await content.getByLabel("Limit in MiB",{exact:true}).waitFor();
   await screenshot(p,"storage-apps-"+label);
+  await click(content,"Delete");
+  await click(content,"Confirm deletion");
+  await content.getByRole("button",{name:/^Studio notes.*0 B/}).waitFor();
+  assert.deepEqual(await content.locator("button.app b").allTextContents(),["Sketchbook","Docs","Archive","Studio notes"]);
   await back();
   if(mobile)await back();
   await click(sections,"Apps");

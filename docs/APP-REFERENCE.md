@@ -226,19 +226,47 @@ window.ams?.agent?.register({
     addPoints(side, by);
     return readBoard();
   }
+}, {
+  view: {description:"Read teams and scores", mutates:false,
+    inputSchema:{type:"object", properties:{}, required:[], additionalProperties:false}},
+  score: {description:"Add points to one team", mutates:true,
+    inputSchema:{type:"object", properties:{
+      game:{type:"string", description:"Game ID from view"},
+      side:{type:"string", enum:["Home","Away"]},
+      expected:{type:"integer", minimum:0, description:"Score from view"},
+      by:{type:"integer", enum:[1,2,3]}
+    }, required:["game","side","expected","by"], additionalProperties:false}}
 });
 ```
 
-The local CLI lists actions and permission with `allmystuff apps live ID --json`.
-The first `--action connect` prompts for **Deny** or **Allow**. AMS remembers
-that choice for this installation on this computer. It applies to all local
-agents using the CLI. Additional actions require new approval. Changing the
-app source, device or fleet also requires a separate decision.
+`allmystuff apps live --json` lists the actions offered by open desktop page
+apps. Use `allmystuff apps live ID --json` for the selected app’s permission
+and `tools` array. Discovery runs no handlers. A page without a response,
+including one still loading, can appear as `unavailable`.
 
-In **Settings → Apps → [app] → Agent access**, **Revoke access** ends an
-active connection and clears the grant. **Reset decision** clears a denial.
-**Ask every time** starts off. Turning it on clears the saved choice and asks
-on every connection. Turning it off remembers the next decision.
+The optional second argument maps registered names to static descriptions
+and flat JSON input schemas. Use strings, integers, numbers and booleans,
+up to 16 fields per action. Include the required field list even when empty.
+Use short descriptions (up to 200 characters), enums (up to 32 choices),
+length bounds and numeric bounds. Keep the catalog under 16 KiB. AMS omits
+unsupported schemas and ignores entries without a handler. Older apps that
+only register functions still advertise action names.
+
+Treat the catalog as public, untrusted app data. Keep live values, document
+names and secrets inside authorized handlers. Always check the input, current
+workspace, role and revision in app code. Descriptions and `mutates` are hints.
+Re-register when changing from personal data to a shared room.
+Use `ams.agent.register({})` to withdraw commands.
+
+**Settings → Apps → [app] → Agent access** controls local CLI access on
+this computer. Each app starts on **Allow**. A local agent can connect
+immediately while the app is open and AMS is unlocked. This covers all
+registered live commands, including actions added in later updates.
+
+Choose **Ask every time** to review each connection or **Deny** to block
+connections. Changing the setting ends the current session. The choice
+stays with this installation and source on this device in this fleet.
+App PIN checks and permissions for files, camera and microphone still apply.
 
 Each connection gets a fresh session value. Keep it private. If the result
 is `pending`, check status again. Wait for `active` before using that value with
@@ -253,14 +281,54 @@ Work already applied stays saved. The agent
 receives only the app's responses. A call or an image shared with the agent
 can inform a command without giving it access to AMS calls, chats or sensors.
 
+### Custom Home widgets
+
+Self-contained apps can publish a small view of their current state. Home
+draws it to fit the tile. Use **Make Widget**, choose **Large** for more
+controls, then open the app. On older hosts the optional call is a no-op.
+
+```js
+window.ams?.widget?.publish({
+  kind: "clock", zones: ["America/New_York", "Europe/London", "Asia/Tokyo"]
+})
+```
+
+| Kind | Supply | Home behavior |
+| --- | --- | --- |
+| `clock` | `zones` with up to 12 valid time zone names | Local time, up to three cities and an hour offset for comparing times |
+| `calendar` | `dates` with up to 100 ISO dates (YYYY-MM-DD) | Month navigation and dots on the supplied dates |
+| `weather` | `place`, `at` in Unix milliseconds, `now` in Celsius, `summary`, WMO `code`, `fahrenheit` boolean and 1–7 `days` with `date`, `summary`, `code`, `low`, `high` in Celsius | Last reported conditions, unit switch and up to five selectable days |
+| `score` | `period` from 1–99 and two `teams` with `name` and integer `score` from 0–999 | Side-by-side totals and optional live +1 controls |
+
+For a score widget, pass a second argument to `publish`, a function receiving
+`{team}` with index 0 or 1. Verify the current game, score and editing rights,
+apply the point through the app's normal editing path and publish the result.
+The action goes only to the visible, unlocked app on this device. It never
+starts an app in the background or queues a point. Omit the callback for
+display-only or guest views. Replacing the view retires the old callback.
+
+Publish on state changes. Send `null` to return to the ordinary preview.
+Only supply values appropriate for Home. The structured data stays in
+this device's preview cache for this installation, version and layout.
+The separate screenshot feature below can still share visible app pixels.
+Call `ams.privacy.hideFromWidgets()` before showing sensitive content.
+
 ### Web app snapshots
 
 Web app widgets show a recent image when one is available. The camera
 symbol marks a still image. Open the widget to use the app. The preview
-can include private information visible in the app. In **Add widget** or
-**Edit widget**, turn off **Automatically update snapshot** and save to
-clear the image for all widgets of this app on this device. The setting
-and image stay here, even when you sync a layout or send the app in Chat.
+can include private information visible in the app.
+
+AMS saves new previews in **Fleetfiles → Desktop → Widget snapshots**.
+Each app has one JPEG per Home layout. Other devices using that layout
+can show the latest preview without opening the app. They keep a local
+copy for offline use. Chat invitations and app packages omit the image.
+
+**Anyone with access to the folder can see the screenshots.** In **Add
+widget** or **Edit widget**, turn off **Automatically update snapshot and widget**
+and save to hide previews, stop capture and clear the local cache for
+that app on this device. Other devices keep their own settings. Existing
+Fleetfiles images remain until you remove them in Files & Drives.
 
 Snapshots are on by default. AMS takes one after the app opens and updates
 it periodically while the app is visible. Home never opens a hidden page
@@ -500,6 +568,20 @@ that this API exists before relying on it. The exclusion lasts until the
 page is reloaded or closed. It leaves previously saved previews alone and
 does not affect system screenshots or screen sharing.
 
+### Answering permissions across the fleet
+
+AMS can show a pending camera, microphone, data feed, Fleetfiles or live
+agent request in the bell and App Library on other unlocked devices in the
+same fleet. This also works for approving a copy of a Requestable app.
+Owners, managers and members can answer. Limited devices are excluded.
+
+The host checks that the request still applies, accepts one answer and
+withdraws the other cards. A saved choice affects only the original device.
+Apps use the same APIs and receive the same result whichever device answers.
+The permission message contains no input stream, file contents, file paths,
+feed arguments or agent session token. System dialogs, AMS Unlock, file
+pickers and capture reviews still require local interaction.
+
 ### Built-in data feeds
 
 Use `window.ams?.feeds` to detect support in both the desktop and browser
@@ -555,6 +637,91 @@ preserves the namespace. Files are private to the app and its user. A person
 installing a shared copy gets an empty namespace. Neither invitations nor app
 package exports include these files. A turn in Chat uses a separate, temporary
 context without access to the player's private files.
+
+### Open original files in Fleetfiles
+
+Use this for media, imported PDFs, ZIPs and similar originals. AMS locates
+the same content in Fleetfiles or saves one copy in the app folder under
+the original name. A different file with the same name gets a numbered
+suffix. Save the returned reference in the personal item alongside notes,
+playback position or annotations.
+
+```js
+const file = await ams.storage.chooseFile() // null if cancelled
+if (file) {
+  const ref = await ams.storage.importFile(file.name, file)
+  const blob = await ams.storage.readFile(ref)
+  // Use the Blob for playback or editing. Keep ref in the fleet workspace.
+  // On an explicit Show in Files action
+  await ams.storage.showInFiles(ref)
+}
+```
+
+An ordinary file input works too. Pass the chosen File or a generated Blob
+to `importFile`. Use common media, image, document or ZIP extensions. The
+limit is 256 MiB on desktop and 64 MiB in a browser with a fleet computer
+online. Check for `ams.storage.importFile` before offering these actions.
+
+AMS stores the reference with the installed app and checks the content
+fingerprint on read. A move or rename can be resolved after indexing.
+Replacement bytes need a new import. Retry if another device is still
+syncing the reference or the file. Keep references out of guest projections,
+invitations and packages. Respect the device's Fleetfiles permission.
+
+`await ams.storage.forgetFile(ref)` retires that link across the installation.
+Use this only after the last item using it has been removed. The file stays
+in Fleetfiles. To delete the file itself, use Files & Drives. Render a
+separate version with Save As when the user requests an export.
+
+### Save user files in Fleetfiles
+
+Keep a normal file in **Files & Drives → Fleetfiles → app name** as the
+user edits. The host creates the folder when needed. On first use AMS asks
+whether to allow automatic files from this app on this device. Change this
+under **App Settings → Save work to Fleetfiles**. A browser needs an online
+fleet computer. A refused or interrupted save leaves the editable draft intact.
+
+```js
+const saved = await ams.storage.saveDocument(id, "Report.docx", bytes, previous)
+// Store saved with the document for the next edit, including across devices.
+```
+
+Use a stable document ID (1–128 letters, digits, underscores, dots, dashes
+or colons). Omit `previous` on creation. The receipt contains the portable
+filename and SHA-256. AMS adds a short identifier to separate namesakes.
+Pass the latest receipt back unchanged to update that file. Use
+`ams.storage.showInFiles(undefined, {key: id, ...saved})` to select it or
+`ams.storage.showInFiles()` for the app folder. If someone edited
+it outside the app, keep the draft and offer Save As. Deleting an app item
+leaves its Fleetfiles copy alone. The bridge cannot read unrelated files.
+Save only changed items in the personal workspace, debounce edits and retry
+pending work after reconnecting. Avoid writing guest rooms or private settings.
+Use a normal document, image, archive or media format up to 256 MiB on
+desktop or 64 MiB per file through the browser Fleetfiles client.
+Scripts need Save As.
+
+For a folder export use
+`await ams.storage.saveFiles("Holiday", [{path:"Day 1/Beach.jpg", data:blob}])`.
+AMS shows the relative paths for review, then writes them under the app
+folder. Use up to 128 files and 128 MiB per batch. A partial error reports
+how many finished. Cancellation returns false.
+
+### Save As
+
+Use `await ams.storage.saveAs("Report.docx", bytes)` from an Export action.
+The browser or desktop host asks where to save a copy. The filename is a
+suggestion. Pass a string, Blob, ArrayBuffer or typed array. The result is
+`true` after saving or starting a browser download and `false` on cancellation.
+Handle a rejected request separately. The app never learns the chosen path.
+
+Desktop suggests the app’s folder in Fleetfiles when available. Web users
+can choose Fleetfiles with an online storage host or save on this device.
+In Files & Drives, look under **Fleetfiles → app name**. Cancelling leaves
+the original intact. If a save API is missing, explain that AMS needs an
+update. Updated AMS can recover previous copies under **App Settings → App
+data → exports → Save As**. Ordinary `write` calls stay private.
+
+### Private file storage
 
 For a persistent world, divide the map into regions. A game can update a
 record at a fixed offset without reading the rest of the world into memory.

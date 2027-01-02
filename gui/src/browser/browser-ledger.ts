@@ -230,7 +230,10 @@ export function fleetIndex(ledger: Entry[]) {
     list: (parent: string, cursor?: string) => ({ parent, ...page(children.get(parent) ?? [],cursor) }),
     search(query: string, cursor?: string) {
       const term = query.trim().toLocaleLowerCase();
-      const paths = Array.from(entries.keys()).filter(path => path.slice(8).toLocaleLowerCase().includes(term));
+      const hash = /^sha256:([0-9a-f]{64})$/.exec(term)?.[1];
+      const paths = Array.from(entries.keys()).filter(path => hash
+        ? entries.get(path)?.sha256===hash
+        : path.slice(8).toLocaleLowerCase().includes(term));
       return { query, ...page(paths,cursor) };
     },
     versions,

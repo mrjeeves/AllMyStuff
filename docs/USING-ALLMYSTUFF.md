@@ -394,6 +394,22 @@ approved hub list is shared across the fleet until an owner changes it.
 
 Connection preferences leave fleet roles and sharing permissions intact.
 
+## Answer app requests from another device
+
+When an app asks for access on your computer, open the bell or **App Library**
+on your phone or another unlocked fleet device. Look for **App permissions**.
+Check the app name, the device that asked and what it wants to do. You can
+also approve a single copy of a Requestable app for another fleet here.
+
+Your answer applies to the device named on the card. The first answer it
+receives closes the request across the fleet. To change a saved choice,
+open **Settings → Apps** on that device and select the app. Clearing an
+alert leaves the request in App Library until someone answers or it expires.
+
+Keep AMS open and connected on both devices. Limited devices and external
+managers can’t answer for your fleet. Enter PINs, answer system prompts and
+review captured photos or recordings on the device using them.
+
 ## Agents
 
 The [published skill](https://allmystuff.works/SKILL.md) can update between
@@ -407,12 +423,19 @@ prompt** gives you a message you can paste into your agent.
 To start from an agent before installing the app, paste this prompt:
 
 ```text
-Install the AllMyStuff skill from https://allmystuff.works/SKILL.md for this agent, including its linked reference guides. Compare any existing copy and preserve local edits. Then check which devices I can reach from here. Ask before installing software or changing access.
+Install or update the AllMyStuff skill from https://allmystuff.works/SKILL.md, including its linked guides. Preserve local edits. Check the installed AMS commands and show me what you can do in my open apps, plus how you can create or update an app. Leave apps, permissions and devices unchanged.
 ```
 
 Reload skills or start a new agent session if needed. Run the agent on the
 computer with AllMyStuff access. An agent running in a cloud workspace may
 have no way to reach the app on your computer.
+
+Try asking your agent to **keep score as you call out points**. It can
+[discover the actions in your open app](../skills/allmystuff/references/controlling-apps.md)
+and use them to read the board, add points and check the result. Local agents
+can connect by default while the app is open and AMS is unlocked. Use **Stop**
+to end a session. To review or block connections, choose **Ask every time** or
+**Deny** under **Settings → Apps → [app] → Agent access** on that computer.
 
 **Already installed?** The desktop installer leaves existing copies alone.
 Use **Copy setup prompt** to compare the folder shown under **Agents** with

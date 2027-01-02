@@ -17,6 +17,7 @@ const GUIDES: &[(&str, &[u8])] = guides![
     "fleets-and-access.md",
     "devices-and-remote-control.md",
     "files-drives-and-services.md",
+    "controlling-apps.md",
     "creating-apps.md",
     "sharing-and-maintaining-apps.md",
     "domain-libraries.md",

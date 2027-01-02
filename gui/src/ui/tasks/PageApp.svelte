@@ -3,7 +3,7 @@
   import { onAmsRefresh } from "../../window-refresh";
   import { appOptions, controlOffset, controlScope, type ControlOffsets, type ControlSide } from "../../app-options.svelte";
   import Icon from "./Icon.svelte";
-  import { appIcon, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
+  import { appIcon, appKey, appLink, invitedGameRoom, mayShare, type Installation } from "../../fleet-apps";
   import GameChat from "./GameChat.svelte";
   import type { GameSocial } from "../../game-social";
   import PlayFriends from "./PlayFriends.svelte";
@@ -14,7 +14,7 @@
   import InviteCode from "./InviteCode.svelte";
   import RoomOptions from "./RoomOptions.svelte";
   import { gameSession, type connectRoom, type RoomState, type RoomRoute } from "../../app-room";
-  import { pageDocument, roomAction, registerRoom, type RoomRequest } from "../../page-app";
+  import { pageDocument, roomAction, registerRoom, registerInlinePage, type RoomRequest } from "../../page-app";
   import { hash, type SaveChoice, type RoomReturn } from "../../page-saves";
   import { coEditors, concurrentLaunch } from "../../co-edit";
   import { gameHandoff, type Offer } from "../../game-handoff";
@@ -28,19 +28,39 @@
   import { inbox } from "../../chat.svelte";
   import { TurnSession, playTurns, opponents } from "../../turn-session.svelte";
   import AppSessionAccess from "./AppSessionAccess.svelte";
+  import AppExport from "./AppExport.svelte";
+  let exporter:ReturnType<typeof AppExport>;
   import { validTurnId } from "../../game-turns";
   import { canonicalNodeId } from "../../device-presence";
   import { meshCardText, shareableMesh } from "../../mesh-card";
   import { PUBLIC_VENUE_ID } from "../../venues";
 
   import type { AppLibrary } from "../../app-library.svelte";
-  import { watchWidget, excludeWidgetFrame } from "../../widget-snapshot";
-  import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
-  import { agentScope, mediaScope } from "../../app-media";
+  import { watchWidget, excludeWidgetFrame, widgetPublisher, snapshotEnabled } from "../../widget-snapshot";
+  import { feedReader, feedScope, permission as feedPermission, type FeedPrompt } from "../../app-feeds";
+  import { agentScope, mediaScope, documentScope } from "../../app-media";
   import { sourceOf } from "../../domain-library";
   import AppMedia from "./AppMedia.svelte";
   let media:AppMedia;
+  import { appPermissions } from "../../app-permissions.svelte";
   let feedPrompt=$state.raw<FeedPrompt>();
+  $effect(()=>{
+    const r=feedPrompt;
+    if (!r) return;
+    const changed=()=>{
+      if (r===feedPrompt && feedPermission(r.scope,r.id)!=="ask") finishFeed("ask");
+    };
+    window.addEventListener("storage",changed);
+    window.addEventListener("ams-feed-permission",changed);
+    const close=appPermissions.offer(record.app.name,{kind:"feed",feed:r.id},choice=>{
+      if (r===feedPrompt) finishFeed(choice==="allow"?"allow":"off");
+    });
+    return ()=>{
+      close();
+      window.removeEventListener("storage",changed);
+      window.removeEventListener("ams-feed-permission",changed);
+    };
+  });
   function finishFeed(choice:"allow"|"off"|"ask"){
     feedPrompt?.answer(choice);
     feedPrompt=undefined;
@@ -219,6 +239,16 @@
   let currentFrame = $state<HTMLIFrameElement>();
   let attached: HTMLIFrameElement | undefined;
   const blocked = $derived(deviceLock.locked);
+  // A user can pin the app or change layouts while this popout stays open.
+  const widgetSlot=$derived(library.widgets?.find(w=>w.pin.key===appKey(record.app.id))?.id);
+  $effect(()=>{
+    if(!widgetSlot || !snapshotEnabled(record) || blocked || turns || !currentFrame)return;
+    void library.activeLayout;
+    const refresh=()=>{if(!document.hidden)port?.postMessage({widgetRequest:true});};
+    refresh();
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>document.removeEventListener("visibilitychange",refresh);
+  });
   function post(event:string,value:unknown) { port?.postMessage({event,value}); }
   let supportsTurns = $state(false);
   let live = $state(true);
@@ -280,12 +310,21 @@
     port = channel.port1;
     const scope=feedScope(record,app.fleetNetworkId,app.localId);
     const accessKey=agentKey;
+    const fileKey=()=>documentScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin);
+    const permissionKey=fileKey();
+    const documentId=documentScope(record,app.fleetNetworkId,"",sourceOf(library,record)?.pin);
     const valid=()=>!closed && !deviceLock.locked && !turns && !moving && !blocked &&
       port===channel.port1 && frame===currentFrame && !document.hidden && library.installed.includes(record) &&
       scope===feedScope(record,app.fleetNetworkId,app.localId);
     const readFeed=feedReader(scope,valid,prompt=>feedPrompt=prompt);
+    const publishCard=widgetPublisher(frame,{record,library},channel.port1,
+      ()=>valid() && !error && !app.settingsOpen && !saving && !feedPrompt);
     port.onmessage = ({data}) => {
       if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
+      if (data?.widget) {
+        publishCard(data.widget);
+        return;
+      }
       if (data?.unlock || data?.agentActions || data?.agentResult) {
         appSession?.receive(data,channel.port1,scope,accessKey,()=>valid() && accessKey===agentKey &&
           !error && !app.settingsOpen && !saving && !feedPrompt);
@@ -330,13 +369,25 @@
           return;
         }
         requests++;
-        void volume.request(data.file).then(value=>{
+        const exporting=data.file.action==="saveAs";
+        const available=()=>valid() && !error && !app.settingsOpen && !saving && !feedPrompt;
+        const operation=["importFile","readFile","forgetFile","showInFiles","chooseFile"].includes(data.file.action)
+          ? exporter.source(record.app.name,permissionKey,documentId,data.file,library.originals(record,app.fleetNetworkId),
+              ()=>available() && permissionKey===fileKey())
+          : data.file.action==="saveDocument" || data.file.action==="saveFiles"
+          ? exporter.publish(record.app.name,permissionKey,documentId,data.file,()=>available() && permissionKey===fileKey())
+          : exporting
+          ? (typeof data.file.path==="string" && data.file.path.length<=1024 && data.file.data instanceof Blob && available()
+            ? exporter.save(record.app.name,data.file.path,data.file.data,available)
+            : Promise.reject(Error("Save unavailable.")))
+          : volume.request(data.file);
+        void operation.then(value=>{
           if(data.file.action==="write" || data.file.action==="remove"){
             if(closed)flushFiles();
             else volumeTimer??=setTimeout(flushFiles,800);
           }
           if(!deviceLock.locked && library.installed.includes(record))channel.port1.postMessage({reply,value});
-        }).catch(e=>channel.port1.postMessage({reply,error:String(e)})).finally(()=>requests--);
+        }).catch(e=>channel.port1.postMessage({reply,error:exporting?"Save unavailable.":String(e)})).finally(()=>requests--);
         return;
       }
       if (data?.coedit !== undefined) {
@@ -440,8 +491,28 @@
       else if (line.game) post("chat",line);
     });
   }
+  function recentRoom(action:"rejoin"|"solo"){
+    if(action==="rejoin"){
+      rejoin=storage.returnRoom();
+      if(!rejoin){previousRoom=undefined;error="The recent room has expired.";return false;}
+    }else{lastRoom=null;flush(null);}
+    previousRoom=undefined;
+    return true;
+  }
   function control(req: RoomRequest, preview = false, nearby: RoomRoute = false) {
     if((moving || offers.length || retryMove) && req.action!=="status")throw Error("Finish moving the game first.");
+    const decision = moving || offers.length || retryMove ? "takeover" : conflicts.length ? "file-conflict"
+      : choices?.length ? "save" : previousRoom && !target && !destination && !blocked ? "recent-room" : undefined;
+    if(req.action==="rejoin" || req.action==="solo"){
+      if(decision!=="recent-room" || saving || turns)throw Error("No recent room decision is waiting.");
+      if(!preview && !recentRoom(req.action))throw Error("The recent room has expired.");
+      return {action:req.action,requested:!preview};
+    }
+    if(req.action==="show"){
+      if(!controls || turns || blocked || decision)throw Error("Play together is not available yet.");
+      if(!preview && !controls.matches(":popover-open"))controls.showPopover();
+      return {action:req.action,visible:controls.matches(":popover-open")};
+    }
     if (turns) {
       const action=req.action ?? "status";
       const status=()=>({action,status:turns.status,connected:0,...turns.info});
@@ -514,7 +585,8 @@
     }
     return {action, status:room?.status ?? "Offline", connected:room?.lobby ? 0 : room?.connected ?? 0,
       ...(page.dropIn ? {dropIn:true,session:gameSession(room)} : {}),
-      ready:frameReady, supportsTurns, live, members:room?.members ?? 0, lobby:!!room?.lobby,
+      ready:frameReady, decision, blocked, panelOpen:!!controls?.matches(":popover-open"),
+      supportsTurns, live, members:room?.members ?? 0, lobby:!!room?.lobby,
       social:social?.snapshot(),
       players:participants.map(p=>({id:p.id,name:p.name,connected:p.connected})),
       waiting:active ? waiting.map(s=>s.title) : [], qr:room?.qr,
@@ -867,6 +939,11 @@
     });
   }
   let closeFailed=$state(false);
+  $effect(()=>back ? registerInlinePage(record,async()=>{
+    if(closed || moving || barrier || saving)throw Error("Wait for the current save or move to finish.");
+    await saveAndClose();
+    if(closeFailed)throw Error("The app could not save. Review it before closing.");
+  }) : undefined);
   async function saveAndClose(){
     if(!back || closed || moving || barrier || saving)return;
     if((!remember && !coEditing) || !port || !frameReady || blocked || turns)return back();
@@ -1015,6 +1092,7 @@
     </dialog>
   {/if}
   <AppSessionAccess bind:this={appSession} name={record.app.name}/>
+  <AppExport bind:this={exporter}/>
   {#if back}
     <div class="edge" use:movable={"left"} style:--tab-offset={tabOffset("left")}>
       <button class="float back" aria-label="Back" title="Back" disabled={saving} onclick={saveAndClose}>
@@ -1239,8 +1317,8 @@
       <AppIcon id={appIcon(record.app)} size={50}/>
       <h3>Return to your game?</h3>
       <p>{record.app.name} · Request to join your last room if it’s still open.</p>
-      <button class="btn primary" onclick={()=>{rejoin=storage.returnRoom();previousRoom=undefined;}}>Rejoin room</button>
-      <button class="btn" onclick={()=>{previousRoom=undefined;lastRoom=null;flush(null);}}>Play solo</button>
+      <button class="btn primary" onclick={()=>recentRoom("rejoin")}>Rejoin room</button>
+      <button class="btn" onclick={()=>recentRoom("solo")}>Play solo</button>
     </section>
   {:else if canEmbedWebApp() && choices}
     {#await contents}

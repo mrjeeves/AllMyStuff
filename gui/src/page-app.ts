@@ -17,6 +17,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
 (() => {
   const handlers = new Map();
   let port, session, social, rememberRoom=false, startCoEditing=false, controls;
+  let widget, widgetAction, widgetRevision=0;
   // Opaque frames cannot register workers. Make a normal feature check
   // safe for games that also support installation as standalone PWAs.
   try { void navigator.serviceWorker; }
@@ -66,6 +67,28 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     });
   }
   const storage=Object.freeze({
+    importFile(name,data){
+      if(typeof name!=="string" || !(data instanceof Blob))return Promise.reject(TypeError("Choose a file."));
+      return file("importFile",name,{data});
+    },
+    readFile:ref=>file("readFile","",{ref}),
+    forgetFile:ref=>file("forgetFile","",{ref}),
+    showInFiles:(ref,document)=>file("showInFiles","",{ref,document}),
+    chooseFile:()=>file("chooseFile",""),
+    saveDocument(key,name,data,previous){
+      if(!(typeof data==="string" || data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)))
+        return Promise.reject(TypeError("Write a string, Blob or bytes."));
+      return file("saveDocument",name,{key,data:new Blob([data]),previous});
+    },
+    saveFiles(folder,files){
+      if(!Array.isArray(files)||files.length>128)return Promise.reject(TypeError("Choose up to 128 files."));
+      return file("saveFiles",folder,{files:files.map(({path,data})=>({path,data:new Blob([data])}))});
+    },
+    saveAs(name,data){
+      if(typeof name!=="string" || !(typeof data==="string" || data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)))
+        return Promise.reject(TypeError("Choose a filename and a string, Blob or bytes."));
+      return file("saveAs",name,{data:new Blob([data])});
+    },
     write(path,data,offset){
       if(!(typeof data==="string" || data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)))
         return Promise.reject(TypeError("Write a string, Blob or bytes."));
@@ -81,7 +104,10 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   });
   ${databaseScript}
   amsDatabase.install(storage);
-  let agentActions;
+  let agentActions, agentTools, agentGeneration=0;
+  function advertiseActions(){
+    if(agentActions)port?.postMessage({agentActions:[...agentActions.keys()],agentTools,agentGeneration});
+  }
   // Older library editions already have a header but predate suggestOffsets.
   // Measure only a top bar that reaches an edge. Ignore card and dialog titles.
   addEventListener("load",()=>{
@@ -132,13 +158,22 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
       });
     },
     agent: Object.freeze({
-      register(actions) {
+      register(actions, tools) {
         const selected = Object.entries(actions).filter(([name,fn]) =>
           /^[a-z][a-z0-9_-]{0,39}$/.test(name) && typeof fn==="function" &&
           !["status","connect","stop"].includes(name)
         ).slice(0,32);
         agentActions = new Map(selected);
-        port?.postMessage({agentActions:[...agentActions.keys()]});
+        agentTools = tools;
+        agentGeneration++;
+        advertiseActions();
+      }
+    }),
+    widget: Object.freeze({
+      publish(card, onAction) {
+        widgetAction=typeof onAction==="function" ? onAction : undefined;
+        widget={card,interactive:!!widgetAction,revision:++widgetRevision};
+        if(port)port.postMessage({widget});
       }
     }),
     controls: Object.freeze({
@@ -247,7 +282,8 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
     if(controls)port.postMessage({controls});
-    if(agentActions)port.postMessage({agentActions:[...agentActions.keys()]});
+    if(widget)port.postMessage({widget});
+    advertiseActions();
     if(startCoEditing)port.postMessage({coedit:true});
     for(const entry of pendingIO.values())port.postMessage(entry.request);
     const ready = () => port.postMessage({ready:true,rememberRoom,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
@@ -256,6 +292,15 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
+      if(data.widgetRequest){
+        if(widget && !paused)port.postMessage({widget});
+        return;
+      }
+      if(data.widgetAction){
+        const {revision,team}=data.widgetAction;
+        if(!paused && revision===widgetRevision && (team===0 || team===1))widgetAction?.({team});
+        return;
+      }
       if(data.mediaFrame) {
         const id=data.mediaFrame;
         try { mediaSessions.get(id)?.onFrame(data.packet); }
@@ -278,10 +323,12 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
         return;
       }
       if (data.agentCall) {
-        const {id,action,input}=data.agentCall;
+        const {id,action,input,generation}=data.agentCall;
         const handler=agentActions?.get(action);
         Promise.resolve().then(()=>{
-          if(paused || !handler)throw Error();
+          // A queued command for an old audience must never hit a new
+          // registration, even if it advertises the same action names.
+          if(paused || !handler || generation!==agentGeneration)throw Error();
           return handler(input);
         }).then(result=>{
           const json=JSON.stringify(result??null);
@@ -328,7 +375,7 @@ export type RoomRequest = {
   lobby?: boolean;
   mode?: string;
   action?: Action | SocialAction | "accept" | "decline" | "leave" | "status" | "send" | "chats" | "turns" | "move"
-    | "invite" | "start" | "nearby" | "browse" | "choose" | "local" | "offline-host" | "offline-join" | "scan";
+    | "show" | "rejoin" | "solo" | "invite" | "start" | "nearby" | "browse" | "choose" | "local" | "offline-host" | "offline-join" | "scan";
   fleet?: string;
   yes?: boolean;
   code?: string;
@@ -356,11 +403,23 @@ export function roomAction(req: RoomRequest, room: RoomState | undefined) {
 }
 
 type Control = (request: RoomRequest, preview: boolean) => unknown;
-// The authenticated local CLI can drive the main window. Never open a
-// second session behind a popout, or forward commands to an earlier install.
+// Each renderer controls only its mounted instance. The main window verifies
+// the destination before forwarding a command to the owning renderer.
 const rooms = new Map<Installation, Control>();
 export function registerRoom(record: Installation, control: Control) {
   rooms.set(record,control);
   return () => { if (rooms.get(record) === control) rooms.delete(record); };
 }
 export function activeRoom(record: Installation) { return rooms.get(record); }
+
+const inlinePages = new Map<Installation, () => Promise<void>>();
+export function registerInlinePage(record:Installation,close:()=>Promise<void>){
+  inlinePages.set(record,close);
+  return ()=>{if(inlinePages.get(record)===close)inlinePages.delete(record);};
+}
+export async function closeInlinePage(record:Installation){
+  const close=inlinePages.get(record);
+  if(!close)return false;
+  await close();
+  return true;
+}

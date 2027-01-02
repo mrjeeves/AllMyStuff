@@ -1,5 +1,6 @@
 import { app } from "./store.svelte";
 import { tick, untrack } from "svelte";
+import { appPermissions } from "./app-permissions.svelte";
 import { notifications } from "./notifications.svelte";
 import { content, notify, type AppNotice } from "./notifications";
 import { inbox } from "./chat.svelte";
@@ -60,6 +61,20 @@ class FleetLibrary {
   private scanUntil=0;
   private checkAfter=0;
   private announced=new Set<string>();
+  private sharing=new Map<Approval,()=>void>();
+  private shareRequests() {
+    for (const [r,close] of this.sharing) {
+      if (this.requests.includes(r)) continue;
+      close();
+      this.sharing.delete(r);
+    }
+    for (const r of this.requests) {
+      if (this.sharing.has(r)) continue;
+      this.sharing.set(r,appPermissions.offer(r.record.app.name,
+        {kind:"copy",requester:r.title,version:r.record.app.version},
+        choice=>void this.decide(r,choice==="allow").catch(e=>app.toast("warn",String(e))),r.expires));
+    }
+  }
   private releases=new Set<string>();
   private updateAlert?:AppNotice;
   updateCount=$state(0);
@@ -83,6 +98,8 @@ class FleetLibrary {
   private syncAlerts() {
     const next:AppNotice[]=[];
     if (notifications.prefs.apps && this.unlocked()) {
+      for (const r of appPermissions.requests) next.push({kind:"app",event:"permission",id:r.ref,
+        sender:r.device,name:r.name});
       for (const r of this.requests) next.push({kind:"app",event:"request",id:r.ref,syncId:r.nonce,sender:r.title,
         name:r.record.app.name,version:r.record.app.version});
       for (const j of this.jobs) {
@@ -149,6 +166,7 @@ class FleetLibrary {
     this.siteCheck=0;this.siteOffers=[];
     this.scope=this.identity();
     this.jobs=[]; this.requests=[]; this.pages=[]; this.scanning=false;
+    this.shareRequests();
     this.checkAfter=0;
     this.syncAlerts();
     this.leases.clear(); this.preparing.clear(); this.requested.clear();
@@ -189,7 +207,8 @@ class FleetLibrary {
     const observe=$effect.root(()=>{
       $effect(()=>{
         void this.requests; void this.jobs; void this.scanning; void this.updates; void this.siteOffers; void this.library?.domains; void this.library?.installed;
-        void notifications.prefs.apps; void deviceLock.locked;
+        void notifications.prefs.apps; void deviceLock.locked; void appPermissions.requests;
+        untrack(()=>this.shareRequests());
         // Let the row render first, including when the user is already reviewing it.
         untrack(()=>void tick().then(()=>{if (!closed) this.syncAlerts();}));
       });
@@ -283,6 +302,8 @@ class FleetLibrary {
     if (!this.requests.includes(r) || !this.active(r) || r.record.app.visibility!=="requestable")
       throw Error("The request or app changed. Ask the other fleet to try again.");
     this.requests=this.requests.filter(a=>a!==r);
+    this.shareRequests();
+    notifications.retireApp(r.ref);
     if (!approve) return this.send(r,{type:"declined",nonce:r.nonce});
     await this.offer(r);
   }

@@ -223,11 +223,15 @@ pub(crate) struct PerformanceWindow {
 }
 
 impl PerformanceWindow {
-    pub(crate) fn load() -> Self {
-        Self::load_from(
+    pub(crate) fn load(reopen_windows: bool) -> Self {
+        let store = Self::load_from(
             allmystuff_protocol::myownmesh_state_dir()
                 .map(|path| path.join("allmystuff-performance-window.json")),
-        )
+        );
+        if !reopen_windows && store.should_restore() {
+            store.closed();
+        }
+        store
     }
 
     fn load_from(path: Option<PathBuf>) -> Self {

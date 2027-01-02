@@ -412,7 +412,7 @@
         <label>Created by<input bind:value={publisher} maxlength="80" placeholder="Optional public name" /></label>
       {/if}
       <label>Tags<input bind:value={tags} placeholder="Games, Flying, Multiplayer" maxlength="406" />
-        <small>Separate tags with commas. App Library groups apps by tag.</small>
+        <small>Separate tags with commas. Put the category first, like Games, Flying, Multiplayer.</small>
       </label>
       <fieldset class="distribution forwarding" disabled={!!original && original.source !== "own"}>
         <legend>App Library visibility</legend>

@@ -68,7 +68,119 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
-  await t.test("Local agents remember consent and lose their session on Stop, revocation or AMS Unlock",async()=>{
+  await t.test("Agents drive a live game in its own window, including normal refresh",async t=>{
+    const profile=await browser.newContext();
+    t.after(()=>profile.close());
+    const home=await device(false,profile), peer=await device(true);
+    t.after(()=>peer.close());
+    const game=JSON.parse(await example("high-tide.json"));
+    game.page.html=await example("high-tide.html");
+    game.page.html+='<script>ams.agent.register({view:()=>({ready:true})})</script>';
+    game.signal="ws://127.0.0.1:"+signal.address().port;
+    const {id}=game;
+    for(const p of [home,peer])await run(p,"create",{package:JSON.stringify(game)});
+    const popup=await device(false,profile);
+    await popup.evaluate(()=>{
+      window.demo.appWindow="userApp";
+      window.demo.backendConnected=true;
+    });
+    // Stand in for the OS window manager and private native channel only.
+    // Home and the mounted game have independent JS heaps and room registries.
+    let launches=0,stale=false;
+    const label="ams-app-userApp-test";
+    await home.exposeFunction("desktopInvoke",async(name,args)=>{
+      if(name==="desktop_windows" && args.action==="list")
+        return [{label:"main",app:"home"},...(launches?[{label,app:id}]:[])];
+      if(name==="launch_app_view"){
+        assert.equal(args.selected,id);
+        assert.equal(args.page,"userApp");
+        launches++;
+        await popup.evaluate(id=>window.demo.showTask({page:"userApp",selected:id}),id);
+        return;
+      }
+      if(name==="route_window_command"){
+        assert.equal(args.label,label);
+        return popup.evaluate(async message=>{
+          const {runWindowRequest}=await import("/src/app-commands.ts");
+          try{return {ok:true,result:await runWindowRequest(window.testLibrary,message)};}
+          catch(e){return {ok:false,error:e.message};}
+        },stale?{...args.request,scope:"another game"}:args.request);
+      }
+      throw Error("Unexpected desktop action "+name);
+    });
+    await home.evaluate(()=>{window.__TAURI_INTERNALS__={invoke:window.desktopInvoke};});
+    const cmd=(p,action,options={})=>run(p,"room",{id,action,...options});
+    const state=(p,field)=>pollUntil(()=>cmd(p,"status"),s=>!!s[field],field);
+    await cmd(home,"host",dry);
+    assert.equal(launches,0);
+    await cmd(home,"show");
+    assert.equal((await cmd(home,"status")).panelOpen,true);
+    await cmd(home,"host");
+    const hosted=await state(home,"code");
+    await cmd(peer,"join",{code:hosted.code});
+    for(const p of [home,peer]){
+      const {request}=await state(p,"request");
+      await cmd(p,"accept",{request});
+    }
+    for(const p of [home,peer])await state(p,"connected");
+    assert.equal(await home.locator('iframe[title="High Tide"]').count(),0);
+    assert.equal(launches,1);
+    stale=true;
+    await assert.rejects(cmd(home,"leave"),/changed/);
+    stale=false;
+    assert.equal((await cmd(home,"status")).connected,1);
+    const frame=popup.locator('iframe[title="High Tide"]');
+    const initial=await frame.elementHandle();
+    const discovered=await pollUntil(()=>run(home,"live"),rows=>rows.some(row=>row.id===id&&row.actions.length),"popout live actions");
+    assert.deepEqual(discovered.find(row=>row.id===id).actions,["view"]);
+    assert.equal((await run(home,"live",{id})).state,"off");
+    await popup.evaluate(async()=>{
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      registerBrowserBackend({network_reconnect:()=>window.reconnected=true});
+      window.demo.browserWorkspace={refreshDevice(){},refreshStorage(){},refreshCatalog(){},
+        updates:{current:"fixture",check:()=>({id:"fixture"})}};
+    });
+    await run(home,"window",{id,action:"refresh"});
+    await initial.waitForElementState("hidden");
+    await frame.waitFor();
+    assert.equal(await popup.evaluate(()=>window.reconnected),true);
+    assert.equal((await state(home,"ready")).connected,1);
+    await cmd(home,"leave");
+    assert.equal((await cmd(home,"status")).connected,0);
+    assert.equal(launches,1);
+  });
+  await t.test("A recent room stays a decision until an agent chooses rejoin or solo",async t=>{
+    const p=await device();
+    t.after(()=>p.close());
+    const game=JSON.parse(await example("high-tide.json"));
+    game.page={html:await example("high-tide.html"),multiplayer:true,dropIn:true};
+    const id=game.id;
+    await run(p,"create",{package:JSON.stringify(game)});
+    await p.evaluate(()=>{
+      // This isolated device has no fleet checkpoint. Substitute only the
+      // remembered-room lookup and leave real admission to the room tests.
+      const progress=window.testLibrary.progress.bind(window.testLibrary);
+      window.testLibrary.progress=(...args)=>({
+        ...progress(...args),returnRoom:()=>({code:"012345678",session:"fixture"})
+      });
+    });
+    const room=(action,extra={})=>run(p,"room",{id,action,...extra});
+    for(const action of ["solo","rejoin"]){
+      await run(p,"window",{id,action:"open"});
+      await p.getByRole("button",{name:"Rejoin room"}).waitFor();
+      assert.equal((await room("status")).decision,"recent-room");
+      await assert.rejects(room("host"),/rejoin or solo/);
+      assert.equal((await room(action,dry)).requested,false);
+      assert.equal((await room("status")).decision,"recent-room");
+      assert.equal((await room(action)).requested,true);
+      await p.locator('iframe[title="High Tide"]').waitFor();
+      assert.equal((await room("status")).decision,undefined);
+      await run(p,"window",{id,action:"close",yes:true});
+      await p.locator('iframe[title="High Tide"]').waitFor({state:"detached"});
+      assert.equal((await run(p,"window",{id})).open,false);
+    }
+  });
+  await t.test("Local agents default to Allow and respect Ask, Deny, Stop and AMS Unlock",async()=>{
     const context=await browser.newContext(phoneOptions);
     const p=await device(true,context), id="test.live";
     await p.evaluate(async id=>{
@@ -77,7 +189,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         let points=0;
         ams.agent.register({view:()=>points,score:({by})=>{
           points+=by;document.querySelector('output').value=points;return points;
-        }});
+        }},{
+          score:{description:"Add points",mutates:true,inputSchema:{
+            type:"object",properties:{by:{type:"integer",minimum:1,maximum:3}},required:["by"]
+          }}
+        });
       </script>`;
       const app={format:"ams.app/v1",id,version:"1.0.0",name:"Live test",visibility:"private",
         view:"page",desktop:"main-if-open",page:{html,multiplayer:true}};
@@ -90,14 +206,21 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await pollUntil(()=>left.evaluate(el=>el.style.getPropertyValue("--tab-offset")),v=>v==="72px","header clearance");
     const live=(action,session,data)=>run(p,"live",{id,action,session,data});
     const preview=()=>run(p,"live",{id,action:"connect",...dry});
-    assert.equal((await preview()).requiresApproval,true);
+    const catalog=await run(p,"live");
+    assert.deepEqual(catalog.find(x=>x.id===id)?.actions,["view","score"]);
+    const status=await live("status");
+    assert.equal(status.state,"off");
+    assert.equal(status.tools[0].name,"score");
+    assert.equal(status.tools[0].inputSchema.properties.by.maximum,3);
+    assert.equal(await frame.locator("output").innerText(),"0");
+    await assert.rejects(run(p,"live",{action:"connect"}),/app ID/);
+    assert.equal(status.permission,"allow");
+    assert.equal((await preview()).requiresApproval,false);
     const first=await live("connect");
-    assert.equal(first.state,"pending");
-    await assert.rejects(live("view",first.session),/approval/);
+    assert.equal(first.state,"active");
     const allow=p.getByRole("button",{name:"Allow",exact:true});
     const deny=p.getByRole("button",{name:"Deny",exact:true});
-    if(process.env.AMS_AGENT_SHOT) await p.screenshot({path:process.env.AMS_AGENT_SHOT+"-prompt.png"});
-    await allow.click();
+    assert.equal(await p.getByRole("dialog",{name:/Allow agents/}).count(),0);
     await assert.rejects(live("view","wrong"),/expired/);
     assert.equal(await live("score",first.session,'{"by":2}'),2);
     assert.equal(await live("view",first.session),2);
@@ -133,48 +256,48 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       await run(p,"launch",{id});
       await frame.locator("output").waitFor();
     };
-    const ask=p.getByRole("switch",{name:"Ask every time"});
+    const mode=page=>page.getByRole("combobox",{name:"Agent access"});
     // The desktop usually has Settings in its own window. Exercise the
     // browser's real storage event while the original app stays mounted.
     const other=await device(false,p.context());
     await other.evaluate(id=>window.demo.openAppSettings("app:"+id),id);
-    const revoke=other.getByRole("button",{name:"Revoke access"});
-    await revoke.scrollIntoViewIfNeeded();
-    const toggle=other.getByRole("switch",{name:"Ask every time"});
-    assert.equal(await toggle.isChecked(),false);
-    assert.ok((await toggle.boundingBox()).width>=36);
+    await mode(other).scrollIntoViewIfNeeded();
+    assert.equal(await mode(other).inputValue(),"allow");
+    assert.deepEqual(await mode(other).locator("option").allTextContents(),["Allow","Ask every time","Deny"]);
     if(process.env.AMS_AGENT_SHOT) await other.screenshot({path:process.env.AMS_AGENT_SHOT+"-settings.png"});
-    await revoke.click();
+    await mode(other).selectOption("deny");
     await bar.waitFor({state:"hidden"});
     await other.close();
     await p.bringToFront();
     await assert.rejects(live("view",third.session),/expired/);
-    assert.equal((await live("connect")).state,"pending");
-    await deny.click();
+    assert.equal((await preview()).permission,"deny");
     await assert.rejects(live("connect"),/denied/);
     await settings();
-    await p.getByRole("button",{name:"Reset decision"}).click();
-    await ask.click();
-    assert.equal(await ask.isChecked(),true);
+    assert.equal(await mode(p).inputValue(),"deny");
+    await mode(p).selectOption("ask");
     await closeSettings();
+    assert.equal((await preview()).requiresApproval,true);
     const once=await live("connect");
     assert.equal(once.state,"pending");
+    await assert.rejects(live("view",once.session),/approval/);
+    await allow.waitFor();
+    if(process.env.AMS_AGENT_SHOT) await p.screenshot({path:process.env.AMS_AGENT_SHOT+"-prompt.png"});
     await allow.click();
+    assert.equal((await live("status")).state,"active");
     await live("stop",once.session);
     assert.equal((await live("connect")).state,"pending");
     await deny.click();
     assert.equal((await live("connect")).state,"pending");
     await p.keyboard.press("Escape");
     await settings();
-    assert.equal(await ask.isChecked(),true);
-    await ask.click();
+    assert.equal(await mode(p).inputValue(),"ask");
+    await mode(p).selectOption("allow");
     await closeSettings();
-    assert.equal((await live("connect")).state,"pending");
-    await allow.click();
+    assert.equal((await live("connect")).state,"active");
     await bar.getByRole("button",{name:"Stop"}).click();
     assert.equal((await live("connect")).state,"active");
     await settings();
-    await ask.click();
+    await mode(p).selectOption("ask");
     await closeSettings();
     assert.equal((await live("connect")).state,"pending");
     await p.keyboard.press("Escape");
@@ -200,6 +323,49 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       return deviceLock.state.session===window.beforeSession;
     }));
     await p.context().close();
+  });
+
+  // Optional cross-repository check using locally packed, unpublished Home Apps.
+  const packages=process.env.AMS_HOME_APPS_DIST;
+  if(packages)for(const [folder,id,title] of [["docs","home.docs","Docs"],["tasks","home.tasks","Tasks"],["sheets","home.sheets","Sheets"]])await t.test("CLI route, discovery and actions for real "+title,async()=>{
+    const p=await device(true);
+    const file=await readFile((await readFile(packages+"/"+folder+"/package.txt","utf8")).trim());
+    p.setDefaultTimeout(15000);
+    await p.evaluate(async data=>{
+      const {importPackage}=await import("/src/bundle-cache.ts");
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const pkg=new Blob([Uint8Array.from(atob(data),x=>x.charCodeAt(0))]);
+      const text=await importPackage(pkg,parsePackage);
+      await window.testLibrary.install({...parsePackage(text),source:"own"},[]);
+    },file.toString('base64'));
+    await run(p,"launch",{id});
+    const frame=p.frameLocator('iframe[title="'+title+'"]');
+    await frame.locator("#content > :first-child").waitFor({state:'attached'});
+    const live=(action,session,data)=>run(p,"live",{id,action,session,data:JSON.stringify(data)});
+    const rows=await run(p,"live");
+    assert.ok(rows.find(row=>row.id===id).actions.includes("create"));
+    const catalog=await live("status");
+    assert.equal(catalog.tools.length,catalog.actions.length);
+    const {session,state}=await live("connect");
+    assert.equal(state,"active");
+    const send=(action,data)=>live(action,session,data);
+    const entry=await send("create",{title:"Agent test"});
+    assert.ok(entry.id);
+    const list=await send("list");
+    assert.ok(list.items.some(x=>x.title==="Agent test"));
+    if(folder==="docs"){
+      const {revision}=await send("body",{id:entry.id});
+      await send("append",{id:entry.id,expected:revision,text:"Edited in place"});
+      assert.equal((await send("body",{id:entry.id})).text,"Edited in place");
+      assert.equal(await frame.locator(".ProseMirror").innerText(),"Edited in place");
+    }else if(folder==="sheets"){
+      const args={id:entry.id,cell:"C3",value:"=7+8",expected:""};
+      assert.equal((await send("setcell",args)).display,"15");
+      assert.ok((await send("setcell",args)).error);
+    }else assert.equal((await send("complete",{id:entry.id,expected:entry.revision,done:true})).done,true);
+    await send("stop");
+    await assert.rejects(send("list"),/expired/);
+    await p.close();
   });
 
   await t.test("App edge controls follow offsets until dragged on this device",async()=>{
@@ -277,6 +443,189 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.close();
   });
 
+  await t.test("Save As keeps filenames, paths and cancellations under host control",async()=>{
+    const p=await device(true),id="test.save-as";
+    const html=`<button>Export</button><output></output><script>
+      document.querySelector("button").onclick=async()=>{
+        const out=document.querySelector("output");
+        out.textContent="pending";
+        const result=await ams.storage.saveAs("../Exports/Report.docx","editable");
+        out.textContent=typeof result+":"+result;
+      };
+    </script>`;
+    await p.evaluate(async({id,html})=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const app={format:"ams.app/v1",id,version:"1.0.0",name:"Reports",visibility:"private",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+      window.written=[];
+      window.showSaveFilePicker=async({suggestedName})=>({
+        createWritable:async()=>({
+          write:async b=>window.written.push([suggestedName,new TextDecoder().decode(b)]),
+          close:async()=>{}
+        })
+      });
+    },{id,html});
+    await run(p,"launch",{id});
+    const frame=p.frameLocator('iframe[title="Reports"]');
+    const dialog=p.getByRole("dialog",{name:"Save As"});
+    await frame.locator("button").click();
+    assert.doesNotMatch(await dialog.locator("input").inputValue(),/[\\/]/);
+    await dialog.getByText("Cancel",{exact:true}).click();
+    await frame.getByText("boolean:false").waitFor();
+    assert.deepEqual(await p.evaluate(()=>window.written),[]);
+    await frame.locator("button").click();
+    await dialog.locator("input").fill("../escape");
+    await dialog.getByText("Save to device").click();
+    await dialog.getByRole("alert").waitFor();
+    await dialog.locator("input").fill("Sample.docx");
+    await dialog.getByText("Save to device").click();
+    await frame.getByText("boolean:true").waitFor();
+    assert.deepEqual(await p.evaluate(()=>window.written),[["Sample.docx","editable"]]);
+    const auto=()=>frame.locator("body").evaluate(async()=>{
+      try{return await ams.storage.saveDocument("note","Report.txt","body")}
+      catch(e){return String(e)}
+    });
+    const denied=auto();
+    const review=p.getByRole("dialog",{name:"Save to Fleetfiles"});
+    await review.getByText("Use Fleetfiles for this app?").waitFor();
+    await review.getByRole("button",{name:"Block"}).click();
+    assert.match(await denied,/blocked/);
+    assert.match(await auto(),/blocked/);
+    const link=()=>frame.locator("body").evaluate(async()=>{
+      try{return await ams.storage.importFile("Project.txt",new Blob(["original"]))}
+      catch(e){return String(e)}
+    });
+    assert.match(await link(),/blocked/);
+    const reset=()=>p.evaluate(()=>{
+      const k=Object.keys(localStorage).find(s=>s.startsWith("ams.app-documents.v1/"));
+      localStorage.removeItem(k);
+    });
+    await reset();
+    const consent=auto();
+    await review.getByRole("button",{name:"Allow"}).click();
+    // No fleet computer in this fixture. Check that the write waits,
+    // remembers consent and never falls through to a local download.
+    assert.match(await consent,/Waiting for a fleet computer/);
+    assert.match(await auto(),/Waiting for a fleet computer/);
+    assert.deepEqual(await p.evaluate(()=>window.written),[["Sample.docx","editable"]]);
+    const batch=frame.locator("body").evaluate(()=>ams.storage.saveFiles("Trip",[
+      {path:"A.txt",data:"hello"},{path:"Notes/B.txt",data:"world"}]));
+    await review.getByText("Trip/Notes/B.txt").waitFor();
+    await review.getByRole("button",{name:"Cancel"}).click();
+    assert.equal(await batch,false);
+    assert.deepEqual(await frame.locator("body").evaluate(()=>ams.storage.list()),[]);
+    // The real web ledger client creates the app folder on first use,
+    // reuses it on later saves and refuses to overwrite a previous copy.
+    const writes=await p.evaluate(async()=>{
+      const {saveToFleet,documentFile,publishFile}=await import("/src/app-export.ts");
+      const {webFleetFiles}=await import("/src/browser/browser-fleetfiles.ts");
+      const entries=[],writes=[];
+      const ledger={
+        index:async()=>entries,
+        write:async(peer,actor,path,counter,file)=>{
+          const dir=file==="directory";
+          writes.push([path,dir?"dir":await file.text()]);
+          entries.push({operation:String(counter),path,version:{actor,counter},kind:dir?"directory":"file",
+            size:dir?0:file.size,tombstone:false,sha256:dir?null:Array.from(new Uint8Array(
+              await crypto.subtle.digest("SHA-256",await file.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("")});
+        }
+      };
+      const web=webFleetFiles(ledger,"phone","test-export",()=>["computer"],()=>{},()=>{},()=>{});
+      const save=name=>saveToFleet(web,"Docs",name,new Blob(["sample"]),()=>true);
+      try{
+        await save("First.docx");await save("Second.docx");
+        try{await save("First.docx");throw Error("Accepted duplicate");}
+        catch(e){if(!e.message.includes("already in use"))throw e;}
+        const draft=async(body,old)=>publishFile(web,await documentFile("Docs","test","sample",
+          "Book.docx",new Blob([body]),old),()=>true);
+        const initial=await draft("first");
+        await draft("second",initial);
+        try{await draft("third",initial);throw Error("Overwrote changed file");}
+        catch(e){if(!e.message.includes("changed"))throw e;}
+        return writes;
+      }finally{web.close()}
+    });
+    assert.deepEqual(writes.slice(0,3),[["Desktop/Docs","dir"],["Desktop/Docs/First.docx","sample"],["Desktop/Docs/Second.docx","sample"]]);
+    assert.equal(writes.length,5);
+    assert.equal(writes[3][0],writes[4][0]);
+    assert.deepEqual(writes.slice(3).map(x=>x[1]),["first","second"]);
+    // The sandbox may import bytes and ask the user to pick an existing file,
+    // but the host alone owns the filename binding and Fleetfiles paths.
+    const addPeer=async (ledger=[])=>{
+      const {digest}=await import("/src/widget-file.ts");
+      const app=window.demo,lookup=app.machineByAnyId.bind(app);
+      app.browserWorkspace={};
+      app.machineByAnyId=id=>id==="files-peer"?{id,online:true}:lookup(id);
+      app.webFleetPeers=["files-peer"];
+      window.sources=ledger;
+      app.webLedger={
+        index:async()=>window.sources,
+        read:async()=>new Blob(["original"]),
+        write:async(peer,actor,path,counter,file)=>{
+          const dir=file==="directory";
+          window.sources.push({operation:"src-"+counter,version:{actor,counter},path,
+            kind:dir?"directory":"file",size:dir?0:file.size,tombstone:false,
+            sha256:dir?null:digest(new Uint8Array(await file.arrayBuffer()))});
+        }
+      };
+    };
+    await p.evaluate(addPeer);
+    const ref=await link();
+    assert.match(ref,/^ff1-[a-f0-9]{32}$/);
+    const read=key=>frame.locator("body").evaluate(async (_,key)=>{
+      try{return await (await ams.storage.readFile(key)).text()}catch(e){return String(e)}
+    },key);
+    assert.equal(await read(ref),"original");
+    assert.match(await read("Desktop/Reports/Project.txt"),/reference/);
+    const choose=()=>frame.locator("body").evaluate(async()=>{
+      const file=await ams.storage.chooseFile();
+      return file && [file.name,await file.text(),await ams.storage.importFile(file.name,file)];
+    });
+    const picker=p.getByRole("dialog",{name:"Open from Fleetfiles"});
+    const cancelled=choose();
+    await picker.getByRole("button",{name:"Cancel"}).click();
+    assert.equal(await cancelled,null);
+    const selected=choose();
+    await picker.getByRole("button",{name:/Reports/}).click();
+    await picker.getByRole("button",{name:/Project.txt/}).click();
+    const [filename,body,second]=await selected;
+    assert.deepEqual([filename,body],["Project.txt","original"]);
+    assert.notEqual(ref,second);
+    await frame.locator("body").evaluate((_,ref)=>ams.storage.forgetFile(ref),ref);
+    assert.match(await read(ref),/unavailable/);
+    assert.equal(await read(second),"original");
+    assert.deepEqual(await p.evaluate(()=>window.sources.map(s=>s.path)),["Desktop/Reports","Desktop/Reports/Project.txt"]);
+    await frame.locator("body").evaluate((_,key)=>ams.storage.showInFiles(key),second);
+    const workspace=p.getByRole("dialog",{name:"Fleetfiles",exact:true});
+    await workspace.getByText("Project.txt",{exact:true}).first().waitFor();
+    await workspace.getByRole("button",{name:"Back to app"}).click();
+    assert.deepEqual(await frame.locator("body").evaluate(()=>ams.storage.list()),[]);
+    // A second device gets just the library records and its own connection
+    // to the same files. It still has to approve access on this device.
+    const phone=await device(true);
+    const snapshot=await p.evaluate(()=>({records:window.testLibrary.preview(),ledger:window.sources}));
+    await phone.evaluate(records=>{
+      localStorage.setItem("ams.apps.preview.v1",JSON.stringify(records));
+      window.dispatchEvent(new StorageEvent("storage",{key:"ams.apps.preview.v1"}));
+    },snapshot.records);
+    await phone.waitForFunction(id=>window.testLibrary.installed.some(r=>r.app.id===id),id);
+    await phone.evaluate(addPeer,snapshot.ledger);
+    await run(phone,"launch",{id});
+    const other=phone.frameLocator('iframe[title="Reports"]').locator("body");
+    const remoteRead=other.evaluate(async(_,key)=>(await ams.storage.readFile(key)).text(),second);
+    await phone.getByRole("dialog",{name:"Save to Fleetfiles"}).getByRole("button",{name:"Allow"}).click();
+    assert.equal(await remoteRead,"original");
+    assert.deepEqual(await other.evaluate(()=>ams.storage.list()),[]);
+    const working=await other.evaluate(async()=>{
+      const receipt=await ams.storage.saveDocument("note","Daily.txt","abc");
+      await ams.storage.showInFiles(undefined,{key:"note",...receipt});
+      return receipt.name;
+    });
+    await phone.getByRole("dialog",{name:"Fleetfiles",exact:true}).getByText(working,{exact:true}).first().waitFor();
+    await phone.close();
+    await p.close();
+  });
   await t.test("The host approves a named data feed once and keeps the page offline",async()=>{
     const p=await device(true),id="test.feed";
     let calls=0;
@@ -449,7 +798,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     // requested suppression before displaying any app content.
     const capturedAt=await p.evaluate(async id=>{
       const {readSnapshot}=await import("/src/widget-snapshot.ts");
-      return (await readSnapshot(window.testLibrary.installed.find(r=>r.app.id===id)))?.at;
+      return (await readSnapshot(window.testLibrary.installed.find(r=>r.app.id===id),window.testLibrary.activeLayout))?.at;
     },id);
     assert.ok(!capturedAt || capturedAt < excludedAt);
     await p.close();
@@ -756,7 +1105,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await yours.click();
     const ownPanel=hostLibrary.getByRole("region",{name:"Fleet apps"});
     await ownPanel.getByText("Yours",{exact:true}).waitFor();
-    assert.deepEqual(await ownPanel.locator("article strong").allTextContents(),["Crew Planner","Daybreak"]);
+    // The shared secondary tag Flying remains a filter, not a catch-all shelf.
+    assert.deepEqual(await ownPanel.locator("h3, article strong").allTextContents(),["Games","Daybreak","Planning","Crew Planner"]);
     assert.equal(await ownPanel.getByText("Secret notebook").count(),0);
     for (const label of ["Request","Get"]) {
       await ownPanel.getByText(label,{exact:true}).waitFor();
@@ -773,13 +1123,17 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const back=guest.getByRole("button",{name:"Back",exact:true});
     const search=panel.getByRole("searchbox",{name:"Search App Library"});
     await fleetCard.waitFor();
-    await panel.getByRole("button",{name:/Yours/}).filter({hasText:"Preview your library"}).click();
+    await panel.getByRole("button",{name:/Yours/}).filter({hasText:"No published apps"}).click();
     await panel.getByText(/Nothing listed yet/).waitFor();
     await back.click();
     if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-phone.png"});
     await search.fill("Flying");
     await fleetCard.click();
     await panel.getByRole("button",{name:/Flying 2/}).click();
+    await panel.locator("article .identity").first().click();
+    await panel.getByRole("region",{name:"App details"}).waitFor();
+    await back.click();
+    await panel.getByRole("button",{name:/Flying 2/}).waitFor();
     await back.click();
     await fleetCard.waitFor();
     assert.equal(await search.inputValue(),"Flying");
@@ -1384,6 +1738,180 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
     await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
   }
+  await t.test("Fleet permission answers close the app prompt, bell and App Library on separate profiles",async()=>{
+    const pc=await device(),phone=await device(true),packets=[];
+    await pairedHomes(pc,phone,msg=>{if(msg.packet?.appPermission===1)packets.push(msg.packet)});
+    for (const page of [pc,phone]) await page.evaluate(async()=>{
+      const {notifications}=await import("/src/notifications.svelte.ts");
+      const {appPermissions}=await import("/src/app-permissions.svelte.ts");
+      await notifications.useDevice("test-"+window.demo.localId);
+      window.alerts=notifications;
+      window.permissionsDesk=appPermissions;
+      const lookup=window.demo.machineByAnyId.bind(window.demo);
+      window.demo.machineByAnyId=id=>["desk","phone"].includes(id)?{id,online:true}:lookup(id);
+      window.demo.ownedFleet={...window.demo.ownedFleet,members:[
+        {device:"desk",label:"Studio PC",role:"owner"},{device:"phone",label:"Phone",role:"member"}]};
+    });
+    // Hold the OS delivery promise across the actual answer. No system
+    // notifications or permissions are used by this fixture.
+    await phone.evaluate(()=>{
+      Object.defineProperty(window,"Notification",{value:class {static permission="granted"}});
+      navigator.serviceWorker.register=async()=>({
+        active:true,
+        showNotification:async(title,options)=>{
+          await new Promise(resolve=>window.finishBanner=resolve);
+          window.banner={...options,title,close:()=>{window.bannerClosed=true;}};
+        },
+        getNotifications:async()=>window.banner?[window.banner]:[],
+      });
+      window.alerts.prefs.enabled=true;
+    });
+    const id="test.fleetpermission";
+    await pc.evaluate(async id=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const html=`<button>Check</button><button id="listen">Listen</button><output></output><script>
+        ams.agent.register({view:()=>true});
+        document.querySelector("#listen").onclick=()=>ams.media.open("microphone",{
+          onFrame:()=>document.querySelector("output").textContent="Receiving audio"
+        });
+        document.querySelector("button").onclick=async()=>{
+          try {await ams.feeds.read("weather",{latitude:47.61,longitude:-122.33},{prompt:true});}
+          catch(e){document.querySelector("output").textContent=e.message;}
+        };
+      </script>`;
+      const app={format:"ams.app/v1",id,version:"1.0.0",name:"Forecast",visibility:"requestable",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    },id);
+    await run(pc,"launch",{id});
+    const frame=pc.frameLocator('iframe[title="Forecast"]');
+    await frame.getByText("Check",{exact:true}).click();
+    const prompt=pc.getByRole("dialog",{name:/Allow Forecast/});
+    await prompt.waitFor();
+    const pending=()=>phone.waitForFunction(()=>window.alerts.log.recent.some(r=>r.appEvent==="permission"));
+    const cleared=()=>phone.waitForFunction(()=>!window.permissionsDesk.requests.length &&
+      !window.alerts.log.recent.some(r=>r.appEvent==="permission") && !window.alerts.log.unread);
+    await pending();
+    await phone.waitForFunction(()=>window.finishBanner);
+    await phone.getByRole("button",{name:/^Notifications/}).first().click();
+    const card=phone.getByRole("article",{name:"Permission for Forecast on Studio PC"});
+    await card.waitFor();
+    assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if(process.env.AMS_PERMISSION_SHOT)await phone.screenshot({path:process.env.AMS_PERMISSION_SHOT});
+    await card.getByRole("button",{name:"Keep off"}).click();
+    await prompt.waitFor({state:"detached"});
+    await frame.getByText(/Feed off/).waitFor();
+    await cleared();
+    await phone.evaluate(()=>{window.alerts.prefs.enabled=false;window.finishBanner()});
+    await phone.waitForFunction(()=>window.bannerClosed);
+    assert.equal(await card.count(),0);
+    assert.equal(await phone.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.feeds.v1/"))),false);
+    assert.ok(packets.some(p=>p.type==="answer" && p.choice==="block"));
+    assert.doesNotMatch(JSON.stringify(packets),/latitude|longitude|47\.61|122\.33/);
+    await phone.keyboard.press("Escape");
+    await pc.evaluate(()=>{
+      for (const key of Object.keys(localStorage)) if (key.startsWith("ams.feeds.v1/")) localStorage.removeItem(key);
+    });
+    await frame.getByText("Check",{exact:true}).click();
+    await prompt.waitFor();
+    await pending();
+    await phone.evaluate(()=>window.alerts.openById(window.alerts.log.recent.find(r=>r.appEvent==="permission").id));
+    await card.waitFor();
+    await prompt.getByRole("button",{name:"Keep off"}).click();
+    await cleared();
+    await card.waitFor({state:"detached"});
+    // The same cards resolve the original capability on the requesting PC.
+    const save=frame.locator("body").evaluate(async()=>{
+      try{return await ams.storage.saveDocument("note","Private report.txt","hidden contents");}
+      catch(e){return String(e);}
+    });
+    await pc.getByRole("dialog",{name:"Save to Fleetfiles"}).waitFor();
+    await card.getByRole("button",{name:"Block"}).click();
+    assert.match(await save,/blocked/);
+    await cleared();
+    assert.doesNotMatch(JSON.stringify(packets),/Private report|hidden contents/);
+
+    await syntheticGameAudio(pc);
+    await frame.getByText("Listen",{exact:true}).press("Enter");
+    await card.getByText("Allow live microphone access?").waitFor();
+    assert.equal(await pc.evaluate(()=>window.captures.length),0);
+    await card.getByRole("button",{name:"Allow once"}).click();
+    await frame.getByText("Receiving audio",{exact:true}).waitFor();
+    await pc.getByRole("button",{name:"Stop microphone"}).click();
+    await cleared();
+    await pc.evaluate(async id=>{
+      const {agentScope}=await import("/src/app-media.ts");
+      const {saveAgentAccess}=await import("/src/app-session.ts");
+      const record=window.testLibrary.installed.find(r=>r.app.id===id);
+      saveAgentAccess(agentScope(record,"progress","desk"),{mode:"ask"});
+    },id);
+    const live=(action,session)=>run(pc,"live",{id,action,session});
+    const pendingAgent=await live("connect");
+    assert.equal(pendingAgent.state,"pending");
+    await card.getByRole("button",{name:"Allow connection"}).click();
+    await pc.getByRole("complementary",{name:"Live agent"}).waitFor();
+    assert.equal((await live("status")).state,"active");
+    await cleared();
+    await live("stop",pendingAgent.session);
+    assert.equal((await live("connect")).state,"pending");
+    await card.getByRole("button",{name:"Deny"}).click();
+    await cleared();
+    assert.equal((await live("status")).state,"off");
+    assert.equal(await phone.evaluate(()=>Object.keys(localStorage).some(key=>/^ams\.app-(agent|media|documents)\./.test(key))),false);
+    const role=role=>phone.evaluate(role=>{
+      const roster=window.demo.ownedFleet;
+      window.demo.ownedFleet={...roster,members:roster.members.map(m=>m.device==="phone"?{...m,role}:m)};
+    },role);
+    assert.equal((await live("connect")).state,"pending");
+    await card.waitFor();
+    await role("limited");
+    await card.waitFor({state:"detached"});
+    await cleared();
+    assert.equal((await live("status")).state,"pending");
+    await role("controller");
+    await card.waitFor();
+    // A settings change revokes this invitation even with the remote card open.
+    await pc.evaluate(async id=>{
+      const {agentScope}=await import("/src/app-media.ts");
+      const {saveAgentAccess}=await import("/src/app-session.ts");
+      const record=window.testLibrary.installed.find(r=>r.app.id===id);
+      saveAgentAccess(agentScope(record,"progress","desk"),{mode:"deny"});
+    },id);
+    await cleared();
+    await card.waitFor({state:"detached"});
+    assert.equal((await live("status")).state,"off");
+    // A copy request from another fleet must still go out over the original
+    // computer's authenticated Chat route. Only that computer has its nonce.
+    await pc.evaluate(async id=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const {visibleRoutes}=await import("/src/fleet-library.svelte.ts");
+      const key="b".repeat(51)+"a";
+      const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+      const lookup=window.demo.machineByAnyId.bind(window.demo);
+      window.demo.machineByAnyId=id=>id===key?{id,online:true,label:"Neighbor"}:lookup(id);
+      window.demo.direct={...window.demo.direct,links:[{id:"demo-link",
+        local:side(window.demo.localId,"Studio"),remote:side(key,"Neighbor")}]};
+      await inbox.refresh();
+      const route=visibleRoutes().find(r=>r.device===key);
+      if(!route)throw Error("Test fleet unavailable");
+      window.responses=[];
+      inbox.catalog=async(thread,device,packet)=>{
+        if(device!==key || thread!==route.thread)throw Error("Wrong route");
+        window.responses.push(JSON.parse(packet).type);
+        return true;
+      };
+      const data=JSON.stringify({type:"get",nonce:crypto.randomUUID(),id,version:"1.0.0",visibility:"requestable"});
+      window.dispatchEvent(new CustomEvent("allmystuff://chat-library",{detail:{...route,data}}));
+    },id);
+    await pc.waitForFunction(()=>window.alerts.log.recent.some(r=>r.appEvent==="request"));
+    await card.getByRole("button",{name:"Approve copy"}).click();
+    await pc.waitForFunction(()=>window.responses.includes("offer") && !window.alerts.log.recent.some(r=>r.appEvent==="request"));
+    assert.deepEqual(await pc.evaluate(()=>window.responses),["pending","offer"]);
+    assert.doesNotMatch(JSON.stringify(packets),/nonce|demo-link/);
+    await cleared();
+    await card.waitFor({state:"detached"});
+    await pc.close();await phone.close();
+  });
   await t.test("An app folder travels before its package, and open copies can co-edit",async()=>{
     const pc=await device(),phone=await device(true);
     const id="test.coedit";
@@ -2345,6 +2873,51 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.ok(saved.app.page.html===copy.page.html);
     await p.close();
   });
+  await t.test("App Library groups by purpose and reveals matches inside collapsed categories",async()=>{
+    const p=await device(true);
+    const add=(name,tags)=>run(p,"create",{package:JSON.stringify({
+      format:"ams.app/v1",id:"test."+name.toLowerCase(),name,tags,version:"1.0.0",
+      view:"page",page:{html:"<p>Test</p>",multiplayer:false}
+    })});
+    await add("Calendar",["Co-Editing","Essentials","Planning"]);
+    await add("Clock",["essentials","Co-Editing"]);
+    await add("Chess",["Games","Planning","Co-Editing"]);
+    await add("Unsorted",["Co-Editing"]);
+    await add("Untagged",[]);
+    for(let i=0;i<7;i++) await add("Tool"+i,["Utilities","Planning","Co-Editing"]);
+    await p.locator(".pages").getByRole("button",{name:"App Library",exact:true}).first().click();
+    const panel=p.getByRole("region",{name:"App Library",exact:true});
+    const mine=panel.getByRole("region",{name:"Made by you",exact:true});
+    const search=panel.getByRole("searchbox",{name:"Search App Library"});
+    const button=name=>mine.getByRole("button",{name});
+    await button("Expand all").waitFor();
+    assert.equal(await mine.getByRole("heading",{level:3}).count(),4);
+    assert.equal(await button(/Co-Editing|Planning/).count(),0);
+    assert.equal(await button(/Open /).count(),0);
+    assert.equal(await mine.locator('[title="Calendar"]').count(),1);
+    await button(/Essentials 2/).click();
+    await button("Manage Clock").click();
+    await button("App settings").waitFor();
+    await search.fill("Planning");
+    await button("Open Chess").waitFor();
+    assert.equal(await button(/Open /).count(),9);
+    await mine.getByRole("heading",{name:"Games",exact:true}).waitFor();
+    await search.fill("Co-Editing");
+    assert.equal(await button(/Open /).count(),11);
+    await search.fill("");
+    await button("Open Calendar").waitFor();
+    assert.equal(await button(/Open /).count(),2);
+    assert.equal(await button("App settings").count(),0);
+    await p.setViewportSize({width:1160,height:900});
+    await button("Expand all").click();
+    assert.equal(await button(/Open /).count(),12);
+    await button("Collapse all").click();
+    assert.equal(await button(/Open /).count(),0);
+    await button(/Other apps 2/).click();
+    await button("Open Unsorted").waitFor();
+    await button("Open Untagged").waitFor();
+    await p.close();
+  });
   await t.test("App Library manages icons, edits and updates a copy in place", async()=>{
     const p=await device(true);
     const id="test.update";
@@ -2570,7 +3143,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }
     assert.fail("Missing snapshot for "+id);
   }
-  await t.test("A web app widget keeps only a local snapshot and respects Cancel, Save and CLI choices",async()=>{
+  await t.test("A web app widget caches its snapshot and respects Cancel, Save and CLI choices",async()=>{
     const p=await device();
     try {
       // A separator in a license comment is valid HTML but breaks an XML image.
@@ -2663,6 +3236,80 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       assert.equal(await p.evaluate(async()=>(await import("/src/chat.svelte.ts")).inbox.attentive()),true);
       assert.deepEqual(errors.slice(errorCount),[]);
     } finally { await p.close(); }
+  });
+  await t.test("Widget JPEG follows a fleet layout to another device without opening the app",async t=>{
+    const pc=await device(),phone=await device(true);
+    t.after(()=>Promise.all([pc.close(),phone.close()]));
+    // Isolated browser profiles. Only the Fleetfiles peer and replication of
+    // the canvas records are fixtures. No sharing of browser caches.
+    for(const p of [pc,phone])await p.evaluate(async()=>{
+      const {digest}=await import("/src/widget-file.ts");
+      const app=window.demo;
+      const lookup=app.machineByAnyId.bind(app);
+      app.machineByAnyId=id=>id==="files-peer"?{id,online:true}:lookup(id);
+      app.webFleetPeers=["files-peer"];
+      window.files={ledger:[],bytes:[]};
+      window.reads=0;
+      app.webLedger={
+        index:async()=>window.files.ledger,
+        write:async(peer,actor,path,counter,file)=>{
+          const directory=file==="directory";
+          const data=directory?new Uint8Array():new Uint8Array(await file.arrayBuffer());
+          if(!directory)window.files.bytes=[...data];
+          window.files.ledger.push({operation:String(counter),version:{actor,counter},path,
+            kind:directory?"directory":"file",size:data.length,tombstone:false,sha256:directory?null:digest(data)});
+        },
+        read:async()=>{window.reads++;return new Blob([Uint8Array.from(window.files.bytes)])},
+      };
+    });
+    await run(pc,"create",file);
+    const widget=await run(pc,"widget",{id});
+    await run(pc,"launch",{id});
+    await frame(pc).locator("#hand button").first().waitFor();
+    await waitForSnapshot(pc,id);
+    await pc.waitForFunction(()=>window.testLibrary.widgetImages.size===1);
+    const transfer=()=>pc.evaluate(()=>({records:window.testLibrary.preview(),files:window.files}));
+    const first=await transfer();
+    assert.equal(first.files.ledger.length,2);
+    assert.match(first.files.ledger[1].path,/^Desktop\/Widget snapshots\/widget-[\w.-]+-[0-9a-f]{32}\.jpg$/);
+    assert.ok(!JSON.stringify(first.records).includes("data:image/jpeg"));
+    const deliver=({records,files})=>phone.evaluate(({records,files})=>{
+      if(files)window.files=files;
+      localStorage.setItem("ams.apps.preview.v1",JSON.stringify(records));
+      window.dispatchEvent(new StorageEvent("storage",{key:"ams.apps.preview.v1"}));
+    },{records,files});
+    await deliver({records:first.records});
+    await phone.waitForFunction(()=>window.testLibrary.widgetImages.size===1);
+    const img=phone.locator('[data-home-widget="'+widget.id+'"] .snapshot img');
+    await delay(180);
+    assert.equal(await img.count(),0,"Wait for the body without launching the app");
+    await phone.evaluate(files=>{window.files={...files,bytes:[1,2,3]};window.dispatchEvent(new Event("focus"))},first.files);
+    await phone.waitForFunction(()=>window.reads===1);
+    assert.equal(await img.count(),0,"A mismatched body must never become the preview");
+    await phone.evaluate(files=>{window.files=files;window.dispatchEvent(new Event("focus"))},first.files);
+    await img.waitFor();
+    assert.equal(await img.evaluate(async el=>{await el.decode();return el.src}),
+      "data:image/jpeg;base64,"+Buffer.from(first.files.bytes).toString("base64"));
+    assert.equal(await phone.locator('iframe[title="High Tide"]').count(),0);
+    await frame(pc).locator("#hand button").first().click();
+    await pc.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    await pc.waitForFunction(hash=>[...window.testLibrary.widgetImages.values()][0]?.sha256!==hash,first.files.ledger[1].sha256);
+    const next=await transfer();
+    assert.equal(next.files.ledger.length,3);
+    assert.equal(next.files.ledger[2].path,first.files.ledger[1].path);
+    await deliver(next);
+    await pollUntil(()=>img.getAttribute("src"),s=>s==="data:image/jpeg;base64,"+Buffer.from(next.files.bytes).toString("base64"),"new widget image");
+    await phone.evaluate(()=>window.testLibrary.activeLayout="other");
+    await img.waitFor({state:"hidden"});
+    await phone.evaluate(()=>window.testLibrary.activeLayout="");
+    await img.waitFor();
+    await phone.evaluate(async id=>{
+      const {snapshotKey,setSnapshot}=await import("/src/widget-snapshot.ts");
+      await setSnapshot(snapshotKey(window.testLibrary.installed.find(r=>r.app.id===id)),false);
+    },id);
+    await img.waitFor({state:"hidden"});
+    assert.equal(await snapshotTime(phone,id),undefined);
+    assert.equal(await phone.evaluate(()=>window.reads),3);
   });
   await t.test("A hosted widget requests pixels only from the open site",async()=>{
     const p=await device();

@@ -1,0 +1,6 @@
+{
+  "icon": "terminal",
+  "title": "Give your agent a window into your apps",
+  "detail": "Agents can discover live commands, manage desktop windows and help run multiplayer sessions. Local agent access defaults to Allow, including for previous preview settings. Select Ask every time or Deny in App Settings.",
+  "platform": "desktop"
+}

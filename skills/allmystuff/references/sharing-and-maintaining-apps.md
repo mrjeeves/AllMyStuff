@@ -1,5 +1,9 @@
 # Share, receive and maintain apps
 
+For requests about a document, score or another item inside an app, use
+[live commands](controlling-apps.md). Use this guide for the installation,
+its distribution and how it appears on Home.
+
 Run `allmystuff apps` against the target user's open, unlocked AMS desktop. For a Windows Always On terminal, [check the account and command type](devices-and-remote-control.md) first. A successful `--version` only verifies the tool. Never copy an App Library session ticket between accounts.
 
 Check `apps list --json` and `apps inspect ID --json` for origin, instance, version, delivery and issues. An original (`own`) and independent copy (`copy`) are editable. A sender-connected installation (`hosted` or `client`) keeps the sender's connections and receives their updates. On another device in the same fleet find the synced icon and complete local setup instead of installing again.
@@ -75,7 +79,8 @@ Verify one installed row, the same instance, the intended version, compatible bi
 ## Home, widgets and offline use
 
 - `apps library --json` returns Home IDs, including `builtin:…`, with `hidden`, `quickLaunch` and `widgets`. Preview `apps widget ID --size small --dry-run` or choose `large`. Apply to add or resize, then check `widgets` in the library. Right-click the icon and choose **Make Widget** for interactive placement.
-- Web app widgets can show the last visible page on Home. If the app contains private information, mention that during preview. Add `--snapshot off` to `apps widget ID` to keep the icon and clear any saved image. `--snapshot on` restores the default. Check `widgets[].snapshot` on that device. Only the layout syncs. Open the app in AMS to refresh a supported preview.
+- For a custom widget, pin the app, open it once on this device and check the large controls. Its live data stays local. Use [live commands](controlling-apps.md) to operate the app directly. To add a widget to an app you build, see [optional host features](creating-apps.md#optional-host-features).
+- Web app widgets save new previews in **Fleetfiles → Desktop → Widget snapshots**. Devices using the same Home layout can show them without opening the app. Warn about private content during preview because anyone with folder access can see the JPEG. Use `apps widget ID --snapshot off` to hide the preview, stop capture and clear that device’s cache. Existing Fleetfiles images remain. `--snapshot on` restores the default. Check `widgets[].snapshot` on each device.
 - `apps hide ID` hides an icon in the current layout and clears its Quick launch slot. `apps show ID` restores visibility. Layout edits sync. Check linked layouts before changing a shared frame. For an explicitly authorized fleet uninstall, preview `apps remove ID --dry-run` then confirm with `--yes`. Built-ins can be hidden. Removing an installation leaves saved content and separate grants.
 - For packaged apps, keep an updated AMS window open on a fleet device holding that version. First launch can fetch it. `apps cache ID --dry-run` reports `cached` for the archive, `ready` for installed files and `partialBytes` for a pending fleet download. `apps cache ID` prepares a cold offline launch. Retry the same version to resume completed ranges. A legacy archive expands once locally. A headless host alone cannot serve the window's cache. For an initial Chat download the sender or a replica must be reachable. Keep a separate source or package backup.
 - If an app is already installed but missing on this device, you can reopen the matching package in Chat. With the CLI, preview the original card with `apps receive CARD --dry-run`. If it reports the same app as installed, `apps receive CARD --yes` caches the verified attachment locally and preserves the installation and saves. Confirm with `apps cache ID --dry-run`. A different version still requires update review.

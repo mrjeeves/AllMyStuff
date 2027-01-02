@@ -8,6 +8,8 @@
   import { memberKey } from "../../app-layout";
   import MakeMine from "./MakeMine.svelte";
   import DomainCollections from "./DomainCollections.svelte";
+  import LibraryAppDetail from "./LibraryAppDetail.svelte";
+  import {sourceOf,host} from "../../domain-library";
   import type {LibraryInstaller} from "../../library-switch";
   import FleetCollections from "./FleetCollections.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
@@ -31,16 +33,22 @@
   let query = $state("");
   let filter = $state("All");
   let selectedFleet=$state("");
+  let selection=$state.raw<{key:string;link?:string}>();
+  const listing=$derived(selection ? tiles.find(t=>t.key===selection?.key && t.sharing) : undefined);
   let expandedDomain=$state(false), domains=$state<ReturnType<typeof DomainCollections>>();
   let collections = $state<ReturnType<typeof FleetCollections>>();
   export function back() {
+    if(listing){selection=undefined;return true;}
     return domains?.back() || collections?.back() || false;
+  }
+  function resetList(){
+    selection=undefined;
+    selectedFleet=query="";
+    filter="All";
   }
   $effect(()=>{
     const location=app.taskLocation;
-    if (location.page!=="library" || !location.selected) return;
-    selectedFleet=query="";
-    filter="All";
+    if (location.page==="library" && location.selected && !location.filter?.startsWith("domain:")) resetList();
   });
   // A newly opened library can receive its queue after the navigation event.
   let focused: typeof app.taskLocation | undefined;
@@ -70,6 +78,11 @@
     notice=saved.app.name+" is ready. Use Edit app to make changes.";
     library.reveal=expanded;
     await tick();
+    const group=sections.find(s=>s.tab==="Yours")?.groups.find(g=>g.items.some(t=>t.key===expanded));
+    if (group) {
+      opened[group.key]=true;
+      await tick();
+    }
     document.getElementById("library-"+saved.app.id)?.scrollIntoView({block:"nearest"});
   }
   function toggleManage(key:string) {
@@ -98,12 +111,26 @@
     if (filter !== "All" && filter !== source(r) && !(filter === "Hidden" && library.hidden.has(t.key))) return false;
     return [t.title, r?.app.id, r?.app.publisher,...(r?.app.tags??[])].some(s => s?.toLocaleLowerCase().includes(term));
   }).sort((a,b) => Number(!a.sharing) - Number(!b.sharing) || a.title.localeCompare(b.title)));
-  const shelves = $derived(categories.flatMap(c=>{
-    const local=matches.filter(t => source(t.sharing?.record)===c.tab);
-    return byTag(local,t=>t.sharing?.record.app.tags).map(({label,items,tagged})=>({
-      tab:JSON.stringify([c.tab,label,tagged]), title:tagged?label+" · "+c.title:c.title, apps:items
+  const opened = $state<Record<string,boolean>>({});
+  const sections = $derived(categories.map(c=>{
+    const local=matches.filter(t=>source(t.sharing?.record)===c.tab);
+    const groups=byTag(local,t=>t.sharing?.record.app.tags).map(group=>({
+      ...group, key:JSON.stringify([c.tab,group.label.toLowerCase(),group.tagged])
     }));
-  }));
+    // Keep small collections one click away. Search and Hidden always
+    // reveal matches without disturbing the user's browsing position.
+    const collapsible=groups.length>1 && !term && filter!=="Hidden";
+    return {...c, count:local.length, groups, collapsible};
+  }).filter(s=>s.count));
+  type Section = typeof sections[number];
+  const isOpen=(section:Section,key:string)=>!section.collapsible || (opened[key] ?? section.count<12);
+  function setOpen(group:Section["groups"][number],open:boolean) {
+    opened[group.key]=open;
+    if (!open && group.items.some(tile=>expanded===tile.key)) expanded="";
+  }
+  function setAllOpen(section:Section,open:boolean) {
+    for (const group of section.groups) setOpen(group,open);
+  }
 
   export async function show(card: Target, remove?: Installation) {
     if (busy) return;
@@ -143,11 +170,27 @@
 
 {#if page}
   <section class="library" aria-label="App Library">
+    {#if listing?.sharing}
+      {@const record=listing.sharing.record}
+      {@const receipt=sourceOf(library,record)}
+      <button class="listing-back" onclick={back}>‹ App Library</button>
+      {#key selection}
+      <LibraryAppDetail item={record.app} icon={listing.icon} source={receipt?host(receipt.pin.url):record.app.publisher || source(record)}
+        file={receipt?.file} pin={receipt?.follow?receipt.pin:undefined}>
+        <button class="pill" disabled={busy} onclick={listing.run}>Open</button>
+        <button class="btn small" onclick={()=>app.openAppSettings(appKey(record.app.id))}>App settings</button>
+        {#if selection?.link}
+          <button class="btn small" onclick={()=>domains?.start(selection?.link)}>View online listing</button>
+        {/if}
+      </LibraryAppDetail>
+      {/key}
+    {:else}
     <label class="search"><Icon name="search" size={19}/>
       <input type="search" aria-label="Search App Library" placeholder="Search apps, fleets and tags" bind:value={query}
         oninput={()=>{expanded=notice=error="";}}/>
     </label>
-    {#if !selectedFleet && !expandedDomain}
+    {/if}
+    {#if !listing && !selectedFleet && !expandedDomain}
     <div class="features" class:compact={!!term || filter!=="All"}>
       <button class="feature create" aria-label="Create app" disabled={!library.ready} onclick={()=>open("Create app")}>
         <span class="art" aria-hidden="true">
@@ -168,11 +211,12 @@
     </div>
     {/if}
     {#if install}
-      {#if !expandedDomain}<FleetCollections bind:this={collections} {library} {tiles} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>{/if}
+      {#if !listing && !expandedDomain}<FleetCollections bind:this={collections} {library} {tiles} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>{/if}
       <DomainCollections bind:this={domains} {library} {tiles} {install} {term} bind:expanded={expandedDomain}
-        visible={!selectedFleet && filter==="All"} reset={()=>{selectedFleet=query="";filter="All";}}/>
+        visible={!listing && !selectedFleet && filter==="All"} reset={resetList}
+        openInstalled={(key,link)=>selection={key,link}}/>
     {/if}
-    {#if !selectedFleet && !expandedDomain}
+    {#if !listing && !selectedFleet && !expandedDomain}
     <div class="filters" role="group" aria-label="Filter apps">
       {#each ["All","Yours","Received","Built-in","Hidden"] as tab}
         <button aria-pressed={filter===tab} onclick={()=>{filter=tab; expanded=notice="";}}>{tab}</button>
@@ -180,18 +224,54 @@
     </div>
     {#if notice}<p role="status">{notice}</p>{/if}
     {#if error && !target}<p role="alert">{error}</p>{/if}
-    {#each shelves as shelf (shelf.tab)}
-    <section class="shelf" aria-label={shelf.title}>
-      <h2>{shelf.title}</h2>
+    {#each sections as section (section.tab)}
+    <section class="shelf" aria-label={section.title}>
+      <div class="section-heading">
+        <h2>{section.title} <span class="count">{section.count}</span></h2>
+        {#if section.collapsible}
+          {@const allOpen=section.groups.every(group=>isOpen(section,group.key))}
+          <button class="all" onclick={()=>setAllOpen(section,!allOpen)}>
+            {allOpen?"Collapse all":"Expand all"}
+          </button>
+        {/if}
+      </div>
+      {#each section.groups as group (group.key)}
+        {@const visible=isOpen(section,group.key)}
+        {#if section.collapsible}
+          <h3>
+            <button class="category" aria-expanded={visible} onclick={()=>setOpen(group,!visible)}>
+              <span class="arrow"><Icon name="next" size={17}/></span>
+              <span class="label">{group.label}</span>
+              <span class="count">{group.items.length}</span>
+              {#if !visible}
+                <span class="preview" aria-hidden="true">
+                  {#each group.items.slice(0,8) as tile (tile.key)}
+                    <span title={tile.title}><AppIcon id={tile.icon} size={32}/></span>
+                  {/each}
+                  {#if group.items.length>8}<span class="rest">+{group.items.length-8}</span>{/if}
+                </span>
+              {/if}
+            </button>
+          </h3>
+        {:else if group.tagged || section.groups.length>1}
+          <h3 class="category-name">{group.label}</h3>
+        {/if}
+        {#if visible}{@render appRows(group.items)}{/if}
+      {/each}
+    </section>
+    {:else}
+      <p class="empty" role="status">{!library.ready ? "Loading apps…" : term ? "No matching installed apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
+    {/each}
+    {#snippet appRows(apps:AppTile[])}
       <div class="list">
-      {#each shelf.apps as tile (tile.key)}
+      {#each apps as tile (tile.key)}
         {@const record = tile.sharing?.record}
         {@const hidden = library.hidden.has(tile.key)}
         {@const self = tile.key === "library"}
         {@const job = activities.get(tile.key)}
         <div class="entry" id={record?"library-"+record.app.id:undefined} class:expanded={expanded===tile.key}>
           <button class="launch" aria-label={job ? tile.title + ", " + activityLabel(job) : tile.title} aria-busy={job ? true : undefined}
-            disabled={busy} onclick={self ? () => toggleManage(tile.key) : tile.run}>
+            disabled={busy} onclick={self ? () => toggleManage(tile.key) : record ? ()=>selection={key:tile.key} : tile.run}>
             <span class="face"><AppIcon id={tile.icon} size={54}/>{#if job}<IconProgress {job}/>{/if}</span>
             <span><strong>{tile.title}</strong>
               <small>{job ? activityLabel(job) : subtitle(tile)}</small>
@@ -251,10 +331,7 @@
         </div>
       {/each}
       </div>
-    </section>
-    {:else}
-      <p class="empty" role="status">{!library.ready ? "Loading apps…" : term ? "No matching installed apps" : filter==="Hidden" ? "No apps are hidden from Home." : "No apps in this category yet."}</p>
-    {/each}
+    {/snippet}
     {/if}
     <details class="space" bind:open={showSpace}>
       <summary>App storage</summary>
@@ -291,6 +368,8 @@
 </dialog>
 
 <style>
+  .listing-back {justify-self:start;text-align:left;background:none;border:none;font:inherit;font-weight:700;color:var(--link);padding:.5rem 0}
+  .library:has(:global([data-app-detail])) :is(.search,.space) {display:none}
   .library {max-width:68rem;margin:auto;padding:clamp(.9rem,3cqw,2rem);container-type:inline-size;
     --link:#76baff; --fill:color-mix(in srgb,var(--ink) 9%,var(--surface));}
   .search,.actions,.filters,.more,.launch,.entry,.feature-title {display:flex;align-items:center;gap:.64rem;}
@@ -323,8 +402,26 @@
   .filters button {font:inherit;font-weight:600;font-size:.93em;color:var(--ink-soft);border:0;border-radius:2rem;padding:.55em .96em;background:transparent;}
   .filters button[aria-pressed=true] {color:var(--link);background:color-mix(in srgb,var(--link) 15%,var(--surface));}
   .shelf {margin-top:1.15rem;padding-top:1.15rem;border-top:1px solid var(--line-strong)}
-  .shelf h2 {font-size:1.48rem;letter-spacing:-.035em;font-weight:760;margin-bottom:.45rem}
+  .section-heading,.shelf h2,.category,.preview,.arrow {display:flex;align-items:center}
+  .section-heading {justify-content:space-between;gap:.6rem;flex-wrap:wrap;margin-bottom:.5rem}
+  .shelf h2 {font-size:1.48rem;letter-spacing:-.035em;font-weight:760;gap:.6rem}
+  .count {font-size:.8rem;font-weight:650;letter-spacing:0;color:var(--ink-soft);font-variant-numeric:tabular-nums;
+    padding:.16rem .47rem;border-radius:1rem;background:var(--fill)}
+  .all {font:inherit;font-weight:650;font-size:.9rem;color:var(--link);border:0;background:none;padding:.65rem .4rem}
+  .all:hover {text-decoration:underline}
+  .shelf h3 {font-size:1.06rem;letter-spacing:-.015em;margin:.55rem 0 0}
+  .category-name {padding-top:.4rem;color:var(--ink-soft)}
+  .category {gap:.65rem;width:100%;text-align:left;min-height:4.1rem;padding:.7rem 1rem .7rem .8rem;
+    border-radius:1rem;border:1px solid var(--line);background:var(--surface);font:inherit;letter-spacing:inherit;color:inherit}
+  .category:hover,.category[aria-expanded=true] {background:color-mix(in srgb,var(--link) 7%,var(--surface));border-color:var(--line-strong)}
+  .arrow {color:var(--link);flex:none}
+  .category[aria-expanded=true] .arrow {transform:rotate(90deg)}
+  .label {overflow-wrap:anywhere;min-width:0}
+  .preview {margin-left:auto;gap:.52rem;flex:none}
+  .preview span {display:flex}
+  .rest {color:var(--ink-soft);font-size:.85rem}
   .list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:2.3rem;align-items:start}
+  .list + h3 {margin-top:1.1rem}
   .empty {text-align:center;padding:2rem 1rem;color:var(--ink-soft)}
   .entry {position:relative;gap:.25rem;min-width:0;justify-content:space-between;padding:.83rem 0}
   .entry::after {position:absolute;content:"";bottom:0;left:4.15rem;right:0;height:1px;background:var(--line)}
@@ -370,11 +467,16 @@
     .filters {justify-content:space-between;gap:.1rem;}
     .filters button {font-size:.84rem;padding:.68rem .44rem}
     .shelf h2 {font-size:1.35rem}
+    .category {gap:.45rem;min-height:3.65rem;padding:.64rem .72rem .64rem .5rem}
+    .shelf h3 {font-size:.97rem}
+    .preview {gap:.2rem}
+    .preview span:nth-child(n+4) {display:none}
     .launch {gap:.64rem}
     .pill {padding-inline:.78rem}
     .manage,.share {min-width:2.24rem}
   }
   @container (max-width:20rem) {
+    .preview span:nth-child(n+3) {display:none}
     .filters {justify-content:flex-start}
     .filters button {font-size:.78rem;padding-inline:.35rem}
     .entry .actions {gap:0}

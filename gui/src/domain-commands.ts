@@ -1,7 +1,7 @@
 import type {AppLibrary} from "./app-library.svelte";
 import { encoder, verifyPage, continuity } from "./domain-format";
 import { planSharedUpdate, type Installation } from "./fleet-apps";
-import { available, descend, fetchRoot, fetchEntry, intent, mayLink, pinKey, release, sourceOf, trust, updates, type Offer } from "./domain-library";
+import { available, listingPath, fetchRoot, fetchEntry, intent, mayLink, pinKey, release, sourceOf, trust, updates, type Offer } from "./domain-library";
 import { releaseLinks } from "./domain-publisher";
 
 type Args={id?:string;action?:string;path?:string;library?:string;url?:string;file?:string;review?:string;
@@ -76,14 +76,19 @@ export async function domainCommand(library:AppLibrary, input:Args, active:()=>b
   if(root.cachedAt && action!=="browse")throw Error("Reconnect and refresh the library.");
   if(file)continuity(file.pin,root.pin);
   if(action==="add"){
-    const plan=confirm({pin:root.pin});if(plan)return plan;
+    if(dry || saved){
+      const plan=confirm({pin:root.pin});if(plan)return plan;
+    }
     await library.rememberSite(root.pin);return {library:pinKey(root.pin.url),pin:root.pin};
   }
-  const path=req.path?.split("/")??(target.path.length?target.path:receipt?.path??[]);
-  const page=(await descend(root,path)).at(-1)!;check();
+  const requested=req.path?.split("/")??(target.id || target.path.length?target.path:receipt?.path??[]);
+  const page=(await listingPath(root,requested,target.id,active)).at(-1)!;check();
+  const path=page.path;
+  const apps=page.body.apps?.filter(item=>!target.id || item.id===target.id);
+  if(target.id && !apps?.length)throw Error("This app is no longer listed.");
   if(action==="browse")return {pin:page.pin,icon:root.body.icon,path,cachedAt:page.cachedAt,collections:page.body.categories,
-    apps:page.body.apps?.map(item=>({...item,action:available(library,{item,page}),...releaseLinks(page.pin.url,path,item.id)}))};
-  const item=page.body.apps?.find(a=>a.id===(req.id??target.id));
+    apps:apps?.map(item=>({...item,action:available(library,{item,page}),...releaseLinks(page.pin.url,path,item.id)}))};
+  const item=apps?.find(a=>a.id===(req.id??target.id));
   if(!item||!["get","link"].includes(action))throw Error("Choose a listed app and category.");
   if(page.cachedAt)throw Error("Reconnect and refresh the library.");
   const offer={item,page},state=available(library,offer);

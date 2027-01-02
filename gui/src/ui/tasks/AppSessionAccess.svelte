@@ -3,13 +3,20 @@
   import { deviceLock } from "../../device-lock.svelte";
   import { desk } from "../../owner-desk.svelte";
   import { app } from "../../store.svelte";
-  import { agentAccess, eligiblePins, liveHost, type PinKind } from "../../app-session";
+  import { eligiblePins, liveHost, type PinKind } from "../../app-session";
   let { name }: { name:string } = $props();
+  import { appPermissions } from "../../app-permissions.svelte";
   const labels = {fleet:"Fleet PIN", owner:"Owner PIN", manager:"Manager PIN"};
   let agent = $state<"off"|"pending"|"active">("off");
   let actions = $state.raw<string[]>([]);
-  let askEveryTime = $state(false), agentError = $state("");
   let host: ReturnType<typeof liveHost> | undefined;
+  $effect(()=>{
+    const current=host;
+    if (agent!=="pending" || !current) return;
+    return appPermissions.offer(name,{kind:"agent",actions},choice=>{
+      if (agent==="pending" && current===host) current.decide(choice==="allow");
+    });
+  });
   let prompt = $state.raw<{ reason:string; require:string; finish:(ok:boolean)=>void }>();
   let pin = $state(""), kind = $state<PinKind>("fleet"), busy = $state(false), error = $state("");
   const choices = $derived(eligiblePins(prompt?.require, !!deviceLock.policy, desk.appPins));
@@ -32,10 +39,6 @@
     host = undefined;
   }
   onDestroy(reset);
-  function decide(allow:boolean) {
-    try { host?.decide(allow); }
-    catch { agentError = "Couldn’t save your choice on this computer. Try again or close this request."; }
-  }
   export function receive(data:any, port:MessagePort, scope:string, key:string, available:()=>boolean) {
     if (data?.unlock && Number.isSafeInteger(data.id)) {
       const {require,reason} = data.unlock;
@@ -53,14 +56,9 @@
       host = undefined;
       actions = data.agentActions.slice(0,32).filter((a:unknown)=>typeof a==="string" && /^[a-z][a-z0-9_-]{0,39}$/.test(a));
       if (!actions.length || app.browserWorkspace || typeof BroadcastChannel === "undefined") return;
+      const generation = data.agentGeneration;
       host = liveHost(scope, key, actions, ()=>available() && !prompt,
-        agentCall=>port.postMessage({agentCall}), next=>{
-          if (next === "pending") {
-            agentError = "";
-            askEveryTime = agentAccess(key).mode === "ask";
-          }
-          agent = next;
-        });
+        call=>port.postMessage({agentCall:{...call,generation}}), next=>{ agent = next; }, data.agentTools);
     } else if (typeof data?.agentResult==="string") host?.answer(data.agentResult,data.json);
   }
   async function verify(event:SubmitEvent) {
@@ -118,13 +116,10 @@
     <h3 id="agent-title">Allow agents to use {name}?</h3>
     <p>Local agents can use these actions while the app is open. Changes can sync to everyone editing.</p>
     <p class="actions">{#each actions as action}<span>{action}</span>{/each}</p>
-    <p>{askEveryTime ? "Ask every time is on. This choice applies to this connection only."
-      : "AMS remembers your choice on this computer. Change it in App Settings."}</p>
-    {#if agentError}<p role="alert">{agentError}</p>{/if}
+    <p>Ask every time is on. This choice applies to this connection only.</p>
     <footer>
-      {#if agentError}<button class="btn" onclick={()=>host?.stop()}>Close</button>{/if}
-      <button class="btn" onclick={()=>decide(false)}>Deny</button>
-      <button class="btn primary" onclick={()=>decide(true)}>Allow</button>
+      <button class="btn" onclick={()=>host?.decide(false)}>Deny</button>
+      <button class="btn primary" onclick={()=>host?.decide(true)}>Allow</button>
     </footer>
   </dialog>
 {:else if agent==="active"}

@@ -46,6 +46,144 @@ async function renderer(t, search = "") {
   };
 }
 
+test("CLI targets exact AMS windows and never closes Home for an inline app",async t=>{
+  const {app,server,calls}=await renderer(t);
+  const {windowCommand}=await server.ssrLoadModule("/src/app-windows.ts");
+  const rows=[{label:"main",app:"home"},{label:"ams-app-devices-1",app:"builtin:devices"},
+    {label:"terminal-abc",app:null},{label:"ams-app-userApp-1",app:"home"}];
+  window.__TAURI_INTERNALS__.invoke=async(name,args)=>{
+    if(name==="desktop_windows"&&args.action==="list")return rows;
+    calls.push({name,args});
+    if(name==="route_window_command")return {ok:true,result:{requested:true}};
+  };
+  const run=(id,action,options={})=>windowCommand({id,action,...options},[{app:{id:"home"}}],()=>true,()=>assert.fail("unexpected launch"));
+  assert.equal((await run()).length,4);
+  assert.equal((await run("app:home")).window,"window:ams-app-userApp-1");
+  assert.equal((await run("home")).window,"window:main");
+  assert.equal((await run("builtin:devices")).state.label,"ams-app-devices-1");
+  await run("builtin:devices","close",{"dry-run":true});
+  await assert.rejects(run("home","close"),/--yes/);
+  await assert.rejects(run("window:gone","refresh"),/not open/);
+  await assert.rejects(run("settings","open",{tab:"wrong"}),/Unknown Settings/);
+  assert.equal(calls.length,0);
+  await run("settings","open",{tab:"storage"});
+  assert.equal(calls.at(-1).args.filter,"files");
+  await run("builtin:rooms","settings");
+  assert.equal(calls.at(-1).args.selected,"feature:rooms");
+  await run("builtin:devices","open");
+  assert.equal(calls.at(-1).args.action,"focus");
+  for(const action of ["minimize","maximize","fullscreen","restore","focus","close"]){
+    await run("window:terminal-abc",action,{yes:action==="close"});
+    assert.deepEqual(calls.at(-1),{name:"desktop_windows",args:{label:"terminal-abc",action}});
+  }
+  await run("builtin:devices","refresh");
+  const {label,request}=calls.at(-1).args;
+  assert.equal(label,"ams-app-devices-1");
+  assert.equal(request.op,"refresh");
+  const refresh=[];
+  app.restartNetwork=async all=>{refresh.push(all);};
+  app.showTask({page:"agents"});
+  await run("builtin:agents","refresh");
+  await run("home","refresh");
+  assert.deepEqual(refresh,[false,true]);
+  const count=calls.length;
+  await run("builtin:agents","close",{yes:true});
+  assert.equal(app.taskLocation.page,"home");
+  assert.equal(calls.length,count);
+});
+
+test("Home draws app widget values as text, keeps launch separate, and saves controls for large sizes", async t => {
+  const { server } = await renderer(t);
+  const { render } = await server.ssrLoadModule("svelte/server");
+  const { default: Face } = await server.ssrLoadModule("/src/ui/tasks/CardFace.svelte");
+  const face = (card,large=true) => render(Face, { props: {
+    title:"Example", icon:"calendar", large, preview:{card,at:Date.now()}, open() {}
+  }}).body;
+  const calendar = {kind:"calendar",dates:[]};
+  assert.match(face(calendar), /aria-label="Next month"/);
+  assert.doesNotMatch(face(calendar,false), /aria-label="Next month"/);
+  assert.match(face({kind:"clock",zones:["Europe/London"]}), /One hour later/);
+  const score=face({kind:"score",teams:[{name:"<canvas>",score:5},{name:"South",score:0}],period:1});
+  assert.match(score, /aria-label="Open Example"/);
+  assert.match(score, /&lt;canvas/);
+  assert.doesNotMatch(score, /<canvas>|Add a point/);
+});
+
+test("Always On defaults to reopening windows independently of Start with computer", async t => {
+  const { app, server, calls } = await renderer(t);
+  const { render } = await server.ssrLoadModule("svelte/server");
+  const { default: Section } = await server.ssrLoadModule("/src/ui/settings/AlwaysOnSection.svelte");
+  const checked = /aria-label="Reopen windows"[^>]*checked/;
+  assert.match(render(Section).body, checked);
+  assert.doesNotMatch(render(Section, { props: { serviceOnly: true } }).body, /Reopen windows/);
+  await app.setWindowBehavior({ reopen_windows: false });
+  assert.doesNotMatch(render(Section).body, checked);
+  await app.setWindowBehavior({ close_to_tray: true });
+  assert.equal(calls.at(-1).name, "window_behavior_set");
+  assert.equal(calls.at(-1).args.reopenWindows, false);
+  assert.equal(calls.at(-1).args.closeToTray, true);
+  assert.equal(calls.some(c => c.name.includes("autostart")), false);
+});
+
+test("restart targets respect inline preferences and identify the same installation across updates", async t => {
+  const { server } = await renderer(t);
+  const { restartTargets, restartToken } = await server.ssrLoadModule("/src/window-restart.ts");
+  const { appOptions } = await server.ssrLoadModule("/src/app-options.svelte.ts");
+  const docs = { app: { id: "home.docs" }, instance: "one" };
+  const inline = { app: { id: "home.notes", desktop: "main-if-open" }, instance: "two" };
+  const token = restartToken(docs, "pc", "fleet");
+  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.equal(restartToken({ ...docs, app: { ...docs.app, version: "2.0" } }, "pc", "fleet"), token);
+  assert.notEqual(restartToken({ ...docs, instance: "new" }, "pc", "fleet"), token);
+  assert.notEqual(restartToken(docs, "pc", "other"), token);
+  assert.notEqual(restartToken(docs, "laptop", "fleet"), token);
+  appOptions.set("feature:rooms", "inline", true);
+  const targets = restartTargets([docs, inline, { app: { id: "legacy" } }], "pc", "fleet");
+  assert.equal(targets.devices, "");
+  assert.equal(targets.rooms, undefined);
+  assert.equal(targets.performance, undefined);
+  assert.equal(targets["userApp-home.docs"], token);
+  assert.equal(targets["userApp-home.notes"], undefined);
+  assert.equal(targets["userApp-legacy"], undefined);
+});
+
+test("desktop restart waits for unlock and a visible window and handles duplicate focus events", async t => {
+  const { server, calls } = await renderer(t);
+  const { onDesktopShown } = await server.ssrLoadModule("/src/window-restart.ts");
+  const previous = globalThis.document;
+  globalThis.document = Object.assign(new EventTarget(), { hidden: true });
+  const events = new EventTarget();
+  window.addEventListener = events.addEventListener.bind(events);
+  window.removeEventListener = events.removeEventListener.bind(events);
+  let unlocked = false, visible = false;
+  window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+    calls.push({ name, args });
+    return visible;
+  };
+  const focus = () => events.dispatchEvent(new Event("focus"));
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const stop = onDesktopShown(() => unlocked ? { devices: "" } : undefined);
+  t.after(() => {
+    stop();
+    if (previous) globalThis.document = previous;
+    else delete globalThis.document;
+  });
+  focus();
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(calls.length, 0);
+  unlocked = true;
+  focus();
+  await tick();
+  assert.deepEqual(calls, [{ name: "restore_app_windows", args: { eligible: { devices: "" } } }]);
+  visible = true;
+  focus();
+  focus();
+  await tick();
+  focus();
+  assert.equal(calls.length, 2);
+});
+
 test("Networking shortcuts, native messages and saved tasks share the Settings panel", async t => {
   const { app, calls } = await renderer(t);
   app.showTask({page:"agents"});

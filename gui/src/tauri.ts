@@ -3675,6 +3675,7 @@ export interface WindowBehavior {
   close_to_tray: boolean;
   minimize_to_tray: boolean;
   start_minimized: boolean;
+  reopen_windows: boolean;
   system_title_bars: boolean;
 }
 
@@ -3685,10 +3686,11 @@ export function windowBehaviorGet(): Promise<WindowBehavior | null> {
 export function windowBehaviorSet(
   b: WindowBehavior,
 ): Promise<WindowBehavior | null> {
-  return tryInvoke<WindowBehavior>("window_behavior_set", {
+  return requiredInvoke<WindowBehavior>("window_behavior_set", {
     closeToTray: b.close_to_tray,
     minimizeToTray: b.minimize_to_tray,
     startMinimized: b.start_minimized,
+    reopenWindows: b.reopen_windows,
     systemTitleBars: b.system_title_bars,
   });
 }

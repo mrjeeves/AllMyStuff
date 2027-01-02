@@ -108,13 +108,17 @@ export function categories<T>(items:T[], tags:(t:T)=>string[]|undefined) {
   return [...groups.values()].sort((a,b)=>b.items.length-a.items.length || a.label.localeCompare(b.label));
 }
 
-// Show each app once, under the most shared of its tags. All of its
-// other tags remain searchable and selectable.
+// An app's category must not change as other apps are added or filtered.
+// Co-Editing describes launch behavior across categories. Keep it in the
+// original tags for search, filtering and the runtime.
 export function shelves<T>(items:T[], tags:(t:T)=>string[]|undefined) {
-  const left=new Set(items);
-  const result=categories(items,tags).map(({label,items})=>({
-    label,tagged:true,items:items.filter(item=>left.delete(item))
-  })).filter(s=>s.items.length);
-  if (left.size) result.push({label:result.length?"Other apps":"Apps",tagged:false,items:[...left]});
+  const other:T[]=[];
+  const result=categories(items,item=>{
+    const label=tags(item)?.find(tag=>tag.toLowerCase()!=="co-editing");
+    if (label) return [label];
+    other.push(item);
+    return [];
+  }).map(group=>({...group,tagged:true}));
+  if (other.length) result.push({label:result.length?"Other apps":"Apps",tagged:false,items:other});
   return result;
 }

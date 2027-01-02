@@ -56,7 +56,8 @@ allmystuff apps room ID --action invite --fleet KEY --yes
 allmystuff apps room ID --action status --json
 ```
 
-The CLI opens the game in the main AMS window. Repeat the invite for
+The CLI uses the running game or opens it with its normal window preference.
+Repeat the invite for
 another friend and use `--action start` for a waiting lobby. On receipt,
 find the card with `apps inbox`. Check `apps receive CARD --dry-run` and
 install or update if needed. Preview `apps room ID --action join --request
@@ -399,9 +400,15 @@ packets. There is no extra signaling server, call invitation or fleet grant.
 
 ### Drive a live room from the CLI
 
-Use the main desktop window. Inspect `allmystuff apps room ID --action
+An agent can drive a game in Home or its own desktop window. Use
+`allmystuff apps room ID --action show` to display **Play together**.
+Inspect `allmystuff apps room ID --action
 status --json` for named players, their temporary IDs and the `social`
-snapshot. For each change below, review the preview and replace
+snapshot. If `decision` is `recent-room`, choose `--action rejoin` to ask
+to return or `--action solo` to play alone. Other decisions may require
+choosing a save or moving a session. Refreshing the window keeps its live
+room and refreshes the embedded game. Game code handles restoring its own
+board. For each change below, review the preview and replace
 `--dry-run` with `--yes` only for the intended action and audience.
 
 ```sh

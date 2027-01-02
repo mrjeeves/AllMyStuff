@@ -3,6 +3,8 @@
   import { onMount, tick } from "svelte";
   import { app } from "../store.svelte";
   import { notifications as alerts } from "../notifications.svelte";
+  import { appPermissions } from "../app-permissions.svelte";
+  import AppPermissionCard from "./tasks/AppPermissionCard.svelte";
   import { fleetLibrary } from "../fleet-library.svelte";
   import { notificationGroups, pageSize, redact } from "../notifications";
   import Icon from "./tasks/Icon.svelte";
@@ -22,7 +24,12 @@
   const previewLimit = 3;
   const log = $derived(alerts.log);
   const entries = $derived(compact ? log.recent : log.rows);
-  const groups = $derived(notificationGroups(entries));
+  const permissions = $derived(alerts.prefs.previews ? entries.flatMap(item=>{
+    if (item.appEvent!=="permission" || item.appHidden) return [];
+    const request=appPermissions.requests.find(r=>r.ref===item.appRef);
+    return request ? [request] : [];
+  }) : []);
+  const groups = $derived(notificationGroups(entries.filter(item=>!permissions.some(r=>r.ref===item.appRef))));
   let openBursts = $state<string[]>([]);
   async function act(fn:()=>unknown) {
     try {await fn();}
@@ -79,6 +86,10 @@
     </div>
   {/if}
 
+  {#each permissions as request (request.ref)}
+    <AppPermissionCard {request} respond={choice=>act(()=>appPermissions.respond(request.ref,choice))}/>
+  {/each}
+
   {#if rows.length}
     <div class="attention" role="group" aria-label="Needs attention">
       <div class="attention-head">
@@ -117,8 +128,8 @@
 
   {#if alerts.storageError}
     <p role="alert">Couldn’t update local notification history. Check available storage.</p>
-  {:else if !entries.length}
-    {#if !rows.length}<p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet."}</p>{/if}
+  {:else if !groups.length}
+    {#if !rows.length && !permissions.length}<p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet."}</p>{/if}
   {:else}
     <div class="list" bind:this={list} class:archive={!compact}>
       {#each groups as group (group[0].id)}

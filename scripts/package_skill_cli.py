@@ -34,12 +34,36 @@ def check(cli, archive, work):
 
     with ZipFile(archive) as package:
         base = "allmystuff/references/"
+        entry = package.read("allmystuff/SKILL.md").decode()
+        controls = package.read(base + "controlling-apps.md").decode()
         creation = package.read(base + "creating-apps.md").decode()
         sharing = package.read(base + "sharing-and-maintaining-apps.md").decode()
         domains = package.read(base + "domain-libraries.md").decode()
         games = package.read(base + "multiplayer-and-game-storage.md").decode()
 
     commands = apps("--help", "--json")["commands"]
+    first_guide = entry.split("](references/", 1)[-1].split(")", 1)[0]
+    require(first_guide == "controlling-apps.md", "Route app work directly to live commands")
+    for verb in ("list", "launch", "live", "window", "inspect", "template", "pack", "validate",
+                 "create", "install", "edit", "update", "widget", "catalog", "room"):
+        require(verb in commands and (f"apps {verb}" in entry or f"`{verb}`" in entry),
+                f"App command missing from entry point or CLI: {verb}")
+    require(not commands["live"]["offline"] and "live [ID]" in commands["live"]["usage"],
+            "Live app discovery missing from the CLI")
+    for step in ("apps live --json", "apps live ID --json", "inputSchema",
+                 "--action connect", "--session SESSION", "--action stop", "result.error",
+                 "--action describe", "--data", "expected"):
+        require(step in controls, f"Live app recipe missing {step}")
+    for step in ("ams.agent.register", "inputSchema", "mutates", "controlling-apps.md"):
+        require(step in creation, f"App author recipe missing {step}")
+    require(not commands["window"]["offline"] and "apps window --json" in controls,
+            "Desktop window recipe missing")
+    for action in ("refresh", "settings", "close"):
+        require(action in commands["window"]["usage"] and f"--action {action}" in controls,
+                f"Window recipe missing for {action}")
+    for action in ("show", "rejoin", "solo"):
+        require(action in commands["room"]["usage"] and f"--action {action}" in games,
+                f"Multiplayer recipe missing for {action}")
     require(commands["domain"]["offline"] and "apps domain build" in domains, "Missing publisher")
     for action in ("domains", "get", "link", "add", "unfollow", "remove-library"):
         require(action in commands["catalog"]["usage"] and "--action " + action in domains,

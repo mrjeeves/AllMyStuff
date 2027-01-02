@@ -33,6 +33,9 @@ pub struct Behavior {
     /// tray instead of showing the window. Default off — offered as a toggle.
     #[serde(default)]
     pub start_minimized: bool,
+    /// Restore local app windows only after the desktop is shown and unlocked.
+    #[serde(default = "reopen_by_default")]
+    pub reopen_windows: bool,
     /// Applied at launch so every webview uses the same window frame.
     #[serde(default)]
     pub system_title_bars: bool,
@@ -48,12 +51,17 @@ pub struct Behavior {
     pub autostart_defaulted: bool,
 }
 
+fn reopen_by_default() -> bool {
+    true
+}
+
 impl Default for Behavior {
     fn default() -> Self {
         Behavior {
             close_to_tray: false,
             minimize_to_tray: false,
             start_minimized: false,
+            reopen_windows: reopen_by_default(),
             system_title_bars: false,
             auto_hide_mouse: None,
             autostart_defaulted: false,
@@ -122,14 +130,20 @@ impl WindowBehavior {
         minimize_to_tray: bool,
         start_minimized: bool,
         system_title_bars: bool,
-    ) -> Behavior {
+        reopen_windows: bool,
+    ) -> std::io::Result<Behavior> {
         let mut inner = self.inner.lock();
-        inner.close_to_tray = close_to_tray;
-        inner.minimize_to_tray = minimize_to_tray;
-        inner.start_minimized = start_minimized;
-        inner.system_title_bars = system_title_bars;
-        let _ = persist(self.path.as_deref(), &*inner);
-        *inner
+        let saved = Behavior {
+            close_to_tray,
+            minimize_to_tray,
+            start_minimized,
+            system_title_bars,
+            reopen_windows,
+            ..*inner
+        };
+        persist(self.path.as_deref(), &saved)?;
+        *inner = saved;
+        Ok(saved)
     }
 
     pub fn auto_hide_mouse(
@@ -183,6 +197,7 @@ mod tests {
     #[test]
     fn background_behavior_is_opt_in_by_default() {
         let behavior = Behavior::default();
+        assert!(behavior.reopen_windows);
         assert!(!behavior.close_to_tray);
         assert!(!behavior.minimize_to_tray);
         assert!(!behavior.start_minimized);
@@ -193,6 +208,7 @@ mod tests {
     #[test]
     fn missing_background_fields_deserialize_as_disabled() {
         let behavior: Behavior = serde_json::from_str("{}").expect("valid behavior");
+        assert!(behavior.reopen_windows);
         assert!(!behavior.close_to_tray);
         assert!(!behavior.minimize_to_tray);
         assert!(!behavior.start_minimized);
@@ -210,8 +226,11 @@ mod tests {
             prefs.auto_hide_mouse(None, Some(true)).unwrap(),
             (true, true)
         );
-        prefs.set_startup_behavior(true, true, false, true);
+        prefs
+            .set_startup_behavior(true, true, false, true, false)
+            .unwrap();
         let reopened = WindowBehavior::load_from(Some(path.clone()));
+        assert!(!reopened.get().reopen_windows);
         assert_eq!(
             reopened.auto_hide_mouse(None, Some(false)).unwrap(),
             (true, false)
@@ -226,6 +245,7 @@ mod tests {
             (false, false)
         );
         assert!(reopened.get().system_title_bars);
+        assert!(!reopened.get().reopen_windows);
         assert!(reopened.close_to_tray());
         assert!(reopened.minimize_to_tray());
     }

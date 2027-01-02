@@ -94,7 +94,10 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await assert.rejects(live("view","wrong"),/expired/);
     assert.equal(await live("score",first.session,'{"by":2}'),2);
     assert.equal(await live("view",first.session),2);
-    await p.getByRole("complementary",{name:"Live agent"}).getByRole("button",{name:"Stop"}).click();
+    const bar=p.getByRole("complementary",{name:"Live agent"});
+    const frameBox=await p.locator('iframe[title="Live test"]').boundingBox();
+    assert.ok((await bar.boundingBox()).y >= frameBox.y + frameBox.height - 1);
+    await bar.getByRole("button",{name:"Stop"}).click();
     await assert.rejects(live("score",first.session,'{"by":2}'),/expired/);
     const second=await live("connect");
     assert.notEqual(second.session,first.session);

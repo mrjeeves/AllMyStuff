@@ -105,8 +105,8 @@
   <dialog use:show aria-labelledby="agent-title" oncancel={()=>host?.stop()}>
     <small>AllMyStuff · Local agent</small>
     <h3 id="agent-title">Let an agent use {name}?</h3>
-    <p>The local CLI can use these app actions for this session. Changes can sync to everyone editing.</p>
-    <p>{actions.join(" · ")}</p>
+    <p>An agent on this computer can use these actions until you stop it or close the app. Changes can sync to everyone editing.</p>
+    <p class="actions">{#each actions as action}<span>{action}</span>{/each}</p>
     <footer>
       <button class="btn" onclick={()=>host?.stop()}>Deny</button>
       <button class="btn primary" onclick={()=>host?.approve()}>Allow this session</button>
@@ -127,5 +127,13 @@
   small { color:var(--accent); font-weight:700; }
   .input { display:block; width:100%; margin:.5rem 0; }
   footer,aside { display:flex; gap:.6rem; align-items:center; justify-content:flex-end; }
-  aside { position:absolute; z-index:30; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top,0px) + .4rem); border-radius:2rem; padding:.25rem .3rem .25rem .85rem; font-size:.85rem; white-space:nowrap; }
+  .actions { display:flex; flex-wrap:wrap; gap:.4rem; }
+  .actions span { padding:.22rem .55rem; border-radius:.45rem; background:#8882; }
+  /* Keep Stop in AMS chrome, clear of the app's navigation and title. */
+  aside { order:1; flex:none; position:sticky; bottom:0; z-index:30;
+    border-width:1px 0 0; justify-content:space-between; padding:.3rem .7rem;
+    font-size:.85rem; }
+  strong { display:flex; align-items:center; gap:.55rem; }
+  strong::before { content:""; width:.5rem; height:.5rem; border-radius:50%;
+    background:var(--accent); box-shadow:0 0 0 4px #fb419324; }
 </style>

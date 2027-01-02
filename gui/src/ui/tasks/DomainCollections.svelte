@@ -304,7 +304,9 @@
         </div>
       {/if}
       {#each groups as group}
-        {#if group.tagged}<h3>{group.label}</h3>{/if}
+        {#if groups.length>1 || (group.tagged && (searching || group.label.toLowerCase()!==page.body.title.toLowerCase()))}
+          <h3>{group.label}</h3>
+        {/if}
         {#each group.items as o (o.item.id)}{@render offer(o)}{/each}
       {:else}
         {#if term || searching}<small>No matching apps here.</small>{/if}

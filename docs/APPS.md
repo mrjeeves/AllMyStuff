@@ -134,9 +134,11 @@ into new originals this way. The same workflow is available from
 ### Organize and publish apps
 
 Use **Tags** to describe an app with up to twelve comma-separated labels,
-each up to 32 characters. For example, *Games, Flying, Multiplayer* appears
-under its most common category on that shelf. Choose any tag in a fleet
-to find all matching apps. Tags leave Home folders and layouts alone.
+each up to 32 characters. Put the category first. For example, *Games, Flying,
+Co-Editing* appears under **Games**. App Library skips the Co-Editing feature
+tag when choosing a category. Search by any tag or select one in a fleet
+library to find matching apps across categories. Tags leave Home folders and
+layouts alone.
 
 The catalog supplies independent copies. A download excludes installation
 bindings, private saves and service or drive access. Check the definition

@@ -1027,7 +1027,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await yours.click();
     const ownPanel=hostLibrary.getByRole("region",{name:"Fleet apps"});
     await ownPanel.getByText("Yours",{exact:true}).waitFor();
-    assert.deepEqual(await ownPanel.locator("article strong").allTextContents(),["Crew Planner","Daybreak"]);
+    // The shared secondary tag Flying remains a filter, not a catch-all shelf.
+    assert.deepEqual(await ownPanel.locator("h3, article strong").allTextContents(),["Games","Daybreak","Planning","Crew Planner"]);
     assert.equal(await ownPanel.getByText("Secret notebook").count(),0);
     for (const label of ["Request","Get"]) {
       await ownPanel.getByText(label,{exact:true}).waitFor();
@@ -2614,6 +2615,51 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(saved.app.version,"1.0.1");
     assert.equal(saved.app.icon,copy.icon);
     assert.ok(saved.app.page.html===copy.page.html);
+    await p.close();
+  });
+  await t.test("App Library groups by purpose and reveals matches inside collapsed categories",async()=>{
+    const p=await device(true);
+    const add=(name,tags)=>run(p,"create",{package:JSON.stringify({
+      format:"ams.app/v1",id:"test."+name.toLowerCase(),name,tags,version:"1.0.0",
+      view:"page",page:{html:"<p>Test</p>",multiplayer:false}
+    })});
+    await add("Calendar",["Co-Editing","Essentials","Planning"]);
+    await add("Clock",["essentials","Co-Editing"]);
+    await add("Chess",["Games","Planning","Co-Editing"]);
+    await add("Unsorted",["Co-Editing"]);
+    await add("Untagged",[]);
+    for(let i=0;i<7;i++) await add("Tool"+i,["Utilities","Planning","Co-Editing"]);
+    await p.locator(".pages").getByRole("button",{name:"App Library",exact:true}).first().click();
+    const panel=p.getByRole("region",{name:"App Library",exact:true});
+    const mine=panel.getByRole("region",{name:"Made by you",exact:true});
+    const search=panel.getByRole("searchbox",{name:"Search App Library"});
+    const button=name=>mine.getByRole("button",{name});
+    await button("Expand all").waitFor();
+    assert.equal(await mine.getByRole("heading",{level:3}).count(),4);
+    assert.equal(await button(/Co-Editing|Planning/).count(),0);
+    assert.equal(await button(/Open /).count(),0);
+    assert.equal(await mine.locator('[title="Calendar"]').count(),1);
+    await button(/Essentials 2/).click();
+    await button("Manage Clock").click();
+    await button("App settings").waitFor();
+    await search.fill("Planning");
+    await button("Open Chess").waitFor();
+    assert.equal(await button(/Open /).count(),9);
+    await mine.getByRole("heading",{name:"Games",exact:true}).waitFor();
+    await search.fill("Co-Editing");
+    assert.equal(await button(/Open /).count(),11);
+    await search.fill("");
+    await button("Open Calendar").waitFor();
+    assert.equal(await button(/Open /).count(),2);
+    assert.equal(await button("App settings").count(),0);
+    await p.setViewportSize({width:1160,height:900});
+    await button("Expand all").click();
+    assert.equal(await button(/Open /).count(),12);
+    await button("Collapse all").click();
+    assert.equal(await button(/Open /).count(),0);
+    await button(/Other apps 2/).click();
+    await button("Open Unsorted").waitFor();
+    await button("Open Untagged").waitFor();
     await p.close();
   });
   await t.test("App Library manages icons, edits and updates a copy in place", async()=>{

@@ -1296,17 +1296,25 @@
   </div>
 {/snippet}
 
+{#snippet folderItem(item: Tile, size: number)}
+  {@const job = activities.get(item.key)}
+  <span class="mini-art">
+    <AppIcon id={item.icon} {size}/>
+    {#if job}<IconProgress {job}/>{/if}
+  </span>
+{/snippet}
+
 {#snippet folderArt(card: Folder)}
   {@const many = card.items.length >= 8}
   {@const corner = card.items.length >= 5 && !many}
   <span class="folder" class:many>
     {#each card.items.slice(0, corner ? 3 : 9) as item}
-      <AppIcon id={item.icon} size={many ? 14 : 21} />
+      {@render folderItem(item, many ? 14 : 21)}
     {/each}
     {#if corner}
       <span class="folder-corner">
         {#each card.items.slice(3) as item}
-          <AppIcon id={item.icon} size={10} />
+          {@render folderItem(item, 10)}
         {/each}
       </span>
     {/if}
@@ -1352,7 +1360,7 @@
         <span class="art">
           {#if "group" in card}
             {@render folderArt(card)}
-            {#if job}<IconProgress {job}/>{/if}
+            {#if job}<span class="group-progress"><IconProgress {job}/></span>{/if}
           {:else}
             <AppIcon id={card.icon} size={58} />
             {#if job}<IconProgress {job}/>
@@ -1513,7 +1521,8 @@
               {#if tile.sharing?.kind}
                 <AppBadge kind={tile.sharing.kind} caption={tile.sharing.caption} corner size={22} />
               {/if}</span
-            ><strong>{job ? compactLabel(job) : tile.title}</strong>
+            ><strong class:working={!!job}>{tile.title}</strong>
+            {#if job}<span class="job-label">{activityLabel(job)}</span>{/if}
           </span>
         </button>
       {/each}
@@ -1871,6 +1880,11 @@
   }
   .folder :global(svg) {
     pointer-events: none;
+  }
+  .mini-art { display:flex; position:relative; }
+  .group-progress {
+    position:absolute; width:25px; height:25px; right:-6px; bottom:-5px;
+    border-radius:50%; background:var(--surface); overflow:hidden; pointer-events:none;
   }
   .ghost {
     position: fixed;
@@ -2404,6 +2418,12 @@
     min-height: 98px;
   }
   .expanded .art { margin: 0; }
+  .expanded .tile strong.working { -webkit-line-clamp:1; line-clamp:1; }
+  .expanded .job-label {
+    color:var(--ink-soft); font-size:.78em; line-height:1.15; margin-top:-4px;
+    overflow:hidden; white-space:nowrap; max-width:100%; text-overflow:ellipsis;
+  }
+  .expanded:global(.short-folder) .job-label { display:none; }
   .expanded .tile strong {
     display: -webkit-box;
     -webkit-box-orient: vertical;

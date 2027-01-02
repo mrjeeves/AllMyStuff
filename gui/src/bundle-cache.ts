@@ -10,7 +10,7 @@ import { db, lookup, matches, prepare, opened, installedFiles, receiptKey, type 
   type Prepared, type Asset, type Block } from "./bundle-install";
 import { assemble, checkpoint, expired, pageSize, type PartialRow } from "./bundle-transfer";
 type Row = { key: string; archive: Blob; bytes: number; standalone?: true };
-type Fallback = (ref: BundleRef) => Promise<Blob|undefined>;
+type Fallback = (ref: BundleRef, percent: (value:number)=>void) => Promise<Blob|undefined>;
 type Session = { fallback?:Fallback; scope: string; prefix: string; installed: () => Installation[] };
 let session: Session = { scope: "", prefix: "local/", installed: () => [] };
 let reader: ReturnType<typeof windowReader> | undefined;
@@ -462,22 +462,28 @@ async function fetchMissing(s: Session, ref: BundleRef, opening: boolean, progre
   // A package can back several installed apps. Only a real cache miss starts
   // a transfer. Never flag unrelated save blocks or local cache reads.
   const jobs = s.installed().filter(r => r.app.page?.bundle?.sha256 === ref.sha256)
-    .map(r => startActivity(memberKey(r), "Downloading"));
+    .map(r => startActivity(memberKey(r), "Finding copy"));
   try {
-    jobs.forEach(job => job.update("Downloading", 0, ref.bytes));
-    progress?.(0);
-    const downloaded = await download(s, ref, done => {
-      jobs.forEach(job => job.update("Downloading", done, ref.bytes));
+    const report = (done: number) => {
+      check(s);
+      for (const job of jobs) {
+        if (!done) job.update("Finding copy");
+        else if (done * 100 < ref.bytes) job.update("Downloading");
+        else job.update("Downloading", done, ref.bytes);
+      }
       progress?.(done);
-    }).catch(async error=>{
+    };
+    report(0);
+    const downloaded = await download(s, ref, report).catch(async error=>{
       check(s);
       // A Chat window can repair this cache while a fleet request is pending.
       const repaired = await cached(s, ref);
       if (repaired) return { ref, archive: repaired };
-      const backup = await s.fallback?.(ref);
+      const backup = await s.fallback?.(ref, percent => report(Math.floor(ref.bytes * percent / 100)));
       if (!backup) throw error;
       return { ref, archive: await copyArchive(backup) };
     });
+    check(s);
     jobs.forEach(job => job.update("Verifying"));
     const prepared = await provision(s, downloaded);
     const files = opening ? opened(prepared.receipt, prepared.bodies) : undefined;
@@ -542,166 +548,75 @@ export async function fetchAppBlock(scope:string,area:string,sha256:string,bytes
   if(await hashBlob(archive)!==sha256)throw Error("Received damaged app data. Retry with the original device online.");
   return archive;
 }
-async function download(s: Session, ref: BundleRef, progress?: (n: number) => void, area?:string): Promise<Content> {
+// Discover copies before requesting bytes. Small archives and resumable
+// packages use the same bounded retry and failover rules. Saved blocks are
+// scoped to their own data area and never use archive headers or indexes.
+async function download(s: Session, ref: BundleRef, progress?: Progress, area?:string): Promise<Content> {
   if (!s.scope) throw Error("Reinstall the original .amsapp on this device.");
-  if (!area && ref.bytes >= MiB) return downloadLarge(s, ref, progress);
-  const id = crypto.randomUUID(),
-    hash = ref.sha256;
-  const count = Math.ceil(ref.bytes / part);
-  return new Promise((resolve, reject) => {
-    let source = "",
-      next = 0,
-      received = 0,
-      retries = 0;
-    const parts: Uint8Array<ArrayBuffer>[] = [],
-      pending = new Set<number>(),
-      retried = new Set<number>(),
-      offers = new Set<string>(),
-      failed = new Set<string>();
-    let timer: ReturnType<typeof setTimeout>;
-    const incomplete = area ? "Incomplete app data. Retry with the original device online." :
-      "Incomplete app download. Update AMS on the device that installed it or reopen the original Chat card here.";
-    function end(error?: string) {
-      if (!receivers.delete(id)) return;
-      clearTimeout(timer);
-      if (error) reject(Error(error));
-      else resolve({ ref, archive: new Blob(parts) });
-    }
-    function send(index: number) {
-      const peer = source;
-      void sendBundle(s.scope, peer, { id, hash, index, area }).catch(() => {
-        if (receivers.has(id) && peer === source && s === session) {
-          if (peer && offers.size) changeSource();
-          else end("Couldn’t reach the fleet. Try again.");
-        }
-      });
-    }
-    function fill() {
-      while (pending.size < 8 && next < count) {
-        pending.add(next);
-        send(next++);
-      }
-      retries = 0;
-      wait();
-    }
-    function changeSource() {
-      // Start over with one other authenticated replica. Never mix partial
-      // archives or accept late replies from the previous source.
-      failed.add(source);
-      if (failed.size >= 3) return end(incomplete);
-      parts.length = 0;
-      pending.clear();
-      retried.clear();
-      next = received = retries = 0;
-      source = offers.values().next().value ?? "";
-      if (source) {
-        offers.delete(source);
-        fill();
-      } else {
-        // A fast bad response may have beaten a second device's offer.
-        send(-1);
-        wait();
-      }
-    }
-    function wait() {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (s !== session) return end("Fleet changed.");
-        if (!source && failed.size) return end(incomplete);
-        if (++retries > 2) {
-          if (source && offers.size) return changeSource();
-          end(area ? "This file isn’t cached here. Open AMS on a device with a copy, then retry." :
-            "Open AMS on a device that has this version, then retry.");
-          return;
-        }
-        if (!source) send(-1);
-        else for (const i of pending) send(i);
-        wait();
-      }, 5000);
-    }
-    receivers.set(id, ({ peer, packet }) => {
-      if (s !== session) {
-        end("Fleet changed.");
-        return;
-      }
-      const { index, data } = packet;
-      if (packet.hash !== hash || packet.area !== area || failed.has(peer)) return;
-      if (index === -1 && data === "ready") {
-        if (source) {
-          if (peer !== source && offers.size < 2) offers.add(peer);
-          return;
-        }
-        source = peer;
-        return fill();
-      }
-      if (source !== peer || !pending.has(index) || typeof data !== "string") return;
-      const expected = Math.min(part, ref.bytes - index * part);
-      let bytes: Uint8Array<ArrayBuffer> | undefined;
-      if (data.length <= 65536) {
-        try { bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0)); }
-        catch { /* Retry malformed base64 just like a short read. */ }
-      }
-      // Older clients can send the outer invitation instead of the archive.
-      // Don't download the rest of a known-bad file. Save blocks are opaque.
-      if (!area && index === 0 && bytes && hasPackageHeader(bytes)) return changeSource();
-      if (bytes?.length !== expected) {
-        if (retried.has(index)) return changeSource();
-        retried.add(index);
-        send(index);
-        return;
-      }
-      parts[index] = bytes;
-      pending.delete(index);
-      retried.delete(index);
-      received += bytes.length;
-      try { progress?.(received); }
-      catch { end("Couldn’t update download progress. Reopen the app."); return; }
-      if (received === ref.bytes) return end();
-      fill();
-    });
-    send(-1);
-    wait();
-  });
-}
-
-// Negotiate the optional compressed block index with an authenticated fleet
-// replica. The actual byte requests are ordinary v1 indices, including when
-// resuming from an older device which knows nothing about block indexes.
-async function downloadLarge(s: Session, ref: BundleRef, progress?: Progress): Promise<Content> {
+  const large = !area && ref.bytes >= MiB;
   const id = crypto.randomUUID(), hash = ref.sha256;
   const offers = new Map<string, boolean>(), failed = new Set<string>();
   const pending = new Map<number, (p: Packet) => void>();
+  let attempt = new AbortController();
   let wake: (() => void) | undefined, source = "";
   const current = () => {
     check(s);
-    if (!live(s).has(key(s, ref))) throw Error("App changed during download.");
+    if (!area && !live(s).has(key(s, ref))) throw Error("App changed during download.");
   };
   receivers.set(id, ({ peer, packet }) => {
-    if (packet.hash !== hash || packet.area !== undefined || failed.has(peer)) return;
+    if (packet.hash !== hash || packet.area !== area || failed.has(peer)) return;
     if (packet.index === -1 && packet.data === "ready") {
-      if (offers.size < 3 && peer !== source) offers.set(peer, packet.planned === true);
+      if (offers.size < 3 && peer !== source) offers.set(peer, large && packet.planned === true);
       wake?.();
     } else if (peer === source) pending.get(packet.index)?.(packet);
   });
-  async function request(index: number, page?: number) {
-    for (let attempt = 0; attempt < 3; ++attempt) {
+  // A newly opened window may be listening before the mesh has a route.
+  // A rejected send or an empty broadcast both need another discovery pass.
+  let lastProbe = -Infinity;
+  function probe() {
+    lastProbe = performance.now();
+    void sendBundle(s.scope, "", {id, hash, index:-1, area, wantPlan:large}).catch(()=>{});
+  }
+  async function discover() {
+    for (const delay of failed.size ? [500, 1200] : [400, 900, 1800, 3000, 4000, 5000]) {
       current();
-      const reply = await new Promise<Packet | undefined>((resolve, reject) => {
-        const timer = setTimeout(resolve, 5000);
-        pending.set(index, packet => {
-          if (page !== packet.page) return;
+      if (offers.size) return;
+      await new Promise<void>(resolve=>{
+        const timer = setTimeout(resolve, delay);
+        wake = () => { clearTimeout(timer); resolve(); };
+        probe();
+      });
+      wake = undefined;
+    }
+    current();
+  }
+  async function request(index: number, page?: number) {
+    for (const delay of [1400, 2600, 5000]) {
+      current();
+      if (attempt.signal.aborted) break;
+      const reply = await new Promise<Packet | undefined>(resolve => {
+        function finish(packet?: Packet) {
           clearTimeout(timer);
+          attempt.signal.removeEventListener("abort", cancel);
           resolve(packet);
+        }
+        const cancel = () => finish();
+        const timer = setTimeout(cancel, delay);
+        attempt.signal.addEventListener("abort", cancel, {once:true});
+        pending.set(index, packet => {
+          if (page === packet.page) finish(packet);
         });
-        void sendBundle(s.scope, source, { id, hash, index, page }).catch(error => {
-          clearTimeout(timer);
-          reject(error);
-        });
+        // Allow time for a route to reconnect. The timer also bounds a
+        // backend which accepted the request but never delivered the bytes.
+        void sendBundle(s.scope, source, { id, hash, index, page, area }).catch(()=>{});
       });
       pending.delete(index);
       if (reply) return reply;
+      if (offers.size || attempt.signal.aborted) break;
+      // Share one probe among all outstanding chunks.
+      if (performance.now() - lastProbe >= 1000) probe();
     }
-    throw Error("Download interrupted. Reopen the app to resume.");
+    throw Error("Download interrupted. Check that a device with a copy is online, then retry.");
   }
   async function indexPages() {
     const plan: Block[] = [];
@@ -718,17 +633,29 @@ async function downloadLarge(s: Session, ref: BundleRef, progress?: Progress): P
   async function read(offset: number, length: number) {
     const first = Math.floor(offset / part), end = Math.ceil((offset + length) / part);
     const parts: Blob[] = [];
+    let received = offset;
     for (let start = first; start < end; start += 8) {
       const results = await Promise.allSettled(Array.from({ length: Math.min(8, end - start) }, async (_, i) => {
         const index = start + i;
-        for (let attempt = 0; attempt < 2; attempt++) {
+        for (let tries = 0; tries < 2; tries++) {
           const { data } = await request(index);
+          if (attempt.signal.aborted) break;
           if (typeof data !== "string" || data.length > 65536) continue;
           let bytes: Uint8Array<ArrayBuffer>;
           try { bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0)); } catch { continue; }
-          if (!index && hasPackageHeader(bytes)) break;
-          if (bytes.length === Math.min(part, ref.bytes - index * part)) return new Blob([bytes]);
+          if (!area && !index && hasPackageHeader(bytes)) break;
+          if (bytes.length === Math.min(part, ref.bytes - index * part)) {
+            // Large archives otherwise show no progress until the first
+            // complete checkpoint. Count only the requested range.
+            const start = index * part;
+            received += Math.min(start + bytes.length, offset + length) - Math.max(start, offset);
+            progress?.(received);
+            return new Blob([bytes]);
+          }
         }
+        // One bad archive header invalidates all outstanding reads from this
+        // device. Don't retry the other seven chunks against a known bad copy.
+        attempt.abort();
         throw Error("Incomplete app download. Retry with another fleet device online.");
       }));
       for (const r of results) {
@@ -741,21 +668,19 @@ async function downloadLarge(s: Session, ref: BundleRef, progress?: Progress): P
   try {
     let error: unknown;
     while (failed.size < 3) {
-      current();
-      for (let attempt = 0; !offers.size && attempt < (failed.size ? 1 : 3); attempt++) {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(resolve, failed.size ? 750 : 5000);
-          wake = () => { clearTimeout(timer); resolve(); };
-          void sendBundle(s.scope, "", { id, hash, index: -1, wantPlan: true })
-            .catch(e => { clearTimeout(timer); reject(e); });
-        });
-        wake = undefined;
-      }
+      await discover();
       const next = offers.entries().next().value;
       if (!next) break;
       source = next[0];
       offers.delete(source);
+      attempt = new AbortController();
       try {
+        if (!large) {
+          const archive = await read(0, ref.bytes);
+          current();
+          if (!area && await hashBlob(archive) !== hash) throw Error("App package checksum mismatch.");
+          return {ref, archive};
+        }
         const plan = next[1] ? await indexPages() : undefined;
         const archive = await assemble(s.prefix, hash, ref.bytes, current, read, progress, plan);
         return { ref, archive };
@@ -764,9 +689,11 @@ async function downloadLarge(s: Session, ref: BundleRef, progress?: Progress): P
         error = e;
         failed.add(source);
         pending.clear();
+        progress?.(0);
       }
     }
-    throw error ?? Error("Open AMS on a device that has this version, then retry.");
+    throw error ?? Error(area ? "This file isn’t cached here. Open AMS on a device with a copy, then retry." :
+      "Open AMS on a device that has this version, then retry.");
   } finally {
     receivers.delete(id);
   }
@@ -834,16 +761,22 @@ export function connectBundles(scope: string, device: string, installed: () => I
       serving--;
     }
   }
-  if (scope)
-    void onBundle<Incoming>((e) => {
-      void incoming(e).catch(() => {});
-    })
-      .then((off) => {
-        if (session === s) stop = off;
-        else off();
-      })
-      .catch(() => console.warn("Package transfer listener unavailable"));
+  // The native event bridge can be starting up when the first window opens.
+  // A transient subscription failure must not make this window deaf forever.
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  async function listen(delay = 500) {
+    if (session !== s) return;
+    try {
+      const off = await onBundle<Incoming>(e => { void incoming(e).catch(() => {}); });
+      if (session === s) stop = off;
+      else off();
+    } catch {
+      if (session === s) retry = setTimeout(() => void listen(Math.min(delay * 2, 15000)), delay);
+    }
+  }
+  if (scope) void listen();
   return () => {
+    clearTimeout(retry);
     stop?.();
     if (s === session) {
       reader?.close();

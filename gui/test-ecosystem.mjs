@@ -1334,9 +1334,17 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal(await tile.getAttribute("data-app"),key);
     await p.evaluate(key=>window.testLibrary.saveGroup(undefined,"Games",[key,"devices"]),key);
     const folder=p.locator('.pages button[aria-label="Games group"]');
-    await folder.locator(partial).waitFor();
+    await folder.locator(".group-progress").locator(partial).waitFor();
+    await folder.locator(".mini-art").locator(partial).waitFor();
     await folder.click();
-    await p.locator(".inside").locator(partial).waitFor();
+    const member=p.locator(".inside .tile").filter({hasText:"Card Table"});
+    await member.locator(partial).waitFor();
+    await member.getByText("Downloading 62%",{exact:true}).waitFor();
+    assert.equal(await p.locator(".inside .tile").filter({hasText:"Devices"}).locator("[data-activity]").count(),0);
+    await popout.evaluate(()=>window.download.update("Downloading",7,8));
+    await member.locator('[data-activity="Downloading"][data-percent="87"]').waitFor();
+    await popout.evaluate(()=>window.download.update("Downloading",5,8));
+    await member.locator(partial).waitFor();
     await p.keyboard.press("Escape");
     await p.evaluate(key=>window.testLibrary.pin(0,key),key);
     await p.locator(".dock").locator(partial).waitFor();
@@ -1798,7 +1806,8 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       const samples=[];
       const watch=done=>{
         const job=activities.get("user:cards:phone");
-        samples.push(job?.phase==="Downloading" && job.percent===Math.floor(done*100/ref.bytes));
+        samples.push(done ? job?.phase==="Downloading" && job.percent===Math.floor(done*100/ref.bytes)
+          : job?.phase==="Finding copy" && job.percent===undefined);
       };
       const [result,second]=await Promise.all([window.cache.openBundle(ref,watch),window.cache.openBundle(ref,watch)]);
       if (second.html!==result.html || second.assets===result.assets) throw Error("Invalid concurrent launch");
@@ -1844,6 +1853,60 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       });
       assert.deepEqual(result,{status:{confirmed:1,total:2,checked:2},restored:"meeting",chunks:1});
     } finally {await phone.close();}
+  });
+  await t.test("One launch survives a cold fleet and a silent first package source",async()=>{
+    const p=await device();
+    const results=await p.evaluate(async()=>{
+      const {packAssets,MiB}=await import("/src/app-bundle.ts");
+      const {connectBundles,openBundle}=await import("/src/bundle-cache.ts");
+      const {activities}=await import("/src/app-activity.ts");
+      const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
+      const results=[];
+      for(const large of [false,true]){
+        const file=new Blob(Array.from({length:large?20:2},()=>crypto.getRandomValues(new Uint8Array(64000))));
+        const {archive,ref}=await packAssets([{path:"index.html",file:new Blob(["Ready"])},
+          {path:"test.bin",file}],2*MiB);
+        const records=[{app:{id:"test.retry",page:{bundle:ref}},instance:"copy"}];
+        // The first subscription can fail while a desktop window starts.
+        const listen=window.addEventListener;
+        window.addEventListener=function(type,...args){
+          if(type==="ams-app-bundle"){
+            window.addEventListener=listen;
+            throw Error("Event bridge starting");
+          }
+          return listen.call(this,type,...args);
+        };
+        const stop=connectBundles("fleet","client",()=>records,false);
+        let probes=0, misses=0, earlyProgress=false, cold=false, lostChunk=false;
+        registerBrowserBackend({app_bundle_send:async({scope,peer,packet})=>{
+          const respond=(from,data)=>window.dispatchEvent(new CustomEvent("ams-app-bundle",
+            {detail:{scope,peer:from,packet:{...packet,data}}}));
+          if(!peer){
+            probes++;
+            if(probes===1)throw Error("Fleet unavailable");
+            if(probes===2)return; // No peers yet.
+            respond(probes===3?"asleep":"desktop","ready");
+          } else if(peer==="asleep")misses++;
+          else {
+            if(packet.index===0 && !lostChunk){lostChunk=true;throw Error("Route changed");}
+            const offset=packet.index*32768;
+            const body=await archive.slice(offset,offset+32768).arrayBuffer();
+            respond(peer,btoa(String.fromCharCode(...new Uint8Array(body))));
+          }
+        }});
+        try {
+          const files=await openBundle(ref,done=>{
+            const job=activities.get("user:test.retry:copy");
+            if(!done && !probes)cold=job?.phase==="Finding copy" && job.percent===undefined;
+            if(done>0 && done<Math.min(ref.bytes,MiB) && job?.phase==="Downloading")earlyProgress=true;
+          });
+          results.push([files.html,ref.bytes>=MiB,cold,earlyProgress,misses>0,lostChunk,activities.size]);
+        } finally {stop();}
+      }
+      return results;
+    });
+    assert.deepEqual(results,[["Ready",false,true,true,true,true,0],["Ready",true,true,true,true,true,0]]);
+    await p.close();
   });
   await t.test("Retry a short chunk and fail over from a broken replica without mixing packages",async()=>{
     const frank=await device();

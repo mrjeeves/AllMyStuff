@@ -16,7 +16,13 @@
   import NetworkingTask from "./tasks/NetworkingTask.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
   import Icon from "./tasks/Icon.svelte";
-  import FilesSection from "./settings/FilesSection.svelte";
+  import StorageSection from "./settings/StorageSection.svelte";
+  import { storagePages, type StoragePage } from "../settings-storage";
+  let storagePage = $state<StoragePage>("overview");
+  const storageDetail = $derived(app.settingsTab === "files" && storagePage !== "overview");
+  $effect(() => {
+    if (app.settingsTab !== "files") storagePage = "overview";
+  });
   import NotificationsSection from "./settings/NotificationsSection.svelte";
   import DevicesSection from "./settings/DevicesSection.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
@@ -40,7 +46,8 @@
       { id:"notifications", label:"Notifications", icon:"bell", color:"#ed384c", keywords:"alerts sounds" },
       { id:"font_size", label:"Font Size", icon:"type", color:"#53758e", keywords:"display text size" },
       { id:"apps", label:"Apps", icon:"apps", color:"#4164ee" },
-      { id:"files", label:"Files", icon:"files", color:"#1785ee", keywords:"drive folder storage", hidden:nativePhone }
+      // Keep Settings links and Chat shortcuts to the old files route working.
+      { id:"files", label:"Storage", icon:"storage", color:"#1785ee", keywords:"fleetfiles space bins attachments quota copies reserve distribution offline packages", hidden:nativePhone }
     ],
     [
       { id:"always_on", label:"Always On", icon:"always", color:"#179960", keywords:"background service startup", hidden:!desktop },
@@ -63,7 +70,7 @@
     return !tab.hidden && search.toLocaleLowerCase().includes(term);
   })).filter(items => items.length));
   const results = $derived(!term ? [] : [
-    ...appIds.map(id => ({ key:builtInKey(id), label:pages[id], icon:id, hint:id === "security" ? "fleet pin recovery authenticator" : "" })),
+    ...appIds.map(id => ({ key:builtInKey(id), label:pages[id], icon:id, hint:id === "security" ? "fleet pin recovery authenticator" : id === "files" ? "folder canvas icon preview hidden files" : "" })),
     ...library.installed.map(({app:a}) => ({key:appKey(a.id), label:a.name, icon:appIcon(a), hint:a.publisher || ""}))
   ].filter(item => (item.label + " " + item.hint).toLocaleLowerCase().includes(term)));
   let sidebar = $state(false);
@@ -98,6 +105,7 @@
   }
   export function backWithinSettings() {
     if (index) return false;
+    if (storageDetail) { storagePage = "overview"; return true; }
     if (!sidebar && target && target === searchTarget) void showIndex();
     else if (detail) select("apps");
     else if (app.settingsReturnTab) select(app.settingsReturnTab);
@@ -115,6 +123,7 @@
     else goBack();
   }
   function select(tab: SettingsTab, id = "") {
+    storagePage = "overview";
     app.settingsReturnTab = undefined;
     searchTarget = index ? id : "";
     if (index) {
@@ -143,13 +152,17 @@
       <div class="path">
         <h1>{#if sidebar}Settings{:else}<button class="crumb" onclick={showIndex}>Settings</button>{/if}</h1>
         <Icon name="next" size={14}/>
-        {#if detail}
+        {#if storageDetail}
+          <button class="crumb parent" onclick={() => storagePage = "overview"}>Storage</button>
+        {:else if detail}
           <button class="crumb parent" onclick={() => select("apps")}>Apps</button>
         {:else}
           <strong>{tabs.find(tab => tab.id === app.settingsTab)?.label}</strong>
         {/if}
       </div>
-      {#if detail}
+      {#if storageDetail}
+        <div class="path"><Icon name="next" size={14}/><strong aria-current="page">{storagePages[storagePage]}</strong></div>
+      {:else if detail}
         <div class="path"><Icon name="next" size={14}/><strong aria-current="page" title={detail}>{detail}</strong></div>
       {/if}
     </div>
@@ -212,7 +225,7 @@
       {:else if app.settingsTab === "networking"}
         <NetworkingTask />
       {:else if app.settingsTab === "files" && (!isMobile() || app.browserWorkspace)}
-        <FilesSection />
+        <StorageSection {library} bind:page={storagePage}/>
       {:else if app.settingsTab === "devices"}
         <DevicesSection {addDevice} />
       {:else if app.settingsTab === "notifications"}

@@ -894,7 +894,7 @@
           <div class="space" role="alert">
             <strong>Needs {humanBytes(+space[1])} · {humanBytes(+space[2])} available</strong>
             <p>{app.browserWorkspace?"Check the Chat attachment limit or free up browser storage.":"Chat keeps a copy in your fleet’s Attachments folder. Check the attachment limit and storage allocations, or free up space in Fleetfiles."}</p>
-            <button class="btn small" onclick={()=>app.browserWorkspace ? app.openAppSettings(builtInKey("rooms")) : app.openSettings("files")}>Storage settings</button>
+            <button class="btn small" onclick={()=>app.openSettings("files")}>Storage settings</button>
             <button class="btn small" onclick={()=>app.openTask("files")}>Files &amp; Drives</button>
           </div>
         {:else if error || inbox.error}<div class="error" role="alert">{error || inbox.error}</div>{/if}

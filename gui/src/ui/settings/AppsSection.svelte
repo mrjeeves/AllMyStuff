@@ -3,6 +3,7 @@
   import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
   import { memberKey } from "../../app-layout";
   import type { Item } from "../tasks/catalog";
+  import FilesSection from "./FilesSection.svelte";
   import AppConnections from "./AppConnections.svelte";
   import AppPermissions from "./AppPermissions.svelte";
   import AppData from "./AppData.svelte";
@@ -67,7 +68,6 @@
       : "Choose a folder";
   const settings = $derived<Partial<Record<BuiltIn, SettingsTab>>>({
     devices: "devices",
-    files: !isMobile() || app.browserWorkspace ? "files" : undefined,
   });
   const tab = $derived(builtin && settings[builtin]);
   const inlineLaunch = $derived(
@@ -295,7 +295,9 @@
       {/if}
     </section>
   {/if}
-  {#if builtin === "rooms"}
+  {#if builtin === "files" && (!isMobile() || app.browserWorkspace)}
+    <FilesSection />
+  {:else if builtin === "rooms"}
     <ChatSection />
   {:else if builtin === "security"}
     <Security {library} settings />

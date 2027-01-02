@@ -20,10 +20,10 @@ state; they do not describe the shared canvas.
 
 ## Files settings and retention
 
-Settings has a desktop-only **Files** tab for the default Canvas/Details view,
+Use **Settings → Apps → Files & drives** for the default Canvas/Details view,
 thumbnail size, hidden-file visibility, and the preview sidebar. These
-presentation preferences use this device's local storage; changing them emits no
-fleet message. The tab also reports live canvas records, tombstones, and the
+presentation preferences stay on this device. On desktop, the same page also
+reports live canvas records, tombstones, and the
 current document epoch.
 
 Tombstones are normally permanent because they are what prevents an old offline

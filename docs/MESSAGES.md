@@ -205,7 +205,7 @@ the original and open it in another player.
   can download that file when a device in the sending fleet can supply it.
   They get access to the file alone.
 
-On desktop, **Settings → Apps → Chat** and **Settings → Files** edit the same
+On desktop, **Settings → Apps → Chat** and **Settings → Storage → Chat attachments** edit the same
 **Attachment storage** limit. By default, Chat can use all remaining
 protected Fleetfiles space. A custom limit caps the total for that folder
 within your allocation.

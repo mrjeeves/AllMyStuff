@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { builtInKey } from "../../app-options.svelte";
   import { untrack } from "svelte";
   import { app } from "../../store.svelte";
   import type { LocalFileLocation } from "../../tauri";
@@ -78,7 +79,7 @@
     <button aria-pressed={!managing} onclick={() => browse()}><Icon name="files" size={16}/>Browse</button>
     <button aria-pressed={managing} onclick={() => showDrives()}><Icon name="Drives" size={16}/>Drives</button>
   </div>
-  <button class="settings" title="Files settings" aria-label="Files settings" onclick={() => app.openSettings("files")}><Icon name="settings" /></button>
+  <button class="settings" title="Files &amp; drives settings" aria-label="Files &amp; drives settings" onclick={() => app.openAppSettings(builtInKey("files"))}><Icon name="settings" /></button>
   {#if !app.browserWorkspace}
   <button class="map" onclick={() => showDrives(true)}><Icon name="add" size={16}/>Map a drive</button>
   {/if}

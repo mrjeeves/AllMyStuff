@@ -12,8 +12,8 @@
     const action=browserCommand("chat_action");
     if(!action)throw Error("Chat is starting.");
     const info=await action({payload:{action:"attachment_space",limit}}) as {used:number;limit?:number};
-    const estimate=await navigator.storage?.estimate?.();
-    status={attachmentUsedBytes:info.used,logicalUsedBytes:estimate?.usage??0,protectedCapacityBytes:estimate?.quota??0,
+    const estimate=await navigator.storage?.estimate?.().catch(()=>undefined);
+    status={attachmentUsedBytes:info.used,logicalUsedBytes:estimate?.usage,protectedCapacityBytes:estimate?.quota,
       plan:{policy:{value:{attachmentLimitBytes:info.limit}}}};
   }
   let busy = $state(false);
@@ -23,8 +23,8 @@
   const editable = $derived(app.browserWorkspace || !app.inFleet || app.isFleetOwner || ["owner","manager","controller"].includes(app.myFleetRole ?? ""));
   const limit = $derived(status?.plan.policy.value.attachmentLimitBytes);
   const used = $derived(status?.attachmentUsedBytes ?? 0);
-  const available = $derived(Math.max(0,Math.min((status?.protectedCapacityBytes ?? 0) -
-    (status?.logicalUsedBytes ?? 0), (limit ?? Infinity) - used)));
+  const available = $derived(status?.protectedCapacityBytes == null || status.logicalUsedBytes == null
+    ? undefined : Math.max(0,Math.min(status.protectedCapacityBytes - status.logicalUsedBytes, (limit ?? Infinity) - used)));
 
   async function refresh() {
     try { if(app.browserWorkspace)return await browserStorage(); status = await fleetStorageStatus(); } catch(e) { error=String(e); }
@@ -53,7 +53,7 @@
 <div class="limits">
   <div class="line">
     <strong>Attachment storage</strong>
-    {#if status}<span>{humanBytes(used)} used · {humanBytes(available)} available</span>{/if}
+    {#if status}<span>{humanBytes(used)} used{#if available != null} · {humanBytes(available)} available{/if}</span>{/if}
   </div>
   <p>{app.browserWorkspace?"Sent files use this browser’s storage. Clearing site data removes those copies.":"Files you send are stored in Fleetfiles → Attachments."} Lowering the limit keeps files you’ve already sent.</p>
   {#if status}

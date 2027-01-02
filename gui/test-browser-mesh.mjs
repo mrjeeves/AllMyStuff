@@ -448,7 +448,7 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   const tabs = await sections.getByRole("button").evaluateAll(items => items.map(tab => tab.getAttribute("aria-label")));
   assert.deepEqual(tabs, [
     "This Device", "Fleet", "Networking", "Devices", "Notifications",
-    "Font Size", "Apps", "Files", "Updates", "Danger Zone",
+    "Font Size", "Apps", "Storage", "Updates", "Danger Zone",
   ]);
   await sections.getByRole("button", { name: "Danger Zone" }).click();
   await page.getByText("Purge Apps tombstones", {exact:true}).waitFor();

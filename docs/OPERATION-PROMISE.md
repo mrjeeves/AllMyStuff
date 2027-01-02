@@ -329,7 +329,7 @@ Logical namespace commit, content durability, native materialization, and physic
 
 ## Control-panel promise
 
-The Files settings area contains one Storage section that answers, without requiring infrastructure expertise:
+Settings contains one Storage section that answers, without requiring infrastructure expertise:
 
 1. How much protected storage do I have?
 2. How much is used, free, reserved, degraded, and pending repair?

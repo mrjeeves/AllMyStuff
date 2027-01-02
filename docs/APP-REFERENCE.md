@@ -556,6 +556,23 @@ installing a shared copy gets an empty namespace. Neither invitations nor app
 package exports include these files. A turn in Chat uses a separate, temporary
 context without access to the player's private files.
 
+### Save a user-visible copy
+
+Use `await ams.storage.saveAs("Report.docx", bytes)` from an Export action.
+The browser or desktop host asks where to save a copy. The filename is a
+suggestion. Pass a string, Blob, ArrayBuffer or typed array. The result is
+`true` after saving or starting a browser download and `false` on cancellation.
+Handle a rejected request separately. The app never learns the chosen path.
+
+Desktop suggests the app’s folder in Fleetfiles when available. Web users
+can choose Fleetfiles with an online storage host or save on this device.
+In Files & Drives, look under **Fleetfiles → app name**. Cancelling leaves
+the original intact. On hosts without `saveAs`, clearly label any private
+copy. Updated AMS can recover previous copies under **App Settings → App
+data → exports → Save As**. Ordinary `write` calls stay private.
+
+### Private file storage
+
 For a persistent world, divide the map into regions. A game can update a
 record at a fixed offset without reading the rest of the world into memory.
 

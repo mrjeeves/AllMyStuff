@@ -28,6 +28,8 @@
   import { inbox } from "../../chat.svelte";
   import { TurnSession, playTurns, opponents } from "../../turn-session.svelte";
   import AppSessionAccess from "./AppSessionAccess.svelte";
+  import AppExport from "./AppExport.svelte";
+  let exporter:ReturnType<typeof AppExport>;
   import { validTurnId } from "../../game-turns";
   import { canonicalNodeId } from "../../device-presence";
   import { meshCardText, shareableMesh } from "../../mesh-card";
@@ -330,13 +332,20 @@
           return;
         }
         requests++;
-        void volume.request(data.file).then(value=>{
+        const exporting=data.file.action==="saveAs";
+        const available=()=>valid() && !error && !app.settingsOpen && !saving && !feedPrompt;
+        const operation=exporting
+          ? (typeof data.file.path==="string" && data.file.path.length<=1024 && data.file.data instanceof Blob && available()
+            ? exporter.save(record.app.name,data.file.path,data.file.data,available)
+            : Promise.reject(Error("Save unavailable.")))
+          : volume.request(data.file);
+        void operation.then(value=>{
           if(data.file.action==="write" || data.file.action==="remove"){
             if(closed)flushFiles();
             else volumeTimer??=setTimeout(flushFiles,800);
           }
           if(!deviceLock.locked && library.installed.includes(record))channel.port1.postMessage({reply,value});
-        }).catch(e=>channel.port1.postMessage({reply,error:String(e)})).finally(()=>requests--);
+        }).catch(e=>channel.port1.postMessage({reply,error:exporting?"Save unavailable.":String(e)})).finally(()=>requests--);
         return;
       }
       if (data?.coedit !== undefined) {
@@ -1015,6 +1024,7 @@
     </dialog>
   {/if}
   <AppSessionAccess bind:this={appSession} name={record.app.name}/>
+  <AppExport bind:this={exporter}/>
   {#if back}
     <div class="edge" use:movable={"left"} style:--tab-offset={tabOffset("left")}>
       <button class="float back" aria-label="Back" title="Back" disabled={saving} onclick={saveAndClose}>

@@ -4,6 +4,9 @@
   import {app} from "../../store.svelte";
   import {bytesLabel} from "../../app-bundle";
   import {dataName as label} from "../../app-data";
+  import AppExport from "../tasks/AppExport.svelte";
+  import {exportName} from "../../app-export";
+  let exporter:ReturnType<typeof AppExport>;
   let {library,record}:{library:AppLibrary;record:Installation}=$props();
   const volume=$derived(library.data(record,app.fleetNetworkId,app.localId));
   type Summary=Awaited<ReturnType<typeof volume.status>>;
@@ -39,6 +42,7 @@
     finally{busy=false;version++;}
   }
 </script>
+<AppExport bind:this={exporter}/>
 {#if info}
   <div class="box">
     <label>
@@ -92,6 +96,14 @@
         {#each info.files as file}
           <div class="file">
             <span>{label(file.path)}<small>{size(file.cached)} of {size(file.bytes)} available offline</small></span>
+            {#if !file.database && file.path.startsWith("exports/")}
+              <button class="btn small" disabled={busy} onclick={()=>change(async()=>{
+                const source=volume;
+                const blob=await source.request({action:"read",path:file.path,expected:file.revision});
+                if(blob instanceof Blob && source===volume)
+                  await exporter.save(record.app.name,exportName(file.path),blob,()=>source===volume);
+              })}>Save As…</button>
+            {/if}
             <button class="btn small" disabled={busy} onclick={()=>removing=file.revision}>Delete</button>
           </div>
           {#if removing===file.revision}

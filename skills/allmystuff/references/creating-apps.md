@@ -88,6 +88,13 @@ Review the preview's `installing` list, version and visibility. For an authorize
 
 For multiplayer, turn cards or private saves see the multiplayer and game storage guide. Public availability, distributed saves and who can join a game are independent choices.
 
+For a user-facing **Export** button, check for `ams.storage.saveAs` and call
+`await ams.storage.saveAs("Report.pdf", bytes)`. AMS suggests the app’s
+Fleetfiles folder where available. Handle cancellation (`false`) and errors
+without claiming success. Keep working files in `ams.storage.write`. On older
+hosts, label a private `exports/` copy as app data so users know where to
+recover it. Verify cancellation and the saved file on desktop and web.
+
 ## Drive a running app
 
 Use `apps live ID --json` to discover the running desktop app’s actions and

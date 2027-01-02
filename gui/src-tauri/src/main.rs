@@ -55,6 +55,7 @@ use tauri_plugin_autostart::ManagerExt;
 mod agent_skills;
 mod app_client;
 mod app_commands;
+mod app_export;
 mod app_venue;
 mod backend_recovery;
 mod chat_files;
@@ -6433,6 +6434,7 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             .on_window_event(window, event);
     }
     if matches!(event, tauri::WindowEvent::Destroyed) {
+        app_export::close(window.label());
         let Some(state) = window.try_state::<AppState>() else {
             return;
         };
@@ -6783,6 +6785,9 @@ fn main() {
             files_namespace_list,
             app_pin_status,
             pin_backup::save_pin_backup,
+            app_export::choose_app_export,
+            app_export::append_app_export,
+            app_export::finish_app_export,
             app_library_snapshot,
             app_library_purge_tombstones,
             app_library_apply,

@@ -277,6 +277,73 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await p.close();
   });
 
+  await t.test("Save As keeps filenames, paths and cancellations under host control",async()=>{
+    const p=await device(true),id="test.save-as";
+    const html=`<button>Export</button><output></output><script>
+      document.querySelector("button").onclick=async()=>{
+        const out=document.querySelector("output");
+        out.textContent="pending";
+        const result=await ams.storage.saveAs("../Exports/Report.docx","editable");
+        out.textContent=typeof result+":"+result;
+      };
+    </script>`;
+    await p.evaluate(async({id,html})=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const app={format:"ams.app/v1",id,version:"1.0.0",name:"Reports",visibility:"private",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+      window.written=[];
+      window.showSaveFilePicker=async({suggestedName})=>({
+        createWritable:async()=>({
+          write:async b=>window.written.push([suggestedName,new TextDecoder().decode(b)]),
+          close:async()=>{}
+        })
+      });
+    },{id,html});
+    await run(p,"launch",{id});
+    const frame=p.frameLocator('iframe[title="Reports"]');
+    const dialog=p.getByRole("dialog",{name:"Save As"});
+    await frame.locator("button").click();
+    assert.doesNotMatch(await dialog.locator("input").inputValue(),/[\\/]/);
+    await dialog.getByText("Cancel",{exact:true}).click();
+    await frame.getByText("boolean:false").waitFor();
+    assert.deepEqual(await p.evaluate(()=>window.written),[]);
+    await frame.locator("button").click();
+    await dialog.locator("input").fill("../escape");
+    await dialog.getByText("Save to device").click();
+    await dialog.getByRole("alert").waitFor();
+    await dialog.locator("input").fill("Sample.docx");
+    await dialog.getByText("Save to device").click();
+    await frame.getByText("boolean:true").waitFor();
+    assert.deepEqual(await p.evaluate(()=>window.written),[["Sample.docx","editable"]]);
+    assert.deepEqual(await frame.locator("body").evaluate(()=>ams.storage.list()),[]);
+    // The real web ledger client creates the app folder on first use,
+    // reuses it on later saves and refuses to overwrite a previous copy.
+    const writes=await p.evaluate(async()=>{
+      const {saveToFleet}=await import("/src/app-export.ts");
+      const {webFleetFiles}=await import("/src/browser/browser-fleetfiles.ts");
+      const entries=[],writes=[];
+      const ledger={
+        index:async()=>entries,
+        write:async(peer,actor,path,counter,file)=>{
+          const dir=file==="directory";
+          writes.push([path,dir?"dir":await file.text()]);
+          entries.push({operation:String(counter),path,version:{actor,counter},kind:dir?"directory":"file",
+            size:dir?0:file.size,tombstone:false,sha256:dir?null:"a".repeat(64)});
+        }
+      };
+      const web=webFleetFiles(ledger,"phone","test-export",()=>["computer"],()=>{},()=>{},()=>{});
+      const save=name=>saveToFleet(web,"Docs",name,new Blob(["sample"]),()=>true);
+      try{
+        await save("First.docx");await save("Second.docx");
+        try{await save("First.docx");throw Error("Accepted duplicate");}
+        catch(e){if(!e.message.includes("already in use"))throw e;}
+        return writes;
+      }finally{web.close()}
+    });
+    assert.deepEqual(writes,[["Desktop/Docs","dir"],["Desktop/Docs/First.docx","sample"],["Desktop/Docs/Second.docx","sample"]]);
+    await p.close();
+  });
   await t.test("The host approves a named data feed once and keeps the page offline",async()=>{
     const p=await device(true),id="test.feed";
     let calls=0;

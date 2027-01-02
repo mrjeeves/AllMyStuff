@@ -66,6 +66,11 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     });
   }
   const storage=Object.freeze({
+    saveAs(name,data){
+      if(typeof name!=="string" || !(typeof data==="string" || data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)))
+        return Promise.reject(TypeError("Choose a filename and a string, Blob or bytes."));
+      return file("saveAs",name,{data:new Blob([data])});
+    },
     write(path,data,offset){
       if(!(typeof data==="string" || data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)))
         return Promise.reject(TypeError("Write a string, Blob or bytes."));

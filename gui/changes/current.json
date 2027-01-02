@@ -1,42 +1,21 @@
 {
-  "version": "0.6.32",
+  "version": "0.6.33",
   "date": "2027-01-02",
   "items": [
     {
       "icon": "apps",
-      "title": "Explore 39 apps in the AllMyStuff Domain Library",
-      "detail": "Browse the collection at allmystuff.works/library. Choose an app to review in AMS, or save the library to your fleet and come back later."
+      "title": "Open an app you installed on another device",
+      "detail": "AMS now shows when it’s looking for a copy. If a device stops responding, AMS retries missing pieces and looks for another copy while you keep the app open."
     },
     {
       "icon": "home",
-      "title": "Open folders without shifting Home",
-      "detail": "Folders expand over nearby icons and fit the space on screen. New layouts start with Tideline. Drag either group of edge controls in a supported app to remember its position on this device."
+      "title": "See which app is downloading in a folder",
+      "detail": "Progress follows the app icon inside the folder. Open the folder to see its name and progress together. Icons wait until the folder finishes expanding on hover before accepting clicks."
     },
     {
       "icon": "shield",
-      "title": "Choose what each app can use",
-      "detail": "Allow or block the microphone and camera separately on each device. Supported apps can ask AMS to check a PIN before opening a sensitive view. The app only receives the result."
-    },
-    {
-      "icon": "apps",
-      "title": "Let your agent help in a running app",
-      "detail": "Apps can offer actions to a local agent. Review the actions, allow one session and press Stop whenever you want to take over.",
-      "platform": "desktop"
-    },
-    {
-      "icon": "files",
-      "title": "See what uses your fleet storage",
-      "detail": "Open Settings → Storage to explore space used by Fleetfiles and choose how much to offer. Find file browsing and drive preferences in Settings → Apps → Files & Drives."
-    },
-    {
-      "icon": "mesh",
-      "title": "Check how your devices connect",
-      "detail": "Fleet settings now show connection protection and compatibility details from MyOwnMesh 0.4.15. Supported apps can also refresh approved data feeds, including weather forecasts."
-    },
-    {
-      "icon": "settings",
-      "title": "Keep one previous version after updating",
-      "detail": "Desktop updates clean up older versions and retain a previous copy for recovery. This release also fixes an issue opening shared apps on Mac.",
+      "title": "Choose when your agent needs to ask",
+      "detail": "AMS remembers Allow or Deny for each app on this computer. Use Stop to end a session. In Settings → Apps, revoke access or turn on Ask every time.",
       "platform": "desktop"
     }
   ]

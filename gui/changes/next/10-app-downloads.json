@@ -1,5 +1,0 @@
-{
-  "icon": "apps",
-  "title": "Open an app you installed on another device",
-  "detail": "AMS now shows when it’s looking for a copy. If a device stops responding, AMS retries missing pieces and looks for another copy while you keep the app open."
-}

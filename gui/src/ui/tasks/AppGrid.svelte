@@ -792,7 +792,7 @@
       dialog.close();
       return;
     }
-    return positionFolder(dialog, strip, icon, folderSize);
+    return positionFolder(dialog, strip, icon, folderSize, previewing);
   });
   async function edit(group?: AppGroup, members?: string[]) {
     original = group;

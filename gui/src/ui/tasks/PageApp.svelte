@@ -33,8 +33,12 @@
   import { PUBLIC_VENUE_ID } from "../../venues";
 
   import type { AppLibrary } from "../../app-library.svelte";
-  import { watchWidget } from "../../widget-snapshot";
+  import { watchWidget, excludeWidgetFrame } from "../../widget-snapshot";
   import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
+  import { mediaScope } from "../../app-media";
+  import { sourceOf } from "../../domain-library";
+  import AppMedia from "./AppMedia.svelte";
+  let media:AppMedia;
   let feedPrompt=$state.raw<FeedPrompt>();
   function finishFeed(choice:"allow"|"off"|"ask"){
     feedPrompt?.answer(choice);
@@ -246,6 +250,7 @@
     social?.mute();
     social?.setScene(null);
     finishFeed("ask");
+    media.reset();
     port?.close();
     port = undefined;
     endEditing();
@@ -260,7 +265,7 @@
   function attach(frame: HTMLIFrameElement, files?: Awaited<ReturnType<typeof openBundle>>) {
     // Bind only to the original srcdoc, never to a later navigation.
     if (frame !== currentFrame || closed) return;
-    if (attached === frame) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
+    if (attached === frame) { media.reset(); port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
     attached = frame;
     suggestions = {};
     const channel = new MessageChannel();
@@ -283,9 +288,19 @@
         barrier!.finish(!data.failed && data.save===checkpoint && checkpoint===storage.read());
         return;
       }
+      if(data?.hideFromWidgets===true && Number.isSafeInteger(data.id)) {
+        excludeWidgetFrame(frame);
+        channel.port1.postMessage({reply:data.id,value:true});
+        return;
+      }
+      if(data?.media!==undefined) {
+        if(data.media==="live" || data.media==="capture") excludeWidgetFrame(frame);
+        media.message(data,channel.port1,valid);
+        return;
+      }
       if(data?.feed!==undefined && Number.isSafeInteger(data.id)){
         const reply=data.id;
-        if(requests>=64){channel.port1.postMessage({reply,error:"Feed busy."});return;}
+        if(requests>=64 || media.busy()){channel.port1.postMessage({reply,error:"Feed busy."});return;}
         requests++;
         void readFeed(data.feed,data.input,data.interactive===true).then(value=>{
           if(valid())channel.port1.postMessage({reply,value});
@@ -797,6 +812,7 @@
     release(){
       // Detach the sandbox before the peer can start playing. Don't send a
       // departure or elect a replacement host when moving a live seat.
+      media.reset();
       port?.close(); port=undefined; frameReady=false;
       session?.yieldSeat(); session=undefined;
       committed=true;choices=undefined;moving="Game moved";
@@ -954,6 +970,7 @@
       window.removeEventListener("pagehide",finish);
       closed=true;
       finishFeed("ask");
+      media?.reset();
       clearTimeout(returnTimer);
       barrier?.finish(false);
       endEditing();offHandoff?.();transfer.close();
@@ -968,6 +985,9 @@
 </script>
 
 <section class="page-app">
+  <AppMedia bind:this={media} name={record.app.name} frame={currentFrame}
+    available={!!currentFrame && !blocked && !moving && !saving && !turns && !app.settingsOpen && !feedPrompt}
+    scope={mediaScope(record,app.fleetNetworkId,app.localId,sourceOf(library,record)?.pin)}/>
   {#if feedPrompt}
     <dialog class="feed" use:showFeed aria-labelledby="feed-title" oncancel={()=>finishFeed("ask")}>
       <small>AllMyStuff · Data feed</small>
@@ -1217,7 +1237,7 @@
     {:then files}
       {#key frameVersion}
         <iframe bind:this={currentFrame} use:watchWidget={{record,library}} title={record.app.name} sandbox="allow-scripts" referrerpolicy="no-referrer"
-          allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+          allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'"
           srcdoc={pageDocument(page.html, initial,files ? loader : "", snapshot, handoffLaunch)} onload={e=>attach(e.currentTarget as HTMLIFrameElement, files)}></iframe>
       {/key}
     {:catch reason}

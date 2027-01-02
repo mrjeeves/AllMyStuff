@@ -41,6 +41,21 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   })});
   const pendingIO=new Map();
   let requestId=0;
+  const mediaSessions=new Map();
+  function inputRequest(media,input,options) {
+    if(!port || paused || pendingIO.size>=64)return Promise.reject(Error("Input unavailable."));
+    if(input!=="microphone" && input!=="camera")return Promise.reject(Error("Unknown input."));
+    if(media==="live" && typeof options?.onFrame!=="function")return Promise.reject(Error("Provide onFrame."));
+    return new Promise((resolve,reject)=>{
+      const id=++requestId, request={media,input,id};
+      pendingIO.set(id,{request,reject,resolve:value=>{
+        if(media==="capture")return resolve(value);
+        mediaSessions.set(id,options);
+        resolve(Object.freeze({stop:()=>port.postMessage({media:"stop",id})}));
+      }});
+      port.postMessage(request);
+    });
+  }
   function file(action,path,options={}) {
     if(paused)return Promise.reject(Error("Game transfer in progress."));
     return new Promise((resolve,reject)=>{
@@ -76,6 +91,20 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
       }
     }),
     launchReason: ${handoff ? '"handoff"' : '"open"'},
+    privacy:Object.freeze({
+      hideFromWidgets(){
+        if(paused || pendingIO.size>=64)return Promise.reject(Error("Privacy request unavailable."));
+        return new Promise((resolve,reject)=>{
+          const id=++requestId, request={hideFromWidgets:true,id};
+          pendingIO.set(id,{resolve,reject,request});
+          if(port)port.postMessage(request);
+        });
+      }
+    }),
+    media:Object.freeze({
+      open:(input,options)=>inputRequest("live",input,options),
+      capture:input=>inputRequest("capture",input)
+    }),
     feeds: Object.freeze({
       read(feed,input,options) {
         if(paused || pendingIO.size>=64)return Promise.reject(Error("Feed busy."));
@@ -167,6 +196,18 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     ${loader ? 'window.addEventListener("load",ready,{once:true});' : 'ready();'}
     if (pending) {port.postMessage({save:pending});pending=undefined;}
     port.onmessage = ({ data }) => {
+      if(data.mediaFrame) {
+        const id=data.mediaFrame;
+        try { mediaSessions.get(id)?.onFrame(data.packet); }
+        finally { port.postMessage({media:"ack",id}); }
+        return;
+      }
+      if(data.mediaEnded) {
+        const session=mediaSessions.get(data.mediaEnded);
+        mediaSessions.delete(data.mediaEnded);
+        session?.onStop?.(data.reason);
+        return;
+      }
       if(data.event==="resume-play"){
         savingForMove=paused=undefined;
         if(hiddenForMove){

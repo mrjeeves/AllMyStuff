@@ -7,13 +7,16 @@ export type CapturePacket = { samples: Int16Array; rate: number } | { jpeg: Uint
 // never another device prompt or encoder. Cancellation also covers a pending picker.
 export async function captureCall(
   kind: CallSource, signal: AbortSignal, ended: () => void,
+  photo = false,
 ) {
   const devices = navigator.mediaDevices;
   const stream = await (kind === "screen"
     ? devices.getDisplayMedia({ video: { frameRate: { ideal: 10, max: 15 } }, audio: false })
     : devices.getUserMedia(kind === "mic"
       ? { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }
-      : { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } } }));
+      : { video: photo
+          ? { facingMode:{ideal:"environment"}, width:{ideal:1920}, height:{ideal:1440} }
+          : { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } } }));
   const stop = () => stream.getTracks().forEach(track => track.stop());
   if (signal.aborted) { stop(); return; }
   signal.addEventListener("abort", stop, {once: true});

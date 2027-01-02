@@ -1194,7 +1194,7 @@ dependencies = [
 [[package]]
 name = "myownmesh-protocol"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=ea3d3c801027647b9bd1a582c8871b4e23c213bb#ea3d3c801027647b9bd1a582c8871b4e23c213bb"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3#7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -1213,7 +1213,7 @@ dependencies = [
 [[package]]
 name = "myownmesh-secrets"
 version = "0.4.15"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=ea3d3c801027647b9bd1a582c8871b4e23c213bb#ea3d3c801027647b9bd1a582c8871b4e23c213bb"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?rev=7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3#7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3"
 dependencies = [
  "data-encoding",
  "dirs",

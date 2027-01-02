@@ -2,19 +2,19 @@
 # backend used to *be*: presence + the route handshake + every media plane
 # (screen / camera / audio / input / terminal / files / clipboard / sites).
 # It was lifted out of `gui/src-tauri` so it can run with no webview at all
-# â€” `allmystuff serve` on a headless box â€” while the GUI links the very same
+# — `allmystuff serve` on a headless box — while the GUI links the very same
 # code and supplies a Tauri-backed [`UiSink`] for its front-end events.
 #
 # Its own Cargo workspace, including the LAN bridge, keeps the heavy
-# media stack (xcap / cpal / openh264 / nokhwa / opus / â€¦) out of the root
-# library workspace, exactly like `gui/` â€” see the root `Cargo.toml`.
+# media stack (xcap / cpal / openh264 / nokhwa / opus / …) out of the root
+# library workspace, exactly like `gui/` — see the root `Cargo.toml`.
 [workspace]
 members = ["lan"]
 
 [package]
 name = "allmystuff-node"
 version = "0.6.33"
-description = "AllMyStuff headless mesh node â€” runs this machine on the mesh (presence + screen/camera/audio/input/terminal/files routes) with no GUI."
+description = "AllMyStuff headless mesh node — runs this machine on the mesh (presence + screen/camera/audio/input/terminal/files routes) with no GUI."
 authors = ["AllMyStuff contributors"]
 license = "MIT"
 edition = "2021"
@@ -40,7 +40,7 @@ harness = false
 # Hardware video encode runs behind one frame-send-tested step-down ladder
 # (`video::make_h264_codec`) that falls to software openh264 when no hardware
 # encoder produces frames. On Windows the ladder uses Media Foundation (the
-# GPU's own H.264 MFT â€” NVENC/QSV/AMF â€” via the `windows` crate we already link
+# GPU's own H.264 MFT — NVENC/QSV/AMF — via the `windows` crate we already link
 # for DXGI capture, so no extra toolchain). The `hwenc` feature below adds the
 # FFmpeg vendor encoders for Linux/macOS hosts that opt in.
 [features]
@@ -53,14 +53,14 @@ harness = false
 # Linux/macOS hosts that want vendor HW encode build `--features hwenc`.
 #
 # The pinned `ffmpeg-next` major must match the FFmpeg the build/runtime machine
-# carries â€” bump it alongside a platform's bundled FFmpeg (the encode code
+# carries — bump it alongside a platform's bundled FFmpeg (the encode code
 # itself is version-agnostic). At runtime the ladder still falls back to
 # openh264 when no hardware encoder produces frames.
 default = ["host"]
 hwenc = ["host", "dep:ffmpeg-next"]
 
 # Field-test instrumentation the fork added: the periodic telemetry line
-# (telemetry.rs â€” CPU/GPU-engine/VRAM every second). Diagnostic/prototype
+# (telemetry.rs — CPU/GPU-engine/VRAM every second). Diagnostic/prototype
 # builds opt into that sampler with `--features field-telemetry`; ordinary dev
 # and release builds stay silent by default. Verbose file logging remains a
 # separate, runtime-only opt-in through the app setting or
@@ -68,15 +68,15 @@ hwenc = ["host", "dep:ffmpeg-next"]
 # either diagnostic path.
 field-telemetry = []
 
-# The capture/inject planes â€” everything that touches THIS machine's screen,
+# The capture/inject planes — everything that touches THIS machine's screen,
 # camera, microphone, speakers, keyboard, PTYs, and OS clipboard. ON by
 # default: every desktop/server build wants them. The one build that turns
 # them off is iOS (the GUI links the engine `--no-default-features` there):
-# the app sandbox has none of these to give â€” no fork/exec for a PTY, no
-# screen grab, no input injection â€” so each plane module swaps for a same-API
+# the app sandbox has none of these to give — no fork/exec for a PTY, no
+# screen grab, no input injection — so each plane module swaps for a same-API
 # stub (see `src/stubs/`) and the node becomes a pure *viewer* node. The
 # viewer planes (H.264/opus decode, the terminal output queues) are NOT here
-# â€” they stay in every build; watching other machines is the whole point of
+# — they stay in every build; watching other machines is the whole point of
 # a capture-less node.
 host = [
     "dep:allmystuff-lan",
@@ -87,7 +87,7 @@ host = [
     "dep:enigo",
     "dep:nokhwa",
     "dep:clipboard-rs",
-    # â€¦and the per-OS capture underpinnings (see the target tables below):
+    # …and the per-OS capture underpinnings (see the target tables below):
     # the ScreenCast portal + DPMS on Linux, the IOKit display-sleep
     # assertion on macOS.
     "dep:zbus",
@@ -95,7 +95,7 @@ host = [
     "dep:xcb",
 ]
 
-# The audio plane alone â€” split out of `host` because it's the one capture
+# The audio plane alone — split out of `host` because it's the one capture
 # plane iOS *can* run: cpal has a CoreAudio backend there, so a capture-less
 # phone build adds `audio-io` and gets real playback of inbound streams (and
 # a working mic source) while every other plane stays stubbed. `host`
@@ -104,15 +104,15 @@ host = [
 audio-io = ["dep:cpal"]
 
 [dependencies]
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb" }
-myownmesh-secrets = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb" }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
+myownmesh-secrets = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
 allmystuff-lan = { path = "lan", optional = true }
 # Hardware H.264 (and later HEVC/AV1) encode across every vendor behind one
-# API â€” `h264_nvenc` is real NVENC, plus AMF/QSV/VideoToolbox/VA-API. Optional
+# API — `h264_nvenc` is real NVENC, plus AMF/QSV/VideoToolbox/VA-API. Optional
 # so a software-only build needs no FFmpeg toolchain; see the `hwenc` feature.
 ffmpeg-next = { version = "6.1", optional = true }
 
-# Async runtime â€” control-socket client + the media-plane tasks. "process"
+# Async runtime — control-socket client + the media-plane tasks. "process"
 # backs the daemon self-update the spawner runs when the installed myownmesh
 # is older than the pin; "signal" handles SIGINT/SIGTERM for a clean serve
 # shutdown.
@@ -148,7 +148,7 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 
 # SIMD-accelerated byte scanning for the pacer's Annex-B start-code walk
-# (already in the tree transitively â€” this only makes it a direct dep).
+# (already in the tree transitively — this only makes it a direct dep).
 memchr = "2"
 
 # System RNG for minting a fleet's shared key (the owned-roster grouping
@@ -157,8 +157,8 @@ getrandom = "0.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# AllMyStuff's own crates â€” the scanner, the graph model, the wire types,
-# the hardwareâ†’capability bridge, the session state machine, and the
+# AllMyStuff's own crates — the scanner, the graph model, the wire types,
+# the hardware→capability bridge, the session state machine, and the
 # self-updater. Pulled by path from the sibling library workspace.
 allmystuff-inventory = { path = "../crates/allmystuff-inventory" }
 allmystuff-graph = { path = "../crates/allmystuff-graph" }
@@ -173,25 +173,25 @@ allmystuff-updater = { path = "../crates/allmystuff-updater" }
 allmystuff-cec-protocol = { path = "../crates/allmystuff-cec-protocol" }
 allmystuff-cec-consent = { path = "../crates/allmystuff-cec-consent" }
 
-# Cross-platform audio capture + playback for the media plane â€” CoreAudio
+# Cross-platform audio capture + playback for the media plane — CoreAudio
 # on macOS, WASAPI on Windows, ALSA on Linux.
 cpal = { version = "0.15", optional = true }
-# Cross-platform PTY for the mesh-native terminal â€” openpty on Unix, ConPTY
-# on Windows â€” so a terminal session behaves the same across the whole OS
+# Cross-platform PTY for the mesh-native terminal — openpty on Unix, ConPTY
+# on Windows — so a terminal session behaves the same across the whole OS
 # matrix without an sshd anywhere.
 # `xpty` is an API-compatible portable-pty fork whose Windows default omits
 # PSEUDOCONSOLE_INHERIT_CURSOR. That flag makes a headless ConPTY wait forever
-# for a DSR cursor reply â€” exactly the service/session-agent terminal deadlock.
+# for a DSR cursor reply — exactly the service/session-agent terminal deadlock.
 portable-pty = { package = "xpty", version = "0.3.6", optional = true }
 # Screen capture (PipeWire / AVFoundation; the in-house DXGI path on
 # Windows lives in win_capture.rs).
 xcap = { version = "0.9", optional = true }
-# `simd` = runtime-detected AVX2 fDCT/color-convert â€” a multiple of encode
+# `simd` = runtime-detected AVX2 fDCT/color-convert — a multiple of encode
 # speed on typical x86-64 desktops, plain safe Rust elsewhere.
 jpeg-encoder = { version = "0.7", features = ["simd"], optional = true }
 # Keyboard/mouse injection for inbound input/terminal control routes.
 enigo = { version = "0.6", optional = true }
-# Camera capture for video routes â€” V4L2 / AVFoundation / Media Foundation.
+# Camera capture for video routes — V4L2 / AVFoundation / Media Foundation.
 nokhwa = { version = "0.10", features = ["input-native"], optional = true }
 # H.264 encode/decode for the mesh's video track lane (Cisco's encoder,
 # built from source). MJPEG stays the fallback.
@@ -202,22 +202,22 @@ opus = "0.3"
 # Access units ride the daemon control socket as base64.
 base64 = "0.22"
 # Verifying a recorded PID is actually a `myownmesh` process before we
-# signal it â€” the self-heal gate that lets us replace *our* orphaned
+# signal it — the self-heal gate that lets us replace *our* orphaned
 # daemon without ever touching one we didn't start (and guards PID reuse).
 sysinfo = "0.38"
-# Cross-platform *rich* clipboard â€” text, image, and file lists â€” for the
+# Cross-platform *rich* clipboard — text, image, and file lists — for the
 # clipboard plane. The clipboard-manager bits the GUI used are a webview
 # concern and stay in the GUI; this is the OS-clipboard side the node owns.
 clipboard-rs = { version = "0.3.5", optional = true }
 # The per-pixel hot loops (frame downscale/strip), split out so dev builds
-# optimize them â€” see the crate's manifest.
+# optimize them — see the crate's manifest.
 allmystuff-pixels = { path = "pixels" }
 
 [dev-dependencies]
 tempfile = "3"
 
 # `libc::kill` for graceful daemon/node teardown (SIGTERM-then-SIGKILL) and
-# for SIGTERM-ing an orphaned daemon we're replacing â€” needed on every unix,
+# for SIGTERM-ing an orphaned daemon we're replacing — needed on every unix,
 # macOS included (it has no PR_SET_PDEATHSIG, so this is its only lever).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -265,7 +265,7 @@ windows = { version = "0.61", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
     "Win32_Graphics_DXCore",
-    # PDH â€” the vendor-neutral WDDM counters behind the telemetry line
+    # PDH — the vendor-neutral WDDM counters behind the telemetry line
     # (per-engine GPU utilization + VRAM: same counters on NVIDIA/AMD/
     # Intel, which is what makes the field logs comparable across boxes).
     "Win32_System_Performance",
@@ -278,7 +278,7 @@ windows = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
     # Media Foundation: the hardware H.264 encoder path (mediafoundation.rs).
-    # Drives the GPU's own H.264 MFT (NVENC/QSV/AMF) with no FFmpeg toolchain â€”
+    # Drives the GPU's own H.264 MFT (NVENC/QSV/AMF) with no FFmpeg toolchain —
     # MF ships inside Windows itself. Com/Variant back the MFT activation and
     # the ICodecAPI low-latency/force-keyframe knobs.
     "Win32_Media_MediaFoundation",
@@ -300,7 +300,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell_Common",
-    # timeBeginPeriod/timeEndPeriod â€” the stream's 1 ms timer-resolution
+    # timeBeginPeriod/timeEndPeriod — the stream's 1 ms timer-resolution
     # guard (os_perf.rs); without it the pacing sleeps quantize at ~15.6 ms.
     "Win32_Media",
     "Win32_NetworkManagement_WNet",
@@ -315,11 +315,11 @@ windows-sys = { version = "0.60", features = [
     "Win32_System_JobObjects",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
-    # GetSystemCpuSetInformation + SYSTEM_CPU_SET_INFORMATION â€” the hybrid
+    # GetSystemCpuSetInformation + SYSTEM_CPU_SET_INFORMATION — the hybrid
     # P/E-core detection behind the media threads' CPU-set preference
     # (os_perf.rs).
     "Win32_System_SystemInformation",
-    # QueryPerformanceCounter/Frequency â€” mapping DXGI's QPC LastPresentTime
+    # QueryPerformanceCounter/Frequency — mapping DXGI's QPC LastPresentTime
     # onto the monotonic clock for the M1 capture-age span (win_capture.rs).
     "Win32_System_Performance",
     # ProcessIdToSessionId validates that CEC Support only reuses an
@@ -329,7 +329,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_SecurityCenter",
     "Win32_System_Environment",
-    # OpenInputDesktop/SetThreadDesktop/GetUserObjectInformationW â€” the desktop
+    # OpenInputDesktop/SetThreadDesktop/GetUserObjectInformationW — the desktop
     # following in win_privilege that lets capture and input track the UAC
     # secure desktop instead of freezing and going deaf on it.
     "Win32_System_StationsAndDesktops",
@@ -341,7 +341,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_UI_WindowsAndMessaging",
     # Monitor topology for the telemetry line (EnumDisplayDevices/
-    # EnumDisplaySettings â€” the multi-monitor field-test picture).
+    # EnumDisplaySettings — the multi-monitor field-test picture).
     "Win32_Graphics_Gdi",
     "Win32_UI_Shell",
 ] }
@@ -360,7 +360,7 @@ opt-level = "s"
 strip = true
 
 # The media plane touches every screen pixel every frame; the crates doing
-# that work get speed while the rest stays optimized for size â€” and dev
+# that work get speed while the rest stays optimized for size — and dev
 # builds get the same treatment so a source-run streams at a usable rate.
 [profile.release.package.jpeg-encoder]
 opt-level = 3

@@ -1,14 +1,14 @@
 # The GUI's Rust crate lives outside the main Cargo workspace so a
 # `cargo build --workspace` / `cargo test --workspace` at the repo root
 # stays fast and webview-free (no Tauri compile). An empty `[workspace]`
-# table makes this crate its own single-member workspace root â€” the same
+# table makes this crate its own single-member workspace root — the same
 # split MyOwnMesh uses for its GUI.
 [workspace]
 
 [package]
 name = "allmystuff-gui"
 version = "0.6.33"
-description = "AllMyStuff GUI â€” Tauri shell: scans this machine and talks to the myownmesh daemon over its control socket."
+description = "AllMyStuff GUI — Tauri shell: scans this machine and talks to the myownmesh daemon over its control socket."
 authors = ["AllMyStuff contributors"]
 license = "MIT"
 edition = "2021"
@@ -22,7 +22,7 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# `tray-icon` powers the notification-area / menu-bar icon and its menu â€” the
+# `tray-icon` powers the notification-area / menu-bar icon and its menu — the
 # home AllMyStuff keeps while "Always On" hides its window to the tray.
 tauri = { version = "2", features = ["tray-icon"] }
 sha2 = "0.10"
@@ -31,28 +31,28 @@ tauri-plugin-deep-link = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
-# "Start with computer" â€” registers a per-user login item (Windows Run key /
+# "Start with computer" — registers a per-user login item (Windows Run key /
 # macOS LaunchAgent / Linux ~/.config/autostart), no admin needed.
 tauri-plugin-autostart = "2"
-# Single-instance guard â€” a second launch of AllMyStuff (double-click, login
+# Single-instance guard — a second launch of AllMyStuff (double-click, login
 # item, `open` again) hands off to the already-running process and exits,
 # instead of standing up a rival app with its own node + daemon. The handoff
 # fires a callback here that reveals the existing window. Must be the first
 # plugin registered (see `main`).
 tauri-plugin-single-instance = "2"
 
-# The headless mesh **node engine** â€” every media plane (screen / camera /
+# The headless mesh **node engine** — every media plane (screen / camera /
 # audio / input / terminal / files / clipboard / sites), the route handshake,
 # presence, ownership, and the daemon spawner. It used to live right here in
 # `src/`; it was lifted into its own crate so `allmystuff serve` can run it
 # with no webview. The GUI is now a thin Tauri shell over it that supplies a
 # Tauri-backed `UiSink` for front-end events. All the heavy native deps
 # (cpal / xcap / openh264 / nokhwa / opus / enigo / portable-pty /
-# clipboard-rs / interprocess / pipewire / â€¦ ) come transitively through it,
+# clipboard-rs / interprocess / pipewire / … ) come transitively through it,
 # which is why they're no longer listed here.
 allmystuff-node = { path = "../../node" }
 
-# Async runtime â€” Tauri commands run on it; `setup` spawns the daemon
+# Async runtime — Tauri commands run on it; `setup` spawns the daemon
 # bring-up + session start on it.
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "io-util", "net", "process", "fs"] }
 
@@ -76,11 +76,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Library crates used directly by the shell.
 allmystuff-inventory = { path = "../../crates/allmystuff-inventory" }
 allmystuff-graph = { path = "../../crates/allmystuff-graph" }
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb", features = ["nostr"] }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3", features = ["nostr"] }
 allmystuff-cec-protocol = { path = "../../crates/allmystuff-cec-protocol" }
 allmystuff-protocol = { path = "../../crates/allmystuff-protocol" }
 allmystuff-updater = { path = "../../crates/allmystuff-updater" }
-# Install/manage the OS background service in-process â€” the same crate the CLI
+# Install/manage the OS background service in-process — the same crate the CLI
 # uses, so the "Always On" tab needs no separate `allmystuff` binary to find.
 allmystuff-service = { path = "../../crates/allmystuff-service" }
 
@@ -105,7 +105,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResp
 # Tauri, so this adds features, not a second compile of the crate. See
 # `win_capture.rs` for why xcap's recorder can't be used here.
 # windows-sys backs the daemon lifetime tie (a job object with
-# kill-on-close â€” daemon_spawn::tie_daemon_lifetime), same story: the
+# kill-on-close — daemon_spawn::tie_daemon_lifetime), same story: the
 # version the tree already resolves.
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", features = ["windows-native"] }
@@ -160,7 +160,7 @@ opt-level = "s"
 strip = true
 
 # The media plane touches every screen pixel every frame; the crates doing
-# that work get speed while the rest of the app keeps optimizing for size â€”
+# that work get speed while the rest of the app keeps optimizing for size —
 # and dev builds get the same treatment so `just dev` streams at a usable
 # rate instead of running the pixel loops unoptimized.
 [profile.release.package.jpeg-encoder]
@@ -175,8 +175,8 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.allmystuff-pixels]
 opt-level = 3
-# Camera frames pass through nokhwa's pixel-format conversion (YUYVâ†’RGBA
-# in Rust, MJPEG via mozjpeg) every tick â€” same treatment as the rest of
+# Camera frames pass through nokhwa's pixel-format conversion (YUYV→RGBA
+# in Rust, MJPEG via mozjpeg) every tick — same treatment as the rest of
 # the media plane.
 [profile.release.package.nokhwa]
 opt-level = 3
@@ -204,7 +204,7 @@ opt-level = 3
 [profile.dev.package.mozjpeg]
 opt-level = 3
 # The media plane's framing also leans on these every packet (JSON lines
-# on the control socket, base64 payloads) â€” worth optimizing in dev too.
+# on the control socket, base64 payloads) — worth optimizing in dev too.
 [profile.dev.package.serde_json]
 opt-level = 3
 [profile.dev.package.base64]

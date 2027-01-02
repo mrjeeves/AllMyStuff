@@ -1,35 +1,35 @@
 # The AllMyStuff **mobile** Tauri shell (iOS / Android).
 #
-# Like `../src-tauri`, this crate lives outside the main Cargo workspace â€”
-# an empty `[workspace]` table makes it its own single-member root â€” so a
+# Like `../src-tauri`, this crate lives outside the main Cargo workspace —
+# an empty `[workspace]` table makes it its own single-member root — so a
 # `cargo build --workspace` at the repo root stays webview-free. It reuses
 # the *exact* Svelte frontend the desktop ships (see `tauri.conf.json`'s
 # `frontendDist = "../dist"`); the only thing that differs is this Rust
 # backend, which embeds the phone's viewer/controller brain
 # (`allmystuff-mobile-core`) instead of spawning a desktop node over a
-# control socket â€” iOS forbids the child process the desktop model needs.
+# control socket — iOS forbids the child process the desktop model needs.
 [workspace]
 
 # Cargo doesn't inherit MyOwnMesh's patches. Use the daemon's socket,
 # mDNS retry and repair fixes, and share its TURN crate with WebRTC.
 # Keep these on the suite pin through scripts/sync-pinned-locks.sh.
 [patch.crates-io]
-interceptor = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb" }
-turn = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb" }
-webrtc-mdns = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb" }
-webrtc-util = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb" }
+interceptor = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
+turn = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
+webrtc-mdns = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
+webrtc-util = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
 
 [package]
 name = "allmystuff-mobile"
 version = "0.6.33"
-description = "AllMyStuff mobile (iOS/Android) â€” a Tauri 2 shell around the shared Svelte UI, backed by the phone's embedded viewer/controller core."
+description = "AllMyStuff mobile (iOS/Android) — a Tauri 2 shell around the shared Svelte UI, backed by the phone's embedded viewer/controller core."
 authors = ["AllMyStuff contributors"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.95.0"
 
-# Tauri's mobile targets link the app as a library (the platform shell â€” an
-# Android `NativeActivity` / an iOS view controller â€” calls `run()` through
+# Tauri's mobile targets link the app as a library (the platform shell — an
+# Android `NativeActivity` / an iOS view controller — calls `run()` through
 # the C ABI), while the desktop smoke-test build is an ordinary binary. Both
 # entry points funnel into `run()` in `lib.rs`.
 [lib]
@@ -47,7 +47,7 @@ tauri-build = { version = "2", features = [] }
 # `mesh` (on by default) links the embedded `myownmesh-core` engine so the app
 # is a real mesh peer. It's a feature so the `gui-mobile` CI job can build the
 # shell `--no-default-features` and keep type-checking for android without the
-# NDK â€” the engine pulls `ring` (a C build) which the NDK-free CI can't compile.
+# NDK — the engine pulls `ring` (a C build) which the NDK-free CI can't compile.
 # On-device builds (`tauri ios/android`) use the default, so they get the mesh.
 default = ["mesh"]
 mesh = [
@@ -68,7 +68,7 @@ mesh = [
 ]
 
 [dependencies]
-# No `tray-icon` / `autostart` / `single-instance` here â€” those are desktop
+# No `tray-icon` / `autostart` / `single-instance` here — those are desktop
 # concerns with no mobile story. `shell` stays for opening external links.
 tauri = { version = "2", features = [] }
 tauri-plugin-shell = "2"
@@ -80,15 +80,15 @@ sha2 = { version = "0.10", optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
 
 # The phone's transport-agnostic brain: its capability model and the
-# client-side media planes. Pure Rust, no native deps â€” it gives us a real
+# client-side media planes. Pure Rust, no native deps — it gives us a real
 # phone `NodeProfile` (identity + viewer/controller capabilities) to put on
 # the graph today, and the `MeshClient` seam the embedded engine fills in.
 allmystuff-mobile-core = { path = "../../crates/allmystuff-mobile-core" }
-# The hardware scanner behind `scan_full` â€” same GUI-side call as desktop.
+# The hardware scanner behind `scan_full` — same GUI-side call as desktop.
 allmystuff-inventory = { path = "../../crates/allmystuff-inventory" }
 
-# The real engine â€” the same crate the desktop's `allmystuff-serve` daemon
-# runs â€” linked in-process (behind `mesh`), capture-less: with
+# The real engine — the same crate the desktop's `allmystuff-serve` daemon
+# runs — linked in-process (behind `mesh`), capture-less: with
 # `default-features = false` the capture/inject planes swap for stubs and the
 # phone is a pure viewer/controller node. See node/Cargo.toml's `host`
 # feature.
@@ -102,14 +102,14 @@ allmystuff-node = { path = "../../node", default-features = false, features = [
 # network id); already in the tree via mobile-core.
 allmystuff-cec-protocol = { path = "../../crates/allmystuff-cec-protocol", optional = true }
 allmystuff-protocol = { path = "../../crates/allmystuff-protocol", optional = true }
-# The mesh daemon itself, also in-process (`embedded::start`) â€” iOS forbids
+# The mesh daemon itself, also in-process (`embedded::start`) — iOS forbids
 # spawning it as the child process every other platform uses. Same control
 # socket, same wire protocol, inside the app sandbox. These tags follow
 # the desktop sidecar version in .myownmesh-rev.
 reqwest = { version = "0.12", default-features = false, optional = true }
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb", features = ["nostr"], optional = true }
-myownmesh = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb", optional = true }
-myownmesh-core = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "ea3d3c801027647b9bd1a582c8871b4e23c213bb", optional = true }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3", features = ["nostr"], optional = true }
+myownmesh = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3", optional = true }
+myownmesh-core = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3", optional = true }
 # One-time identity migration: derive the public key from the adapter-era
 # `device-seed.bin` and write it as the daemon's anchor file, so the phone
 # keeps its device id across the engine swap.
@@ -117,7 +117,7 @@ ed25519-dalek = { version = "2", optional = true }
 data-encoding = { version = "2", optional = true }
 # Surface the embedded engine's `tracing` output (mDNS attach failures, peer
 # connects) on the device console (Xcode / idevicesyslog / adb logcat) *and*
-# an on-phone log file the Files app can reach â€” see `src/logging.rs`.
+# an on-phone log file the Files app can reach — see `src/logging.rs`.
 # Without a subscriber those diagnostics are dropped.
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", optional = true }

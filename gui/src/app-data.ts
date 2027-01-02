@@ -21,6 +21,11 @@ const checked=(path:string)=>{
 export const dataArea=(r:Installation)=>hash(JSON.stringify([r.app.id,r.instance]));
 const local=(fleet:string,device:string,area:string)=>JSON.stringify([fleet,device,area]);
 const used=(state:Volume)=>Array.from(state.files.values()).reduce((n,f)=>n+f.bytes,0);
+function cachedSize(f:Entry,keys:Set<string>){
+  let bytes=0;
+  for(const [i,id] of f.blocks.entries())if(keys.has(id))bytes+=Math.min(block,f.bytes-i*block);
+  return bytes;
+}
 const limit=(s:Volume)=>s.limit===undefined ? Infinity : s.limit*MiB;
 
 let connection:Promise<IDBDatabase>|undefined;
@@ -213,6 +218,18 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
       r.onsuccess=()=>done(new Set(r.result.map(k=>(k as string[])[1])));
     });
   }
+  // A collapsed storage row only needs the local index and block keys. Don't
+  // scan the fleet save history, read file contents or verify replicas here.
+  async function usage(){
+    check();
+    const s=await load();
+    if(!s.files.size)return {used:0,cached:0};
+    const keys=await cachedBlocks();
+    check();
+    let cached=0;
+    for(const f of s.files.values())if(!f.removed)cached+=cachedSize(f,keys);
+    return {used:used(s),cached};
+  }
   async function status(verify=false){
     check();
     const s=await load();
@@ -221,8 +238,7 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
     const keys=await cachedBlocks();
     let cachedBytes=0;
     const files=Array.from(s.files.values()).filter(f=>!f.removed).map(f=>{
-      let bytes=0;
-      for(const [i,id] of f.blocks.entries())if(keys.has(id))bytes+=Math.min(block,f.bytes-i*block);
+      const bytes=cachedSize(f,keys);
       cachedBytes+=bytes;
       return {path:f.path,bytes:f.bytes,at:f.at,cached:bytes,revision:revision(f),database:f.path.startsWith(dbRoot)};
     });
@@ -409,5 +425,5 @@ export function appData(record:Installation,fleet:string,device:string,host:Save
     if(!s.files.size)return;
     return hash(JSON.stringify(Array.from(s.files.values(),revision).sort()));
   });
-  return {status,sync,cache,quota,request,pin,checkpoint,onSyncOff,flush:()=>guard(async()=>publish(await load()))};
+  return {usage,status,sync,cache,quota,request,pin,checkpoint,onSyncOff,flush:()=>guard(async()=>publish(await load()))};
 }

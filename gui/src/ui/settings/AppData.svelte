@@ -7,7 +7,7 @@
   import AppExport from "../tasks/AppExport.svelte";
   import {exportName} from "../../app-export";
   let exporter:ReturnType<typeof AppExport>;
-  let {library,record}:{library:AppLibrary;record:Installation}=$props();
+  let {library,record,onusage}:{library:AppLibrary;record:Installation;onusage?:(size:{used:number;cached:number})=>void}=$props();
   const volume=$derived(library.data(record,app.fleetNetworkId,app.localId));
   type Summary=Awaited<ReturnType<typeof volume.status>>;
   let info=$state.raw<Summary>(),limit=$state(""),busy=$state(false),error=$state(""),version=$state(0);
@@ -23,6 +23,7 @@
       void volume.status().then(async value=>{
         if(closed || id!==seq)return;
         info=value;limit=value.limitMiB?.toString()??"";
+        onusage?.({used:value.used,cached:value.cached});
         if(value.enabled && !value.pending){
           const checked=await volume.status(true);
           if(!closed && id===seq)info=checked;

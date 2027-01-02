@@ -1,7 +1,7 @@
 {
   "name": "allmystuff",
   "version": "0.6.33",
-  "description": "Build and update AMS apps from HTML or a folder, connect desktop clients to services, and share apps in Chat. Manage Home widgets, mapped drives, remote shells, files and support.",
+  "description": "Use live commands to work inside AMS apps, manage windows and games, create and update apps, and share them across devices. Connect services, files and remote computers.",
   "author": {
     "name": "AllMyStuff",
     "url": "https://allmystuff.works"
@@ -10,6 +10,9 @@
   "repository": "https://github.com/mrjeeves/AllMyStuff",
   "license": "MIT",
   "keywords": [
+    "live-commands",
+    "app-control",
+    "app-creation",
     "app-sharing",
     "remote-terminal",
     "mapped-drives",
@@ -24,16 +27,16 @@
   "requires_local_executor": true,
   "interface": {
     "displayName": "AllMyStuff",
-    "shortDescription": "Build and share apps, connect services and manage devices",
-    "longDescription": "Package a game, update an existing app without losing progress, or connect a native client to a private server. Preview who will receive a copy or use your service before sharing in Chat. Ask your agent to find out why your home server is down, mount the studio PC’s project folder on your laptop, send files in chat with hybrid post-quantum encryption, or help someone through an approved remote desktop session. Get started without a VPN or an AllMyStuff account. Nearby computers can connect directly. For internet access, use shared connection servers or run your own. Compatible data links use hybrid post-quantum key exchange.",
+    "shortDescription": "Control live apps, build and share tools, and manage devices",
+    "longDescription": "Ask your agent to keep score during a game, add a note or update a calendar. It can discover the actions your running AMS apps support, request access and verify the result. Build a new app with live commands, put it on Home, share a copy in Chat or update an existing installation in place. Use the same skill to manage windows, connect a desktop program to a private server, map a drive or troubleshoot a remote computer.",
     "developerName": "AllMyStuff",
     "category": "Productivity",
     "websiteURL": "https://allmystuff.works",
     "supportURL": "https://github.com/mrjeeves/AllMyStuff/issues",
     "defaultPrompt": [
-      "Help me connect my laptop to my home PC. Check what's installed first.",
-      "Check my server logs to find out why the site is down. Don't change anything.",
-      "Package my game folder as an AMS app. Preview the installation and show me how to share a copy."
+      "Show me what you can do in my open AMS apps without changing anything.",
+      "Make a shared scoreboard for game night that you can operate as I call out points. Preview it before adding it to Home.",
+      "Check my installed AMS apps for updates and tell me which ones are available."
     ],
     "brandColor": "#F31A99"
   }

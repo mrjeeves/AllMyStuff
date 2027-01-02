@@ -1,7 +1,7 @@
 {
   "name": "allmystuff",
   "version": "0.6.33",
-  "description": "Build and update AMS apps from HTML or a folder, connect desktop clients to services, and share apps in Chat. Manage Home widgets, mapped drives, remote shells, files and support.",
+  "description": "Use live commands to work inside AMS apps, manage windows and games, create and update apps, and share them across devices. Connect services, files and remote computers.",
   "author": {
     "name": "AllMyStuff",
     "url": "https://allmystuff.works"
@@ -10,6 +10,9 @@
   "repository": "https://github.com/mrjeeves/AllMyStuff",
   "license": "MIT",
   "keywords": [
+    "live-commands",
+    "app-control",
+    "app-creation",
     "app-sharing",
     "remote-terminal",
     "mapped-drives",

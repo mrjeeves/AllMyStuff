@@ -12,6 +12,20 @@ from package_skill import GUIDES, ROOT, SKILL, build, guides, packages
 
 
 class SkillTests(unittest.TestCase):
+    def test_agent_entry_points(self):
+        _, bundles = packages(ROOT)
+        root = bundles["skill"]["allmystuff/SKILL.md"].decode()
+        description = root.split("description: ", 1)[1].splitlines()[0]
+        self.assertIn("live", description.lower())
+        for kind, path in (("openai", "plugin.json"), ("claude", ".claude-plugin/plugin.json")):
+            data = json.loads(bundles[kind][path])
+            self.assertIn("live commands", data["description"].lower())
+            if kind == "openai":
+                interface = data["extensions"]["com.openai"]["interface"]
+                self.assertIn("apps", interface["defaultPrompt"][0].lower())
+        market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+        self.assertEqual(market["plugins"][0]["description"], data["description"])
+
     def test_archives(self):
         version, _ = packages(ROOT)
         with TemporaryDirectory() as temp:

@@ -17,4 +17,4 @@ export type AgentSkillIntegration = {
 };
 
 export const agentSkillSource = "https://allmystuff.works/SKILL.md";
-export const agentSetupPrompt = `Install the AllMyStuff skill from ${agentSkillSource} for this agent, including its linked reference guides. Compare any existing copy and preserve local edits. Then check which devices I can reach from here. Ask before installing software or changing access.`;
+export const agentSetupPrompt = `Install or update the AllMyStuff skill from ${agentSkillSource}, including its linked guides. Preserve local edits. Check the installed AMS commands and show me what you can do in my open apps, plus how you can create or update an app. Leave apps, permissions and devices unchanged.`;

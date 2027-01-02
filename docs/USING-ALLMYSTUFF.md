@@ -407,12 +407,18 @@ prompt** gives you a message you can paste into your agent.
 To start from an agent before installing the app, paste this prompt:
 
 ```text
-Install the AllMyStuff skill from https://allmystuff.works/SKILL.md for this agent, including its linked reference guides. Compare any existing copy and preserve local edits. Then check which devices I can reach from here. Ask before installing software or changing access.
+Install or update the AllMyStuff skill from https://allmystuff.works/SKILL.md, including its linked guides. Preserve local edits. Check the installed AMS commands and show me what you can do in my open apps, plus how you can create or update an app. Leave apps, permissions and devices unchanged.
 ```
 
 Reload skills or start a new agent session if needed. Run the agent on the
 computer with AllMyStuff access. An agent running in a cloud workspace may
 have no way to reach the app on your computer.
+
+Try asking your agent to **keep score as you call out points**. It can
+[discover the actions in your open app](../skills/allmystuff/references/controlling-apps.md)
+before asking for access. If the app supports scoring, the agent can read
+the board, add points and check the result. Use **Stop** to end that session.
+Manage saved access under **Settings → Apps → [app] → Agent access**.
 
 **Already installed?** The desktop installer leaves existing copies alone.
 Use **Copy setup prompt** to compare the folder shown under **Agents** with

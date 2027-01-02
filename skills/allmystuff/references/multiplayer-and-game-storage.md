@@ -1,5 +1,9 @@
 # Multiplayer and game storage
 
+For actions inside a game, such as keeping score, check the game's
+[live commands](controlling-apps.md). Use `apps room` for AMS multiplayer
+controls. Joining a room and approving agent access are separate decisions.
+
 Choose the unit that should travel. **Play now** exchanges live messages. **Play by turns** delivers a shared board through Chat. **Save sync** moves one installation's private progress between the user's own devices. Sending someone the game gives them none of the user's saves.
 
 Use `allmystuff apps` on an unlocked desktop. Before running a room action check `apps room --help` on the installed CLI. Preview changes and use `--yes` when required. A game invitation sends a message.

@@ -574,7 +574,7 @@
         <div class="name">
           AllMyStuff{#if version}<span class="ver" title="Running version">v{version}</span>{/if}
         </div>
-        <div class="tag">everything you own, wired together</div>
+        <div class="tag">Your devices. One Home.</div>
       </div>
     </div>
 

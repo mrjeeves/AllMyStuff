@@ -1,6 +1,7 @@
 import { localMovie } from "./movie-wallpaper";
 import { policyId, failurePrefix, isPolicy, readIncident, type Policy, type Failure } from "./security";
 import { canPreview, clearSnapshot, snapshotKey } from "./widget-snapshot";
+import { imagePrefix, imageRef, type ImageRef } from "./widget-file";
 import { windowRefresh } from "./window-refresh";
 import { canonicalNodeId } from "./device-presence";
 import { discardPageSave, pageStorage, savePrefix } from "./page-saves";
@@ -101,6 +102,12 @@ export class AppLibrary {
   lists = $state.raw(new Map<string, Entry[]>());
   private layout = $state.raw(new Map<string, unknown>());
   activeLayout = $state("");
+  widgetImages = $state.raw(new Map<string,ImageRef>());
+  async publishWidgetImage(scope:string,id:string,value:ImageRef) {
+    const ref=imageRef(value);
+    if(!scope || scope!==this.scope || !this.ready || !id.startsWith(imagePrefix) || !ref)throw Error("Widget changed.");
+    await this.commit([change(id,ref)]);
+  }
   widgets = $state.raw<Widget[] | null>(null);
   tombstones = $state(0);
   saveWidgets(value: Widget[], starters?: Widget[], placement?: { id: string; frame: string }) {
@@ -353,6 +360,15 @@ export class AppLibrary {
       })
       .sort((a, b) => b.at - a.at);
     this.source = records;
+    // A layout points at verified Fleetfiles content. Never put pixels in
+    // library records, app packages, layout exports or invitations.
+    const images=new Map<string,ImageRef>();
+    for(const r of records){
+      if(r.deleted || r.kind!=="preference" || !r.id.startsWith(imagePrefix))continue;
+      const value=imageRef(r.value);
+      if(value)images.set(r.id,value);
+    }
+    if(JSON.stringify([...images])!==JSON.stringify([...this.widgetImages]))this.widgetImages=images;
     this.saves = records.filter(r => r.id.startsWith(savePrefix) && !r.deleted);
     this.layouts = savedLayouts(records);
     const selected = readSelection(this.choiceKey, this.scope);
@@ -437,6 +453,7 @@ export class AppLibrary {
     this.localDevice = localId;
     this.choiceKey = selectionKey(localId);
     this.source = [];
+    this.widgetImages = new Map();
     this.saves = [];
     this.layouts = [];
     this.activeLayout = "";

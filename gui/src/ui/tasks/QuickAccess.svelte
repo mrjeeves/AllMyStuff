@@ -285,7 +285,7 @@
         <input type="checkbox" role="switch" checked={automatic ?? snapshotEnabled(previewApp)}
           onchange={e => automatic = e.currentTarget.checked} />
         <span>Automatically update snapshot
-          <small>Shows the app’s contents on Home when available. Updates while you use it on this device. Turn off to clear the image.</small>
+          <small>Devices with this layout share previews in Fleetfiles → Desktop → Widget snapshots. Anyone with folder access can see them. Turning this off stops capture and hides previews here.</small>
         </span>
       </label>
     {/if}
@@ -366,7 +366,7 @@
           <button class="shortcut" aria-busy={job ? true : undefined} aria-label={job && item.title + ", " + activityLabel(job)}
             title={job && activityLabel(job)} onclick={() => go(item,true)}>
             {#if !item.warning && canPreview(record) && ((draft === w ? automatic : undefined) ?? snapshotEnabled(record))}
-              <WidgetSnapshot {record} />
+              <WidgetSnapshot {record} {library} />
             {/if}
             <span class="app-art">
               <AppIcon id={appIcon(def)} size={large ? 52 : 36} />

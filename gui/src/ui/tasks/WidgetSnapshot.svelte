@@ -1,22 +1,19 @@
 <script lang="ts">
   import type { Installation } from "../../fleet-apps";
-  import { observeSnapshot, readSnapshot, snapshotKey } from "../../widget-snapshot";
+  import type { AppLibrary } from "../../app-library.svelte";
+  import { followSnapshot, type readSnapshot } from "../../widget-snapshot";
   import Icon from "./Icon.svelte";
 
-  let { record }: { record: Installation } = $props();
+  let { record, library }: { record: Installation; library: AppLibrary } = $props();
   let shot = $state.raw<Awaited<ReturnType<typeof readSnapshot>>>();
   $effect(() => {
-    const item = record;
-    let request = 0;
-    const refresh = async () => {
-      const id = ++request;
-      const value = await readSnapshot(item);
-      if (request === id) shot = value;
-    };
+    // An unrelated fleet record refresh must not blank a visible snapshot.
+    void record;
+    void library.activeLayout;
     shot = undefined;
-    const stop = observeSnapshot(snapshotKey(item), refresh);
-    void refresh();
-    return () => { request++; stop?.(); };
+  });
+  $effect(() => {
+    return followSnapshot(record,library,value=>shot=value);
   });
 </script>
 

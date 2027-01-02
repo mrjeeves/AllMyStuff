@@ -720,7 +720,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     // requested suppression before displaying any app content.
     const capturedAt=await p.evaluate(async id=>{
       const {readSnapshot}=await import("/src/widget-snapshot.ts");
-      return (await readSnapshot(window.testLibrary.installed.find(r=>r.app.id===id)))?.at;
+      return (await readSnapshot(window.testLibrary.installed.find(r=>r.app.id===id),window.testLibrary.activeLayout))?.at;
     },id);
     assert.ok(!capturedAt || capturedAt < excludedAt);
     await p.close();
@@ -2841,7 +2841,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     }
     assert.fail("Missing snapshot for "+id);
   }
-  await t.test("A web app widget keeps only a local snapshot and respects Cancel, Save and CLI choices",async()=>{
+  await t.test("A web app widget caches its snapshot and respects Cancel, Save and CLI choices",async()=>{
     const p=await device();
     try {
       // A separator in a license comment is valid HTML but breaks an XML image.
@@ -2934,6 +2934,80 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       assert.equal(await p.evaluate(async()=>(await import("/src/chat.svelte.ts")).inbox.attentive()),true);
       assert.deepEqual(errors.slice(errorCount),[]);
     } finally { await p.close(); }
+  });
+  await t.test("Widget JPEG follows a fleet layout to another device without opening the app",async t=>{
+    const pc=await device(),phone=await device(true);
+    t.after(()=>Promise.all([pc.close(),phone.close()]));
+    // Isolated browser profiles. Only the Fleetfiles peer and replication of
+    // the canvas records are fixtures. No sharing of browser caches.
+    for(const p of [pc,phone])await p.evaluate(async()=>{
+      const {digest}=await import("/src/widget-file.ts");
+      const app=window.demo;
+      const lookup=app.machineByAnyId.bind(app);
+      app.machineByAnyId=id=>id==="files-peer"?{id,online:true}:lookup(id);
+      app.webFleetPeers=["files-peer"];
+      window.files={ledger:[],bytes:[]};
+      window.reads=0;
+      app.webLedger={
+        index:async()=>window.files.ledger,
+        write:async(peer,actor,path,counter,file)=>{
+          const directory=file==="directory";
+          const data=directory?new Uint8Array():new Uint8Array(await file.arrayBuffer());
+          if(!directory)window.files.bytes=[...data];
+          window.files.ledger.push({operation:String(counter),version:{actor,counter},path,
+            kind:directory?"directory":"file",size:data.length,tombstone:false,sha256:directory?null:digest(data)});
+        },
+        read:async()=>{window.reads++;return new Blob([Uint8Array.from(window.files.bytes)])},
+      };
+    });
+    await run(pc,"create",file);
+    const widget=await run(pc,"widget",{id});
+    await run(pc,"launch",{id});
+    await frame(pc).locator("#hand button").first().waitFor();
+    await waitForSnapshot(pc,id);
+    await pc.waitForFunction(()=>window.testLibrary.widgetImages.size===1);
+    const transfer=()=>pc.evaluate(()=>({records:window.testLibrary.preview(),files:window.files}));
+    const first=await transfer();
+    assert.equal(first.files.ledger.length,2);
+    assert.match(first.files.ledger[1].path,/^Desktop\/Widget snapshots\/widget-[\w.-]+-[0-9a-f]{32}\.jpg$/);
+    assert.ok(!JSON.stringify(first.records).includes("data:image/jpeg"));
+    const deliver=({records,files})=>phone.evaluate(({records,files})=>{
+      if(files)window.files=files;
+      localStorage.setItem("ams.apps.preview.v1",JSON.stringify(records));
+      window.dispatchEvent(new StorageEvent("storage",{key:"ams.apps.preview.v1"}));
+    },{records,files});
+    await deliver({records:first.records});
+    await phone.waitForFunction(()=>window.testLibrary.widgetImages.size===1);
+    const img=phone.locator('[data-home-widget="'+widget.id+'"] .snapshot img');
+    await delay(180);
+    assert.equal(await img.count(),0,"Wait for the body without launching the app");
+    await phone.evaluate(files=>{window.files={...files,bytes:[1,2,3]};window.dispatchEvent(new Event("focus"))},first.files);
+    await phone.waitForFunction(()=>window.reads===1);
+    assert.equal(await img.count(),0,"A mismatched body must never become the preview");
+    await phone.evaluate(files=>{window.files=files;window.dispatchEvent(new Event("focus"))},first.files);
+    await img.waitFor();
+    assert.equal(await img.evaluate(async el=>{await el.decode();return el.src}),
+      "data:image/jpeg;base64,"+Buffer.from(first.files.bytes).toString("base64"));
+    assert.equal(await phone.locator('iframe[title="High Tide"]').count(),0);
+    await frame(pc).locator("#hand button").first().click();
+    await pc.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    await pc.waitForFunction(hash=>[...window.testLibrary.widgetImages.values()][0]?.sha256!==hash,first.files.ledger[1].sha256);
+    const next=await transfer();
+    assert.equal(next.files.ledger.length,3);
+    assert.equal(next.files.ledger[2].path,first.files.ledger[1].path);
+    await deliver(next);
+    await pollUntil(()=>img.getAttribute("src"),s=>s==="data:image/jpeg;base64,"+Buffer.from(next.files.bytes).toString("base64"),"new widget image");
+    await phone.evaluate(()=>window.testLibrary.activeLayout="other");
+    await img.waitFor({state:"hidden"});
+    await phone.evaluate(()=>window.testLibrary.activeLayout="");
+    await img.waitFor();
+    await phone.evaluate(async id=>{
+      const {snapshotKey,setSnapshot}=await import("/src/widget-snapshot.ts");
+      await setSnapshot(snapshotKey(window.testLibrary.installed.find(r=>r.app.id===id)),false);
+    },id);
+    await img.waitFor({state:"hidden"});
+    assert.equal(await snapshotTime(phone,id),undefined);
+    assert.equal(await phone.evaluate(()=>window.reads),3);
   });
   await t.test("A hosted widget requests pixels only from the open site",async()=>{
     const p=await device();

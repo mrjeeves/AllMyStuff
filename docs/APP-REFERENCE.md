@@ -285,10 +285,18 @@ can inform a command without giving it access to AMS calls, chats or sensors.
 
 Web app widgets show a recent image when one is available. The camera
 symbol marks a still image. Open the widget to use the app. The preview
-can include private information visible in the app. In **Add widget** or
-**Edit widget**, turn off **Automatically update snapshot** and save to
-clear the image for all widgets of this app on this device. The setting
-and image stay here, even when you sync a layout or send the app in Chat.
+can include private information visible in the app.
+
+AMS saves new previews in **Fleetfiles → Desktop → Widget snapshots**.
+Each app has one JPEG per Home layout. Other devices using that layout
+can show the latest preview without opening the app. They keep a local
+copy for offline use. Chat invitations and app packages omit the image.
+
+**Anyone with access to the folder can see the screenshots.** In **Add
+widget** or **Edit widget**, turn off **Automatically update snapshot**
+and save to hide previews, stop capture and clear the local cache for
+that app on this device. Other devices keep their own settings. Existing
+Fleetfiles images remain until you remove them in Files & Drives.
 
 Snapshots are on by default. AMS takes one after the app opens and updates
 it periodically while the app is visible. Home never opens a hidden page

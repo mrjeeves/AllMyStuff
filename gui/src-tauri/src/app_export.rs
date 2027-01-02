@@ -350,9 +350,130 @@ pub(crate) async fn finish_app_export(
     .map_err(|_| FAILED)?
 }
 
+const WIDGET_FOLDER: &str = "Widget snapshots";
+const WIDGET_LIMIT: u64 = 120_000;
+
+fn widget_name(name: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix("widget-")
+        .and_then(|s| s.strip_suffix(".jpg"))
+    else {
+        return false;
+    };
+    let Some((app, id)) = rest.rsplit_once('-') else {
+        return false;
+    };
+    !app.is_empty()
+        && app.len() <= 64
+        && app
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c))
+        && id.len() == 32
+        && id.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn widget_bytes(desktop: &Path, name: &str, digest: &str) -> Option<String> {
+    use base64::Engine;
+    use std::io::Read;
+    if !widget_name(name) {
+        return None;
+    }
+    let folder = desktop.join(WIDGET_FOLDER);
+    let file = folder.join(name);
+    if !plain(desktop, true) || !plain(&folder, true) || !plain(&file, false) {
+        return None;
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(WIDGET_LIMIT + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() as u64 > WIDGET_LIMIT
+        || !data.starts_with(&[0xff, 0xd8, 0xff])
+        || format!("{:x}", Sha256::digest(&data)) != digest
+    {
+        return None;
+    }
+    Some(base64::engine::general_purpose::STANDARD.encode(data))
+}
+
+// The layout reference can arrive before the ledger or its local body. Only
+// hydrate a matching bounded JPEG. Never accept a path from a synced record.
+#[tauri::command]
+pub(crate) async fn read_widget_file(
+    state: tauri::State<'_, crate::AppState>,
+    name: String,
+    digest: String,
+) -> Result<Option<String>, String> {
+    Ok(read_widget_body(&state, name, digest).await)
+}
+
+async fn read_widget_body(state: &crate::AppState, name: String, digest: String) -> Option<String> {
+    if !widget_name(&name) || digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let path = format!("Desktop/{WIDGET_FOLDER}/{name}");
+    let history = state
+        .node
+        .request(
+            "fleetfiles_version_history",
+            serde_json::json!({"path":path,"limit":1,"cursor":null}),
+        )
+        .await
+        .ok()?;
+    let head = history.get("entries")?.get(0)?;
+    if head.get("sha256")?.as_str()? != digest
+        || head.get("size")?.as_u64()? > WIDGET_LIMIT
+        || head.get("tombstone")?.as_bool()?
+    {
+        return None;
+    }
+    let materialized = state
+        .node
+        .request("fleetfiles_materialize", serde_json::json!({"path":path}))
+        .await
+        .ok()?;
+    let file = PathBuf::from(materialized.get("path")?.as_str()?);
+    let desktop = file.parent()?.parent()?.to_owned();
+    if desktop.file_name() != Some("Desktop".as_ref())
+        || desktop.join(WIDGET_FOLDER).join(&name) != file
+    {
+        return None;
+    }
+    tokio::task::spawn_blocking(move || widget_bytes(&desktop, &name, &digest))
+        .await
+        .ok()?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn widgets_read_only_the_matching_bounded_file() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = root.path().join("Desktop");
+        let folder = desktop.join(WIDGET_FOLDER);
+        std::fs::create_dir_all(&folder).unwrap();
+        let name = "widget-home.docs-123456789abcdef0123456789abcdef0.jpg";
+        assert!(widget_name(name));
+        for bad in [
+            "../image.jpg",
+            "widget-../other-123456789abcdef0123456789abcdef0.jpg",
+            "widget-test-x.jpg",
+        ] {
+            assert!(!widget_name(bad));
+        }
+        let body = [0xff, 0xd8, 0xff, 0xd9];
+        let hash = format!("{:x}", Sha256::digest(body));
+        std::fs::write(folder.join(name), body).unwrap();
+        assert!(widget_bytes(&desktop, name, &hash).is_some());
+        assert!(widget_bytes(&desktop, name, &"f".repeat(64)).is_none());
+        let bytes = vec![0xff; WIDGET_LIMIT as usize + 1];
+        std::fs::write(folder.join(name), &bytes).unwrap();
+        assert!(widget_bytes(&desktop, name, &format!("{:x}", Sha256::digest(bytes))).is_none());
+    }
 
     #[test]
     fn only_one_safe_child_of_fleetfiles() {

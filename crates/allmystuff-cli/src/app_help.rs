@@ -49,7 +49,7 @@ const SECTIONS: &[Section] = &[
         ("live [ID] [--action ACTION] [--session SESSION] [--data JSON]", "Discover running apps and actions. Supply an ID for schemas, access or an action."),
         ("sync ID [--mode on|off] [--use SAVE]", "Manage this app's small localStorage checkpoint."),
         ("data ID [--action status|quota|sync|cache|import|export|remove]", "Manage private app files and databases. See apps data --help."),
-        ("widget ID [--size small|large] [--snapshot on|off]", "Make or resize a widget. Web app snapshots update on this device. Off clears the image."),
+        ("widget ID [--size small|large] [--snapshot on|off]", "Make or resize a widget. Web app snapshots sync through Fleetfiles for this layout. Off stops capture and clears the local preview."),
         ("hide ID", "Hide the icon in this layout and clear its Quick launch slot."),
         ("show ID", "Restore a hidden Home icon in this layout."),
         ("cache ID", "Fetch the installed package for offline use on this device."),

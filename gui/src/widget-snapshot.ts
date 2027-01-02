@@ -4,17 +4,18 @@ import { deviceLock } from "./device-lock.svelte";
 import { appKey, offersBrowser, type Installation } from "./fleet-apps";
 import { app } from "./store.svelte";
 import { isTauri } from "./tauri";
+import { webFleetFiles } from "./browser/browser-fleetfiles";
+import { publishFile } from "./app-export";
+import { decodeJPEG, digest, encodeJPEG, jpegPrefix, validJPEG, widgetFile, widgetFolder, type ImageRef } from "./widget-file";
 
 // A widget can move between pages or be duplicated. All copies of the same
-// installation on this device share one preference and one disposable image.
+// installation on this device share one preference. Images follow the layout.
 export const canPreview = (record: Installation) => !!record.app.page || offersBrowser(record);
 export const snapshotKey = (r: Installation) =>
   JSON.stringify(["widget-snapshot", app.fleetNetworkId, app.localId, r.app.id, r.instance, r.receivedFrom]);
 export const snapshotEnabled = (r: Installation) => appOptions.get(snapshotKey(r), "snapshot");
-const revision = (r: Installation) =>
-  JSON.stringify([r.app.version, r.app.page?.bundle?.sha256, r.binding, r.app.client?.url]);
-
-type Snapshot = { image: string; at: number; revision: string };
+export const layoutImageKey=(record:Installation,layout:string)=>snapshotKey(record)+"/"+layout;
+type Snapshot = ImageRef & { image:string; pending?:boolean };
 const cache = "ams-widget-snapshots";
 let database: Promise<IDBDatabase> | undefined;
 function open() {
@@ -26,8 +27,8 @@ function open() {
   });
 }
 
-export async function readSnapshot(record: Installation) {
-  const key = snapshotKey(record);
+export async function readSnapshot(record: Installation,layout="") {
+  const key = layoutImageKey(record,layout);
   try {
     const db = await open();
     const shot = await new Promise<Snapshot | undefined>((resolve, reject) => {
@@ -35,7 +36,8 @@ export async function readSnapshot(record: Installation) {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-    if (shot?.revision === revision(record) && shot.image.startsWith("data:image/jpeg;base64,")) return shot;
+    if (shot?.revision === widgetFile(app.fleetNetworkId??"",layout,record).revision &&
+        shot.image.startsWith(jpegPrefix) && snapshotEnabled(record)) return shot;
   } catch { /* Storage is optional. */ }
   return undefined;
 }
@@ -44,7 +46,7 @@ export async function readSnapshot(record: Installation) {
 export function observeSnapshot(key: string, refresh: () => void) {
   if (typeof BroadcastChannel === "undefined") return;
   const channel = new BroadcastChannel(cache);
-  channel.onmessage = e => { if (e.data === key) refresh(); };
+  channel.onmessage = e => { if (e.data === key || (typeof e.data==="string" && key.startsWith(e.data+"/"))) refresh(); };
   return () => channel.close();
 }
 
@@ -60,22 +62,158 @@ export function clearSnapshot(key: string) {
   });
 }
 
-async function saveSnapshot(key: string, shot?: Snapshot, current = () => true) {
+async function saveSnapshot(key: string, shot?: Snapshot, current = () => true, expected?:number) {
   const db = await open();
   if (!current()) return;
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction("images", "readwrite");
     const store = tx.objectStore("images");
-    if (shot) store.put(shot, key);
-    else store.delete(key);
+    if (shot) {
+      const request=store.get(key);
+      request.onsuccess=()=>{
+        const prior=request.result as Snapshot|undefined;
+        if(current() && (expected===undefined ? !prior || prior.at<=shot.at || prior.revision!==shot.revision || prior.pin!==shot.pin : prior?.at===expected))
+          store.put(shot,key);
+      };
+    }else{
+      store.delete(key); // Pre-layout cache
+      store.delete(IDBKeyRange.bound(key+"/",key+"/\uffff"));
+    }
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
   });
-  if (typeof BroadcastChannel !== "undefined") {
+  if (expected===undefined && typeof BroadcastChannel !== "undefined") {
     const channel = new BroadcastChannel(cache);
     channel.postMessage(key);
     channel.close();
   }
+}
+
+// Home may display several widgets simultaneously. Reuse one in-flight
+// ledger refresh for the whole board instead of listing the fleet per tile.
+type Web=ReturnType<typeof webFleetFiles>;
+let index: {fleet:string;device:string;ledger:typeof app.webLedger;web:Web;ready:Promise<void>}|undefined;
+function browserIndex(fleet:string) {
+  const ledger=app.webLedger,device=app.localId;
+  const hosts=()=>app.webFleetPeers.filter(id=>{
+    const peer=app.machineByAnyId(id);
+    return peer?.online && !app.isKvm(peer);
+  });
+  if(!ledger || !hosts().length)throw Error("No Fleetfiles host.");
+  if(index && index.ledger===ledger && index.fleet===fleet && index.device===device)return index;
+  const web=webFleetFiles(ledger,device,fleet,hosts,()=>{},()=>{},()=>{});
+  const entry={web,ledger,fleet,device,ready:web.refresh().finally(()=>{if(index===entry)index=undefined})};
+  index=entry;
+  return entry;
+}
+
+function viewerState(record:Installation,library:AppLibrary){
+  const fleet=app.fleetNetworkId??"",layout=library.activeLayout;
+  const file=widgetFile(fleet,layout,record);
+  const key=layoutImageKey(record,layout);
+  const pin=()=>library.widgets?.find(w=>w.pin.key===appKey(record.app.id))?.id;
+  const id=pin();
+  const valid=()=>!!id && id===pin() && !deviceLock.locked && snapshotEnabled(record) &&
+    library.ready && library.installed.includes(record) && layout===library.activeLayout &&
+    key===layoutImageKey(record,layout);
+  const shared=()=>valid() && !!fleet && fleet===library.securityScope && (isTauri() || !!app.webLedger);
+  const reference=()=>library.widgetImages.get(file.id);
+  return {fleet,layout,file,key,id,valid,shared,reference};
+}
+type View=ReturnType<typeof viewerState>;
+
+async function publish(view:View,library:AppLibrary,shot:Snapshot){
+  const {file,key,fleet,shared,reference}=view;
+  if(!shared() || !shot.pending)return;
+  const old=reference();
+  if(old && old.pin===shot.pin && old.revision===shot.revision && old.at>shot.at)return;
+  const {at,pin,sha256,revision}=shot;
+  const valid=()=>shared() && reference()?.sha256===old?.sha256;
+  if(old?.sha256!==sha256){
+    const bytes=decodeJPEG(shot.image);
+    if(!validJPEG(bytes,sha256))return;
+    const web=isTauri()?undefined:browserIndex(fleet);
+    if(web)await web.ready;
+    await publishFile(web?.web,{folders:[widgetFolder],name:file.name,
+      blob:new Blob([bytes],{type:"image/jpeg"}),expected:old?.sha256},valid);
+  }
+  if(!valid())return;
+  if(old?.sha256!==sha256 || old.pin!==pin || old.revision!==revision)
+    await library.publishWidgetImage(fleet,file.id,{at,pin,sha256,revision});
+  await saveSnapshot(key,{...shot,pending:false},shared,at);
+}
+
+async function fetchImage(view:View,ref:ImageRef){
+  const {file,fleet}=view;
+  let bytes:Uint8Array;
+  if(isTauri()){
+    const {invoke}=await import("@tauri-apps/api/core");
+    const body=await invoke<string|null>("read_widget_file",{name:file.name,digest:ref.sha256});
+    if(!body)return;
+    bytes=decodeJPEG(jpegPrefix+body);
+  }else{
+    const {web,ready}=browserIndex(fleet);
+    await ready;
+    const head=web.index.get(file.path);
+    if(!head || head.kind!=="file" || head.size>120_000 || head.sha256!==ref.sha256 || !view.shared())return;
+    bytes=new Uint8Array(await (await web.read(head)).arrayBuffer());
+  }
+  return validJPEG(bytes,ref.sha256)?encodeJPEG(bytes):undefined;
+}
+
+// Return cached pixels immediately. The reference can precede the body,
+// so retry only missing images and unpublished captures while Home is visible.
+export function followSnapshot(record:Installation,library:AppLibrary,show:(shot?:Snapshot)=>void){
+  const view=viewerState(record,library);
+  const ref=view.reference(); // Svelte tracks layout and fleet record changes.
+  if(!view.valid()){
+    show(undefined);
+    return;
+  }
+  let stopped=false,generation=0,timer:ReturnType<typeof setTimeout>;
+  async function refresh(){
+    clearTimeout(timer);
+    const token=++generation;
+    const current=()=>!stopped && token===generation && !document.hidden && view.valid();
+    if(!current())return;
+    const cached=await readSnapshot(record,view.layout);
+    if(!current())return;
+    const local=cached?.pin===view.id?cached:undefined;
+    show(local);
+    if(!view.shared())return;
+    const remote=ref?.pin===view.id && ref?.revision===view.file.revision?ref:undefined;
+    try{
+      if(local?.pending && (!remote || local.at>=remote.at)){
+        // Give the capturing popout a chance to finish its write first.
+        if(Date.now()-local.at<8000){
+          timer=setTimeout(refresh,9000);
+          return;
+        }
+        await publish(view,library,local);
+        return;
+      }
+      if(!remote || remote.sha256===local?.sha256 || (local && local.at>remote.at))return;
+      const image=await fetchImage(view,remote);
+      if(image && current()){
+        const shot={...remote,image};
+        // Commit the cache before the next focus or layout change can
+        // trigger a second read. Storage failures must not hide the image.
+        await saveSnapshot(view.key,shot,current).catch(()=>{});
+        if(current())show(shot);
+        return;
+      }
+    }catch{/* Keep displaying the last verified image. */}
+    if(current())timer=setTimeout(refresh,20_000);
+  }
+  const stop=observeSnapshot(view.key,refresh);
+  window.addEventListener("focus",refresh);
+  document.addEventListener("visibilitychange",refresh);
+  void refresh();
+  return ()=>{
+    stopped=true;clearTimeout(timer);stop?.();
+    window.removeEventListener("focus",refresh);
+    document.removeEventListener("visibilitychange",refresh);
+  };
 }
 
 // Only accept pixels from the opaque sandbox. No image URLs, HTML or app API
@@ -135,7 +273,7 @@ export function watchWidget(frame: HTMLIFrameElement, initial: Viewer) {
   }
   async function capture() {
     const {record, library} = viewer;
-    const key = snapshotKey(record);
+    const view=viewerState(record,library);
     const generation = epoch;
     const pinned = () => !privateFrames.has(frame) && library.ready && library.installed.includes(record) &&
       library.widgets?.some(w => w.pin.key === appKey(record.app.id)) && snapshotEnabled(record);
@@ -145,7 +283,7 @@ export function watchWidget(frame: HTMLIFrameElement, initial: Viewer) {
       schedule(3500);
       return;
     }
-    const current = () => generation === epoch && key === snapshotKey(record) && !!pinned() &&
+    const current = () => generation === epoch && view.valid() && !!pinned() &&
       (!native || (!app.toasts.length && !app.refreshProgress)) &&
       JSON.stringify(visible(frame)) === JSON.stringify(rect);
     try {
@@ -157,8 +295,11 @@ export function watchWidget(frame: HTMLIFrameElement, initial: Viewer) {
         if (data) image = "data:image/jpeg;base64," + data;
       }
       if (!image && current()) image = await requestImage(frame.contentWindow);
-      if (image && image.length <= 160_000 && current()) {
-        await saveSnapshot(key, {image, at: Date.now(), revision: revision(record)}, current);
+      if (image && image.length <= 160_000 && view.id && current()) {
+        const sha256=digest(decodeJPEG(image));
+        const shot={image,at:Date.now(),sha256,pin:view.id,revision:view.file.revision,pending:!!view.fleet};
+        await saveSnapshot(view.key,shot,current).catch(()=>{});
+        if(current())await publish(view,library,shot);
       }
     } catch { /* A preview must never interrupt the running app. */ }
     finally {

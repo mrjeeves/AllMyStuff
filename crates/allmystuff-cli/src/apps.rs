@@ -86,6 +86,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
                     | ("storage", "limit-mib")
                     | ("data", "action" | "limit-mib" | "mode" | "use" | "path" | "out" | "file")
                     | ("sync", "mode" | "use")
+                    | ("live", "action" | "session" | "data")
                     | ("widget", "size" | "snapshot")
                     | (
                         "catalog",
@@ -214,7 +215,7 @@ fn parse(args: &[String]) -> Result<Value, String> {
         }
         "inspect" | "widget" | "cache" | "bind" | "launch" | "share" | "update" | "edit"
         | "hide" | "show" | "remove" | "program" | "template" | "setup" | "room" | "export"
-        | "receive" | "sync" | "data" | "make-mine" => {
+        | "receive" | "sync" | "data" | "make-mine" | "live" => {
             let missing = match op {
                 "receive" => "Use a card key from apps inbox.",
                 "template" => "Supply a template name. See apps help template.",
@@ -328,6 +329,28 @@ fn parse(args: &[String]) -> Result<Value, String> {
         if let Some(id) = req["use"].as_str() {
             if req["mode"] != "on" || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err("Use --mode on with a save ID from apps sync ID.".into());
+            }
+        }
+    }
+    if op == "live" {
+        let action = req["action"].as_str().unwrap_or("status");
+        if action.len() > 40
+            || !action.starts_with(|c: char| c.is_ascii_lowercase())
+            || !action
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
+        {
+            return Err("Choose an action from apps live ID.".into());
+        }
+        if !matches!(action, "status" | "connect") && req["session"].is_null() {
+            return Err("Supply --session from apps live ID --action connect.".into());
+        }
+        if let Some(data) = req["data"].as_str() {
+            if matches!(action, "status" | "connect" | "stop")
+                || data.len() > 16384
+                || serde_json::from_str::<Value>(data).is_err()
+            {
+                return Err("Supply at most 16 KiB of JSON for an app action.".into());
             }
         }
     }
@@ -1126,6 +1149,16 @@ mod tests {
         assert!(command("storage --limit-mib 2048 --dry-run").is_ok());
         assert!(command("storage --clean --yes").is_ok());
         assert!(command("cache a --dry-run").is_ok());
+    }
+    #[test]
+    fn live_actions_require_a_session_and_valid_json() {
+        assert!(command("live board").is_ok());
+        assert!(command("live board --action connect").is_ok());
+        assert!(command("live board --action score --session key --data {}").is_ok());
+        assert!(command("live board --action score --data {}").is_err());
+        assert!(command("live board --action score --session key --data broken").is_err());
+        assert!(command("live board --action connect --data {}").is_err());
+        assert!(command("live board --action stop --session key").is_ok());
     }
     #[test]
     fn structured_request_preserves_slot_order() {

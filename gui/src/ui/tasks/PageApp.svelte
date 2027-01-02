@@ -35,6 +35,12 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import { watchWidget } from "../../widget-snapshot";
   import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
+  import AppSessionAccess from "./AppSessionAccess.svelte";
+  let appSession = $state<ReturnType<typeof AppSessionAccess>>();
+  $effect(()=>{
+    if (moving || !library.installed.includes(record)) appSession?.reset();
+    else if (deviceLock.locked) appSession?.cancel();
+  });
   let feedPrompt=$state.raw<FeedPrompt>();
   function finishFeed(choice:"allow"|"off"|"ask"){
     feedPrompt?.answer(choice);
@@ -260,6 +266,7 @@
   function attach(frame: HTMLIFrameElement, files?: Awaited<ReturnType<typeof openBundle>>) {
     // Bind only to the original srcdoc, never to a later navigation.
     if (frame !== currentFrame || closed) return;
+    appSession?.reset();
     if (attached === frame) { port?.close(); session?.leave(); error="Reopen this app to restart its page."; return; }
     attached = frame;
     suggestions = {};
@@ -272,6 +279,10 @@
     const readFeed=feedReader(scope,valid,prompt=>feedPrompt=prompt);
     port.onmessage = ({data}) => {
       if (port !== channel.port1 || !library.installed.includes(record) || deviceLock.locked) return;
+      if (data?.unlock || data?.agentActions || data?.agentResult) {
+        appSession?.receive(data,channel.port1,scope,valid);
+        return;
+      }
       if (data?.controls) {
         // Only a drag in the host can write a preference. Never accept CSS
         // from the page or send the user's placement back to the frame.
@@ -968,6 +979,7 @@
 </script>
 
 <section class="page-app">
+  <AppSessionAccess bind:this={appSession} name={record.app.name}/>
   {#if feedPrompt}
     <dialog class="feed" use:showFeed aria-labelledby="feed-title" oncancel={()=>finishFeed("ask")}>
       <small>AllMyStuff · Data feed</small>

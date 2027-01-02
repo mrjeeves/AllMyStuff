@@ -67,6 +67,72 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
   }
   const run=(p,op,options={})=>p.evaluate(([op,args])=>window.run(op,args),[op,options]);
   const dry={"dry-run":true};
+  await t.test("A local agent needs consent and loses access on Stop or AMS Unlock",async()=>{
+    const p=await device(true), id="test.live";
+    await p.evaluate(async id=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const html=`<style>body{margin:0}header{height:64px}</style><header>Scoreboard</header><output>0</output><script>
+        let points=0;
+        ams.agent.register({view:()=>points,score:({by})=>{
+          points+=by;document.querySelector('output').value=points;return points;
+        }});
+      </script>`;
+      const app={format:"ams.app/v1",id,version:"1.0.0",name:"Live test",visibility:"private",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:true}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    },id);
+    await run(p,"launch",{id});
+    const frame=p.frameLocator('iframe[title="Live test"]');
+    await frame.locator("output").waitFor();
+    const left=p.locator(".page-app .edge");
+    await pollUntil(()=>left.evaluate(el=>el.style.getPropertyValue("--tab-offset")),v=>v==="72px","header clearance");
+    const live=(action,session,data)=>run(p,"live",{id,action,session,data});
+    const first=await live("connect");
+    assert.equal(first.state,"pending");
+    await assert.rejects(live("view",first.session),/approval/);
+    await p.getByRole("button",{name:"Allow this session"}).click();
+    await assert.rejects(live("view","wrong"),/expired/);
+    assert.equal(await live("score",first.session,'{"by":2}'),2);
+    assert.equal(await live("view",first.session),2);
+    await p.getByRole("complementary",{name:"Live agent"}).getByRole("button",{name:"Stop"}).click();
+    await assert.rejects(live("score",first.session,'{"by":2}'),/expired/);
+    const second=await live("connect");
+    assert.notEqual(second.session,first.session);
+    await p.getByRole("button",{name:"Allow this session"}).click();
+    await frame.locator("output").evaluate(el=>{
+      window.ams.unlock({require:"owner"}).then(ok=>el.dataset.unlocked=String(ok));
+    });
+    const dialog=p.getByRole("dialog",{name:"Unlock Live test"});
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(),/Owner PIN/);
+    await p.keyboard.press("Escape");
+    await frame.locator('output[data-unlocked="false"]').waitFor();
+    await assert.rejects(live("view",second.session),/expired/);
+    assert.equal(await frame.locator("output").innerText(),"2");
+    // A general prompt can use a configured Fleet PIN with idle locking off.
+    // Verify through the real guard in this disposable demo profile.
+    await p.evaluate(async()=>{
+      const {createPin, initialOptions}=await import("/src/security.ts");
+      const {deviceLock}=await import("/src/device-lock.svelte.ts");
+      const {policy}=await createPin("0842",{...initialOptions,screenLock:false});
+      window.testLibrary.policy=policy;
+      deviceLock.watch(window.testLibrary,policy);
+      window.beforeSession=deviceLock.state.session;
+    });
+    await p.waitForTimeout(1600);
+    await frame.locator("output").evaluate(el=>{
+      window.ams.unlock().then(ok=>el.dataset.unlocked=String(ok));
+    });
+    await dialog.getByLabel("Fleet PIN").fill("0842");
+    await dialog.getByRole("button",{name:"Unlock", exact:true}).click();
+    await frame.locator('output[data-unlocked="true"]').waitFor();
+    assert.ok(await p.evaluate(async()=>{
+      const {deviceLock}=await import("/src/device-lock.svelte.ts");
+      return deviceLock.state.session===window.beforeSession;
+    }));
+    await p.context().close();
+  });
+
   await t.test("App edge controls follow offsets until dragged on this device",async()=>{
     const p=await device(true), id="test.offsets";
     const install=async key=>p.evaluate(async key=>{

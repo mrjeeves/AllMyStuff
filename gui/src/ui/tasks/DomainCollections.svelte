@@ -70,6 +70,10 @@
   let last:typeof app.taskLocation|undefined;
   $effect(()=>{
     const t=app.taskLocation;
+    if (t.page==="library" && t.selected && t!==last && !t.filter?.startsWith("domain:")) {
+      last=t;
+      untrack(()=>{if(expanded){clear();expanded=false;address="";}});
+    }
     if(library.ready && !deviceLock.locked && t.page==="library" && t!==last && t.filter?.startsWith("domain:")){
       last=t;untrack(()=>{
         const value=t.filter!.slice(7);

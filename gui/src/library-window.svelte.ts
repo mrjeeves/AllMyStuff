@@ -3,6 +3,8 @@
 import { fleetLibrary as owner } from "./fleet-library.svelte";
 import { deviceLock } from "./device-lock.svelte";
 import { app } from "./store.svelte";
+import { appPermissions } from "./app-permissions.svelte";
+import type { Answer } from "./app-permissions";
 import { reviewArchive, stageReview } from "./bundle-cache";
 import type { AppLibrary } from "./app-library.svelte";
 import type { Installation } from "./fleet-apps";
@@ -17,6 +19,7 @@ type Action =
   | { type: "request"; switching?:boolean; device: string; thread: string; id: string; version: string; visibility: string }
   | { type: "dismiss" | "retry" | "review"; nonce: string }
   | { type: "review-part"; nonce: string; offset: number }
+  | { type: "permission"; ref: string; choice: Answer }
   | { type: "decide"; ref: string; approve: boolean };
 type Request = { sender: string; scope: string; id: string; action: Action };
 type Response = Installation | string | undefined;
@@ -30,12 +33,13 @@ export function librarySnapshot(source: typeof owner) {
     fleets: source.fleets, scanning: source.scanning, checking: source.checking ?? [],
     jobs: source.jobs.map(({item, thread, device, availability, title, nonce, ref, state, size, done, entry, error}) =>
       ({item, thread, device, availability, title, nonce, ref, state, size, done, entry: !!entry, error})),
+    permissions: appPermissions.requests,
     requests: source.requests.map(({title, ref, record: { app: { name, version, icon } }}) =>
       ({title, ref, name, version, icon})),
   };
 }
 type View = ReturnType<typeof librarySnapshot>;
-const empty: View = { fleets: [], jobs: [], requests: [], scanning: false, checking: [] };
+const empty: View = { fleets: [], jobs: [], requests: [], permissions: [], scanning: false, checking: [] };
 let mirror = $state.raw<View>(empty);
 let send: ((action: Action) => Promise<Response>) | undefined;
 
@@ -76,6 +80,7 @@ export async function handleLibraryAction(action: Action, source = owner) {
         binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
       return btoa(binary);
     }
+    case "permission": appPermissions.respond(action.ref,action.choice); break;
     case "decide": {
       const request = source.requests.find(r => r.ref === action.ref);
       if (!request || typeof action.approve !== "boolean") throw Error("This request is no longer available.");
@@ -99,6 +104,7 @@ export const libraryView = {
     version:item.version, visibility:item.visibility}),
   retry: (nonce:string) => dispatch({type:"retry", nonce}),
   dismiss: (nonce:string) => dispatch({type:"dismiss", nonce}),
+  respond: (ref:string, choice:Answer) => dispatch({type:"permission", ref, choice}),
   decide: (ref:string, approve:boolean) => dispatch({type:"decide", ref, approve}),
   async review(nonce:string) {
     const entry = await dispatch({type:"review", nonce});

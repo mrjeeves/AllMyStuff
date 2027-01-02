@@ -6,7 +6,8 @@
   import {bytesLabel} from "../../app-bundle";
   import {exportLeaf,saveOnDesktop,saveToFleet,documentFile,batchFiles,publishFile,
     importOriginal,openOriginal,original,locate,type Receipt} from "../../app-export";
-  import {documentAccess,setDocumentAccess} from "../../app-media";
+  import {appPermissions} from "../../app-permissions.svelte";
+  import {changed,documentAccess,setDocumentAccess} from "../../app-media";
   import {browserSavePicker,saveBrowserFile} from "../../browser/browser-file-save";
   import {webFleetFiles} from "../../browser/browser-fleetfiles";
 
@@ -38,7 +39,7 @@
       const linked=ref?original(refs.get(ref),id):undefined;
       if(documentAccess(scope)==="ask"){
         const paths=[linked?.path.split("/").at(-1)??(action==="importFile"?exportLeaf(request.path):folder)];
-        await new Promise<boolean>(resolve=>review={folder,paths,scope,resolve});
+        await new Promise<boolean>(resolve=>review={folder,paths,scope,resolve,ready});
       }
       if(!valid())throw Error("Fleetfiles blocked in App Settings.");
       let web:ReturnType<typeof webFleetFiles>|undefined;
@@ -113,16 +114,41 @@
     writing=false;
   }
   type Request={action:"saveDocument"|"saveFiles";path:string;key:string;data:Blob;previous?:Receipt;files:{path:string;data:Blob}[]};
-  type Review={folder:string;paths:string[];scope?:string;resolve:(v:boolean)=>void};
+  type Review={folder:string;paths:string[];scope?:string;ready:()=>boolean;resolve:(v:boolean)=>void};
   let review=$state.raw<Review>(),publishing=false,disposed=false;
   let notice=$state("");
   let currentWeb:ReturnType<typeof webFleetFiles>|undefined;
+  $effect(()=>{
+    const r=review;
+    if (!r?.scope) return;
+    const scope=r.scope;
+    const sync=()=>{
+      const state=documentAccess(scope);
+      if (review===r && state!=="ask" && !savingChoice) decide(state==="allow",false);
+    };
+    window.addEventListener("storage",sync);
+    window.addEventListener(changed,sync);
+    const close=appPermissions.offer(r.folder,{kind:"documents"},choice=>{
+      if (review!==r) return;
+      if (!r.ready()) return decide(false,false);
+      if (documentAccess(scope)!=="ask") return sync();
+      decide(choice==="allow");
+    },Date.now()+600_000);
+    return ()=>{
+      close();
+      window.removeEventListener("storage",sync);
+      window.removeEventListener(changed,sync);
+    };
+  });
+  let savingChoice=false;
   function decide(accept:boolean,remember=true){
     if(!review)return;
     notice="";
     if(review.scope && remember){
+      savingChoice=true;
       try{setDocumentAccess(review.scope,accept?"allow":"block")}
       catch{notice="Couldn’t save this choice on this device.";return}
+      finally{savingChoice=false}
     }
     review.resolve(accept);
     review=undefined;
@@ -144,7 +170,7 @@
       const paths=outputs.map(f=>[...f.folders.slice(1),f.name].join("/"));
       if(!ready() || job)throw Error("Save paused.");
       if(!automatic || documentAccess(scope)==="ask"){
-        const accepted=await new Promise<boolean>(resolve=>review={folder,paths,scope:automatic?scope:undefined,resolve});
+        const accepted=await new Promise<boolean>(resolve=>review={folder,paths,scope:automatic?scope:undefined,resolve,ready});
         if(!accepted){
           if(automatic)throw Error("Fleetfiles blocked in App Settings.");
           return false;

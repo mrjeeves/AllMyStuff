@@ -95,6 +95,7 @@ export function permission(scope:string,id:string):Permission {
 export function setPermission(scope:string,id:string,state:Permission){
   if(state==="ask")localStorage.removeItem(preference(scope,id));
   else localStorage.setItem(preference(scope,id),state);
+  if (typeof window!=="undefined") window.dispatchEvent(new Event("ams-feed-permission"));
 }
 async function json(url:string){
   const abort=new AbortController();
@@ -114,7 +115,7 @@ async function json(url:string){
     return JSON.parse(raw+decoder.decode());
   }finally{clearTimeout(timer);}
 }
-export type FeedPrompt={label:string;disclosure:string;answer:(state:Permission)=>void};
+export type FeedPrompt={id:string;scope:string;label:string;disclosure:string;answer:(state:Permission)=>void};
 type History={since:number;count:number;cache:Map<string,{at:number;value:unknown}>};
 const histories=new Map<string,History>();
 // Keep throttling across iframe reloads. Never share one app's cache with another.
@@ -138,7 +139,7 @@ export function feedReader(scope:string,active:()=>boolean,ask:(prompt:FeedPromp
     if(state==="ask"&&interactive&&!waiting){
       waiting=true;
       try{
-        const decision=await new Promise<Permission>(answer=>ask({label:provider.label,disclosure:provider.disclosure,answer}));
+        const decision=await new Promise<Permission>(answer=>ask({id,scope,label:provider.label,disclosure:provider.disclosure,answer}));
         if(active()&&decision!=="ask"&&permission(scope,id)==="ask")setPermission(scope,id,decision);
         state=permission(scope,id);
       }finally{waiting=false;}

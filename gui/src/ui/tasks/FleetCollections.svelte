@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { onAmsRefresh } from "../../window-refresh";
   import { visibleRoutes } from "../../fleet-library.svelte";
+  import AppPermissionCard from "./AppPermissionCard.svelte";
   import { libraryView as actions } from "../../library-window.svelte";
   const store = $derived(actions.current);
   import { app } from "../../store.svelte";
@@ -59,6 +60,7 @@
   }
   let waiting = $state.raw<Offer>();
   function choose(thread:string) {waiting=undefined;selected=thread;detailId=tag=error="";}
+  $effect(()=>{ if (!selected && detailId) choose(""); });
   export function back() {
     if (!selected) return false;
     if(detailId){detailId=error="";return true;}
@@ -209,6 +211,16 @@
 {/snippet}
 
 {#if error}<p role="alert">{error}</p>{/if}
+{#if !detailId && !preview && store.permissions.length}
+  <section aria-label="Fleet app permissions">
+    <h2>App permissions <small>{store.permissions.length}</small></h2>
+    {#each store.permissions as request (request.ref)}
+      <div id={"library-alert-"+request.ref} tabindex="-1">
+        <AppPermissionCard {request} respond={choice=>run(()=>actions.respond(request.ref,choice))}/>
+      </div>
+    {/each}
+  </section>
+{/if}
 {#if !detailId && !preview && store.requests.length}
   <section aria-label="App requests">
     <h2>Requests <small>{store.requests.length}</small></h2>

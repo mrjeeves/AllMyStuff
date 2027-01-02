@@ -568,6 +568,20 @@ that this API exists before relying on it. The exclusion lasts until the
 page is reloaded or closed. It leaves previously saved previews alone and
 does not affect system screenshots or screen sharing.
 
+### Answering permissions across the fleet
+
+AMS can show a pending camera, microphone, data feed, Fleetfiles or live
+agent request in the bell and App Library on other unlocked devices in the
+same fleet. This also works for approving a copy of a Requestable app.
+Owners, managers and members can answer. Limited devices are excluded.
+
+The host checks that the request still applies, accepts one answer and
+withdraws the other cards. A saved choice affects only the original device.
+Apps use the same APIs and receive the same result whichever device answers.
+The permission message contains no input stream, file contents, file paths,
+feed arguments or agent session token. System dialogs, AMS Unlock, file
+pickers and capture reviews still require local interaction.
+
 ### Built-in data feeds
 
 Use `window.ams?.feeds` to detect support in both the desktop and browser

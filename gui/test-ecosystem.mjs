@@ -1738,6 +1738,180 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await pc.evaluate(()=>window.transport.reconcile("progress",["phone"]));
     await phone.evaluate(()=>window.transport.reconcile("progress",["desk"]));
   }
+  await t.test("Fleet permission answers close the app prompt, bell and App Library on separate profiles",async()=>{
+    const pc=await device(),phone=await device(true),packets=[];
+    await pairedHomes(pc,phone,msg=>{if(msg.packet?.appPermission===1)packets.push(msg.packet)});
+    for (const page of [pc,phone]) await page.evaluate(async()=>{
+      const {notifications}=await import("/src/notifications.svelte.ts");
+      const {appPermissions}=await import("/src/app-permissions.svelte.ts");
+      await notifications.useDevice("test-"+window.demo.localId);
+      window.alerts=notifications;
+      window.permissionsDesk=appPermissions;
+      const lookup=window.demo.machineByAnyId.bind(window.demo);
+      window.demo.machineByAnyId=id=>["desk","phone"].includes(id)?{id,online:true}:lookup(id);
+      window.demo.ownedFleet={...window.demo.ownedFleet,members:[
+        {device:"desk",label:"Studio PC",role:"owner"},{device:"phone",label:"Phone",role:"member"}]};
+    });
+    // Hold the OS delivery promise across the actual answer. No system
+    // notifications or permissions are used by this fixture.
+    await phone.evaluate(()=>{
+      Object.defineProperty(window,"Notification",{value:class {static permission="granted"}});
+      navigator.serviceWorker.register=async()=>({
+        active:true,
+        showNotification:async(title,options)=>{
+          await new Promise(resolve=>window.finishBanner=resolve);
+          window.banner={...options,title,close:()=>{window.bannerClosed=true;}};
+        },
+        getNotifications:async()=>window.banner?[window.banner]:[],
+      });
+      window.alerts.prefs.enabled=true;
+    });
+    const id="test.fleetpermission";
+    await pc.evaluate(async id=>{
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const html=`<button>Check</button><button id="listen">Listen</button><output></output><script>
+        ams.agent.register({view:()=>true});
+        document.querySelector("#listen").onclick=()=>ams.media.open("microphone",{
+          onFrame:()=>document.querySelector("output").textContent="Receiving audio"
+        });
+        document.querySelector("button").onclick=async()=>{
+          try {await ams.feeds.read("weather",{latitude:47.61,longitude:-122.33},{prompt:true});}
+          catch(e){document.querySelector("output").textContent=e.message;}
+        };
+      </script>`;
+      const app={format:"ams.app/v1",id,version:"1.0.0",name:"Forecast",visibility:"requestable",
+        view:"page",desktop:"main-if-open",page:{html,multiplayer:false}};
+      await window.testLibrary.install({...parsePackage(JSON.stringify(app)),source:"own"},[]);
+    },id);
+    await run(pc,"launch",{id});
+    const frame=pc.frameLocator('iframe[title="Forecast"]');
+    await frame.getByText("Check",{exact:true}).click();
+    const prompt=pc.getByRole("dialog",{name:/Allow Forecast/});
+    await prompt.waitFor();
+    const pending=()=>phone.waitForFunction(()=>window.alerts.log.recent.some(r=>r.appEvent==="permission"));
+    const cleared=()=>phone.waitForFunction(()=>!window.permissionsDesk.requests.length &&
+      !window.alerts.log.recent.some(r=>r.appEvent==="permission") && !window.alerts.log.unread);
+    await pending();
+    await phone.waitForFunction(()=>window.finishBanner);
+    await phone.getByRole("button",{name:/^Notifications/}).first().click();
+    const card=phone.getByRole("article",{name:"Permission for Forecast on Studio PC"});
+    await card.waitFor();
+    assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if(process.env.AMS_PERMISSION_SHOT)await phone.screenshot({path:process.env.AMS_PERMISSION_SHOT});
+    await card.getByRole("button",{name:"Keep off"}).click();
+    await prompt.waitFor({state:"detached"});
+    await frame.getByText(/Feed off/).waitFor();
+    await cleared();
+    await phone.evaluate(()=>{window.alerts.prefs.enabled=false;window.finishBanner()});
+    await phone.waitForFunction(()=>window.bannerClosed);
+    assert.equal(await card.count(),0);
+    assert.equal(await phone.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith("ams.feeds.v1/"))),false);
+    assert.ok(packets.some(p=>p.type==="answer" && p.choice==="block"));
+    assert.doesNotMatch(JSON.stringify(packets),/latitude|longitude|47\.61|122\.33/);
+    await phone.keyboard.press("Escape");
+    await pc.evaluate(()=>{
+      for (const key of Object.keys(localStorage)) if (key.startsWith("ams.feeds.v1/")) localStorage.removeItem(key);
+    });
+    await frame.getByText("Check",{exact:true}).click();
+    await prompt.waitFor();
+    await pending();
+    await phone.evaluate(()=>window.alerts.openById(window.alerts.log.recent.find(r=>r.appEvent==="permission").id));
+    await card.waitFor();
+    await prompt.getByRole("button",{name:"Keep off"}).click();
+    await cleared();
+    await card.waitFor({state:"detached"});
+    // The same cards resolve the original capability on the requesting PC.
+    const save=frame.locator("body").evaluate(async()=>{
+      try{return await ams.storage.saveDocument("note","Private report.txt","hidden contents");}
+      catch(e){return String(e);}
+    });
+    await pc.getByRole("dialog",{name:"Save to Fleetfiles"}).waitFor();
+    await card.getByRole("button",{name:"Block"}).click();
+    assert.match(await save,/blocked/);
+    await cleared();
+    assert.doesNotMatch(JSON.stringify(packets),/Private report|hidden contents/);
+
+    await syntheticGameAudio(pc);
+    await frame.getByText("Listen",{exact:true}).press("Enter");
+    await card.getByText("Allow live microphone access?").waitFor();
+    assert.equal(await pc.evaluate(()=>window.captures.length),0);
+    await card.getByRole("button",{name:"Allow once"}).click();
+    await frame.getByText("Receiving audio",{exact:true}).waitFor();
+    await pc.getByRole("button",{name:"Stop microphone"}).click();
+    await cleared();
+    await pc.evaluate(async id=>{
+      const {agentScope}=await import("/src/app-media.ts");
+      const {saveAgentAccess}=await import("/src/app-session.ts");
+      const record=window.testLibrary.installed.find(r=>r.app.id===id);
+      saveAgentAccess(agentScope(record,"progress","desk"),{mode:"ask"});
+    },id);
+    const live=(action,session)=>run(pc,"live",{id,action,session});
+    const pendingAgent=await live("connect");
+    assert.equal(pendingAgent.state,"pending");
+    await card.getByRole("button",{name:"Allow connection"}).click();
+    await pc.getByRole("complementary",{name:"Live agent"}).waitFor();
+    assert.equal((await live("status")).state,"active");
+    await cleared();
+    await live("stop",pendingAgent.session);
+    assert.equal((await live("connect")).state,"pending");
+    await card.getByRole("button",{name:"Deny"}).click();
+    await cleared();
+    assert.equal((await live("status")).state,"off");
+    assert.equal(await phone.evaluate(()=>Object.keys(localStorage).some(key=>/^ams\.app-(agent|media|documents)\./.test(key))),false);
+    const role=role=>phone.evaluate(role=>{
+      const roster=window.demo.ownedFleet;
+      window.demo.ownedFleet={...roster,members:roster.members.map(m=>m.device==="phone"?{...m,role}:m)};
+    },role);
+    assert.equal((await live("connect")).state,"pending");
+    await card.waitFor();
+    await role("limited");
+    await card.waitFor({state:"detached"});
+    await cleared();
+    assert.equal((await live("status")).state,"pending");
+    await role("controller");
+    await card.waitFor();
+    // A settings change revokes this invitation even with the remote card open.
+    await pc.evaluate(async id=>{
+      const {agentScope}=await import("/src/app-media.ts");
+      const {saveAgentAccess}=await import("/src/app-session.ts");
+      const record=window.testLibrary.installed.find(r=>r.app.id===id);
+      saveAgentAccess(agentScope(record,"progress","desk"),{mode:"deny"});
+    },id);
+    await cleared();
+    await card.waitFor({state:"detached"});
+    assert.equal((await live("status")).state,"off");
+    // A copy request from another fleet must still go out over the original
+    // computer's authenticated Chat route. Only that computer has its nonce.
+    await pc.evaluate(async id=>{
+      const {inbox}=await import("/src/chat.svelte.ts");
+      const {visibleRoutes}=await import("/src/fleet-library.svelte.ts");
+      const key="b".repeat(51)+"a";
+      const side=(key,name)=>({key,name,anchor:key,devices:[{key,label:name}],fleet:true});
+      const lookup=window.demo.machineByAnyId.bind(window.demo);
+      window.demo.machineByAnyId=id=>id===key?{id,online:true,label:"Neighbor"}:lookup(id);
+      window.demo.direct={...window.demo.direct,links:[{id:"demo-link",
+        local:side(window.demo.localId,"Studio"),remote:side(key,"Neighbor")}]};
+      await inbox.refresh();
+      const route=visibleRoutes().find(r=>r.device===key);
+      if(!route)throw Error("Test fleet unavailable");
+      window.responses=[];
+      inbox.catalog=async(thread,device,packet)=>{
+        if(device!==key || thread!==route.thread)throw Error("Wrong route");
+        window.responses.push(JSON.parse(packet).type);
+        return true;
+      };
+      const data=JSON.stringify({type:"get",nonce:crypto.randomUUID(),id,version:"1.0.0",visibility:"requestable"});
+      window.dispatchEvent(new CustomEvent("allmystuff://chat-library",{detail:{...route,data}}));
+    },id);
+    await pc.waitForFunction(()=>window.alerts.log.recent.some(r=>r.appEvent==="request"));
+    await card.getByRole("button",{name:"Approve copy"}).click();
+    await pc.waitForFunction(()=>window.responses.includes("offer") && !window.alerts.log.recent.some(r=>r.appEvent==="request"));
+    assert.deepEqual(await pc.evaluate(()=>window.responses),["pending","offer"]);
+    assert.doesNotMatch(JSON.stringify(packets),/nonce|demo-link/);
+    await cleared();
+    await card.waitFor({state:"detached"});
+    await pc.close();await phone.close();
+  });
   await t.test("An app folder travels before its package, and open copies can co-edit",async()=>{
     const pc=await device(),phone=await device(true);
     const id="test.coedit";

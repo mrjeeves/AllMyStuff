@@ -181,6 +181,13 @@ class Notifications {
     const item=this.appItems.get(ref);
     if (!item) return;
     this.appItems.delete(ref);
+    // Remove a live request synchronously, including the bell dot. The
+    // history transaction below refills the page and updates sibling windows.
+    const current=this.log;
+    const row=[...current.recent,...current.rows].find(r=>r.id===item.id);
+    if (row) this.log={...current,rows:current.rows.filter(r=>r.id!==item.id),
+      recent:current.recent.filter(r=>r.id!==item.id),total:Math.max(0,current.total-1),
+      unread:Math.max(0,current.unread-(row.read?0:1))};
     void this.change({action:"retire",id:item.id});
     if (item.bannerId!=null) void this.dismiss([item]);
   }
@@ -229,8 +236,9 @@ class Notifications {
         return;
       }
       const changes = this.pending.splice(0);
-      await Promise.all([{action:"resetApps"} as const, ...changes, { action: "trim" } as const]
+      const [expired]=await Promise.all([{action:"resetApps"} as const, ...changes, { action: "trim" } as const]
         .map(change => changeHistory(db, change, this.limit)));
+      if (expired.length) void this.dismiss(expired);
       if (this.db === db) {
         this.fleet.replay();
         await this.page(0);
@@ -295,7 +303,7 @@ class Notifications {
         const keys=affected.flatMap(item=>historyKey(scope,item) ?? []);
         this.fleet.record(keys,["clear","clearRead","remove"].includes(change.action) ? "clear" : "read");
       }
-      if (change.action === "add" && change.item.kind === "security") {
+      if (change.action==="add" && change.item.kind==="security") {
         // Sibling AMS windows can now read the committed notification.
         localStorage.setItem(incidentKey, String(change.item.id));
       }
@@ -458,8 +466,8 @@ class Notifications {
     if(item.kind==="chat"){
       if(!inbox.readWindow)delete item.messageId;
     }
-    if (item.appRef) this.appItems.set(item.appRef,{...item,title:"",body:""});
     if (banner && (item.kind==="chat" || item.kind==="app")) item.bannerId=++next;
+    if (item.appRef) this.appItems.set(item.appRef,{...item,title:"",body:""});
     const generation=this.generation;
     const done=this.change({action:"add",item}).then(()=>{
       return banner && generation===this.generation ? this.deliver(item) : undefined;
@@ -475,7 +483,7 @@ class Notifications {
     try {
       await permission(false);
       if (!this.prefs.enabled || generation !== this.generation) return;
-      if (item.appRef && (!this.prefs.apps || !this.appItems.has(item.appRef))) return;
+      if (item.appRef && (!this.prefs.apps || this.appItems.get(item.appRef)?.id!==item.id)) return;
       await show(item.kind==="security"
         ? {...item,title:"AllMyStuff",body:"Review security activity in AMS."}
         : this.prefs.previews ? item : redact(item));

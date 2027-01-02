@@ -5,10 +5,18 @@
   import { app } from "../../store.svelte";
   import { eligiblePins, liveHost, type PinKind } from "../../app-session";
   let { name }: { name:string } = $props();
+  import { appPermissions } from "../../app-permissions.svelte";
   const labels = {fleet:"Fleet PIN", owner:"Owner PIN", manager:"Manager PIN"};
   let agent = $state<"off"|"pending"|"active">("off");
   let actions = $state.raw<string[]>([]);
   let host: ReturnType<typeof liveHost> | undefined;
+  $effect(()=>{
+    const current=host;
+    if (agent!=="pending" || !current) return;
+    return appPermissions.offer(name,{kind:"agent",actions},choice=>{
+      if (agent==="pending" && current===host) current.decide(choice==="allow");
+    });
+  });
   let prompt = $state.raw<{ reason:string; require:string; finish:(ok:boolean)=>void }>();
   let pin = $state(""), kind = $state<PinKind>("fleet"), busy = $state(false), error = $state("");
   const choices = $derived(eligiblePins(prompt?.require, !!deviceLock.policy, desk.appPins));

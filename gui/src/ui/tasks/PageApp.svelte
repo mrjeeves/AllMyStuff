@@ -37,12 +37,30 @@
 
   import type { AppLibrary } from "../../app-library.svelte";
   import { watchWidget, excludeWidgetFrame, widgetPublisher, snapshotEnabled } from "../../widget-snapshot";
-  import { feedReader, feedScope, type FeedPrompt } from "../../app-feeds";
+  import { feedReader, feedScope, permission as feedPermission, type FeedPrompt } from "../../app-feeds";
   import { agentScope, mediaScope, documentScope } from "../../app-media";
   import { sourceOf } from "../../domain-library";
   import AppMedia from "./AppMedia.svelte";
   let media:AppMedia;
+  import { appPermissions } from "../../app-permissions.svelte";
   let feedPrompt=$state.raw<FeedPrompt>();
+  $effect(()=>{
+    const r=feedPrompt;
+    if (!r) return;
+    const changed=()=>{
+      if (r===feedPrompt && feedPermission(r.scope,r.id)!=="ask") finishFeed("ask");
+    };
+    window.addEventListener("storage",changed);
+    window.addEventListener("ams-feed-permission",changed);
+    const close=appPermissions.offer(record.app.name,{kind:"feed",feed:r.id},choice=>{
+      if (r===feedPrompt) finishFeed(choice==="allow"?"allow":"off");
+    });
+    return ()=>{
+      close();
+      window.removeEventListener("storage",changed);
+      window.removeEventListener("ams-feed-permission",changed);
+    };
+  });
   function finishFeed(choice:"allow"|"off"|"ask"){
     feedPrompt?.answer(choice);
     feedPrompt=undefined;

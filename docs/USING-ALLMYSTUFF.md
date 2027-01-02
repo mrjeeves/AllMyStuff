@@ -394,6 +394,22 @@ approved hub list is shared across the fleet until an owner changes it.
 
 Connection preferences leave fleet roles and sharing permissions intact.
 
+## Answer app requests from another device
+
+When an app asks for access on your computer, open the bell or **App Library**
+on your phone or another unlocked fleet device. Look for **App permissions**.
+Check the app name, the device that asked and what it wants to do. You can
+also approve a single copy of a Requestable app for another fleet here.
+
+Your answer applies to the device named on the card. The first answer it
+receives closes the request across the fleet. To change a saved choice,
+open **Settings → Apps** on that device and select the app. Clearing an
+alert leaves the request in App Library until someone answers or it expires.
+
+Keep AMS open and connected on both devices. Limited devices and external
+managers can’t answer for your fleet. Enter PINs, answer system prompts and
+review captured photos or recordings on the device using them.
+
 ## Agents
 
 The [published skill](https://allmystuff.works/SKILL.md) can update between

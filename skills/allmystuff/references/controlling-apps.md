@@ -38,6 +38,9 @@ user's request. If they only asked what the app can do, stop at discovery.
    Keep `result.session` private and in memory. Never print it in a transcript.
    **Allow** is the default. Continue immediately if `active`. If `pending`,
    wait for the user's decision and check `apps live ID --json` for `active`.
+   On versions with fleet permission cards, the user can also answer in the
+   bell or App Library on another unlocked fleet device. The card names the
+   computer running the app. Leave the decision to the user.
    If denied, stop and explain the setting to the user. Never take over an
    existing connection, bypass a denial or reconnect after the user presses Stop.
 2. Pass `--session SESSION` on each handler call. On an older host that lists

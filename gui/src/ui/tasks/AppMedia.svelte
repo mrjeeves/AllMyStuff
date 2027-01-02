@@ -14,7 +14,18 @@
     controller:AbortController; permission:Decision; started:boolean; outstanding:number;
     timeout?:ReturnType<typeof setTimeout>;
   };
+  import { appPermissions } from "../../app-permissions.svelte";
   let asking = $state.raw<Request>();
+  $effect(()=>{
+    const r=asking;
+    // A Start button on an older webview is a local gesture, not consent.
+    if (!r || r.permission!=="ask") return;
+    return appPermissions.offer(name,{kind:r.input,use:r.use},choice=>{
+      if (asking!==r) return;
+      if (choice==="cancel" || decision(r.scope,r.input,r.use)!=="ask") return end(r);
+      choose(r,choice==="once"?"ask":choice);
+    });
+  });
   let live = $state.raw<Request[]>([]);
   let capture = $state.raw<Request>();
   let preview = $state(""), result = $state.raw<Blob>(), seconds = $state(0);

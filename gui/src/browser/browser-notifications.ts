@@ -135,9 +135,10 @@ export async function closeWebAlerts(id?:number|number[]) {
     banner.close();
     transient.delete(key);
   }
-  const registration = await worker;
-  if (!registration?.getNotifications) return;
   try {
+    // A previous session's app banner can outlive the page that posted it.
+    const registration = await (worker ?? navigator.serviceWorker?.getRegistration());
+    if (!registration?.getNotifications) return;
     for (const alert of await registration.getNotifications()) {
       if (alert.tag.startsWith("ams-") && (!ids || ids.has(alert.data?.id))) alert.close();
     }

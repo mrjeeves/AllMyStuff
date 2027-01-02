@@ -174,6 +174,8 @@
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
+  import { appPermissions } from "../app-permissions.svelte";
+  onMount(()=>mainWindow || appTarget==="userApp" ? appPermissions.connect(library,mainWindow) : undefined);
   onMount(()=>desk.connect(library,mainWindow));
   const canRestore = $derived(isTauri() && !isMobile() && app.backendConnected &&
     app.localId !== "this" && !!app.ownedFleet && library.ready && !library.error &&

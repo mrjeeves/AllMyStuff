@@ -84,12 +84,7 @@ fn project(
     if state.transitions.len() > MAX_LOG || state.kind != NetworkKind::Closed {
         return None;
     }
-    if previous.transitions.is_empty()
-        && !matches!(
-            state.roles.get(claimer),
-            Some(Role::Controller | Role::Owner)
-        )
-    {
+    if previous.transitions.is_empty() && !state.access_for(claimer).may_manage_members() {
         return None;
     }
     let removed = state.project_members(&previous.member_log, &incoming.member_log, unix_seconds());
@@ -120,16 +115,13 @@ fn change(action: &str, target: &str) -> Option<TransitionVariant> {
             to: NetworkKind::Closed,
         });
     }
-    if target.len() != 52
-        || !target
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(&c))
+    if myownmesh_protocol::identity::normalize_device_id(target)
+        .ok()?
+        .as_str()
+        != target
     {
         return None;
     }
-    data_encoding::BASE32_NOPAD
-        .decode(target.to_ascii_uppercase().as_bytes())
-        .ok()?;
     match action {
         "promote" => Some(TransitionVariant::RoleGrant {
             target: target.into(),
@@ -171,6 +163,15 @@ pub fn browser_fleet_prepare(
     target: &str,
     at: u32,
 ) -> Option<BrowserFleetChange> {
+    // Only the transport-facing claimer lookup accepts display names.
+    // Signatures and policy maps always use the exact wire identity.
+    if myownmesh_protocol::identity::normalize_device_id(signer)
+        .ok()?
+        .as_str()
+        != signer
+    {
+        return None;
+    }
     if action == "policy" {
         let proof: Proof = serde_json::from_str(&previous?).ok()?;
         let (state, _) = project(network, signer, &Proof::default(), &proof)?;
@@ -201,15 +202,10 @@ pub fn browser_fleet_prepare(
         let (state, _) = project(network, signer, &Proof::default(), &proof)?;
         // Match closed-fleet governance. Managers may administer members
         // and other managers. The target check below excludes owners.
-        if target == signer
-            || !matches!(
-                state.roles.get(signer),
-                Some(Role::Owner | Role::Controller)
-            )
-        {
+        if target == signer || !state.access_for(signer).may_manage_members() {
             return None;
         }
-        match (action, state.roles.get(target)) {
+        match (action, state.access_for(target).role()) {
             ("admit", None)
             | ("promote" | "remove", Some(Role::Member))
             | ("demote", Some(Role::Controller)) => (),

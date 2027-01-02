@@ -329,7 +329,7 @@ const size = 3800,
 export const photoLimit = size * slots;
 export function readBackground(layout: ReadonlyMap<string, unknown>): Background {
   // Unset is distinct from explicitly choosing the plain Default background.
-  if (!layout.has(backdropKey)) return { preset: "Sunset" };
+  if (!layout.has(backdropKey)) return { preset: "Tideline" };
   const fallback: Background = { preset: "Default" };
   const header = layout.get(backdropKey);
   const preset = readScene((header as { preset?: unknown } | undefined)?.preset);

@@ -439,8 +439,14 @@ pub async fn repair_installed_daemon() -> anyhow::Result<Option<String>> {
 
 /// `bin --version`, parsed. `None` when the binary won't answer.
 async fn binary_version(bin: &Path) -> Option<(u64, u64, u64)> {
+    parse_version_output(&daemon_query(bin, &["--version"]).await?)
+}
+
+/// Run a local read-only check with the same deadline, executable selection
+/// and hidden process configuration as the daemon version probe.
+async fn daemon_query(bin: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = tokio::process::Command::new(bin);
-    cmd.arg("--version")
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -454,7 +460,21 @@ async fn binary_version(bin: &Path) -> Option<(u64, u64, u64)> {
     if !out.status.success() {
         return None;
     }
-    parse_version_output(&String::from_utf8_lossy(&out.stdout))
+    Some(String::from_utf8(out.stdout).ok()?.trim().to_owned())
+}
+
+/// Only the supervised service may acknowledge enrollment. A GUI-owned
+/// standby, a missing daemon, or an old executable cannot approve a switch.
+pub async fn verify_service_storage(
+    dir: &Path,
+) -> Result<Option<myownmesh_secrets::service::Lease>> {
+    use myownmesh_secrets::service::{Service, Trial};
+    let Some(trial) = Trial::begin(dir, Service::AllMyStuff)? else {
+        return Ok(None);
+    };
+    let (bin, _) = find_daemon_binary().context("locate paired daemon for profile check")?;
+    let proof = daemon_query(&bin, &["identity", "verify-service"]).await;
+    Ok(Some(trial.complete(proof.as_deref())?))
 }
 
 /// `myownmesh update` downloads a release binary, so give it real time —
@@ -880,6 +900,23 @@ pub async fn ensure_daemon_running(client: &ControlClient) -> Result<Option<Daem
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn portable_startup_skips_probes_and_failed_trials_keep_the_active_profile() -> Result<()>
+    {
+        let state = tempfile::tempdir()?;
+        let dir = state.path().join(".secrets");
+        assert!(verify_service_storage(&dir).await?.is_none());
+        assert!(!dir.exists());
+        std::fs::create_dir(&dir)?;
+        let staged = dir.join("profile-key.pending");
+        std::fs::write(&staged, b"interrupted staging")?;
+        assert!(verify_service_storage(&dir).await.is_err());
+        assert_eq!(std::fs::read(staged)?, b"interrupted staging");
+        assert!(!dir.join("profile-key.json").exists());
+        myownmesh_secrets::Store::load(&dir)?;
+        Ok(())
+    }
 
     #[test]
     fn socket_error_flood_keeps_a_sample_and_preserves_other_lines() {

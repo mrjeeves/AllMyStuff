@@ -66,7 +66,11 @@ fn create(path: &Path) -> std::io::Result<fs::File> {
     opts.create_new(true).write(true).open(path)
 }
 
-fn key(dir: &Path, allow_new: bool) -> anyhow::Result<Zeroizing<Vec<u8>>> {
+fn key(
+    dir: &Path,
+    allow_new: bool,
+    store: &myownmesh_secrets::Store,
+) -> anyhow::Result<(Zeroizing<Vec<u8>>, bool)> {
     let secrets = dir.join(".secrets");
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -82,15 +86,24 @@ fn key(dir: &Path, allow_new: bool) -> anyhow::Result<Zeroizing<Vec<u8>>> {
             "Chat key missing. Restore the original .secrets/ams-chat.key with the archive."
         );
         let secret = Zeroizing::new(rand::random::<[u8; 32]>());
+        let bytes = if store.protected() {
+            store.encode("ams/chat/v1", secret.as_slice())?
+        } else {
+            Zeroizing::new(wrap(secret.as_slice(), true)?)
+        };
         let mut file = create(&path)?;
-        let bytes = Zeroizing::new(wrap(secret.as_slice(), true)?);
         file.write_all(&bytes)?;
         file.sync_all()?;
     }
     let raw = Zeroizing::new(fs::read(path)?);
-    let secret = Zeroizing::new(wrap(&raw, false)?);
+    let sealed = myownmesh_secrets::Store::is_record(&raw);
+    let secret = if sealed {
+        store.decode("ams/chat/v1", &raw)?
+    } else {
+        Zeroizing::new(wrap(&raw, false)?)
+    };
     ensure!(secret.len() == 32, "Invalid Chat key");
-    Ok(secret)
+    Ok((secret, store.protected() && !sealed))
 }
 
 fn keyed(path: &Path, secret: &[u8]) -> anyhow::Result<Connection> {
@@ -113,6 +126,21 @@ fn keyed(path: &Path, secret: &[u8]) -> anyhow::Result<Connection> {
     Ok(db)
 }
 
+pub(in crate::mesh) fn protect_existing(dir: &Path) -> anyhow::Result<()> {
+    // A Windows archive can still depend on this host's DPAPI key. Upgrade
+    // before a backup, even if Chat isn't opened during this session.
+    let secrets = dir.join(".secrets");
+    let path = secrets.join("ams-chat.key");
+    if path.try_exists()?
+        && dir.join("chat.sqlite3").try_exists()?
+        && myownmesh_secrets::Store::load(&secrets)?.protected()
+        && !myownmesh_secrets::Store::is_record(&Zeroizing::new(fs::read(path)?))
+    {
+        open(dir)?;
+    }
+    Ok(())
+}
+
 pub(super) fn open(dir: &Path) -> anyhow::Result<Connection> {
     let path = dir.join("chat.sqlite3");
     let lock = fs::OpenOptions::new()
@@ -127,7 +155,8 @@ pub(super) fn open(dir: &Path) -> anyhow::Result<Connection> {
         fs::File::open(&path)?.read_exact(&mut header)?;
     }
     let legacy = header == *b"SQLite format 3\0";
-    let secret = key(dir, empty || legacy)?;
+    let store = myownmesh_secrets::Store::load(&dir.join(".secrets"))?;
+    let (secret, upgrade) = key(dir, empty || legacy, &store)?;
     if legacy {
         let stage = dir.join(format!(
             "chat-{}.migrating",
@@ -197,12 +226,55 @@ pub(super) fn open(dir: &Path) -> anyhow::Result<Connection> {
     }
     let db = keyed(&path, &secret)?;
     setup(&db)?;
+    // Only replace the old wrapper after SQLCipher actually opened the archive.
+    if upgrade {
+        let sealed = store.encode("ams/chat/v1", &secret)?;
+        crate::persist::write_atomic(&dir.join(".secrets/ams-chat.key"), &sealed)?;
+    }
     Ok(db)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn existing_machine_key_is_migrated_only_after_archive_verification() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let secrets = dir.join(".secrets");
+        let path = secrets.join("ams-chat.key");
+        protect_existing(dir)?;
+        assert!(!path.exists());
+        open(dir)?.execute_batch("CREATE TABLE sentinel(n); INSERT INTO sentinel VALUES(42)")?;
+        let legacy = fs::read(&path)?;
+        let store = myownmesh_secrets::Store::load(&secrets)?;
+        let (secret, _) = key(dir, false, &store)?;
+        myownmesh_secrets::Store::provision(
+            &secrets,
+            "windows-machine",
+            &dir.join("backup"),
+            b"long disposable password",
+        )?;
+        let wrong = wrap(&[5; 32], true)?;
+        fs::write(&path, &wrong)?;
+        assert!(protect_existing(dir).is_err());
+        assert_eq!(fs::read(&path)?, wrong);
+        fs::write(&path, legacy)?;
+        protect_existing(dir)?;
+        let migrated = fs::read(&path)?;
+        assert!(myownmesh_secrets::Store::is_record(&migrated));
+        let store = myownmesh_secrets::Store::load(&secrets)?;
+        assert_eq!(store.decode("ams/chat/v1", &migrated)?, secret);
+        assert!(store.decode("ams/ownership/v1", &migrated).is_err());
+        protect_existing(dir)?;
+        assert_eq!(fs::read(&path)?, migrated);
+        assert_eq!(
+            open(dir)?.query_row("SELECT n FROM sentinel", [], |r| r.get::<_, i32>(0))?,
+            42
+        );
+        Ok(())
+    }
     #[test]
     fn encrypted_upgrade_keeps_cursors_and_search_and_fails_closed() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir()?;

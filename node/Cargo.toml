@@ -31,6 +31,12 @@ path = "src/lib.rs"
 name = "allmystuff-serve"
 path = "src/bin/serve.rs"
 
+# The SCM launches this test itself, so it supplies its own entry point.
+[[test]]
+name = "unattended"
+path = "tests/unattended.rs"
+harness = false
+
 # Hardware video encode runs behind one frame-send-tested step-down ladder
 # (`video::make_h264_codec`) that falls to software openh264 when no hardware
 # encoder produces frames. On Windows the ladder uses Media Foundation (the
@@ -98,7 +104,8 @@ host = [
 audio-io = ["dep:cpal"]
 
 [dependencies]
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.15" }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
+myownmesh-secrets = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
 allmystuff-lan = { path = "lan", optional = true }
 # Hardware H.264 (and later HEVC/AV1) encode across every vendor behind one
 # API — `h264_nvenc` is real NVENC, plus AMF/QSV/VideoToolbox/VA-API. Optional

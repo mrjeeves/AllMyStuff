@@ -28,6 +28,7 @@ pub(super) mod stream;
 mod sync;
 #[path = "chat_vault.rs"]
 mod vault;
+pub(super) use vault::protect_existing;
 #[path = "chat_visible.rs"]
 mod visible;
 const PAGE: usize = 8;

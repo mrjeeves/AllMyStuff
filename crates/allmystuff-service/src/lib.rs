@@ -223,6 +223,19 @@ fn current_manager() -> Result<Manager> {
 // install
 // ---------------------------------------------------------------------------
 
+fn check_service_storage(state: &Path, system: bool, install: bool) -> Result<()> {
+    use myownmesh_secrets::service::{check_install, check_restart, Service};
+    let check = if install {
+        check_install
+    } else {
+        check_restart
+    };
+    check(&state.join(".secrets"), Service::AllMyStuff, system).context(
+        "Always On cannot open this profile unattended. The existing service was left unchanged",
+    )?;
+    Ok(())
+}
+
 fn install(manager: Manager, scope: Scope, home: &Path, log: Option<String>) -> Result<()> {
     ensure_privilege(scope, "install")?;
 
@@ -242,9 +255,10 @@ fn install(manager: Manager, scope: Scope, home: &Path, log: Option<String>) -> 
     // A system service runs as a different (or transient) user that can't
     // reach a binary under someone's home dir, so copy it to a shared
     // location in that case.
-    let (exec, copied) = stage_executable(scope, &src)?;
 
     let (env, state_dir) = compute_env(manager, scope, home, log);
+    check_service_storage(&state_dir, scope == Scope::System, true)?;
+    let (exec, copied) = stage_executable(scope, &src)?;
 
     let unit_path = manager.unit_path(scope, home);
     let replacing = unit_path.exists();
@@ -380,6 +394,10 @@ fn lifecycle(manager: Manager, scope: Scope, home: &Path, life: Lifecycle) -> Re
             scope.label(),
             scope.flag_hint()
         );
+    }
+    if matches!(life, Lifecycle::Restart) {
+        let (_, state) = compute_env(manager, scope, home, None);
+        check_service_storage(&state, scope == Scope::System, false)?;
     }
     for cmd in manager.lifecycle_cmds(scope, life) {
         run_checked(&cmd)?;
@@ -661,6 +679,7 @@ fn render_systemd_unit(exec: &Path, scope: Scope, env: &[(String, String)]) -> S
         s.push_str("# gives it a stable, owned home at /var/lib/allmystuff across restarts.\n");
         s.push_str("DynamicUser=yes\n");
         s.push_str("StateDirectory=allmystuff\n");
+        s.push_str("LoadCredentialEncrypted=allmystuff.profile\n");
     }
 
     for (key, value) in env {
@@ -1082,7 +1101,17 @@ fn win_run(cmd: ServiceCmd) -> Result<()> {
     }
 }
 
+fn win_service_home() -> Result<PathBuf> {
+    let profile_home = std::env::var_os("ALLMYSTUFF_SERVICE_HOME")
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| anyhow!("couldn't resolve the installing user's profile directory"))?;
+    Ok(profile_home)
+}
+
 fn win_install(log: Option<String>) -> Result<()> {
+    let profile_home = win_service_home()?;
+    check_service_storage(&profile_home.join(".myownmesh"), true, true)?;
     // The service runs the node binary in service mode: resolve its source the
     // same way `allmystuff serve` does, then stage a protected LocalSystem copy
     // below ProgramData together with the daemon it supervises.
@@ -1165,10 +1194,6 @@ fn win_install(log: Option<String>) -> Result<()> {
         }));
     }
 
-    let profile_home = std::env::var_os("ALLMYSTUFF_SERVICE_HOME")
-        .map(PathBuf::from)
-        .or_else(dirs::home_dir)
-        .ok_or_else(|| anyhow!("couldn't resolve the installing user's profile directory"))?;
     let client_sid = std::env::var("ALLMYSTUFF_SERVICE_CLIENT_SID").ok();
     let binpath = win_binpath(
         &staged_exec,
@@ -1306,6 +1331,10 @@ fn win_lifecycle(life: Lifecycle) -> Result<()> {
         Lifecycle::Start => win_run_tolerant(&sc_start(), &[1056])?,
         Lifecycle::Stop => win_run_tolerant(&sc_stop(), &[1062])?,
         Lifecycle::Restart => {
+            #[cfg(windows)]
+            if let Some(home) = myownmesh_secrets::service::registered_windows_home()? {
+                check_service_storage(&home.join(".myownmesh"), true, false)?;
+            }
             let _ = capture(&sc_stop());
             win_wait_stopped(Duration::from_secs(10));
             win_run_tolerant(&sc_start(), &[1056])?;
@@ -2058,6 +2087,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pending_protection_allows_restart_but_not_replacing_the_service() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        let secrets = state.path().join(".secrets");
+        for system in [false, true] {
+            check_service_storage(state.path(), system, true)?;
+            check_service_storage(state.path(), system, false)?;
+        }
+        assert!(
+            !secrets.exists(),
+            "a portable preflight should be read-only"
+        );
+        std::fs::create_dir(&secrets)?;
+        let pending = secrets.join("profile-key.pending");
+        std::fs::write(&pending, b"incomplete")?;
+        for system in [false, true] {
+            check_service_storage(state.path(), system, false)?;
+            assert!(check_service_storage(state.path(), system, true).is_err());
+        }
+        assert_eq!(std::fs::read(pending)?, b"incomplete");
+        std::fs::write(secrets.join("profile-key.json"), b"damaged")?;
+        assert!(check_service_storage(state.path(), true, false).is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn service_preflight_rejects_a_login_bound_key_until_rebound_to_machine() -> Result<()> {
+        use myownmesh_secrets::Store;
+        let state = tempfile::tempdir()?;
+        let secrets = state.path().join(".secrets");
+        let backup = state.path().join("recovery");
+        let pass = b"temporary test passphrase";
+        Store::provision(&secrets, "windows-user", &backup, pass)?;
+        let header = secrets.join("profile-key.json");
+        let before = std::fs::read(&header)?;
+        for install in [true, false] {
+            assert!(check_service_storage(state.path(), true, install).is_err());
+        }
+        assert_eq!(std::fs::read(&header)?, before);
+        Store::recover(&secrets, "windows-machine", &backup, pass)?;
+        check_service_storage(state.path(), true, true)?;
+        check_service_storage(state.path(), true, false)?;
+        Ok(())
+    }
+
+    #[test]
     fn windows_install_discovery_includes_both_default_locations() {
         let local = Path::new("Local");
         assert_eq!(
@@ -2101,6 +2176,7 @@ mod tests {
         );
         assert!(unit.contains("ExecStart=/home/u/.local/bin/allmystuff-serve --supervised\n"));
         assert!(unit.contains("WantedBy=default.target"));
+        assert!(!unit.contains("LoadCredentialEncrypted="));
         assert!(unit.contains("KillSignal=SIGTERM"));
         // No subcommand argument — the node binary is the whole behaviour;
         // `--supervised` only controls ownership handoff/lifetime.
@@ -2124,6 +2200,7 @@ mod tests {
         );
         assert!(unit.contains("DynamicUser=yes"));
         assert!(unit.contains("StateDirectory=allmystuff"));
+        assert!(unit.contains("LoadCredentialEncrypted=allmystuff.profile\n"));
         assert!(unit.contains("Environment=MYOWNMESH_HOME=/var/lib/allmystuff"));
         assert!(unit.contains("Environment=ALLMYSTUFF_HOME=/var/lib/allmystuff"));
         assert!(unit.contains("Environment=MYOWNMESH_AUTOUPDATE=0"));

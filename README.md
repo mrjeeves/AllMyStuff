@@ -262,6 +262,9 @@ An older peer may show `classical_dtls`. Device identity signatures and
 native audio and video streams still use classical cryptography.
 [Chat](docs/CHAT.md) adds separate message encryption and signatures.
 
+See [device credentials and recovery](docs/profile-storage.md) for browser
+key storage, optional OS protection and unattended startup.
+
 ## Project status
 
 The desktop app and headless node target Windows, macOS, and Linux.

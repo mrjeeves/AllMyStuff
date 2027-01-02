@@ -49,10 +49,7 @@ const LIST_CURSOR_TTL: Duration = Duration::from_secs(5 * 60);
 const DIRECTORY_WATCH_MAX: usize = 256;
 const DIRECTORY_WATCH_PER_ROUTE_MAX: usize = 32;
 const DIRECTORY_WATCH_DEBOUNCE: Duration = Duration::from_millis(100);
-#[cfg(not(test))]
 const DIRECTORY_WATCH_LEASE: Duration = Duration::from_secs(30 * 60);
-#[cfg(test)]
-const DIRECTORY_WATCH_LEASE: Duration = Duration::from_millis(500);
 
 struct RemoteListCursor {
     requested_path: String,
@@ -154,7 +151,13 @@ impl FilesPlane {
     ) -> tokio::sync::mpsc::Receiver<FileEvent> {
         let (tx, rx) = tokio::sync::mpsc::channel::<FileEvent>(OP_QUEUE);
         if let FileEvent::WatchDirectory { req, path } = &event {
-            return self.watch_directory(route_id, *req, path, root.as_deref());
+            return self.watch_directory(
+                route_id,
+                *req,
+                path,
+                root.as_deref(),
+                DIRECTORY_WATCH_LEASE,
+            );
         }
         if let FileEvent::UnwatchDirectory { req, watch_req } = &event {
             return self.unwatch_directory(route_id, *req, *watch_req);
@@ -200,6 +203,7 @@ impl FilesPlane {
         req: u64,
         path: &str,
         root: Option<&Path>,
+        lease: Duration,
     ) -> tokio::sync::mpsc::Receiver<FileEvent> {
         let directory = match resolve_for(path, root) {
             Ok(path) if path.is_dir() => path,
@@ -257,7 +261,7 @@ impl FilesPlane {
         drop(watches);
         let route_label = route_id.to_string();
         let directory_watchers = self.directory_watchers.clone();
-        let expires_at = Instant::now() + DIRECTORY_WATCH_LEASE;
+        let expires_at = Instant::now() + lease;
         let _ = std::thread::Builder::new()
             .name(format!("amst-files-watch {route_label}"))
             .spawn(move || {
@@ -265,7 +269,7 @@ impl FilesPlane {
                     .blocking_send(FileEvent::Watching {
                         req,
                         path: shown_path,
-                        lease_ms: DIRECTORY_WATCH_LEASE.as_millis() as u64,
+                        lease_ms: lease.as_millis() as u64,
                     })
                     .is_err()
                 {
@@ -1808,12 +1812,14 @@ mod tests {
     fn directory_watch_lease_releases_abandoned_viewers() {
         let dir = tempdir("watch-lease");
         let plane = FilesPlane::new();
-        let mut changes = plane.handle(
+        // Only this test should run against a shortened lease. A slow OS
+        // event must not expire the independent burst/unwatch test.
+        let mut changes = plane.watch_directory(
             "abandoned-route",
-            FileEvent::WatchDirectory {
-                req: 51,
-                path: dir.to_string_lossy().into_owned(),
-            },
+            51,
+            &dir.to_string_lossy(),
+            None,
+            Duration::from_millis(500),
         );
         assert!(matches!(
             changes.blocking_recv(),

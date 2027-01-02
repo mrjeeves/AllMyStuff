@@ -16,6 +16,7 @@ name = "allmystuff_service"
 path = "src/lib.rs"
 
 [dependencies]
+myownmesh-secrets = { git = "https://github.com/mrjeeves/MyOwnMesh", rev = "7eb0e7f5884e074948230d0bb6a6f9cd2cf85bb3" }
 # Rich error context for the install/manage flow, and the user's home for the
 # unit/plist location + locating the node binary the service runs.
 anyhow = "1"

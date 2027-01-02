@@ -6,6 +6,7 @@ import { createClaims, matchingOffer, ownershipChannel as control, type ClaimSou
 import type { NetworkConfigFull, OwnedRoster } from "../types";
 import { MYOWNMESH_SIGNALING } from "../tauri";
 import { useIdentityStore } from "./browser-identity.mjs";
+import { sealFleet, openFleet, type ProtectedFleet } from "./credential-vault";
 import {
   browserMeshConfig, joinBrowserMesh, type BrowserDevice, type BrowserIdentity, type BrowserIdentityInfo,
   type BrowserMeshAddress, type BrowserMeshSession,
@@ -74,7 +75,8 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   channel(peer: string, channel: string, data: unknown, link: BrowserMeshSession): void;
 }) {
   const storageKey = ["browser-fleet", identity.id];
-  let credential = await useIdentityStore("readonly", store => store.get(storageKey)) as Credential | undefined;
+  const stored = await useIdentityStore("readonly", store => store.get(storageKey)) as Credential | ProtectedFleet | undefined;
+  let credential = stored && await openFleet(identity.id, stored);
   let proof: Verdict | undefined;
   let fleetId = credential?.key ? protocol.displayId(credential.key) : undefined;
   let claimLink: BrowserMeshSession | undefined;
@@ -129,15 +131,16 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     // Compare within the write transaction. Two tabs must never silently
     // replace one another's founder credentials or signed membership log.
     let stale = false;
+    const sealed = next && await sealFleet(identity.id, next);
     try {
       await useIdentityStore("readwrite", store => {
         const request = store.get(storageKey);
         request.onsuccess = () => {
-          const current: Credential | undefined = request.result;
+          const current: Credential | ProtectedFleet | undefined = request.result;
           if (!!current !== !!persisted || current?.revision !== persisted?.revision) {
             stale = true;
             store.transaction.abort();
-          } else if (next) store.put(next, storageKey);
+          } else if (sealed) store.put(sealed, storageKey);
           else store.delete(storageKey);
         };
         return request;
@@ -152,6 +155,10 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     storageWarning = undefined;
     retryDelay = 1000;
   }
+
+  // Preserve the revision while protecting existing devices. A simultaneous
+  // fleet edit in another tab wins the original revision check above.
+  if (stored && !("format" in stored)) await persist(credential);
 
   function retryRemoval(error: unknown) {
     if (error instanceof StaleFleet) {

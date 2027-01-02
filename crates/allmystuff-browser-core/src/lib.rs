@@ -25,7 +25,6 @@ mod mesh;
 mod sharing;
 mod support;
 mod support_screen;
-mod tls;
 use wasm_bindgen::prelude::*;
 
 fn to_json(value: &impl Serialize) -> String {

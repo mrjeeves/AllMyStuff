@@ -28,7 +28,7 @@ jobs:
     permissions:
       actions: write
     with:
-      hosted: ${{ inputs.hosted || false }}
+      hosted: ${{ inputs.hosted || contains(github.event.pull_request.body, '<!-- ci:hosted -->') }}
 
   # The library workspace — scanner, graph, protocol, bridge, session,
   # updater, CLI. Run on all three platforms so the macOS / Windows device
@@ -67,7 +67,7 @@ jobs:
       # discovering Bash-4-only builtins while cutting a release.
       - name: release pin-lock guard (system Bash)
         if: matrix.os == 'macos-latest'
-        run: bash scripts/sync-pinned-locks.sh --check
+        run: bash scripts/sync-pinned-locks.sh --check-preview
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -138,6 +138,7 @@ jobs:
           workspaces: |
             .
             crates/browser-chat-v2
+            crates/browser-tls
       - name: Ensure the WebAssembly compiler and archiver are available
         run: |
           if ! command -v clang || ! command -v llvm-ar; then
@@ -272,6 +273,8 @@ jobs:
         run: cargo check --locked --no-default-features
       - name: test
         working-directory: node
+        env:
+          AMS_TEST_SCM: ${{ runner.os == 'Windows' && runner.environment == 'github-hosted' && '1' || '0' }}
         run: cargo test --locked
       - name: SMB dependency licenses and distribution notices
         working-directory: node

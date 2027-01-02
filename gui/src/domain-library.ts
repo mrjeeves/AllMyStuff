@@ -156,14 +156,6 @@ export async function verifiedFile(pin:Pin,f:ObjectRef,progress?:(p:number)=>voi
   if(file.size!==f.bytes || await hashBlob(file)!==f.sha256)throw Error("This file did not match the signed library.");
   return file;
 }
-export async function cover(pin:Pin,art:ObjectRef){
-  const b=await verifiedFile(pin,art);
-  const bytes=new Uint8Array(await b.slice(0,12).arrayBuffer());
-  const type=bytes[0]===137&&bytes[1]===80?"image/png":bytes[0]===255&&bytes[1]===216?"image/jpeg":
-    String.fromCharCode(...bytes.slice(8))==="WEBP"?"image/webp":"";
-  if(!type)throw Error("Unsupported cover.");
-  return URL.createObjectURL(b.slice(0,b.size,type));
-}
 // Only saved sites and followed releases get local browsing history. Cache
 // signed bytes, revalidate on every read, and never install from a stale page.
 async function pageBytes(key:string|undefined, fetcher:()=>Promise<Blob>, offline=false) {

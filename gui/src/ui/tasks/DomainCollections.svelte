@@ -13,13 +13,14 @@
   import {memberKey} from "../../app-layout";
   import {shelves} from "../../app-catalog";
   import {type Verified,type Pin,type Category,verifyPage,pageLimit,checkPin} from "../../domain-format";
-  import {available,childPage,cover,descend,domainCheckKey,fetchRoot,host,intent,fetchEntry,mayLink,release,sourceOf,updates,
+  import {available,childPage,descend,domainCheckKey,fetchRoot,host,intent,fetchEntry,mayLink,release,sourceOf,updates,
     type Offer} from "../../domain-library";
   import {releaseLinks} from "../../domain-publisher";
   import {bytesLabel} from "../../app-bundle";
   import Icon from "./Icon.svelte";
   import AppIcon from "./AppIcon.svelte";
   import DomainLibraryIcon from "./DomainLibraryIcon.svelte";
+  import DomainCategory from "./DomainCategory.svelte";
   import {readListing} from "../../app-catalog";
 
   let {library,tiles,install,term,visible,expanded=$bindable(false),reset}:{
@@ -159,13 +160,32 @@
     });
   });
   onMount(()=>{return()=>{alive=false;controller?.abort();};});
-  function artwork(el:HTMLElement,args:{card:Category;pin:Pin}){
-    let src="",active=true;
-    if(args.card.art && !page?.cachedAt)void cover(args.pin,args.card.art).then(url=>{
-      if(!active){URL.revokeObjectURL(url);return;}
-      src=url;el.style.backgroundImage="linear-gradient(0deg,#08091bef,transparent),url("+url+")";
-    }).catch(()=>{});
-    return {destroy(){active=false;if(src)URL.revokeObjectURL(src);}};
+  // Each verified parent owns its category objects. Going back can reuse its
+  // previews, while a refresh or a new library creates a fresh set of keys.
+  const previews=new WeakMap<Category,Promise<Verified>>();
+  async function category(parent:Verified,card:Category){
+    let pending=previews.get(card);
+    if(!pending){
+      pending=childPage(parent,card);
+      previews.set(card,pending);
+      pending.catch(()=>previews.delete(card));
+    }
+    const next=await pending;
+    if(Date.parse(next.body.expires)<=Date.now())throw Error("Refresh this expired listing.");
+    return next;
+  }
+  function openCategory(parent:Verified,card:Category,choice?:string|Category){
+    void work("Opening",async ok=>{
+      const next=await category(parent,card);
+      if(!ok())return;
+      if(choice && typeof choice!=="string"){
+        const nested=await category(next,choice);
+        if(ok())stack=[...stack,next,nested];
+      }else{
+        target=choice??"";
+        stack=[...stack,next];
+      }
+    });
   }
   async function copy(url:string){
     try{await navigator.clipboard.writeText(url);message="Link copied. Paste it in Chat to share a card.";}
@@ -222,7 +242,7 @@
 {/snippet}
 {#if expanded}
   <section class="domain" aria-label="Domain library">
-    <button class="link" onclick={back}>‹ {stack.length>1?stack[stack.length-2].body.title:"App Library"}</button>
+    <button class="link" onclick={back}>‹ {target&&page?page.body.title:stack.length>1?stack[stack.length-2].body.title:"App Library"}</button>
     {#if !page}
       {@const destination=address.startsWith("ams://")||address.startsWith("https://allmystuff.works/app/#library?")?safeDestination(address):undefined}
       <h2>{destination?"Preview a library":"Add a library"}</h2>
@@ -274,14 +294,12 @@
         <button class="link" onclick={()=>copy(releaseLinks(page!.pin.url,page!.path).web)}>Copy library link</button>
         {#if !searching && stack[0].body.categories?.length}<button class="link" disabled={!!busy} onclick={searchAll}>Search all categories</button>{/if}
       </div>
-      {#if !searching && !target}
+      {#if !searching && !target && page.body.categories?.length}
         <div class="cards">
-          {#each page.body.categories??[] as card (card.sha256)}
+          {#each page.body.categories as card (card)}
             {@const parent=page}
-            <button class="category" data-accent={card.accent} use:artwork={{card,pin:parent.pin}} disabled={!!busy}
-              onclick={()=>work("Opening",async ok=>{const next=await childPage(parent,card);if(ok())stack=[...stack,next];})}>
-              <Icon name="apps" size={30}/><span>{card.title} ›</span>
-            </button>
+            <DomainCategory {card} {parent} disabled={!!busy} load={category}
+              open={choice=>openCategory(parent,card,choice)}/>
           {/each}
         </div>
       {/if}
@@ -342,7 +360,7 @@
   .row,.entry{display:flex;align-items:center;gap:.8rem;justify-content:space-between;flex-wrap:wrap}
   h2,h3,p{margin:0}h2{font-size:1.3rem}small{display:block;color:var(--ink-soft);margin-top:.2rem}
   .grow{min-width:7rem;flex:1;text-align:left}.site{width:100%;font:inherit;flex-wrap:nowrap;text-align:left;background:linear-gradient(115deg,#204e684f,#20194338);border:1px solid #608bd44f;color:inherit;border-radius:1rem;padding:1rem}
-  .site:hover,.category:hover{border-color:var(--accent-ink)}.entry:not(.site){border-bottom:1px solid var(--line);padding:.8em 0}
+  .site:hover{border-color:var(--accent-ink)}.entry:not(.site){border-bottom:1px solid var(--line);padding:.8em 0}
   .add-library{border-style:dashed;border-color:#74baff75;color:var(--link)}
   .add-library:focus-visible{outline:2px solid var(--link);outline-offset:3px}
   .site .grow{min-width:0}
@@ -351,11 +369,7 @@
   .glyph{display:grid;place-items:center;width:2.9rem;height:2.9rem;color:white;border-radius:.85rem;background:linear-gradient(135deg,#166bca,#18b2ac)}
   .pill,.link{font-weight:700;color:#82c4ff;border:none;background:none;padding:.45em 0}.link{text-align:left;justify-self:start}
   .pill{padding:.5em 1.2em;border-radius:2em;background:#7b8fc22b}.pill:hover,.link:hover{color:var(--accent-ink)}
-  .cards{display:grid;gap:.85rem;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr))}
-  .category{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:2rem;min-height:10rem;border:1px solid #ffffff25;text-shadow:0 1px 6px #121023;
-    border-radius:1.1rem;padding:1.25rem;color:white;font-size:1.4rem;font-weight:750;background:linear-gradient(125deg,#723cbe,#262065) center/cover}
-  .category[data-accent=rose]{background-color:#743050;background-image:linear-gradient(125deg,#c14583,#501044)}
-  .category[data-accent=lagoon]{background-color:#134456;background-image:linear-gradient(125deg,#1665b8,#10494d)}
+  .cards{display:grid;gap:.9rem;grid-template-columns:repeat(auto-fill,minmax(min(19rem,100%),1fr))}
   form{display:grid;gap:1rem}input:not(.file,[type=checkbox]){margin-top:.4rem;width:100%;box-sizing:border-box}
   .file{position:absolute;width:1px;height:1px;opacity:0}.box{padding:1rem;border-radius:1rem;background:#6b77b322}
   summary{cursor:pointer;font-size:.9rem;color:var(--ink-soft)}[role=alert]{color:#ffad85}[role=status]{overflow-wrap:anywhere}

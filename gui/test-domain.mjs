@@ -33,7 +33,8 @@ try {
   }
   const sites=[
     await shelf("studio","Studio tools","brush:orchid",["0","1"]),
-    await shelf("arcade","Arcade",undefined,["0"],[{id:"more",title:"More",apps:["0","1","2","3","4"]}]),
+    await shelf("arcade","Arcade",undefined,["0"],[{id:"more",title:"More",apps:["0","1","2","3","4"],
+      categories:[{id:"board",title:"Board games",apps:["1","2"]}]}]),
     await shelf("duo","Two apps",undefined,["1","2"])
   ];
   let index=0,offline=false;
@@ -104,7 +105,18 @@ try {
     await saved.locator('img[data-app-icon="custom"]').waitFor();
     assert.equal(requests.some(s=>s.endsWith(".amsapp")),false);
     await saved.click();
-    await domain.getByText("Games ›").click();
+    const gamesCard=domain.getByRole("region",{name:"Games",exact:true});
+    const title=await gamesCard.locator(".contents button").first().innerText();
+    assert.match(title,/Sunwake/i);
+    await gamesCard.locator('img[data-app-icon="custom"]').waitFor();
+    assert(!requests.some(s=>s.endsWith(".amsapp")));
+    const reads=requests.length;
+    await button(gamesCard,title).click();
+    await button(domain,"Get").waitFor();
+    await button(domain,"‹ Games").click();
+    await button(domain,"‹ Featured apps").click();
+    await button(domain,"Games").click();
+    assert.equal(requests.length,reads,"Opening a previewed category fetched its listing again");
     await button(domain,"Get").click();
     await button(dialog,"Install").click();
     await button(dialog,"Open").waitFor();
@@ -117,20 +129,21 @@ try {
     await addLibrary.waitFor();
     assert.equal(await addCard.count(),0);
     await pane.getByText("Featured apps",{exact:true}).first().click();
-    await domain.getByText("Games ›").click();
+    await button(domain,"Games").click();
     await button(domain,"Update").waitFor();
     await domain.getByText("‹ Featured apps").click();
     await domain.getByText("‹ App Library").click();
     offline=true;
     await pane.getByText("Featured apps",{exact:true}).first().click();
-    await domain.getByText("Games ›").click();
+    await button(gamesCard,title).waitFor();
+    await button(domain,"Games").click();
     await domain.getByText("Offline · Last checked",{exact:false}).waitFor();
     assert(await button(domain,"Update").isDisabled());
     offline=false;
     await domain.getByText("‹ Featured apps").click();
     await domain.getByText("‹ App Library").click();
     await pane.getByText("Featured apps",{exact:true}).first().click();
-    await domain.getByText("Games ›").click();
+    await button(domain,"Games").click();
     if(readFileSync(current).length>2*1048576){
       interrupt=true;
       await assert.rejects(p.evaluate(async url=>{
@@ -210,7 +223,7 @@ try {
     await addCard.click();
     await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
     await button(domain,"Preview").click();
-    await domain.getByText("Games ›").click();
+    await button(domain,"Games").click();
     await button(domain,"Add library").click();
     await button(domain,"Remove library").waitFor();
     await domain.getByText("Installed · Received copy",{exact:true}).waitFor();
@@ -279,6 +292,16 @@ try {
     const square=await pane.getByRole("button",{name:/Two apps/}).locator(".quad").boundingBox();
     assert.equal(square.width,square.height);
     await saved.locator('img[data-app-icon="custom"]').waitFor();
+    await pane.getByRole("button",{name:/Arcade/}).click();
+    const more=domain.getByRole("region",{name:"More",exact:true});
+    await more.getByText("5 apps",{exact:true}).waitFor();
+    const folder=button(more,"Browse Board games");
+    assert.deepEqual(await folder.locator("[data-app-icon]").evaluateAll(els=>els.map(e=>e.dataset.appIcon)),art.slice(1,3));
+    await folder.click();
+    await domain.getByRole("heading",{name:"Board games",exact:true}).waitFor();
+    await button(domain,"‹ More").click();
+    await button(domain,"‹ Arcade").click();
+    await button(domain,"‹ App Library").click();
     assert(!requests.slice(start).some(s=>s.endsWith(".amsapp")));
     offline=true;
     await saved.click();

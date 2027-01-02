@@ -33,19 +33,22 @@
   let query = $state("");
   let filter = $state("All");
   let selectedFleet=$state("");
-  let listingKey=$state("");
-  const listing=$derived(listingKey ? tiles.find(t=>t.key===listingKey && t.sharing) : undefined);
+  let selection=$state.raw<{key:string;link?:string}>();
+  const listing=$derived(selection ? tiles.find(t=>t.key===selection?.key && t.sharing) : undefined);
   let expandedDomain=$state(false), domains=$state<ReturnType<typeof DomainCollections>>();
   let collections = $state<ReturnType<typeof FleetCollections>>();
   export function back() {
-    if(listing){listingKey="";return true;}
+    if(listing){selection=undefined;return true;}
     return domains?.back() || collections?.back() || false;
+  }
+  function resetList(){
+    selection=undefined;
+    selectedFleet=query="";
+    filter="All";
   }
   $effect(()=>{
     const location=app.taskLocation;
-    if (location.page!=="library" || (!location.selected && !location.filter?.startsWith("domain:"))) return;
-    listingKey=selectedFleet=query="";
-    filter="All";
+    if (location.page==="library" && location.selected && !location.filter?.startsWith("domain:")) resetList();
   });
   // A newly opened library can receive its queue after the navigation event.
   let focused: typeof app.taskLocation | undefined;
@@ -171,11 +174,16 @@
       {@const record=listing.sharing.record}
       {@const receipt=sourceOf(library,record)}
       <button class="listing-back" onclick={back}>‹ App Library</button>
+      {#key selection}
       <LibraryAppDetail item={record.app} icon={listing.icon} source={receipt?host(receipt.pin.url):record.app.publisher || source(record)}
         file={receipt?.file} pin={receipt?.follow?receipt.pin:undefined}>
         <button class="pill" disabled={busy} onclick={listing.run}>Open</button>
         <button class="btn small" onclick={()=>app.openAppSettings(appKey(record.app.id))}>App settings</button>
+        {#if selection?.link}
+          <button class="btn small" onclick={()=>domains?.start(selection?.link)}>View online listing</button>
+        {/if}
       </LibraryAppDetail>
+      {/key}
     {:else}
     <label class="search"><Icon name="search" size={19}/>
       <input type="search" aria-label="Search App Library" placeholder="Search apps, fleets and tags" bind:value={query}
@@ -205,7 +213,8 @@
     {#if install}
       {#if !listing && !expandedDomain}<FleetCollections bind:this={collections} {library} {tiles} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>{/if}
       <DomainCollections bind:this={domains} {library} {tiles} {install} {term} bind:expanded={expandedDomain}
-        visible={!listing && !selectedFleet && filter==="All"} reset={()=>{listingKey=selectedFleet=query="";filter="All";}}/>
+        visible={!listing && !selectedFleet && filter==="All"} reset={resetList}
+        openInstalled={(key,link)=>selection={key,link}}/>
     {/if}
     {#if !listing && !selectedFleet && !expandedDomain}
     <div class="filters" role="group" aria-label="Filter apps">
@@ -262,7 +271,7 @@
         {@const job = activities.get(tile.key)}
         <div class="entry" id={record?"library-"+record.app.id:undefined} class:expanded={expanded===tile.key}>
           <button class="launch" aria-label={job ? tile.title + ", " + activityLabel(job) : tile.title} aria-busy={job ? true : undefined}
-            disabled={busy} onclick={self ? () => toggleManage(tile.key) : record ? ()=>listingKey=tile.key : tile.run}>
+            disabled={busy} onclick={self ? () => toggleManage(tile.key) : record ? ()=>selection={key:tile.key} : tile.run}>
             <span class="face"><AppIcon id={tile.icon} size={54}/>{#if job}<IconProgress {job}/>{/if}</span>
             <span><strong>{tile.title}</strong>
               <small>{job ? activityLabel(job) : subtitle(tile)}</small>

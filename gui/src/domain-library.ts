@@ -45,10 +45,11 @@ export function trust(library:AppLibrary,pin:Pin){
   for(const p of [...library.domains.sites,...Array.from(library.domains.receipts.values(),r=>r.pin)])
     if(p.url===pin.url)continuity(p,pin);
 }
+export const onlineLibraryURL="https://allmystuff.works/libraries/featured.amslib";
 export function intent(value:string){
   if(!value||value.length>2048)throw Error("Check the library link.");
   const online=/^https:\/\/allmystuff\.works\/library(?:\/(?:([a-z][a-z0-9_.-]{0,79})\/?|#app-([a-z][a-z0-9_.-]{0,79}))?)?$/.exec(value);
-  if(online)return {url:"https://allmystuff.works/libraries/featured.amslib",path:[] as string[],id:online[1]??online[2]??""};
+  if(online)return {url:onlineLibraryURL,path:[] as string[],id:online[1]??online[2]??""};
   const u=new URL(value);
   let query:URLSearchParams;
   if(value.startsWith("ams://library/add?") && !u.hash)query=u.searchParams;

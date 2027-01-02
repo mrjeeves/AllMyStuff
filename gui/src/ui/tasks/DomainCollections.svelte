@@ -13,7 +13,7 @@
   import {memberKey} from "../../app-layout";
   import {shelves} from "../../app-catalog";
   import {type Verified,type Pin,type Category,verifyPage,pageLimit,checkPin} from "../../domain-format";
-  import {available,childPage,descend,domainCheckKey,fetchRoot,host,intent,listingPath,fetchEntry,mayLink,release,sourceOf,updates,
+  import {available,childPage,descend,domainCheckKey,fetchRoot,host,intent,listingPath,onlineLibraryURL,fetchEntry,mayLink,release,sourceOf,updates,
     type Offer} from "../../domain-library";
   import {releaseLinks} from "../../domain-publisher";
   import {bytesLabel} from "../../app-bundle";
@@ -24,9 +24,10 @@
   import DomainCategory from "./DomainCategory.svelte";
   import {readListing} from "../../app-catalog";
 
-  let {library,tiles,install,term,visible,expanded=$bindable(false),reset}:{
+  let {library,tiles,install,term,visible,expanded=$bindable(false),reset,openInstalled}:{
     library:AppLibrary;tiles:AppTile[];install:LibraryInstaller;
     term:string;visible:boolean;expanded:boolean;reset:()=>void;
+    openInstalled:(key:string,link:string)=>void;
   }=$props();
   let stack=$state.raw<Verified[]>([]), page=$derived(stack.at(-1)), address=$state("");
   let expected=$state.raw<Pin>(), target=$state(""), busy=$state(""), message=$state(""), error=$state("");
@@ -71,7 +72,20 @@
     const t=app.taskLocation;
     if(library.ready && !deviceLock.locked && t.page==="library" && t!==last && t.filter?.startsWith("domain:")){
       last=t;untrack(()=>{
-        try{start(t.filter!.slice(7),t.selected?checkPin(JSON.parse(t.selected)):undefined);}
+        const value=t.filter!.slice(7);
+        // Library Online links carry an ID, not the device's install state.
+        // Show our own record immediately, even offline or on a different
+        // version. Only an explicit visit to the listing can change sources.
+        const link=!t.selected ? safeDestination(value) : undefined;
+        if(link?.id && link.url===onlineLibraryURL){
+          const record=library.installed.find(r=>r.app.id===link.id);
+          if(record){
+            clear();expanded=false;address="";reset();
+            openInstalled(memberKey(record),value);
+            return;
+          }
+        }
+        try{start(value,t.selected?checkPin(JSON.parse(t.selected)):undefined);}
         catch{error="Open the library file again.";}
       });
     }

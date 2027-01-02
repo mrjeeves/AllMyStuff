@@ -26,6 +26,11 @@ Host `screens/index.json` beside the root library. Map each package’s lowercas
 
 ## Browse, install and update
 
+**Open in AMS** on Library Online opens App Library details. An installed
+ID shows the local copy first. Choose **View online listing** there to
+compare the signed release or review an update. A new ID goes directly
+to its signed listing. Opening a link alone does not run or install the app.
+
 Use `apps catalog --action domains --json` to list saved libraries and installed sources. For an unsaved site use `apps catalog --url URL --json`. Substitute `--file featured.amslib` for local intake. File intake still checks the live site. Confirm the origin before contacting it.
 
 - **Show one app.** Open its app link, or use `apps catalog --url APP_LINK --json` for the specific listing. An AllMyStuff page such as `https://allmystuff.works/library/games.sunwake/` also works. Viewing an app leaves both the library and package uninstalled.

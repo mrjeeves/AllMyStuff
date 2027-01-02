@@ -106,10 +106,11 @@ try {
     assert.equal(await addLibrary.count(),1);
     const listing=domain.getByRole("region",{name:"App details"});
     const link="ams://library/add?"+new URLSearchParams({url,path:"games",app:"games.sunwake"});
-    await p.evaluate(async link=>{
+    const openLink=()=>p.evaluate(async link=>{
       const {app}=await import("/src/store.svelte.ts");
       app.openTask("library","domain:"+link);
     },link);
+    await openLink();
     await listing.getByRole("heading",{name:"Sunwake",exact:true}).waitFor();
     await listing.getByRole("button",{name:"Sunwake screenshot 1"}).click();
     await button(dialog,"Done").click();
@@ -149,8 +150,30 @@ try {
     await button(dialog,"Open").waitFor();
     await button(dialog,"Close").click();
     const first=await receipt();assert.equal(first.site,url);assert.equal(first.ids.length,1);
+    // The same native link now selects the installed detail even if the
+    // catalog is offline, and a repeat visit must not launch or reinstall.
+    const local=pane.getByRole("region",{name:"App details"});
+    const networkStart=requests.length;
+    offline=true;
+    await openLink();
+    await button(local,"App settings").waitFor();
+    await local.getByRole("heading",{name:"Sunwake",exact:true}).waitFor();
+    await button(local,"Open").waitFor();
+    assert.equal(await domain.count(),0);
+    assert.equal(await p.locator('iframe[title="Sunwake"]').count(),0);
+    assert.deepEqual(await receipt(),first);
+    assert(!requests.slice(networkStart).some(s=>/\.ams(lib|app)$/.test(s)));
+    await button(pane,"‹ App Library").click();
+    await pane.getByLabel("Search App Library").fill("Does not match");
+    await openLink();
+    await button(local,"App settings").waitFor();
+    offline=false;
     index=1;
     await p.setViewportSize({width:390,height:844});
+    assert.equal(await local.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+    await button(local,"View online listing").click();
+    await button(listing,"Update").waitFor();
+    await button(domain,"‹ Games").click();
     await domain.getByText("‹ Featured apps").click();
     await domain.getByText("‹ App Library").click();
     await addLibrary.waitFor();
@@ -293,6 +316,13 @@ try {
       const entry=await fetchEntry({page,item:page.body.apps[0]});
       return lib.install({...entry,app:{...entry.app,description:"Local draft"}});
     },url);
+    await openLink();
+    await local.getByText("Local draft",{exact:true}).waitFor();
+    await button(local,"App settings").waitFor();
+    assert.equal((await receipt()).site,undefined);
+    await button(local,"View online listing").click();
+    await button(listing,"Review").waitFor();
+    await button(domain,"‹ Games").click();
     await button(domain,"Review").click();
     assert(await change.getByRole("radio",{name:/Keep data/}).isChecked());
     await button(change,"Cancel").click();

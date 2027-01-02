@@ -968,6 +968,7 @@ mod tests {
     fn domain_review_and_install_use_the_catalog_bridge() {
         for line in [
             "catalog --action domains",
+            "catalog --action add --url https://example.org/apps.amslib",
             "catalog --action add --url https://example.org/apps.amslib --dry-run",
             "catalog --action add --review ticket --yes",
             "catalog --library studio --path games/cards",

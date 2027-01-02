@@ -11,6 +11,10 @@
     problem = $state(""),
     reading = $state(false);
   let field=$state<HTMLTextAreaElement>();
+  const action=$derived.by(()=>{
+    try{return intent(text.trim()).id?"View app":"Add library";}
+    catch{return "Review invitation";}
+  });
   function domain(link:string,key=""){
     intent(link);
     field?.closest("dialog")?.close();
@@ -81,7 +85,7 @@
   <div class="footer">
     <small>You’ll review access before installing.</small>
     <button class="btn primary" disabled={reading || !text.trim()} onclick={() => preview(text)}
-      >Review invitation</button
+      >{action}</button
     >
   </div>
 {/if}

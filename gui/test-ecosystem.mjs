@@ -1044,13 +1044,17 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     const back=guest.getByRole("button",{name:"Back",exact:true});
     const search=panel.getByRole("searchbox",{name:"Search App Library"});
     await fleetCard.waitFor();
-    await panel.getByRole("button",{name:/Yours/}).filter({hasText:"Preview your library"}).click();
+    await panel.getByRole("button",{name:/Yours/}).filter({hasText:"No published apps"}).click();
     await panel.getByText(/Nothing listed yet/).waitFor();
     await back.click();
     if (process.env.AMS_FLEET_SHOT) await guest.screenshot({path:process.env.AMS_FLEET_SHOT+"-phone.png"});
     await search.fill("Flying");
     await fleetCard.click();
     await panel.getByRole("button",{name:/Flying 2/}).click();
+    await panel.locator("article .identity").first().click();
+    await panel.getByRole("region",{name:"App details"}).waitFor();
+    await back.click();
+    await panel.getByRole("button",{name:/Flying 2/}).waitFor();
     await back.click();
     await fleetCard.waitFor();
     assert.equal(await search.inputValue(),"Flying");

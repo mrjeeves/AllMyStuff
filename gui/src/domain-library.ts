@@ -4,7 +4,7 @@ import {startActivity} from "./app-activity";
 import { readListing } from "./app-catalog";
 import {copyArchive, hashBlob, MiB, splitBundle} from "./app-bundle";
 import {parsePackage, compareVersions, sameInvitation, type Installation} from "./fleet-apps";
-import { checkPin, checkReceipt, continuity, encoder, libraryURL, pageLimit, verifyPage, code,
+import { checkPin, checkReceipt, continuity, encoder, libraryURL, pageLimit, verifyPage, validRef, code,
   type Verified, type Receipt, type Pin, type ObjectRef, type DomainItem, type Category } from "./domain-format";
 import type {AppLibrary} from "./app-library.svelte";
 import type {CanvasRecord} from "./files-canvas";
@@ -47,6 +47,8 @@ export function trust(library:AppLibrary,pin:Pin){
 }
 export function intent(value:string){
   if(!value||value.length>2048)throw Error("Check the library link.");
+  const online=/^https:\/\/allmystuff\.works\/library(?:\/(?:([a-z][a-z0-9_.-]{0,79})\/?|#app-([a-z][a-z0-9_.-]{0,79}))?)?$/.exec(value);
+  if(online)return {url:"https://allmystuff.works/libraries/featured.amslib",path:[] as string[],id:online[1]??online[2]??""};
   const u=new URL(value);
   let query:URLSearchParams;
   if(value.startsWith("ams://library/add?") && !u.hash)query=u.searchParams;
@@ -55,7 +57,7 @@ export function intent(value:string){
   const url=libraryURL(query.get("url")??"");
   const path=query.get("path")?.split("/")??[],id=query.get("app")??"";
   if(!url.endsWith(".amslib") || path.length>4 || path.some(v=>!code.test(v)) ||
-      (id && !/^[a-z][a-z0-9_.-]{0,79}$/.test(id)) ||
+      (query.has("app") && !/^[a-z][a-z0-9_.-]{0,79}$/.test(id)) ||
       [...query.keys()].some(k=>!["url","app","path"].includes(k) || query.getAll(k).length!==1))
     throw Error("Check the library link.");
   return {url,path,id};
@@ -83,6 +85,29 @@ export async function download(url:string,limit:number,progress?:(percent:number
     return new Blob(parts);
   }finally{clearTimeout(timeout);abort?.removeEventListener("abort",cancel);}
 }
+// Optional, display-only site content. Never feed the gallery into the package
+// cache, app metadata, or install decisions. Old signed catalogs work unchanged.
+export async function listingScreens(pin:Pin,file:ObjectRef,signal:AbortSignal):Promise<Blob[]> {
+  const index=await download(libraryURL("./screens/index.json",pin.url),pageLimit,undefined,signal);
+  const refs:ObjectRef[]=JSON.parse(await index.text())?.[file.sha256];
+  if(!Array.isArray(refs)||refs.length>6)return [];
+  let total=0;
+  for(const ref of refs){
+    validRef(ref,pin.url,2*MiB);
+    if(!/\.(png|jpe?g|webp)$/i.test(ref.href) || (total+=ref.bytes)>8*MiB)return [];
+  }
+  const shots=await Promise.allSettled(refs.map(async ref=>{
+    const image=await download(libraryURL(ref.href,pin.url),ref.bytes,undefined,signal);
+    if(image.size!==ref.bytes || await hashBlob(image)!==ref.sha256)throw Error("Screenshot changed.");
+    const sig=bytesToHex(new Uint8Array(await image.slice(0,12).arrayBuffer()));
+    const type=sig.startsWith("89504e470d0a1a0a")?"image/png":sig.startsWith("ffd8ff")?"image/jpeg":
+      /^52494646.{8}57454250$/.test(sig)?"image/webp":"";
+    if(!type)throw Error("Unsupported screenshot.");
+    return image.slice(0,image.size,type);
+  }));
+  return shots.flatMap(s=>s.status==="fulfilled"?[s.value]:[]);
+}
+
 // A host that ignores Range may return the entire object on the first
 // request. Consume that response once. Never append a 200 to a saved prefix.
 async function downloadPackage(url:string, f:ObjectRef, progress?: (percent:number)=>void, signal?:AbortSignal) {
@@ -248,6 +273,28 @@ export async function descend(root:Verified,path:string[]){
     if(!card)throw Error("This collection moved. Browse the library again.");
     pages.push(await childPage(page,card));
   }
+  return pages;
+}
+// A public page keeps its URL even when an app moves to another category.
+// Look up a pathless ID in the signed tree, never in the website's HTML.
+export async function listingPath(root:Verified,path:string[],id:string,current=()=>true){
+  const has=(p:Verified)=>p.body.apps?.some(a=>a.id===id);
+  if(path.length || !id || has(root))return descend(root,path);
+  const seen=new Set<string>();
+  async function search(page:Verified):Promise<Verified[]|undefined>{
+    if(has(page))return [page];
+    if(!current() || seen.has(page.body.page))return;
+    if(seen.size>=32)throw Error("Too many categories. Open the library and browse by category.");
+    seen.add(page.body.page);
+    for(const card of page.body.categories??[]){
+      if(!current())return;
+      const match=await search(await childPage(page,card));
+      if(match)return [page,...match];
+    }
+    return undefined;
+  }
+  const pages=await search(root);
+  if(!pages)throw Error("This app is no longer listed.");
   return pages;
 }
 export function available(library:AppLibrary,{item,page}:Offer) {

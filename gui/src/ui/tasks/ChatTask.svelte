@@ -11,7 +11,7 @@
   import AppWallpaper from "./AppWallpaper.svelte";
   import {intent as libraryIntent,host as libraryHost} from "../../domain-library";
   function libraryCard(text:string) {
-    if(!text.startsWith("https://allmystuff.works/app/#library?"))return;
+    if(!text.startsWith("https://allmystuff.works/app/#library?") && !text.startsWith("https://allmystuff.works/library/"))return;
     try{return libraryIntent(text);}catch{return;}
   }
   import { describe, feedTitle, readWallpaperCard, wallpaperPreview } from "../../wallpaper-feed";
@@ -746,7 +746,9 @@
                       <Icon name="sites" size={24}/>
                       <div><strong>{libraryHost(domainCard.url)}</strong>
                         <small>{domainCard.id||"Domain library"}</small></div>
-                      <button class="btn small" onclick={()=>app.openTask("library","domain:"+m.text)}>Preview</button>
+                      <button class="btn small" onclick={()=>app.openTask("library","domain:"+m.text)}>
+                        {domainCard.id?"View app":library.domains.sites.some(p=>p.url===domainCard.url)?"Open library":"Add library"}
+                      </button>
                     </div>
                   {:else if wallpaperCard}
                     <div class="invitation wallpaper" role="group" aria-label="Wallpaper feed">

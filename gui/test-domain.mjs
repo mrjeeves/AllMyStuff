@@ -2,6 +2,7 @@
 // downloads and demo profiles are local. No requests reach the fleet or site.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {createServer} from "vite";
 import {chromium} from "playwright-core";
 const [previous,current]=process.argv.slice(2);
@@ -20,6 +21,15 @@ try {
     releases.push(files);
   }
   const catalogs=new Map(), requests=[];
+  const digest=body=>createHash("sha256").update(body).digest("hex");
+  const screens={};
+  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+  const ref={href:"screens/shot.png",sha256:digest(png),bytes:png.length};
+  catalogs.set(new URL(ref.href,url).href,new Blob([png]));
+  for(const files of releases)for(const [name,file] of files)if(name.endsWith(".amsapp")){
+    screens[digest(Buffer.from(await file.arrayBuffer()))]=[ref,{...ref,sha256:"0".repeat(64)}];
+  }
+  catalogs.set(new URL("screens/index.json",url).href,new Blob([JSON.stringify(screens)]));
   const art=["book:indigo","bolt:sunset","music:berry","camera:lagoon","film:graphite"];
   async function shelf(site,title,icon,apps,categories=[]){
     const url="https://"+site+".example.org/apps.amslib";
@@ -94,9 +104,26 @@ try {
     const addCard=addLibrary.filter({hasText:".amslib"});
     await addCard.waitFor();
     assert.equal(await addLibrary.count(),1);
+    const listing=domain.getByRole("region",{name:"App details"});
+    const link="ams://library/add?"+new URLSearchParams({url,path:"games",app:"games.sunwake"});
+    await p.evaluate(async link=>{
+      const {app}=await import("/src/store.svelte.ts");
+      app.openTask("library","domain:"+link);
+    },link);
+    await listing.getByRole("heading",{name:"Sunwake",exact:true}).waitFor();
+    await listing.getByRole("button",{name:"Sunwake screenshot 1"}).click();
+    await button(dialog,"Done").click();
+    assert.equal(await listing.locator(".shot").count(),1);
+    assert(!requests.some(s=>s.endsWith(".amsapp")));
+    assert.equal(await p.evaluate(()=>window.testLibrary.domains.sites.length),0);
+    await button(domain,"‹ Games").click();
+    await button(domain,"View Sunwake").click();
+    await button(listing,"Get").waitFor();
+    await button(domain,"‹ Games").click();
+    await button(domain,"‹ Featured apps").click();
+    await button(domain,"‹ App Library").click();
     await addCard.click();
     await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
-    await button(domain,"Preview").click();
     await button(domain,"Add library").click();
     await pane.getByText("Library added.",{exact:false}).waitFor();
     assert.equal(await p.evaluate(()=>window.testLibrary.installed.some(i=>i.app.id==="games.sunwake")),false);
@@ -110,13 +137,13 @@ try {
     assert.match(title,/Sunwake/i);
     await gamesCard.locator('img[data-app-icon="custom"]').waitFor();
     assert(!requests.some(s=>s.endsWith(".amsapp")));
-    const reads=requests.length;
+    const reads=requests.filter(s=>!s.includes("/screens/")).length;
     await button(gamesCard,title).click();
     await button(domain,"Get").waitFor();
     await button(domain,"‹ Games").click();
     await button(domain,"‹ Featured apps").click();
     await button(domain,"Games").click();
-    assert.equal(requests.length,reads,"Opening a previewed category fetched its listing again");
+    assert.equal(requests.filter(s=>!s.includes("/screens/")).length,reads,"Opening a previewed category fetched its listing again");
     await button(domain,"Get").click();
     await button(dialog,"Install").click();
     await button(dialog,"Open").waitFor();
@@ -169,6 +196,13 @@ try {
     await addCard.waitFor();
     assert.equal(await addLibrary.count(),1);
     assert.deepEqual(await receipt(),result);
+    await pane.getByText(/App update sources/).click();
+    await pane.getByRole("button",{name:/Sunwake allmystuff\.works/}).click();
+    await button(listing,"Open").waitFor();
+    assert.equal(await p.evaluate(()=>window.testLibrary.domains.sites.length),0);
+    await button(domain,"‹ Games").click();
+    await button(domain,"‹ Featured apps").click();
+    await button(domain,"‹ App Library").click();
     const cli=await p.evaluate(async url=>{
       const l=window.testLibrary,id="games.sunwake";
       const {domainCommand}=await import("/src/domain-commands.ts");
@@ -179,7 +213,9 @@ try {
         return call({action,review:plan.review,yes:true});
       };
       await l.remove(id);
-      const {library}=await confirm("add",{url});
+      const direct=await call({action:"browse",url:"https://allmystuff.works/library/games.sunwake/"});
+      if(direct.path.join("/")!=="games" || direct.apps.length!==1 || direct.apps[0].id!==id || l.domains.sites.length)throw Error("Wrong app page.");
+      const {library}=await call({action:"add",url});
       const {apps}=await call({action:"browse",library,path:"games"});
       if(apps[0].action!=="Get")throw Error("Expected Get.");
       const {request}=await confirm("get",{id,library,path:"games"});
@@ -221,10 +257,9 @@ try {
     });
     assert.equal(other.receipt,false);
     await addCard.click();
-    await domain.getByPlaceholder("https://example.org/apps.amslib").fill(url);
-    await button(domain,"Preview").click();
+    await domain.locator('input[type="file"]').setInputFiles({name:"featured.amslib",mimeType:"application/json",
+      buffer:Buffer.from(await releases[index].get("featured.amslib").arrayBuffer())});
     await button(domain,"Games").click();
-    await button(domain,"Add library").click();
     await button(domain,"Remove library").waitFor();
     await domain.getByText("Installed · Received copy",{exact:true}).waitFor();
     await whilePaused(".amsapp",async()=>{

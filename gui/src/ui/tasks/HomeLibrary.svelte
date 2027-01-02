@@ -8,6 +8,8 @@
   import { memberKey } from "../../app-layout";
   import MakeMine from "./MakeMine.svelte";
   import DomainCollections from "./DomainCollections.svelte";
+  import LibraryAppDetail from "./LibraryAppDetail.svelte";
+  import {sourceOf,host} from "../../domain-library";
   import type {LibraryInstaller} from "../../library-switch";
   import FleetCollections from "./FleetCollections.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
@@ -31,15 +33,18 @@
   let query = $state("");
   let filter = $state("All");
   let selectedFleet=$state("");
+  let listingKey=$state("");
+  const listing=$derived(listingKey ? tiles.find(t=>t.key===listingKey && t.sharing) : undefined);
   let expandedDomain=$state(false), domains=$state<ReturnType<typeof DomainCollections>>();
   let collections = $state<ReturnType<typeof FleetCollections>>();
   export function back() {
+    if(listing){listingKey="";return true;}
     return domains?.back() || collections?.back() || false;
   }
   $effect(()=>{
     const location=app.taskLocation;
-    if (location.page!=="library" || !location.selected) return;
-    selectedFleet=query="";
+    if (location.page!=="library" || (!location.selected && !location.filter?.startsWith("domain:"))) return;
+    listingKey=selectedFleet=query="";
     filter="All";
   });
   // A newly opened library can receive its queue after the navigation event.
@@ -162,11 +167,22 @@
 
 {#if page}
   <section class="library" aria-label="App Library">
+    {#if listing?.sharing}
+      {@const record=listing.sharing.record}
+      {@const receipt=sourceOf(library,record)}
+      <button class="listing-back" onclick={back}>‹ App Library</button>
+      <LibraryAppDetail item={record.app} icon={listing.icon} source={receipt?host(receipt.pin.url):record.app.publisher || source(record)}
+        file={receipt?.file} pin={receipt?.follow?receipt.pin:undefined}>
+        <button class="pill" disabled={busy} onclick={listing.run}>Open</button>
+        <button class="btn small" onclick={()=>app.openAppSettings(appKey(record.app.id))}>App settings</button>
+      </LibraryAppDetail>
+    {:else}
     <label class="search"><Icon name="search" size={19}/>
       <input type="search" aria-label="Search App Library" placeholder="Search apps, fleets and tags" bind:value={query}
         oninput={()=>{expanded=notice=error="";}}/>
     </label>
-    {#if !selectedFleet && !expandedDomain}
+    {/if}
+    {#if !listing && !selectedFleet && !expandedDomain}
     <div class="features" class:compact={!!term || filter!=="All"}>
       <button class="feature create" aria-label="Create app" disabled={!library.ready} onclick={()=>open("Create app")}>
         <span class="art" aria-hidden="true">
@@ -187,11 +203,11 @@
     </div>
     {/if}
     {#if install}
-      {#if !expandedDomain}<FleetCollections bind:this={collections} {library} {tiles} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>{/if}
+      {#if !listing && !expandedDomain}<FleetCollections bind:this={collections} {library} {tiles} {install} {term} bind:selected={selectedFleet} show={filter==="All"} showUpdates={filter==="All" || filter==="Received"}/>{/if}
       <DomainCollections bind:this={domains} {library} {tiles} {install} {term} bind:expanded={expandedDomain}
-        visible={!selectedFleet && filter==="All"} reset={()=>{selectedFleet=query="";filter="All";}}/>
+        visible={!listing && !selectedFleet && filter==="All"} reset={()=>{listingKey=selectedFleet=query="";filter="All";}}/>
     {/if}
-    {#if !selectedFleet && !expandedDomain}
+    {#if !listing && !selectedFleet && !expandedDomain}
     <div class="filters" role="group" aria-label="Filter apps">
       {#each ["All","Yours","Received","Built-in","Hidden"] as tab}
         <button aria-pressed={filter===tab} onclick={()=>{filter=tab; expanded=notice="";}}>{tab}</button>
@@ -246,7 +262,7 @@
         {@const job = activities.get(tile.key)}
         <div class="entry" id={record?"library-"+record.app.id:undefined} class:expanded={expanded===tile.key}>
           <button class="launch" aria-label={job ? tile.title + ", " + activityLabel(job) : tile.title} aria-busy={job ? true : undefined}
-            disabled={busy} onclick={self ? () => toggleManage(tile.key) : tile.run}>
+            disabled={busy} onclick={self ? () => toggleManage(tile.key) : record ? ()=>listingKey=tile.key : tile.run}>
             <span class="face"><AppIcon id={tile.icon} size={54}/>{#if job}<IconProgress {job}/>{/if}</span>
             <span><strong>{tile.title}</strong>
               <small>{job ? activityLabel(job) : subtitle(tile)}</small>
@@ -343,6 +359,8 @@
 </dialog>
 
 <style>
+  .listing-back {justify-self:start;text-align:left;background:none;border:none;font:inherit;font-weight:700;color:var(--link);padding:.5rem 0}
+  .library:has(:global([data-app-detail])) :is(.search,.space) {display:none}
   .library {max-width:68rem;margin:auto;padding:clamp(.9rem,3cqw,2rem);container-type:inline-size;
     --link:#76baff; --fill:color-mix(in srgb,var(--ink) 9%,var(--surface));}
   .search,.actions,.filters,.more,.launch,.entry,.feature-title {display:flex;align-items:center;gap:.64rem;}

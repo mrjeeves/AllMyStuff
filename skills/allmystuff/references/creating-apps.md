@@ -88,6 +88,28 @@ Review the preview's `installing` list, version and visibility. For an authorize
 
 For multiplayer, turn cards or private saves see the multiplayer and game storage guide. Public availability, distributed saves and who can join a game are independent choices.
 
+## Drive a running app
+
+Use `apps live ID --json` to discover the running app’s actions. For a live
+scoreboard on this computer, open the board, run `apps live ID --action connect --json`
+and wait for the user to choose **Allow this session** in AMS. Keep the returned
+session value private. A pending request grants no access. Check status again.
+
+```sh
+allmystuff apps live home.scoreboard --action view --session SESSION --json
+allmystuff apps live home.scoreboard --action score --session SESSION --data '{"game":"base","side":"Home","by":2,"expected":8}' --json
+allmystuff apps live home.scoreboard --action stop --session SESSION --json
+```
+
+Read the board first. If the user sends a photo or narrates the score, confirm
+which side is which and apply only the change you can identify. Check the
+returned score before continuing. After a timeout, read again before acting.
+The user can press **Stop** at any time. Never ask for, record or enter a PIN.
+
+App authors can register a small set of actions with `ams.agent.register`
+and gate a view with `await ams.unlock({require:"any"})`. Only open the
+view on an explicit `true`. Use `owner` or `manager` for an exclusive check.
+
 ## Connect an existing service or program
 
 Reuse the actual service, program and storage. A dashboard that reads a drive on its server usually needs only the dashboard service exposed. Check the listener as the service account and run `apps resources --json` for service and folder keys. Match the host, port and directory. Resolve missing grants in **Sharing**.

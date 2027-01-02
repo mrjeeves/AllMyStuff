@@ -418,6 +418,34 @@ class OwnerDesk {
     if (r.local) await answerOwner({ nonce: r.c.nonce }).catch(() => {});
     else await sendBundle(r.c.scope, r.peer, { kind: "owner/decline", body: r.body }).catch(() => {});
   }
+  get appPins(): ("owner" | "manager")[] {
+    const p = this.rules;
+    if (!p || p.scope !== app.fleetNetworkId || deviceLock.locked) return [];
+    if (isOwner()) return ["owner"];
+    return app.fleetRoleOf(me()) === "manager" && p.manager_keys?.[me()] ? ["manager"] : [];
+  }
+  async checkAppPin(kind: "owner" | "manager", pin: string) {
+    const p = this.rules, device = me();
+    if (!p || !this.appPins.includes(kind) || !pin) throw Error(blocked);
+    if (kind === "owner") await this.master(p, pin);
+    else await this.managerKey(p, device, pin);
+    this.ready(p, kind === "manager");
+    if (device !== me()) throw Error(blocked);
+  }
+  private async managerKey(p: Rules, device: string, pin: string) {
+    this.ready(p, true);
+    const name = localKey(p.scope, device) + ".manager";
+    const v = await readProtected<Vault>(name);
+    if (!v || v.key !== p.manager_keys?.[device])
+      throw Error("Ask an owner to revoke this registration, then register again.");
+    return this.checked(name, false, async () => {
+      try {
+        return await unlockOwner(p.scope, "manager:" + device, v, pin);
+      } catch {
+        throw Error("Check the Manager PIN.");
+      }
+    });
+  }
   async confirmManager(r: Request, pin: string) {
     const p = this.rules,
       device = me();
@@ -425,17 +453,7 @@ class OwnerDesk {
       throw Error(blocked);
     this.ready(p, true);
     parseChallenge(r.body, p.scope, p, device);
-    const name = localKey(p.scope, device) + ".manager";
-    const v = await readProtected<Vault>(name);
-    if (!v || v.key !== p.manager_keys[device])
-      throw Error("Ask an owner to revoke this registration, then register again.");
-    const key = await this.checked(name, false, async () => {
-      try {
-        return await unlockOwner(p.scope, "manager:" + device, v, pin);
-      } catch {
-        throw Error("Check the Manager PIN.");
-      }
-    });
+    const key = await this.managerKey(p, device, pin);
     const proof = {...await prove(key,device,"approval",r.body),...await signMeshAction(key,p,r.c)};
     this.ready(p, true);
     if (device !== me() || r.c.expires <= Date.now() || !this.queue.includes(r)) throw Error(blocked);

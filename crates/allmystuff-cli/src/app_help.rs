@@ -45,6 +45,7 @@ const SECTIONS: &[Section] = &[
         ("remove ID --yes", "Uninstall across the fleet. Data and resource grants remain."),
     ]),
     ("Home and local storage", &[
+        ("live ID [--action ACTION] [--session SESSION] [--data JSON]", "List actions in a running app, request access or stop a live session."),
         ("sync ID [--mode on|off] [--use SAVE]", "Manage this app's small localStorage checkpoint."),
         ("data ID [--action status|quota|sync|cache|import|export|remove]", "Manage private app files and databases. See apps data --help."),
         ("widget ID [--size small|large] [--snapshot on|off]", "Make or resize a widget. Web app snapshots update on this device. Off clears the image."),
@@ -65,6 +66,7 @@ Supply the full list for each changed group of slots. Binding grants no access."
 
 fn guidance(name: &str) -> &'static str {
     match name {
+        "live" => "Use --action connect and wait for approval in the running app. Use --session with an advertised action or stop. Never retry a score change without checking the result.",
         "list" | "inspect" => "Read result.record.app from inspect for the definition. Check record.source and canMakeMine. Run catalog first to refresh newerOriginal. Use library for built-in IDs.",
         "make-mine" => "Choose your own original or an installed public copy. Defaults to requestable. Choose private for share cards only or public for free downloads. Tags use commas and --icon takes a key like game:lagoon. No saves or connections transfer. Preview with --dry-run. Confirm with --yes and keep the returned record.app.id for your own updates. The preview ID is provisional.",
         "library" | "hide" | "show" | "widget" => "Use an ID from apps library. Verify the layout there after saving. Choose Make Widget on the Home icon for interactive placement.",
@@ -209,7 +211,7 @@ mod tests {
     fn focused_help_and_discovery_agree() {
         let index = render(None).unwrap();
         let entries = index["commands"].as_object().unwrap();
-        assert_eq!(entries.len(), 32);
+        assert_eq!(entries.len(), 33);
         for (name, detail) in entries {
             let one = render(Some(name)).unwrap();
             assert_eq!(one["commands"][name], *detail);

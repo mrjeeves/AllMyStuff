@@ -224,7 +224,11 @@ class DeviceLock {
         );
         throw Error(recovery ? "That recovery file doesn’t match." : "Incorrect PIN.");
       }
-      this.unlock(p);
+      if (action === "app") {
+        // A successful app check never creates an AMS unlock session.
+        if (this.locked) throw Error("Unlock AMS first.");
+        this.save(p, { ...read(p), failures: 0, until: 0 });
+      } else this.unlock(p);
     };
     if (navigator.locks) return navigator.locks.request(stateKey(p), check);
     return check();

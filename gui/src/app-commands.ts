@@ -5,6 +5,8 @@ import { gamesInChat, matchesGame } from "./game-turns";
 import { opponents } from "./turn-session.svelte";
 import { app } from "./store.svelte";
 import { deviceLock } from "./device-lock.svelte";
+import { feedScope } from "./app-feeds";
+import { liveCommand } from "./app-session";
 import { catalog } from "./ui/tasks/catalog";
 import { appServers, serviceBinding } from "./app-host";
 import { sharedFolders } from "./app-folders";
@@ -40,6 +42,7 @@ import { newerOriginal, previewListings } from "./app-catalog";
 import { fleetLabel } from "./claim-destinations";
 
 type Request = RoomRequest & MineOptions & {
+  session?: string;
   domain?:boolean; library?:string; file?:string; url?:string; review?:string;
   path?:string; bytes?:number; inputPath?:string;
   bundleInput?:{path:string;size:number}; withFile?:boolean; clean?:boolean;"limit-mib"?:string; size?:string; snapshot?:string;
@@ -518,6 +521,13 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const record = find(req.id);
   if (!record) throw Error("Unknown app ID. Run apps list.");
   const current = () => active() && find(req.id) === record;
+  if (op === "live") {
+    if (!record.app.page) throw Error("Choose a self-contained app.");
+    if (preview) return { id:req.id, action:req.action ?? "status", requiresApproval:true };
+    return liveCommand(feedScope(record,fleet,device), {
+      action:req.action, session:req.session, data:typeof req.data==="string" ? req.data : undefined,
+    }, current);
+  }
   if(op==="data"){
     if(!record.app.page)throw Error("Select a self-contained app.");
     const volume=library.data(record,fleet,device);

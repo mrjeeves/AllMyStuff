@@ -183,6 +183,65 @@ device, including after updates. In **App Settings → On this device**,
 choose **Reset** beside the group to follow the current suggestion again.
 Positions stay outside app storage, fleet saves and shared navigation.
 
+Without an explicit suggestion, AMS checks for a visible top bar marked
+`header`, `role="banner"` or `data-ams-header`. Each side the bar reaches gets
+eight pixels of clearance below it. A responsive header can also call
+`suggestOffsets` from a ResizeObserver. Built-in screens keep Back and
+Refresh in the title bar itself.
+
+### Ask AMS to unlock a view
+
+Start on a locked screen. Ask before opening the app or a particular view.
+For example, a ledger can ask for an owner before displaying payroll.
+
+```js
+async function showPayroll() {
+  const ok = await window.ams?.unlock?.({require: "owner", reason: "View payroll"});
+  if (ok === true) renderPayroll();
+}
+```
+
+The default `any` offers the configured Fleet PIN and any eligible Owner or
+registered Manager PIN on this device. Choose `fleet`, `owner` or `manager`
+to require exactly one kind. A missing PIN, cancellation or expired prompt
+leaves the screen closed. The app gets only a boolean. AMS handles entry,
+verification and lockout. No code, key or proof of identity passes to the app.
+
+Treat this as a local UI check. Keep protected actions behind the same check,
+including actions invoked by agents. Lock again when the view closes or the
+device becomes inactive. Never sync an unlocked flag. The check cannot
+encrypt a saved document or authorize a server operation.
+
+### Let an agent drive a running app
+
+On desktop, register a small set of named actions. Use the same operations
+as your buttons, verify the current item and reject stale edits.
+
+```js
+window.ams?.agent?.register({
+  view: () => readBoard(),
+  score({game, side, expected, by}) {
+    if (currentGame() !== game || !["Home", "Away"].includes(side) ||
+        points(side) !== expected || ![1, 2, 3].includes(by)) throw Error();
+    addPoints(side, by);
+    return readBoard();
+  }
+});
+```
+
+The local CLI can list the actions with `allmystuff apps live ID --json`.
+`--action connect` requests consent in the app. Keep the returned session
+value private. Wait for **Allow this session** before using it with
+`--action view --session SESSION`. Send a change with `--action score`,
+`--session SESSION` and `--data` containing JSON. After a timeout check the
+actual board before trying again. Keep requests and replies below 16 KiB.
+Register up to 32 actions. The names `status`, `connect` and `stop` are reserved.
+
+**Stop**, another unlock prompt, locking AMS, re-registering actions or
+closing the app ends access. Work already applied stays saved. The agent
+receives only the app's responses. A call or an image shared with the agent
+can inform a command without giving it access to AMS calls, chats or sensors.
+
 ### Web app snapshots
 
 Web app widgets show a recent image when one is available. The camera

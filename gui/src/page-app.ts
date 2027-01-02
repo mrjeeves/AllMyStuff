@@ -81,7 +81,66 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   });
   ${databaseScript}
   amsDatabase.install(storage);
+  let agentActions;
+  // Older library editions already have a header but predate suggestOffsets.
+  // Measure only a top bar that reaches an edge. Ignore card and dialog titles.
+  addEventListener("load",()=>{
+    if(controls || !window.ResizeObserver)return;
+    let bar, previous, frame;
+    const selector='header,[role="banner"],[data-ams-header]';
+    const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure)};
+    const resize=new ResizeObserver(schedule);
+    const watch=new MutationObserver(changes=>{
+      if(controls){stop();return}
+      if(bar?.isConnected && !bar.hidden)return;
+      if(bar || changes.some(c=>Array.from(c.addedNodes).some(n=>n.matches?.(selector)||n.querySelector?.(selector))))schedule();
+    });
+    function stop(){
+      resize.disconnect();watch.disconnect();removeEventListener("resize",schedule);
+    }
+    function measure(){
+      frame=0;
+      if(controls){stop();return}
+      const next=Array.from(document.querySelectorAll(selector)).find(el=>{
+        if(el.closest("dialog,article,[hidden]"))return false;
+        const r=el.getBoundingClientRect();
+        return r.top>=-1 && r.top<=48 && r.height>=16 && r.bottom<=innerHeight/2 &&
+          (r.left<44 || r.right>innerWidth-44);
+      });
+      if(bar!==next){resize.disconnect();bar=next;if(bar)resize.observe(bar)}
+      const rect=bar?.getBoundingClientRect();
+      const bottom=rect && Math.ceil(rect.bottom)+8;
+      const auto={left:rect?.left<44?bottom:undefined,right:rect?.right>innerWidth-44?bottom:undefined};
+      const key=JSON.stringify(auto);
+      if(port && key!==previous){previous=key;port.postMessage({controls:auto})}
+    }
+    watch.observe(document.body ?? document.documentElement,{childList:true,subtree:true});
+    addEventListener("resize",schedule);
+    schedule();
+    // The host may attach the MessagePort after the first paint.
+    if(!port)addEventListener("message",schedule,{once:true});
+  },{once:true});
   window.ams = Object.freeze({
+    unlock({require="any",reason=""}={}) {
+      if (paused || pendingIO.size>=64 || !["any","owner","manager","fleet"].includes(require) || typeof reason!=="string")
+        return Promise.resolve(false);
+      return new Promise(resolve=>{
+        const id=++requestId;
+        const request={id,unlock:{require,reason:reason.slice(0,120)}};
+        pendingIO.set(id,{request,resolve,reject:()=>resolve(false)});
+        port?.postMessage(request);
+      });
+    },
+    agent: Object.freeze({
+      register(actions) {
+        const selected = Object.entries(actions).filter(([name,fn]) =>
+          /^[a-z][a-z0-9_-]{0,39}$/.test(name) && typeof fn==="function" &&
+          !["status","connect","stop"].includes(name)
+        ).slice(0,32);
+        agentActions = new Map(selected);
+        port?.postMessage({agentActions:[...agentActions.keys()]});
+      }
+    }),
     controls: Object.freeze({
       suggestOffsets({left,right}={}) {
         if ([left,right].some(v=>v!==undefined && (!Number.isFinite(v) || v<0)))
@@ -188,6 +247,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
     if(controls)port.postMessage({controls});
+    if(agentActions)port.postMessage({agentActions:[...agentActions.keys()]});
     if(startCoEditing)port.postMessage({coedit:true});
     for(const entry of pendingIO.values())port.postMessage(entry.request);
     const ready = () => port.postMessage({ready:true,rememberRoom,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
@@ -215,6 +275,19 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
           window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
         }
         if(pending!==undefined){port.postMessage({save:pending});pending=undefined;}
+        return;
+      }
+      if (data.agentCall) {
+        const {id,action,input}=data.agentCall;
+        const handler=agentActions?.get(action);
+        Promise.resolve().then(()=>{
+          if(paused || !handler)throw Error();
+          return handler(input);
+        }).then(result=>{
+          const json=JSON.stringify(result??null);
+          if(json.length>16384)throw Error();
+          port.postMessage({agentResult:id,json});
+        }).catch(()=>port.postMessage({agentResult:id,failed:true}));
         return;
       }
       if(data.event==="checkpoint"){

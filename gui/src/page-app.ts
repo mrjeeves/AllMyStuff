@@ -86,7 +86,10 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
   });
   ${databaseScript}
   amsDatabase.install(storage);
-  let agentActions;
+  let agentActions, agentTools, agentGeneration=0;
+  function advertiseActions(){
+    if(agentActions)port?.postMessage({agentActions:[...agentActions.keys()],agentTools,agentGeneration});
+  }
   // Older library editions already have a header but predate suggestOffsets.
   // Measure only a top bar that reaches an edge. Ignore card and dialog titles.
   addEventListener("load",()=>{
@@ -137,13 +140,15 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
       });
     },
     agent: Object.freeze({
-      register(actions) {
+      register(actions, tools) {
         const selected = Object.entries(actions).filter(([name,fn]) =>
           /^[a-z][a-z0-9_-]{0,39}$/.test(name) && typeof fn==="function" &&
           !["status","connect","stop"].includes(name)
         ).slice(0,32);
         agentActions = new Map(selected);
-        port?.postMessage({agentActions:[...agentActions.keys()]});
+        agentTools = tools;
+        agentGeneration++;
+        advertiseActions();
       }
     }),
     controls: Object.freeze({
@@ -252,7 +257,7 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
     if (port || e.source !== parent || e.data !== "ams.page/v1" || !e.ports[0]) return;
     port = e.ports[0];
     if(controls)port.postMessage({controls});
-    if(agentActions)port.postMessage({agentActions:[...agentActions.keys()]});
+    advertiseActions();
     if(startCoEditing)port.postMessage({coedit:true});
     for(const entry of pendingIO.values())port.postMessage(entry.request);
     const ready = () => port.postMessage({ready:true,rememberRoom,turns:!!handlers.get("turn")?.size,live:!!handlers.get("message")?.size});
@@ -283,10 +288,12 @@ export function pageDocument(html: string, saved = "[]", loader = "", snapshot =
         return;
       }
       if (data.agentCall) {
-        const {id,action,input}=data.agentCall;
+        const {id,action,input,generation}=data.agentCall;
         const handler=agentActions?.get(action);
         Promise.resolve().then(()=>{
-          if(paused || !handler)throw Error();
+          // A queued command for an old audience must never hit a new
+          // registration, even if it advertises the same action names.
+          if(paused || !handler || generation!==agentGeneration)throw Error();
           return handler(input);
         }).then(result=>{
           const json=JSON.stringify(result??null);

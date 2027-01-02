@@ -53,14 +53,15 @@
       host = undefined;
       actions = data.agentActions.slice(0,32).filter((a:unknown)=>typeof a==="string" && /^[a-z][a-z0-9_-]{0,39}$/.test(a));
       if (!actions.length || app.browserWorkspace || typeof BroadcastChannel === "undefined") return;
+      const generation = data.agentGeneration;
       host = liveHost(scope, key, actions, ()=>available() && !prompt,
-        agentCall=>port.postMessage({agentCall}), next=>{
+        call=>port.postMessage({agentCall:{...call,generation}}), next=>{
           if (next === "pending") {
             agentError = "";
             askEveryTime = agentAccess(key).mode === "ask";
           }
           agent = next;
-        });
+        }, data.agentTools);
     } else if (typeof data?.agentResult==="string") host?.answer(data.agentResult,data.json);
   }
   async function verify(event:SubmitEvent) {

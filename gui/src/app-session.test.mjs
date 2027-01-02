@@ -136,6 +136,26 @@ test("agent decisions are isolated from media, other devices, fleets, installs a
     assert.equal(agentAccess(other).mode,"unset");
 });
 
+test("live discovery projects only bounded schemas for registered names without calling the app",async t=>{
+  preferences(t);
+  const scope=crypto.randomUUID();
+  const score={description:"Add points",mutates:true,private:"omit",inputSchema:{
+    type:"object",properties:{by:{type:"integer",enum:[1,2],private:"omit"}},required:["by"]
+  }};
+  const host=liveHost(scope,"key",["score","view"],()=>true,
+    ()=>assert.fail("discovery must not run app code"),()=>{},{
+      score, hidden:score,view:{...score,description:"x".repeat(201)}
+    });
+  t.after(()=>host.close());
+  const status=await liveCommand(scope,{},()=>true);
+  assert.equal(status.state,"off");
+  assert.deepEqual(status.actions,["score","view"]);
+  assert.deepEqual(status.tools,[{name:"score",description:"Add points",mutates:true,inputSchema:{
+    type:"object",properties:{by:{type:"integer",enum:[1,2]}},required:["by"],additionalProperties:false
+  }}]);
+  await assert.rejects(liveCommand(scope,{action:"score"},()=>true),/session/);
+});
+
 test("a failed save cannot grant access",async t=>{
   const saved=preferences(t);
   const scope=crypto.randomUUID();

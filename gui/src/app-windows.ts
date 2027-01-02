@@ -30,6 +30,10 @@ export async function secondaryFor(id:string){
   if(!desktop())return;
   return (await windows()).find(row=>row.app===customId(id) && row.label!=="main")?.label;
 }
+export async function openPages(records:Installation[]){
+  const open = new Set((await windows()).flatMap(row=>[row.inline,row.app]));
+  return records.filter(record=>record.app.page && open.has(customId(record.app.id)));
+}
 export async function forward(label:string, request:object){
   const reply=await invoke<{ok:boolean;result:unknown;error?:string}>("route_window_command",
     {label,request:{...request,expires:Date.now()+5000}});

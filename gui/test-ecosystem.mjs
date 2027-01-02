@@ -75,6 +75,7 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     t.after(()=>peer.close());
     const game=JSON.parse(await example("high-tide.json"));
     game.page.html=await example("high-tide.html");
+    game.page.html+='<script>ams.agent.register({view:()=>({ready:true})})</script>';
     game.signal="ws://127.0.0.1:"+signal.address().port;
     const {id}=game;
     for(const p of [home,peer])await run(p,"create",{package:JSON.stringify(game)});
@@ -130,6 +131,9 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     assert.equal((await cmd(home,"status")).connected,1);
     const frame=popup.locator('iframe[title="High Tide"]');
     const initial=await frame.elementHandle();
+    const discovered=await pollUntil(()=>run(home,"live"),rows=>rows.some(row=>row.id===id&&row.actions.length),"popout live actions");
+    assert.deepEqual(discovered.find(row=>row.id===id).actions,["view"]);
+    assert.equal((await run(home,"live",{id})).state,"off");
     await popup.evaluate(async()=>{
       const {registerBrowserBackend}=await import("/src/browser/browser-backend.ts");
       registerBrowserBackend({network_reconnect:()=>window.reconnected=true});
@@ -185,7 +189,11 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
         let points=0;
         ams.agent.register({view:()=>points,score:({by})=>{
           points+=by;document.querySelector('output').value=points;return points;
-        }});
+        }},{
+          score:{description:"Add points",mutates:true,inputSchema:{
+            type:"object",properties:{by:{type:"integer",minimum:1,maximum:3}},required:["by"]
+          }}
+        });
       </script>`;
       const app={format:"ams.app/v1",id,version:"1.0.0",name:"Live test",visibility:"private",
         view:"page",desktop:"main-if-open",page:{html,multiplayer:true}};
@@ -198,6 +206,14 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
     await pollUntil(()=>left.evaluate(el=>el.style.getPropertyValue("--tab-offset")),v=>v==="72px","header clearance");
     const live=(action,session,data)=>run(p,"live",{id,action,session,data});
     const preview=()=>run(p,"live",{id,action:"connect",...dry});
+    const catalog=await run(p,"live");
+    assert.deepEqual(catalog.find(x=>x.id===id)?.actions,["view","score"]);
+    const status=await live("status");
+    assert.equal(status.state,"off");
+    assert.equal(status.tools[0].name,"score");
+    assert.equal(status.tools[0].inputSchema.properties.by.maximum,3);
+    assert.equal(await frame.locator("output").innerText(),"0");
+    await assert.rejects(run(p,"live",{action:"connect"}),/app ID/);
     assert.equal((await preview()).requiresApproval,true);
     const first=await live("connect");
     assert.equal(first.state,"pending");
@@ -308,6 +324,49 @@ test("Apps CLI and Home run both Davinci roles and a two-player packaged app",as
       return deviceLock.state.session===window.beforeSession;
     }));
     await p.context().close();
+  });
+
+  // Optional cross-repository check using locally packed, unpublished Home Apps.
+  const packages=process.env.AMS_HOME_APPS_DIST;
+  if(packages)for(const [folder,id,title] of [["docs","home.docs","Docs"],["tasks","home.tasks","Tasks"],["sheets","home.sheets","Sheets"]])await t.test("CLI route, discovery and actions for real "+title,async()=>{
+    const p=await device(true);
+    const file=await readFile((await readFile(packages+"/"+folder+"/package.txt","utf8")).trim());
+    p.setDefaultTimeout(15000);
+    await p.evaluate(async data=>{
+      const {importPackage}=await import("/src/bundle-cache.ts");
+      const {parsePackage}=await import("/src/fleet-apps.ts");
+      const pkg=new Blob([Uint8Array.from(atob(data),x=>x.charCodeAt(0))]);
+      const text=await importPackage(pkg,parsePackage);
+      await window.testLibrary.install({...parsePackage(text),source:"own"},[]);
+    },file.toString('base64'));
+    await run(p,"launch",{id});
+    const frame=p.frameLocator('iframe[title="'+title+'"]');
+    await frame.locator("#content > :first-child").waitFor({state:'attached'});
+    const live=(action,session,data)=>run(p,"live",{id,action,session,data:JSON.stringify(data)});
+    const rows=await run(p,"live");
+    assert.ok(rows.find(row=>row.id===id).actions.includes("create"));
+    const catalog=await live("status");
+    assert.equal(catalog.tools.length,catalog.actions.length);
+    const {session}=await live("connect");
+    await p.getByRole("button",{name:"Allow",exact:true}).click();
+    const send=(action,data)=>live(action,session,data);
+    const entry=await send("create",{title:"Agent test"});
+    assert.ok(entry.id);
+    const list=await send("list");
+    assert.ok(list.items.some(x=>x.title==="Agent test"));
+    if(folder==="docs"){
+      const {revision}=await send("body",{id:entry.id});
+      await send("append",{id:entry.id,expected:revision,text:"Edited in place"});
+      assert.equal((await send("body",{id:entry.id})).text,"Edited in place");
+      assert.equal(await frame.locator(".ProseMirror").innerText(),"Edited in place");
+    }else if(folder==="sheets"){
+      const args={id:entry.id,cell:"C3",value:"=7+8",expected:""};
+      assert.equal((await send("setcell",args)).display,"15");
+      assert.ok((await send("setcell",args)).error);
+    }else assert.equal((await send("complete",{id:entry.id,expected:entry.revision,done:true})).done,true);
+    await send("stop");
+    await assert.rejects(send("list"),/expired/);
+    await p.close();
   });
 
   await t.test("App edge controls follow offsets until dragged on this device",async()=>{

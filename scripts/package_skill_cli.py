@@ -40,6 +40,11 @@ def check(cli, archive, work):
         games = package.read(base + "multiplayer-and-game-storage.md").decode()
 
     commands = apps("--help", "--json")["commands"]
+    require(not commands["live"]["offline"] and "live [ID]" in commands["live"]["usage"],
+            "Live app discovery missing from the CLI")
+    for step in ("apps live --json", "apps live ID --json", "inputSchema",
+                 "--action connect", "--session SESSION", "--action stop"):
+        require(step in creation, f"Live app recipe missing {step}")
     require(not commands["window"]["offline"] and "apps window --json" in creation,
             "Desktop window recipe missing")
     for action in ("refresh", "settings", "close"):

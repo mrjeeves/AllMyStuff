@@ -8,7 +8,7 @@ import { deviceLock } from "./device-lock.svelte";
 import { feedScope } from "./app-feeds";
 import { liveCommand } from "./app-session";
 import { hash } from "./page-saves";
-import { forward, refreshHere, secondaryFor, windowCommand } from "./app-windows";
+import { forward, openPages, refreshHere, secondaryFor, windowCommand } from "./app-windows";
 import { catalog } from "./ui/tasks/catalog";
 import { appServers, serviceBinding } from "./app-host";
 import { sharedFolders } from "./app-folders";
@@ -305,6 +305,26 @@ export async function appCommand(library: AppLibrary, req: Request) {
   const fleet = app.fleetNetworkId, device = app.localId;
   const active = () => accessible(library) && fleet === app.fleetNetworkId && device === app.localId;
   const find = (id?: string) => library.installed.find(entry => entry.app.id === id);
+  if (op === "live" && req.id === undefined) {
+    if (req.action || req.session || req.data) throw Error("Choose an app ID for a live action.");
+    // Only probe open pages. Unresponsive windows must not block discovery
+    // in every other window. Ask each app for its full schema by ID.
+    const pages = await openPages(library.installed);
+    const results = await Promise.all(pages.map(async record=>{
+      const {id,name,version}=record.app;
+      const current=()=>active() && find(id)===record;
+      try {
+        const info=await liveCommand(feedScope(record,fleet,device),{action:"status"},current,850) as {
+          state:string; permission:string; actions:string[];
+        };
+        return {id,name,version,state:info.state,permission:info.permission,actions:info.actions};
+      } catch {
+        return {id,name,version,state:"unavailable",actions:[]};
+      }
+    }));
+    if (!active() || pages.some(record=>find(record.app.id)!==record)) throw Error("The app or fleet changed.");
+    return results;
+  }
   if(op==="window" || (op==="launch" && req.id?.startsWith("builtin:"))){
     if(req.link || req.connect)throw Error("Use apps launch with a custom app for links or connections.");
     return windowCommand(op==="window" ? req : {id:req.id,action:"open","dry-run":preview},library.installed,active,async id=>{

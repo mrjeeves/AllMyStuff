@@ -240,6 +240,14 @@ fn parse(args: &[String]) -> Result<Value, String> {
                 req["id"] = json!(id);
             }
         }
+        "live" if positional.is_none() => {
+            if ["action", "session", "data"]
+                .iter()
+                .any(|key| !req[*key].is_null())
+            {
+                return Err("Choose an app ID for a live action.".into());
+            }
+        }
         "list" | "library" | "storage" | "resources" | "fleets" | "inbox"
             if positional.is_none() => {}
         "create" | "install" | "validate" | "pack" => {
@@ -1002,6 +1010,17 @@ mod tests {
         assert!(command("make-mine --yes").is_err());
         assert!(command("make-mine game --visibility global --yes").is_err());
         assert!(command("make-mine game --service host --yes").is_err());
+    }
+
+    #[test]
+    fn live_discovery_does_not_authorize_a_call() {
+        assert!(command("live").unwrap().get("id").is_none());
+        assert!(command("live home.notes").is_ok());
+        assert!(command("live --action connect").is_err());
+        assert!(command("live --session token").is_err());
+        assert!(command("live --data {}").is_err());
+        assert!(command("live home.notes --action append").is_err());
+        assert!(command("live home.notes --action append --session token --data {}").is_ok());
     }
 
     #[test]

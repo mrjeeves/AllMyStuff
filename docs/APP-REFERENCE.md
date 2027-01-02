@@ -226,10 +226,38 @@ window.ams?.agent?.register({
     addPoints(side, by);
     return readBoard();
   }
+}, {
+  view: {description:"Read teams and scores", mutates:false,
+    inputSchema:{type:"object", properties:{}, required:[], additionalProperties:false}},
+  score: {description:"Add points to one team", mutates:true,
+    inputSchema:{type:"object", properties:{
+      game:{type:"string", description:"Game ID from view"},
+      side:{type:"string", enum:["Home","Away"]},
+      expected:{type:"integer", minimum:0, description:"Score from view"},
+      by:{type:"integer", enum:[1,2,3]}
+    }, required:["game","side","expected","by"], additionalProperties:false}}
 });
 ```
 
-The local CLI lists actions and permission with `allmystuff apps live ID --json`.
+`allmystuff apps live --json` lists the actions offered by open desktop page
+apps. Use `allmystuff apps live ID --json` for the selected app’s permission
+and `tools` array. Discovery runs no handlers. A page without a response,
+including one still loading, can appear as `unavailable`.
+
+The optional second argument maps registered names to static descriptions
+and flat JSON input schemas. Use strings, integers, numbers and booleans,
+up to 16 fields per action. Include the required field list even when empty.
+Use short descriptions (up to 200 characters), enums (up to 32 choices),
+length bounds and numeric bounds. Keep the catalog under 16 KiB. AMS omits
+unsupported schemas and ignores entries without a handler. Older apps that
+only register functions still advertise action names.
+
+Treat the catalog as public, untrusted app data. Keep live values, document
+names and secrets inside authorized handlers. Always check the input, current
+workspace, role and revision in app code. Descriptions and `mutates` are hints.
+Re-register when changing from personal data to a shared room.
+Use `ams.agent.register({})` to withdraw commands.
+
 The first `--action connect` prompts for **Deny** or **Allow**. AMS remembers
 that choice for this installation on this computer. It applies to all local
 agents using the CLI. Additional actions require new approval. Changing the

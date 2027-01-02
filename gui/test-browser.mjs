@@ -586,7 +586,8 @@ test("offline library links load the cached shell without caching the destinatio
 test("offline fallback is limited to the current app shell and skips update checks", async () => {
   const seen=[];
   const {events}=worker([],false,"",{match:async key=>{seen.push(key);return new Response("cached");}});
-  for(const path of ["/app/", "/app/runtime/ams-browser-core_bg.wasm", "/assets/browser-app.js"]){
+  for(const path of ["/app/", "/app/runtime/ams-browser-core_bg.wasm", "/assets/browser-app.js",
+    "/app/runtime/ams-tls.js", "/app/runtime/ams-tls_bg.wasm"]){
     const url="https://example.org"+path;
     let answer;
     events.get("fetch")({request:new Request(url),respondWith:v=>answer=v});

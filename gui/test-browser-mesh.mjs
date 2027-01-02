@@ -14,6 +14,7 @@ test("offline browser upgrade preserves the IndexedDB device and signs both TLS 
   const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome", headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({serviceWorkers:"block"});
+  const loaded = new Map();
   // No loopback server, sockets or external network. Serve the shipped WASM
   // bindings from memory with the same paths as the offline app.
   await page.route("**/*", async route => {
@@ -25,6 +26,7 @@ test("offline browser upgrade preserves the IndexedDB device and signs both TLS 
     const file = url.pathname.match(/^\/app\/runtime\/([\w.-]+\.(?:m?js|wasm))$/)?.[1];
     if (!file) return route.abort();
     const path = file === "browser-tls.mjs" ? "./src/browser/" : "./dist-browser/app/runtime/";
+    loaded.set(file,url.search);
     return route.fulfill({
       body:await readFile(new URL(path + file,import.meta.url)),
       contentType:file.endsWith(".wasm") ? "application/wasm" : "text/javascript",
@@ -73,6 +75,10 @@ test("offline browser upgrade preserves the IndexedDB device and signs both TLS 
     return me;
   });
   assert.deepEqual(restored,initial);
+  // TLS loads on the first protected connection, independently of settings.
+  for (const file of ["ams-tls.js","ams-tls_bg.wasm"]) {
+    assert.equal(loaded.get(file),"?build=offline");
+  }
 });
 
 test("Chat fetches an attachment through one or both fleets", { timeout: 45_000 }, async t => {
@@ -529,7 +535,7 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   assert.equal(page.url(), origin + "/app/");
   assert.deepEqual(await saved(), before);
   for (const file of ["ams-app.js", "ams-app.css", "ams-browser-core.js", "ams-browser-core_bg.wasm",
-    "ams-tls.js", "ams-tls_bg.wasm", "ams-chat-v2.js", "ams-chat-v2_bg.wasm"]) assert.ok(assets.has(file), file);
+    "ams-chat-v2.js", "ams-chat-v2_bg.wasm"]) assert.ok(assets.has(file), file);
 
   // Use the same settings form as desktop, with the browser's signed roster.
   await button("Back").click();
